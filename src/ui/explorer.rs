@@ -19,15 +19,21 @@ const AUTO_REFRESH_INTERVAL_SECS: u32 = 3;
 const POPOVER_MIN_WIDTH: i32 = 240;
 const POPOVER_MAX_WIDTH: i32 = 560;
 const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
+const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
+
+type ListDiffsCallback = Rc<dyn Fn(&Path) -> Vec<PathBuf>>;
 
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
     pub(crate) top_bar: gtk::Box,
     pub(crate) folder_popover: gtk::Popover,
+    pub(crate) diffs_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
     #[cfg(test)]
     pub(crate) collapse_button: gtk::Button,
+    pub(crate) diffs_button: gtk::Button,
+    diffs_label: gtk::Label,
     folder_label: gtk::Label,
     pub(crate) hidden_toggle_button: gtk::Button,
     list_view: gtk::ListView,
@@ -37,15 +43,18 @@ pub(crate) struct ExplorerPanel {
     tree_model: RefCell<Option<gtk::TreeListModel>>,
     last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
     last_highlighted_path: RefCell<Option<PathBuf>>,
+    diffed_files: RefCell<Vec<PathBuf>>,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
+    on_list_diffs: ListDiffsCallback,
 }
 
 impl ExplorerPanel {
     pub(crate) fn new(
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
+        on_list_diffs: impl Fn(&Path) -> Vec<PathBuf> + 'static,
     ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-panel");
@@ -104,6 +113,31 @@ impl ExplorerPanel {
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_bar.add_css_class("status-bar");
 
+        let diffs_label = gtk::Label::new(Some("0 diffs"));
+        diffs_label.set_xalign(0.0);
+        diffs_label.add_css_class("caption");
+
+        let diffs_button = gtk::Button::new();
+        diffs_button.set_child(Some(&diffs_label));
+        diffs_button.add_css_class("flat");
+        diffs_button.add_css_class("status-bar-button");
+        diffs_button.set_focus_on_click(false);
+        diffs_button.set_valign(gtk::Align::Center);
+        diffs_button.set_sensitive(false);
+        status_bar.append(&diffs_button);
+
+        let diffs_popover = gtk::Popover::new();
+        diffs_popover.add_css_class("explorer-diffs-popover");
+        diffs_popover.set_parent(&diffs_button);
+        {
+            let popover = diffs_popover.clone();
+            diffs_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
         let status_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_spacer.set_hexpand(true);
         status_bar.append(&status_spacer);
@@ -125,10 +159,13 @@ impl ExplorerPanel {
             root: root.clone(),
             top_bar,
             folder_popover,
+            diffs_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
             #[cfg(test)]
             collapse_button,
+            diffs_button: diffs_button.clone(),
+            diffs_label,
             folder_label,
             hidden_toggle_button,
             list_view: list_view.clone(),
@@ -138,9 +175,11 @@ impl ExplorerPanel {
             tree_model: RefCell::new(None),
             last_snapshot: RefCell::new(Vec::new()),
             last_highlighted_path: RefCell::new(None),
+            diffed_files: RefCell::new(Vec::new()),
             auto_refresh_timer: RefCell::new(None),
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
+            on_list_diffs: Rc::new(on_list_diffs),
         });
 
         {
@@ -157,6 +196,15 @@ impl ExplorerPanel {
             folder_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.open_folder_popover();
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(&this);
+            diffs_button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_diffs_popover();
                 }
             });
         }
@@ -214,7 +262,84 @@ impl ExplorerPanel {
 
         self.install_tree_model(listing.entries.clone());
         *self.last_snapshot.borrow_mut() = vec![(canonical, listing.entries)];
+        self.refresh_diffs();
         Ok(())
+    }
+
+    pub(crate) fn refresh_diffs(&self) {
+        let files = self
+            .root_folder
+            .borrow()
+            .as_deref()
+            .map(|root| (self.on_list_diffs)(root))
+            .unwrap_or_default();
+        self.diffs_label.set_text(&format_diff_count(files.len()));
+        self.diffs_button.set_sensitive(!files.is_empty());
+        *self.diffed_files.borrow_mut() = files;
+    }
+
+    fn open_diffs_popover(&self) {
+        self.refresh_diffs();
+        let Some(root) = self.root_folder.borrow().clone() else {
+            return;
+        };
+        let files = self.diffed_files.borrow().clone();
+        if files.is_empty() {
+            return;
+        }
+
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        list.set_margin_top(6);
+        list.set_margin_bottom(6);
+        list.set_margin_start(6);
+        list.set_margin_end(6);
+
+        for path in &files {
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            let label = gtk::Label::new(Some(&rel));
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+
+            let button = gtk::Button::new();
+            button.set_child(Some(&label));
+            button.add_css_class("flat");
+            button.add_css_class("explorer-diff-item");
+            button.set_focus_on_click(false);
+            button.set_halign(gtk::Align::Fill);
+            button.set_tooltip_text(Some(&path.display().to_string()));
+            let popover = self.diffs_popover.clone();
+            let on_open = self.on_open_file.clone();
+            let target = path.clone();
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                on_open(&target);
+            });
+            list.append(&button);
+        }
+
+        let child: gtk::Widget = if files.len() > DIFFS_POPOVER_SCROLL_THRESHOLD {
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_child(Some(&list));
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_propagate_natural_width(true);
+            scroller.set_max_content_width(POPOVER_MAX_WIDTH);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(260);
+            scroller.upcast()
+        } else {
+            let clamp = adw::Clamp::new();
+            clamp.set_maximum_size(POPOVER_MAX_WIDTH);
+            clamp.set_tightening_threshold(POPOVER_MAX_WIDTH);
+            clamp.set_child(Some(&list));
+            clamp.upcast()
+        };
+
+        self.diffs_popover.set_child(Some(&child));
+        self.diffs_popover.popup();
     }
 
     /// Start or stop the periodic background check for folder changes.
@@ -383,6 +508,7 @@ impl ExplorerPanel {
                 self.highlight_path(&path);
             }
         }
+        self.refresh_diffs();
     }
 
     fn poll_changes(&self) {
@@ -391,20 +517,19 @@ impl ExplorerPanel {
         };
         let expanded = self.expanded_directories();
         let current = self.capture_snapshot(&root, &expanded);
-        if current == *self.last_snapshot.borrow() {
-            return;
+        if current != *self.last_snapshot.borrow()
+            && let Some((_, root_entries)) = current.first()
+        {
+            self.install_tree_model(root_entries.clone());
+            self.restore_expanded_directories(&expanded);
+            let updated = self.capture_snapshot(&root, &self.expanded_directories());
+            *self.last_snapshot.borrow_mut() = updated;
+            let highlighted = self.last_highlighted_path.borrow().clone();
+            if let Some(path) = highlighted {
+                self.highlight_path(&path);
+            }
         }
-        let Some((_, root_entries)) = current.first() else {
-            return;
-        };
-        self.install_tree_model(root_entries.clone());
-        self.restore_expanded_directories(&expanded);
-        let updated = self.capture_snapshot(&root, &self.expanded_directories());
-        *self.last_snapshot.borrow_mut() = updated;
-        let highlighted = self.last_highlighted_path.borrow().clone();
-        if let Some(path) = highlighted {
-            self.highlight_path(&path);
-        }
+        self.refresh_diffs();
     }
 
     fn expanded_directories(&self) -> Vec<PathBuf> {
@@ -569,8 +694,21 @@ impl ExplorerPanel {
     }
 
     #[cfg(test)]
+    pub(crate) fn diffs_text(&self) -> String {
+        self.diffs_label.text().to_string()
+    }
+
+    #[cfg(test)]
     pub(crate) fn folder_button_text(&self) -> String {
         self.folder_label.text().to_string()
+    }
+}
+
+fn format_diff_count(count: usize) -> String {
+    if count == 1 {
+        "1 diff".to_string()
+    } else {
+        format!("{count} diffs")
     }
 }
 

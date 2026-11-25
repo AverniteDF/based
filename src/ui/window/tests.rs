@@ -2642,6 +2642,8 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.default_search_folder(), canonical_root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root");
+    assert_eq!(window.explorer.diffs_text(), "0 diffs");
+    assert!(!window.explorer.diffs_button.is_sensitive());
     assert_eq!(
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
@@ -2715,6 +2717,34 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.explorer.poll_changes_for_test();
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 5);
+
+    // Status bar diffs counter recursively counts all baselined files under the
+    // Explorer folder (including hidden files even when hidden files are concealed),
+    // and clicking it opens a popover to jump directly to any diffed file.
+    window.explorer.hidden_toggle_button.emit_clicked();
+    let canon_sub = f_sub.canonicalize().unwrap();
+    let canon_hidden = f_hidden.canonicalize().unwrap();
+    store
+        .write_for_canonical(&canon_sub, "nested original\n")
+        .unwrap();
+    store
+        .write_for_canonical(&canon_hidden, "hidden original\n")
+        .unwrap();
+    window.explorer.poll_changes_for_test();
+    assert_eq!(window.explorer.diffs_text(), "2 diffs");
+    assert!(window.explorer.diffs_button.is_sensitive());
+
+    window.explorer.diffs_popover.set_autohide(false);
+    window.explorer.diffs_button.emit_clicked();
+    assert!(window.explorer.diffs_popover.is_visible());
+    let diffs_child = window.explorer.diffs_popover.child().unwrap();
+    let diff_btn = find_widget_with_class(&diffs_child, "explorer-diff-item")
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    diff_btn.emit_clicked();
+    assert!(!window.explorer.diffs_popover.is_visible());
+    assert_eq!(window.current_text(), "hidden\n");
 
     // Closing via the spacer collapse button hides the panel; toggling
     // `win.toggle-explorer` (Ctrl+B) re-opens and hides it directly.

@@ -24,7 +24,11 @@
   clickable child subdirectories, and **Browse…**) and a collapse (`<`) button,
   the lazy-loading file tree in the middle (automatically checking for folder
   changes every few seconds while open), and a bottom status bar with a
-  right-aligned **Hidden Files** eye toggle. Clicking a directory expands/collapses it; clicking a file opens it in a tab (or focuses
+  recursive `N diffs` indicator on the left (counting all files under the
+  folder, including hidden files, whose live content differs from their
+  baseline; clicking it opens a popover listing those files so you can open
+  them directly) and a right-aligned **Hidden Files** eye toggle. Clicking a
+  directory expands/collapses it; clicking a file opens it in a tab (or focuses
   its existing tab). When a folder is open in the Explorer, **Find in Files…**
   defaults to that folder.
 

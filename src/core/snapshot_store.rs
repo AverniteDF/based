@@ -223,6 +223,48 @@ impl SnapshotStore {
         entries.sort_by(|a, b| a.live_path.cmp(&b.live_path));
         Ok(entries)
     }
+
+    /// Walk snapshots under `canonical_dir` (recursively, including hidden
+    /// files) and return sorted canonical live paths whose live content differs
+    /// from their stored baseline.
+    ///
+    /// `open_text` returns the live in-memory text for an open canonical path,
+    /// or `None` to compare against the file on disk.
+    pub fn diffed_files_under(
+        &self,
+        canonical_dir: &Path,
+        mut open_text: impl FnMut(&Path) -> Option<String>,
+    ) -> Vec<PathBuf> {
+        let start = self.snapshot_path_for_canonical(canonical_dir);
+        if !start.is_dir() {
+            return Vec::new();
+        }
+        let mut entries = Vec::new();
+        let _ = walk(&self.root, &start, &mut entries);
+        let mut diffed = Vec::new();
+        for entry in entries {
+            if entry.state != LivePathState::Present || !entry.live_path.starts_with(canonical_dir)
+            {
+                continue;
+            }
+            let Ok(baseline) = read_utf8_limited(&entry.snapshot_path, MAX_OPEN_BYTES) else {
+                continue;
+            };
+            let differs = if let Some(live) = open_text(&entry.live_path) {
+                live != baseline
+            } else {
+                match read_utf8_limited(&entry.live_path, MAX_OPEN_BYTES) {
+                    Ok(live) => live != baseline,
+                    Err(_) => false,
+                }
+            };
+            if differs {
+                diffed.push(entry.live_path);
+            }
+        }
+        diffed.sort();
+        diffed
+    }
 }
 
 fn walk(root: &Path, directory: &Path, entries: &mut Vec<SnapshotEntry>) -> io::Result<()> {
@@ -715,6 +757,58 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn diffed_files_under_finds_recursive_hidden_and_open_buffer_diffs() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let root = dir.join("project");
+        let sub = root.join("sub");
+        let other = dir.join("other");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&other).unwrap();
+
+        let unchanged = root.join("same.md");
+        let changed_disk = sub.join("nested.md");
+        let changed_hidden = root.join(".hidden");
+        let changed_open = root.join("open.md");
+        let orphan = root.join("deleted.md");
+        let outside = other.join("outside.md");
+
+        for (path, initial) in [
+            (&unchanged, "same\n"),
+            (&changed_disk, "old\n"),
+            (&changed_hidden, "secret\n"),
+            (&changed_open, "base\n"),
+            (&orphan, "gone\n"),
+            (&outside, "out\n"),
+        ] {
+            fs::write(path, initial).unwrap();
+            let canonical = path.canonicalize().unwrap();
+            store.write_for_canonical(&canonical, initial).unwrap();
+        }
+
+        fs::write(&changed_disk, "new\n").unwrap();
+        fs::write(&changed_hidden, "secret-changed\n").unwrap();
+        fs::write(&outside, "out-changed\n").unwrap();
+        fs::remove_file(&orphan).unwrap();
+
+        let canonical_root = root.canonicalize().unwrap();
+        let canonical_open = changed_open.canonicalize().unwrap();
+        let mut expected = vec![
+            changed_disk.canonicalize().unwrap(),
+            changed_hidden.canonicalize().unwrap(),
+            canonical_open.clone(),
+        ];
+        expected.sort();
+
+        let found = store.diffed_files_under(&canonical_root, |path| {
+            (path == canonical_open).then(|| "edited in buffer\n".to_string())
+        });
+        assert_eq!(found, expected);
 
         let _ = fs::remove_dir_all(dir);
     }

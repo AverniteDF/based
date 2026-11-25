@@ -487,6 +487,7 @@ impl AppWindow {
                 if self.is_active_tab(tab) {
                     self.update_diff_button();
                 }
+                self.refresh_explorer_diffs();
                 Ok(())
             }
             Err(err) => Err(err.to_string()),
@@ -743,6 +744,7 @@ impl AppWindow {
         if self.is_active_tab(tab) {
             self.update_diff_button();
         }
+        self.refresh_explorer_diffs();
     }
 
     /// Carry out an action that was waiting for `tab` to be saved (or discarded).

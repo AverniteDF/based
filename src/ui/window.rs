@@ -233,6 +233,7 @@ impl AppWindow {
         let explorer = {
             let open_owner = explorer_owner.clone();
             let folder_owner = explorer_owner.clone();
+            let diffs_owner = explorer_owner.clone();
             ExplorerPanel::new(
                 move |path| {
                     if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
@@ -243,6 +244,18 @@ impl AppWindow {
                     if let Some(this) = folder_owner.borrow().as_ref().and_then(Weak::upgrade) {
                         this.set_explorer_folder(path);
                     }
+                },
+                move |dir| {
+                    diffs_owner
+                        .borrow()
+                        .as_ref()
+                        .and_then(Weak::upgrade)
+                        .map(|this| {
+                            this.store.diffed_files_under(dir, |path| {
+                                this.open_tab_text_for_canonical(path)
+                            })
+                        })
+                        .unwrap_or_default()
                 },
             )
         };
@@ -313,6 +326,7 @@ impl AppWindow {
             popovers.push(popover);
         }
         popovers.push(this.explorer.folder_popover.clone());
+        popovers.push(this.explorer.diffs_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
         Self::connect_transient_focus(&this, popovers);
@@ -585,6 +599,11 @@ impl AppWindow {
         self.tab_for_canonical_path(&canonical)
     }
 
+    fn open_tab_text_for_canonical(&self, canonical: &Path) -> Option<String> {
+        self.tab_for_canonical_path(canonical)
+            .map(|tab| tab.buffer_text().to_string())
+    }
+
     pub(super) fn default_search_folder(&self) -> PathBuf {
         if let Some(root) = self.explorer.root_folder() {
             return root;
@@ -641,6 +660,7 @@ impl AppWindow {
         }
         if !visible {
             self.explorer.folder_popover.popdown();
+            self.explorer.diffs_popover.popdown();
         }
         self.explorer.root.set_visible(visible);
         self.explorer.set_auto_refresh(visible);
@@ -648,11 +668,18 @@ impl AppWindow {
             action.set_state(&visible.to_variant());
         }
         if visible {
+            self.explorer.refresh_diffs();
             if let Some(path) = self.try_active_tab().and_then(|t| t.path_for_snapshot()) {
                 self.explorer.highlight_path(&path);
             }
         } else {
             self.restore_content_focus();
+        }
+    }
+
+    pub(super) fn refresh_explorer_diffs(&self) {
+        if self.explorer.root.is_visible() {
+            self.explorer.refresh_diffs();
         }
     }
 
@@ -935,6 +962,7 @@ impl AppWindow {
         for tab in self.tabs.borrow().iter() {
             tab.invalidate_baseline_cache();
         }
+        self.refresh_explorer_diffs();
     }
 
     fn update_title_for(&self, tab: &DocumentTab) {

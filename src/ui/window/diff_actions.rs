@@ -491,6 +491,7 @@ impl AppWindow {
                 }
             }
             self.update_diff_timestamps_for(tab);
+            self.refresh_explorer_diffs();
         }
     }
 
@@ -502,6 +503,7 @@ impl AppWindow {
             self.update_diff_button();
             tab.editor_view.grab_focus();
         }
+        self.refresh_explorer_diffs();
     }
 }
 
