@@ -23,11 +23,13 @@
   (Ctrl+B)`) re-opens the sidebar when closed or opens a popover menu with
   **Open Folder…**, **Refresh**, **Hidden Files** (with a right-aligned eye
   icon showing whether hidden files are revealed or concealed), and **Close**
-  when the sidebar is already open. The sidebar shows the folder path (shortened
-  with `~/...` and middle-ellipsized, with the full path in its tooltip) above
-  the lazy-loading file tree. Clicking a directory expands/collapses it;
-  clicking a file opens it in a tab (or focuses its existing tab). When a
-  folder is open in the Explorer, **Find in Files…** defaults to that folder.
+  when the sidebar is already open. The sidebar has a top bar aligned with the
+  tab bar containing **Open Folder…** and a collapse (`<`) button, the
+  lazy-loading file tree in the middle, and a bottom status bar showing the
+  folder path (shortened with `~/...` and middle-ellipsized, with the full
+  path in its tooltip). Clicking a directory expands/collapses it; clicking a
+  file opens it in a tab (or focuses its existing tab). When a folder is open
+  in the Explorer, **Find in Files…** defaults to that folder.
 
 ## Using the editor
 

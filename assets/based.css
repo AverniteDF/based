@@ -123,8 +123,28 @@ list.boxed-list > row.find-result-row:hover {
     border-right: 1px solid alpha(currentColor, 0.12);
 }
 
-.explorer-header {
-    border-bottom: 1px solid alpha(currentColor, 0.12);
+.explorer-top-bar {
+    background-color: var(--headerbar-bg-color);
+    color: var(--headerbar-fg-color);
+    box-shadow: inset 0 -1px color-mix(in srgb, var(--headerbar-border-color) var(--border-opacity), transparent);
+    padding: 0 6px;
+}
+
+.explorer-top-bar:backdrop {
+    background-color: var(--headerbar-backdrop-color);
+    transition: background-color 200ms ease-out;
+}
+
+.explorer-top-bar button {
+    min-height: 28px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.explorer-tree-scroller,
+listview.navigation-sidebar.explorer-tree {
+    background-color: {{document_bg}};
+    color: {{document_fg}};
 }
 
 button.based-explorer-menu-item {

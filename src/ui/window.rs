@@ -260,6 +260,10 @@ impl AppWindow {
             })
         };
 
+        let bar_height_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+        bar_height_group.add_widget(&tab_bar);
+        bar_height_group.add_widget(&explorer.top_bar);
+
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_start_child(Some(&explorer.root));
         paned.set_end_child(Some(&tab_area));

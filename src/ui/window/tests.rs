@@ -2651,6 +2651,15 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         Some(canonical_root.display().to_string().as_str())
     );
     assert!(!window.explorer.displayed_path().is_empty());
+    assert_eq!(
+        window.explorer.open_folder_button.label().as_deref(),
+        Some("Open Folder…")
+    );
+    assert!(window.explorer.open_folder_button.tooltip_text().is_none());
+    assert_eq!(
+        window.explorer.collapse_button.icon_name().as_deref(),
+        Some("go-previous-symbolic")
+    );
 
     // Clicking the header Explorer button while the panel is already open shows
     // the popover menu and suppresses its tooltip.
@@ -2711,13 +2720,9 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 4);
 
-    // Closing via `win.close-explorer` hides the panel; clicking the Explorer
-    // button while hidden re-opens it directly without popping up the menu.
-    window
-        .window
-        .lookup_action("close-explorer")
-        .unwrap()
-        .activate(None);
+    // Closing via the spacer collapse button hides the panel; clicking the
+    // Explorer button while hidden re-opens it directly without popping up the menu.
+    window.explorer.collapse_button.emit_clicked();
     assert!(!window.explorer.root.is_visible());
     window.explorer_button.emit_clicked();
     assert!(window.explorer.root.is_visible());

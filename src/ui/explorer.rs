@@ -15,6 +15,11 @@ use crate::ui::display_path;
 
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
+    pub(crate) top_bar: gtk::Box,
+    #[cfg(test)]
+    pub(crate) open_folder_button: gtk::Button,
+    #[cfg(test)]
+    pub(crate) collapse_button: gtk::Button,
     path_label: gtk::Label,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
@@ -31,37 +36,60 @@ impl ExplorerPanel {
         root.set_size_request(180, -1);
         root.set_visible(false);
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        header.add_css_class("explorer-header");
-        header.set_margin_start(10);
-        header.set_margin_end(10);
-        header.set_margin_top(6);
-        header.set_margin_bottom(6);
+        let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        top_bar.add_css_class("explorer-top-bar");
+
+        let open_folder_button = gtk::Button::with_label("Open Folder…");
+        open_folder_button.add_css_class("flat");
+        open_folder_button.set_focus_on_click(false);
+        open_folder_button.set_valign(gtk::Align::Center);
+        open_folder_button.set_hexpand(true);
+        open_folder_button.set_halign(gtk::Align::Start);
+        open_folder_button.set_action_name(Some("win.open-folder"));
+        top_bar.append(&open_folder_button);
+
+        let collapse_button = gtk::Button::from_icon_name("go-previous-symbolic");
+        collapse_button.add_css_class("flat");
+        collapse_button.set_focus_on_click(false);
+        collapse_button.set_valign(gtk::Align::Center);
+        collapse_button.set_tooltip_text(Some("Hide Explorer"));
+        collapse_button.set_action_name(Some("win.close-explorer"));
+        top_bar.append(&collapse_button);
+
+        let factory = build_row_factory();
+        let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
+        list_view.set_single_click_activate(true);
+        list_view.add_css_class("navigation-sidebar");
+        list_view.add_css_class("explorer-tree");
+
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("explorer-tree-scroller");
+        scroller.set_child(Some(&list_view));
+        scroller.set_vexpand(true);
+        scroller.set_hexpand(true);
+        scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+
+        let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_bar.add_css_class("status-bar");
 
         let path_label = gtk::Label::new(None);
         path_label.set_xalign(0.0);
         path_label.set_hexpand(true);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         path_label.add_css_class("caption");
-        path_label.add_css_class("dim-label");
-        header.append(&path_label);
+        status_bar.append(&path_label);
 
-        let factory = build_row_factory();
-        let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
-        list_view.set_single_click_activate(true);
-        list_view.add_css_class("navigation-sidebar");
-
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&list_view));
-        scroller.set_vexpand(true);
-        scroller.set_hexpand(true);
-        scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-
-        root.append(&header);
+        root.append(&top_bar);
         root.append(&scroller);
+        root.append(&status_bar);
 
         let this = Rc::new(Self {
             root,
+            top_bar,
+            #[cfg(test)]
+            open_folder_button,
+            #[cfg(test)]
+            collapse_button,
             path_label,
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
