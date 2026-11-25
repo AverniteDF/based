@@ -68,9 +68,11 @@ src/
     fsutil.rs           atomic replacement, private baseline writes, no-replace
                         moves, bounded UTF-8 reads and path helpers
   ui/
-    window.rs           main window: shared state, widget construction, status
-                        updates and the registry that owns every open window
+    window.rs           singleton main window: shared chrome, TabBar/TabView,
+                        Explorer integration and tab lifecycle
     window/
+      tab.rs            DocumentTab: per-tab editor, search bar, status bar,
+                        document/baseline state and lazy DiffPage
       clipboard.rs      header Copy Selected Text button and focused-pane tracking
       editing.rs        insert filter for tabs and document line endings, Tab
                         key, indentation editing, trailing-whitespace find and trim,
@@ -99,6 +101,8 @@ src/
     diff_page.rs        persistent full/inspection view pairs, tags, independent
                         scrolling and anchor placement, toolbar and pane headers
     diff_toolbar.rs     GTK-free toolbar state derived from the review session
+    explorer.rs         optional, collapsible folder-scoped File Explorer sidebar
+                        backed by lazy gtk::TreeListModel and gtk::ListView
     gutter_selection.rs whole-line selection from left line-number gutters
     app_dialog.rs       Manage App: one dialog with a tab per page
     app_dialog/
@@ -118,9 +122,9 @@ src/
                         appearance, style schemes, stylesheet, content font
                         size, change listeners for diff highlight colors
 assets/
-  notediff-dark.xml     embedded built-in GtkSourceView style schemes
-  notediff-light.xml
-  notediff.css          application stylesheet (placeholders filled by theme.rs)
+  based-dark.xml     embedded built-in GtkSourceView style schemes
+  based-light.xml
+  Based.css          application stylesheet (placeholders filled by theme.rs)
 ```
 
 The `core` modules, including the Diff Mode session logic, have no GTK
@@ -239,14 +243,14 @@ see [Releasing](releasing.md).
 
 Startup is dominated by GTK and the desktop's display bridge, not by the binary
 size: a bare GTK window takes ~140 ms to appear on this ChromeOS/Sommelier
-setup, and an empty notediff window ~300 ms. The scheme files under
-`$XDG_DATA_HOME/notediff/styles` are only rewritten when their content changes,
+setup, and an empty Based window ~300 ms. The scheme files under
+`$XDG_DATA_HOME/based/styles` are only rewritten when their content changes,
 so a launch does not fsync them again.
 
 ## Notes and limitations
 
 - One baseline per canonical path, no history. Renaming, moving or retargeting
-  a symlink outside notediff can change the path used for the association.
+  a symlink outside Based can change the path used for the association.
   Replacing a file at the same canonical path keeps its baseline. If the path
   changes, start a fresh baseline or re-link the old one in **Manage App… →
   Baseline Snapshots**.
@@ -265,12 +269,12 @@ so a launch does not fsync them again.
 - Diff Mode disables New File, Open File, Save As and Rename or Move. New Window
   remains available; finish or close the review to replace the current document.
 - Sanitized copies of user theme XML are cached under
-  `$XDG_DATA_HOME/notediff/styles` for the process lifetime and are not pruned
+  `$XDG_DATA_HOME/based/styles` for the process lifetime and are not pruned
   when a bundle is removed.
 - **ChromeOS/Baguette launch focus:** On ChromeOS builds using the Baguette
   (containerless) Linux environment, a Linux GUI app launched from the ChromeOS
   launcher can appear in the foreground without receiving keyboard focus. This
-  affects notediff and other Linux apps (confirmed with GNOME Text Editor), so
+  affects Based and other Linux apps (confirmed with GNOME Text Editor), so
   it is a host window-manager limitation rather than an app bug. Native Wayland
   cannot request activation through Sommelier: it advertises `gtk_shell1`
   version 1 and `gtk_surface1` version 1, where `present` is a no-op, and it

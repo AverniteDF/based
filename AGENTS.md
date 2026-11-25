@@ -1,7 +1,8 @@
 # Agent Notes
 
-`notediff` is a Linux desktop editor for UTF-8 plaintext and Markdown with a
-baseline-comparison Diff Mode. It is built with Rust 2024, GTK 4.18+,
+`Based` (`based`) is a single-window, tabbed Linux desktop editor for UTF-8
+plaintext and Markdown with a per-tab baseline-comparison Diff Mode and an
+optional folder-scoped File Explorer. It is built with Rust 2024, GTK 4.18+,
 libadwaita 1.7+ and GtkSourceView 5.16+.
 
 Read these first:
@@ -58,11 +59,17 @@ message.
   never fall back to a direct write. Rename or Move must not replace a live
   destination, and Link or Copy must not replace an existing baseline.
 - The 16 MiB limit applies to open, reload, save and baselines.
-- Diff Mode locks document-replacing file actions: New File, Open File, Save As
-  and Rename or Move are disabled. New Window remains available.
-- A canonical document path is open in at most one window. Opening it from
-  another window raises the existing window; opening it in its own window
-  reloads it from disk after confirming unsaved changes.
+- Single-window, tabbed model: `AppWindow` is a singleton owning an
+  `adw::TabBar` + `adw::TabView` of `DocumentTab` instances.
+- Per-tab Diff Mode: `DiffPage` is instantiated lazily on first Diff Mode entry
+  per tab. Diff Mode disables Save As and Rename or Move on that tab; New File
+  and Open File remain enabled because they open tabs.
+- A canonical document path is open in at most one tab. Opening it from another
+  tab focuses the existing tab; re-opening it while it is already the active
+  tab reloads it from disk after confirming unsaved changes.
+- Optional File Explorer: hidden by default until toggled (`Ctrl+B`) or a
+  folder is opened (`Ctrl+Shift+O` or CLI directory argument); loads
+  subdirectories lazily on expansion.
 - Run Script requires explicit confirmation before unsandboxed execution.
   Its bubblewrap modes restrict filesystem writes, not access to secrets,
   networking or desktop services.
@@ -77,10 +84,11 @@ message.
 
 ## Layout
 
-The `core/` modules are GTK-free and unit-tested headlessly. The `ui/` modules
-own GTK widgets and callbacks. `ui/window.rs` owns the window registry and
-delegates editing, file actions, Diff Mode, menus, search and status logic to
-its submodules. See `docs/development.md` for the full map.
+The `core/` modules are GTK-free and unit-tested headlessly (including
+`core/explorer.rs`). The `ui/` modules own GTK widgets and callbacks (including
+`ui/explorer.rs` and `ui/window/tab.rs`). `ui/window.rs` owns the singleton
+`AppWindow` and delegates editing, file actions, Diff Mode, menus, search and
+status logic to its submodules. See `docs/development.md` for the full map.
 
 ## Release checks
 
@@ -92,7 +100,7 @@ its submodules. See `docs/development.md` for the full map.
   green.
 - Version and release date agree in `Cargo.toml`, `CHANGELOG.md` and
   `src/ui/about_dialog.rs`.
-- The application ID is `io.github.AverniteDF.Notediff` in `src/main.rs` and the
+- The application ID is `io.github.AverniteDF.Based` in `src/main.rs` and the
   desktop-file/icon names match it.
 - Distribution builds use the size profile in `docs/development.md` → Production
   builds (`strip`, fat LTO, one codegen unit); day-to-day builds stay on the

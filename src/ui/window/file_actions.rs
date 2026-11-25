@@ -198,6 +198,9 @@ impl AppWindow {
         on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
     ) {
         if let Some(existing) = self.tab_for_open_path(path) {
+            if let Some(canon) = existing.path_for_snapshot() {
+                self.recent.record(&canon);
+            }
             if reload_if_active && self.is_active_tab(&existing) {
                 self.request_reload_for(&existing);
             } else {

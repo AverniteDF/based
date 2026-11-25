@@ -122,8 +122,6 @@ pub struct AppWindow {
     window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
-    #[cfg(test)]
-    tab_bar: adw::TabBar,
     tab_view: adw::TabView,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     active_tab_id: Cell<u64>,
@@ -274,8 +272,6 @@ impl AppWindow {
             window: window.clone(),
             toast_overlay,
             explorer,
-            #[cfg(test)]
-            tab_bar,
             tab_view,
             tabs: RefCell::new(Vec::new()),
             active_tab_id: Cell::new(0),
@@ -1199,6 +1195,137 @@ impl AppWindow {
         };
         self.load_script_output_into(&tab, title, output);
         self.window.present();
+    }
+    #[cfg(test)]
+    fn open_path(self: &Rc<Self>, path: &Path) {
+        self.open_path_in_tab(path, true);
+    }
+
+    #[cfg(test)]
+    fn persist(&self, path: Option<&Path>) -> Result<(), String> {
+        self.persist_for(&self.active_tab(), path)
+    }
+
+    #[cfg(test)]
+    fn save_then(self: &Rc<Self>, then: Option<crate::core::pending::PendingAction>) {
+        let tab = self.active_tab();
+        self.save_then_for(&tab, then);
+    }
+
+    #[cfg(test)]
+    fn save_as_path(
+        self: &Rc<Self>,
+        path: &Path,
+        then: Option<crate::core::pending::PendingAction>,
+    ) {
+        let tab = self.active_tab();
+        self.save_as_path_for(&tab, path, then);
+    }
+
+    #[cfg(test)]
+    fn rename_file(&self, input: &str) {
+        self.rename_file_for(&self.active_tab(), input);
+    }
+
+    #[cfg(test)]
+    fn create_baseline(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        self.create_baseline_for(&tab);
+    }
+
+    #[cfg(test)]
+    fn accept_focused(&self) {
+        self.accept_focused_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn undo_accept(&self) {
+        self.undo_accept_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn exit_diff(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        self.exit_diff_for(&tab);
+    }
+
+    #[cfg(test)]
+    fn focus_relative(&self, dir: i32) {
+        self.focus_relative_for(&self.active_tab(), dir);
+    }
+
+    #[cfg(test)]
+    fn update_status(&self) {
+        self.update_status_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn diff_active(&self) -> bool {
+        self.active_tab().diff_active()
+    }
+
+    #[cfg(test)]
+    fn current_text(&self) -> String {
+        self.active_tab().current_text()
+    }
+
+    #[cfg(test)]
+    fn set_read_only(&self, read_only: bool) {
+        self.set_read_only_for(&self.active_tab(), read_only);
+    }
+
+    #[cfg(test)]
+    fn check_external(self: &Rc<Self>, after: ExternalCheck) {
+        let tab = self.active_tab();
+        self.check_external_for(&tab, after);
+    }
+
+    #[cfg(test)]
+    fn has_accepted_diff(&self) -> bool {
+        self.active_tab().has_accepted_diff()
+    }
+
+    #[cfg(test)]
+    fn selection_offsets(&self) -> Option<(usize, usize)> {
+        self.active_tab().selection_offsets()
+    }
+
+    #[cfg(test)]
+    fn edit_mode(&self) -> crate::ui::status_bar::EditMode {
+        self.active_tab().edit_mode()
+    }
+
+    #[cfg(test)]
+    fn copy_baseline_from(&self, previous: &Path) {
+        self.copy_baseline_from_for(&self.active_tab(), previous);
+    }
+
+    #[cfg(test)]
+    fn update_last_edit(&self) {
+        self.update_last_edit_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn settle_dirty(&self) {
+        self.settle_dirty_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn set_editor_text(&self, text: &str) {
+        self.active_tab().set_editor_text(text);
+    }
+
+    #[cfg(test)]
+    fn ensure_diff_for_test(self: &Rc<Self>) -> Rc<crate::ui::diff_page::DiffPage> {
+        let tab = self.active_tab();
+        self.ensure_diff_page(&tab)
+    }
+
+    #[cfg(test)]
+    fn diff(&self) -> Rc<crate::ui::diff_page::DiffPage> {
+        self.active_tab()
+            .diff_page()
+            .expect("DiffPage is lazily created on Diff Mode entry")
     }
 }
 

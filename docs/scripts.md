@@ -1,6 +1,6 @@
-# Writing Scripts for notediff
+# Writing Scripts for Based
 
-`notediff`'s **Run Script…** (`F6`) feature lets you run local executable
+`based`'s **Run Script…** (`F6`) feature lets you run local executable
 scripts from a dynamically generated GUI form and open their `stdout` directly
 in the current editor if it is empty and untitled, or in a new window otherwise.
 
@@ -11,16 +11,16 @@ scripts.
 
 ## 1. Script Location & Discovery
 
-`notediff` discovers scripts in:
+`based` discovers scripts in:
 
 ```text
-$XDG_DATA_HOME/notediff/scripts/
-# normally ~/.local/share/notediff/scripts/
+$XDG_DATA_HOME/based/scripts/
+# normally ~/.local/share/based/scripts/
 ```
 
 - The folder is scanned every time the **Run Script** dialog opens, so adding,
   editing, or removing scripts takes effect immediately without restarting
-  `notediff`.
+  `based`.
 - Regular files and symlinks to regular files are listed. Subdirectories and
   dot-files (names starting with `.`) are ignored.
 - Scripts are sorted case-insensitively by their display `name`, then by file
@@ -48,16 +48,16 @@ A script may include a metadata block within its first **64 KiB** (valid UTF-8)
 describing its title, defaults, and GUI input fields. Scripts without a
 metadata block are still runnable — they display their file name stem, define
 no input fields, default to `sandbox = read-only` and `output_ext = txt`, and
-receive the standard `NOTEDIFF_*` context environment variables.
+receive the standard `BASED_*` context environment variables.
 
 ### Syntax
 
-The block is delimited by `--- notediff-script ---` and
-`--- end-notediff-script ---` inside comments using `#`, `//`, or `--`:
+The block is delimited by `--- based-script ---` and
+`--- end-based-script ---` inside comments using `#`, `//`, or `--`:
 
 ```python
 #!/usr/bin/env python3
-# --- notediff-script ---
+# --- based-script ---
 # name = My Tool
 # description = Short summary shown above the form.
 # sandbox = read-only
@@ -69,7 +69,7 @@ The block is delimited by `--- notediff-script ---` and
 # required = true
 # positional = true
 # help = Choose a UTF-8 text file
-# --- end-notediff-script ---
+# --- end-based-script ---
 ```
 
 Rules:
@@ -91,7 +91,7 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | --- | --- | --- |
 | `name` | File name stem | Display name shown in the sidebar and form header |
 | `description` | *(empty)* | Short description shown under the script title |
-| `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/notediff/script-state` via the **Presets** menu) |
+| `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 
 ---
@@ -147,7 +147,7 @@ options = 2, 4, 8
 
 ## 4. Parameter Passing
 
-When the user clicks **Run**, `notediff` passes field values through CLI
+When the user clicks **Run**, `based` passes field values through CLI
 arguments (according to `arg` / `positional`) **and** through environment
 variables.
 
@@ -181,14 +181,14 @@ Every invocation receives:
 
 | Variable | Value |
 | --- | --- |
-| `NOTEDIFF_INPUT_<UPPER_ID>` | Value of field `<id>` (`-` replaced by `_`, uppercased). `1` or `0` for `bool`; newline-joined (`\n`) for `list` and `paths`; empty string if unset |
-| `NOTEDIFF_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
-| `NOTEDIFF_CURRENT_DIR` | Parent directory of `NOTEDIFF_CURRENT_FILE` (omitted for untitled windows) |
-| `NOTEDIFF_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |
-| `NOTEDIFF_WRITABLE_DIR` | Path of the allowed writable directory (set only when `NOTEDIFF_SANDBOX=writable-dir`) |
+| `BASED_INPUT_<UPPER_ID>` | Value of field `<id>` (`-` replaced by `_`, uppercased). `1` or `0` for `bool`; newline-joined (`\n`) for `list` and `paths`; empty string if unset |
+| `BASED_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
+| `BASED_CURRENT_DIR` | Parent directory of `BASED_CURRENT_FILE` (omitted for untitled windows) |
+| `BASED_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |
+| `BASED_WRITABLE_DIR` | Path of the allowed writable directory (set only when `BASED_SANDBOX=writable-dir`) |
 
 If the invoking window has a saved file, the script's working directory (`cwd`)
-is set to `NOTEDIFF_CURRENT_DIR`. `stdin` is always connected to `/dev/null`.
+is set to `BASED_CURRENT_DIR`. `stdin` is always connected to `/dev/null`.
 
 ---
 
@@ -228,7 +228,7 @@ They are not an isolation boundary for untrusted scripts.
   completion indefinitely; keep output-producing jobs in the foreground.
 - **`stdout` → editor window (on exit status `0`):**
   - Must be valid UTF-8, contain no NUL bytes, and not exceed **16 MiB**
-    (matching `notediff`'s document limit). Exceeding 16 MiB stops the script
+    (matching `based`'s document limit). Exceeding 16 MiB stops the script
     and reports an error.
   - Output above **1 MiB** opens with a warning toast that Diff Mode may be
     slow.
@@ -239,7 +239,7 @@ They are not an isolation boundary for untrusted scripts.
     non-empty output window without saving prompts **Save changes?** like any
     other unsaved document.
   - If `stdout` contains tab characters, the window opens **Read-Only (`RO`)**
-    to uphold `notediff`'s no-tab policy without mutating output; unlocking
+    to uphold `based`'s no-tab policy without mutating output; unlocking
     **Read Only** triggers the normal **Convert Tabs** prompt.
 - **`stderr`:**
   - Captured up to **256 KiB** (further bytes are drained and truncated with
@@ -260,7 +260,7 @@ They are not an isolation boundary for untrusted scripts.
 
 ```bash
 #!/usr/bin/env bash
-# --- notediff-script ---
+# --- based-script ---
 # name = Sort Unique Lines
 # description = Sort and deduplicate lines from a chosen text file.
 # sandbox = read-only
@@ -275,23 +275,23 @@ They are not an isolation boundary for untrusted scripts.
 # label = Reverse order
 # type = bool
 # default = false
-# --- end-notediff-script ---
+# --- end-based-script ---
 set -euo pipefail
 
 args=(-u)
-if [[ "${NOTEDIFF_INPUT_REVERSE:-0}" == "1" ]]; then
+if [[ "${BASED_INPUT_REVERSE:-0}" == "1" ]]; then
   args+=(-r)
 fi
 
-sort "${args[@]}" -- "$NOTEDIFF_INPUT_TARGET"
-echo "Sorted $(basename "$NOTEDIFF_INPUT_TARGET")" >&2
+sort "${args[@]}" -- "$BASED_INPUT_TARGET"
+echo "Sorted $(basename "$BASED_INPUT_TARGET")" >&2
 ```
 
 ### Node.js / JavaScript script (`//` comment prefix)
 
 ```javascript
 #!/usr/bin/env node
-// --- notediff-script ---
+// --- based-script ---
 // name = Pretty-Print JSON
 // description = Format a JSON file with configurable indentation.
 // sandbox = read-only
@@ -309,7 +309,7 @@ echo "Sorted $(basename "$NOTEDIFF_INPUT_TARGET")" >&2
 // arg = --indent
 // options = 2 | 4
 // default = 2
-// --- end-notediff-script ---
+// --- end-based-script ---
 
 const fs = require("fs");
 const args = process.argv.slice(2);
@@ -330,8 +330,8 @@ See the ready-to-use scripts in `examples/scripts/`:
   compact Python template demonstrating `file`, `int`, `bool`, and `choice`
   fields with `argparse`.
 - [`examples/scripts/folder-search.py`](../examples/scripts/folder-search.py) —
-  a recursive folder search report demonstrating `NOTEDIFF_INPUT_*` and
-  `NOTEDIFF_CURRENT_DIR` environment variables with `text`, `dir`, `bool`,
+  a recursive folder search report demonstrating `BASED_INPUT_*` and
+  `BASED_CURRENT_DIR` environment variables with `text`, `dir`, `bool`,
   `slider`, `int`, `list`, and `choice` fields.
 - [`examples/scripts/prompt-packer.py`](../examples/scripts/prompt-packer.py) —
   a full-featured script demonstrating `paths`, `multiline`, `list`, `slider`,

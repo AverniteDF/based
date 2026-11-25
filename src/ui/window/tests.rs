@@ -141,14 +141,18 @@ fn gtk_window_smoke() {
         ["<Alt>z"]
     );
     assert_eq!(
-        app.accels_for_action("win.close").as_slice(),
+        app.accels_for_action("win.close-tab").as_slice(),
         ["<Control>w"]
     );
     assert_eq!(app.accels_for_action("win.quit").as_slice(), ["<Control>q"]);
     assert_eq!(app.accels_for_action("win.new").as_slice(), ["<Control>n"]);
     assert_eq!(
-        app.accels_for_action("win.new-window").as_slice(),
-        ["<Shift><Control>n"]
+        app.accels_for_action("win.toggle-explorer").as_slice(),
+        ["<Control>b"]
+    );
+    assert_eq!(
+        app.accels_for_action("win.open-folder").as_slice(),
+        ["<Shift><Control>o"]
     );
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
     assert_eq!(app.accels_for_action("win.manage-app").as_slice(), ["F4"]);
@@ -209,16 +213,14 @@ fn gtk_window_smoke() {
     plain_text_scenario(&app, &dir, &store);
     document_state_scenario(&app, &dir, &store);
     save_external_scenario(&app, &dir, &store);
-    quit_scenario(&app, store.clone());
-    quit_prompts_all_windows_at_once_scenario(&app, &dir, &store);
-    quit_closes_clean_initiator_while_prompting_background_scenario(&app, &dir, &store);
-    quit_review_scenario(&app, &dir, &store);
-    open_file_save_prompt_scenario(&app, &dir, &store);
+    quit_sequential_tabs_scenario(&app, &dir, &store);
+    close_tab_scenario(&app, &dir, &store);
+    tab_open_and_new_scenario(&app, &dir, &store);
     recent_menu_scenario(&app, &dir, &store);
     open_location_scenario(&app, &dir, &store);
     recent_trash_scenario(&app, &dir, &store);
-    new_file_scenario(&app, &dir, &store);
-    diff_file_actions_disabled_scenario(&app, &dir, &store);
+    per_tab_diff_mode_scenario(&app, &dir, &store);
+    explorer_panel_scenario(&app, &dir, &store);
     theme_scenario(&app, &store);
     focused_line_number_color_scenario(&app, &dir, &store);
     font_appearance_scenario(&app, &store);
@@ -237,7 +239,7 @@ fn gtk_window_smoke() {
     whitespace_highlight_scenario(&app, &dir, &store);
     caret_navigation_scenario(&app, &dir, &store);
     async_dialog_ownership_scenario(&app, &store);
-    script_output_window_scenario(&app, &dir, &store);
+    script_output_tab_scenario(&app, &dir, &store);
     find_in_files_jump_scenario(&app, &dir, &store);
     blank_marker_scenario(&app, &dir, &store);
     inspection_blank_marker_layer_scenario(&app, &dir, &store);
@@ -271,7 +273,7 @@ fn gutter_selection_scenario(app: &adw::Application, store: SnapshotStore) {
     window.window.present();
     gtk::test_widget_wait_for_draw(&window.window);
 
-    let view = &window.editor_view;
+    let view = &window.active_tab().editor_view;
     let buffer = view.buffer();
     let gutter = sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left);
     let bounds = gutter.compute_bounds(view).expect("gutter bounds");
@@ -445,12 +447,12 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     );
     assert!(!copy.gets_focus_on_click());
     let clock = std::time::Instant::now();
-    window.status_state.note_edit(
+    window.active_tab().status_state.note_edit(
         clock - std::time::Duration::from_secs(5),
         std::time::SystemTime::now(),
     );
 
-    select(&window.editor_view, 8, 10);
+    select(&window.active_tab().editor_view, 8, 10);
     // Keyboard activation can focus the button without losing the source pane.
     copy.grab_focus();
     copy.emit_clicked();
@@ -464,12 +466,13 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
     assert_eq!(
         window
+            .active_tab()
             .editor_buffer
             .selection_bounds()
             .map(|(a, b)| (a.offset(), b.offset())),
         Some((8, 10))
     );
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
 
     // Copying the title path uses the same checkmark feedback and no toast.
     window.last_toast.take();
@@ -481,15 +484,16 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
 
     // Outside Diff Mode an empty editor selection selects and copies the whole
     // document, leaving it selected so the copied range is visible.
-    select(&window.editor_view, 0, 0);
+    select(&window.active_tab().editor_view, 0, 0);
     // Let the queued focus move settle before the button runs; otherwise the
     // focus change can clear the selection the button installs.
-    wait_for(|| window.editor_view.is_focus());
+    wait_for(|| window.active_tab().editor_view.is_focus());
     copy.emit_clicked();
     assert_eq!(copy.icon_name().as_deref(), Some("object-select-symbolic"));
     assert_eq!(clipboard_text(&window), "changed γδ\nsecond line\n");
     assert_eq!(
         window
+            .active_tab()
             .editor_buffer
             .selection_bounds()
             .map(|(a, b)| (a.offset(), b.offset())),
@@ -505,7 +509,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     // An empty document selects nothing, so the warning, clipboard and icon
     // stay as they are.
     window.set_editor_text("");
-    select(&window.editor_view, 0, 0);
+    select(&window.active_tab().editor_view, 0, 0);
     window.window.clipboard().set_text("keep me");
     copy.emit_clicked();
     assert_toast(&window, ToastKind::Warning, "No selected text to copy!");
@@ -513,7 +517,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     assert_eq!(copy.icon_name().as_deref(), Some("edit-copy-symbolic"));
     window.set_editor_text("changed γδ\nsecond line\n");
 
-    select(&window.editor_view, 0, 1);
+    select(&window.active_tab().editor_view, 0, 1);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "c");
     assert_toast(
@@ -521,14 +525,18 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         ToastKind::Success,
         "Copied 1 character to clipboard",
     );
-    select(&window.editor_view, 0, 11);
+    select(&window.active_tab().editor_view, 0, 11);
     copy.emit_clicked();
     assert_toast(
         &window,
         ToastKind::Success,
         "Copied 11 characters to clipboard",
     );
-    select(&window.editor_view, 0, window.editor_buffer.char_count());
+    select(
+        &window.active_tab().editor_view,
+        0,
+        window.active_tab().editor_buffer.char_count(),
+    );
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "changed γδ\nsecond line\n");
     assert_toast(
@@ -544,7 +552,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
             .title()
             .is_some_and(|title| title.contains("(Read-Only)"))
     );
-    select(&window.editor_view, 8, 10);
+    select(&window.active_tab().editor_view, 8, 10);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "γδ");
     assert_toast(
@@ -553,7 +561,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         "Copied 2 characters to clipboard",
     );
     // Read-only editors still select all when nothing is selected.
-    select(&window.editor_view, 0, 0);
+    select(&window.active_tab().editor_view, 0, 0);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "changed γδ\nsecond line\n");
     assert_toast(
@@ -561,7 +569,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         ToastKind::Success,
         "Copied 23 characters (2 lines) to clipboard",
     );
-    select(&window.editor_view, 8, 10);
+    select(&window.active_tab().editor_view, 8, 10);
     window.set_read_only(false);
     assert!(
         window
@@ -571,7 +579,10 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     );
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
     window.last_toast.take();
-    window.editor_view.emit_by_name::<()>("copy-clipboard", &[]);
+    window
+        .active_tab()
+        .editor_view
+        .emit_by_name::<()>("copy-clipboard", &[]);
     assert_eq!(copy.icon_name().as_deref(), Some("object-select-symbolic"));
     assert_eq!(clipboard_text(&window), "γδ");
     assert!(
@@ -581,7 +592,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
 
     window.enter_diff();
-    select(window.diff.active_left_view(), 0, 7);
+    select(window.diff().active_left_view(), 0, 7);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "changed");
     assert_toast(
@@ -589,7 +600,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         ToastKind::Success,
         "Copied 7 characters to clipboard",
     );
-    select(window.diff.active_right_view(), 0, 6);
+    select(window.diff().active_right_view(), 0, 6);
     copy.grab_focus();
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "editor");
@@ -599,14 +610,15 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         "Copied 6 characters to clipboard",
     );
     // Do not silently copy from the other pane's stale selection.
-    select(window.diff.active_right_view(), 0, 0);
+    select(window.diff().active_right_view(), 0, 0);
     copy.emit_clicked();
     assert_toast(&window, ToastKind::Warning, "No selected text to copy!");
     assert_eq!(clipboard_text(&window), "editor");
 
     // Native pane copies omit display-only markers and flash the icon too.
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
-    let left = window.diff.active_left_view();
+    let diff = window.diff();
+    let left = diff.active_left_view();
     select(left, 0, 7);
     left.emit_by_name::<()>("copy-clipboard", &[]);
     assert_eq!(copy.icon_name().as_deref(), Some("object-select-symbolic"));
@@ -614,14 +626,14 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
 
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
+    window.diff().inspect_button.emit_clicked();
     // Inline review highlighting is not a user text selection, nor should a
     // selection in a hidden full-document view be copied.
-    let hidden = window.diff.left_view.buffer();
+    let hidden = window.diff().left_view.buffer();
     hidden.select_range(&hidden.start_iter(), &hidden.iter_at_offset(7));
     copy.emit_clicked();
     assert_toast(&window, ToastKind::Warning, "No selected text to copy!");
-    select(window.diff.active_left_view(), 8, 10);
+    select(window.diff().active_left_view(), 8, 10);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "γδ");
     assert_toast(
@@ -629,7 +641,7 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         ToastKind::Success,
         "Copied 2 characters to clipboard",
     );
-    select(window.diff.active_right_view(), 7, 9);
+    select(window.diff().active_right_view(), 7, 9);
     copy.grab_focus();
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "αβ");
@@ -638,16 +650,24 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         ToastKind::Success,
         "Copied 2 characters to clipboard",
     );
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
-    assert!(!window.diff_state.borrow().as_ref().unwrap().is_inspecting());
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
-    assert!(window.diff.exit_button.tooltip_text().is_none());
-    window.diff.exit_button.emit_clicked();
+    assert!(
+        !window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
+    assert!(window.diff().exit_button.tooltip_text().is_none());
+    window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
-    window.editor_buffer.select_range(
-        &window.editor_buffer.iter_at_offset(8),
-        &window.editor_buffer.iter_at_offset(10),
+    window.active_tab().editor_buffer.select_range(
+        &window.active_tab().editor_buffer.iter_at_offset(8),
+        &window.active_tab().editor_buffer.iter_at_offset(10),
     );
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "γδ");
@@ -657,9 +677,13 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore)
         "Copied 2 characters to clipboard",
     );
     assert_eq!(window.current_text(), "changed γδ\nsecond line\n");
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
     assert_eq!(
-        window.status_state.last_edit_text(clock).as_deref(),
+        window
+            .active_tab()
+            .status_state
+            .last_edit_text(clock)
+            .as_deref(),
         Some("5 seconds ago")
     );
     window.window.destroy();
@@ -679,12 +703,13 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         }
     }
     fn assert_focus_visible(window: &AppWindow) {
-        let state = window.diff_state.borrow();
+        let tab = window.active_tab();
+        let state = tab.diff_state.borrow();
         let session = state.as_ref().unwrap();
         let hunk = &session.diff().hunks[session.focus().unwrap()];
         for (view, line) in [
-            (&window.diff.left_view, hunk.new_start),
-            (&window.diff.right_view, hunk.old_start),
+            (&window.diff().left_view, hunk.new_start),
+            (&window.diff().right_view, hunk.old_start),
         ] {
             let iter = view.buffer().iter_at_line(line as i32).unwrap();
             let location = view.iter_location(&iter);
@@ -727,8 +752,8 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert_focus_visible(&window);
 
     // Hunk navigation realigns both panes vertically and resets horizontal.
-    let left_horizontal = window.diff.left_view.hadjustment().unwrap();
-    let right_horizontal = window.diff.right_view.hadjustment().unwrap();
+    let left_horizontal = window.diff().left_view.hadjustment().unwrap();
+    let right_horizontal = window.diff().right_view.hadjustment().unwrap();
     left_horizontal.set_value(64.0);
     right_horizontal.set_value(48.0);
     assert!(left_horizontal.value() > 0.0);
@@ -745,14 +770,14 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let live_changes = Rc::new(std::cell::Cell::new(0));
     let changes = live_changes.clone();
     window
-        .diff
+        .diff()
         .left_view
         .buffer()
         .connect_changed(move |_| changes.set(changes.get() + 1));
     let largest_baseline_edit = Rc::new(std::cell::Cell::new(0usize));
     let largest = largest_baseline_edit.clone();
     window
-        .diff
+        .diff()
         .right_view
         .buffer()
         .connect_delete_range(move |_, start, end| {
@@ -760,7 +785,7 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         });
     let largest = largest_baseline_edit.clone();
     window
-        .diff
+        .diff()
         .right_view
         .buffer()
         .connect_insert_text(move |_, _, text| {
@@ -789,19 +814,19 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         "Accept/Undo must edit the changed baseline range, not replace the whole document"
     );
     // Full panes scroll independently after programmatic placement settles.
-    let left = window.diff.left_view.vadjustment().unwrap();
-    let right = window.diff.right_view.vadjustment().unwrap();
+    let left = window.diff().left_view.vadjustment().unwrap();
+    let right = window.diff().right_view.vadjustment().unwrap();
     let right_before = right.value();
     left.set_value(left.value() + 100.0);
     assert!(left.value() > right_before);
     assert!((right.value() - right_before).abs() < 1.0);
-    let left_horizontal = window.diff.left_view.hadjustment().unwrap();
-    let right_horizontal = window.diff.right_view.hadjustment().unwrap();
+    let left_horizontal = window.diff().left_view.hadjustment().unwrap();
+    let right_horizontal = window.diff().right_view.hadjustment().unwrap();
     let right_horizontal_before = right_horizontal.value();
     left_horizontal.set_value(left_horizontal.value() + 64.0);
     assert!(left_horizontal.value() > 0.0);
     assert!((right_horizontal.value() - right_horizontal_before).abs() < 1.0);
-    window.diff.accept_all_button.emit_clicked();
+    window.diff().accept_all_button.emit_clicked();
     settle();
     window.undo_accept();
     settle();
@@ -824,8 +849,8 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     settle();
     assert_focus_visible(&window);
     let full_buffers = [
-        window.diff.left_view.buffer(),
-        window.diff.right_view.buffer(),
+        window.diff().left_view.buffer(),
+        window.diff().right_view.buffer(),
     ];
     let toggle_edits = Rc::new(std::cell::Cell::new(0));
     for buffer in &full_buffers {
@@ -835,16 +860,17 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let visible_frames = Rc::new(std::cell::Cell::new(0));
     let frames = visible_frames.clone();
     let weak = Rc::downgrade(&window);
-    window.diff.root.add_tick_callback(move |_, _| {
+    window.diff().root.add_tick_callback(move |_, _| {
         let Some(window) = weak.upgrade() else {
             return gtk::glib::ControlFlow::Break;
         };
         let full = window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
             .is_some_and(|session| !session.is_inspecting() && session.focus().is_some());
-        if full && window.diff.panes_presented() {
+        if full && window.diff().panes_presented() {
             assert_focus_visible(&window);
             frames.set(frames.get() + 1);
         }
@@ -853,27 +879,27 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let mut return_time = std::time::Duration::ZERO;
     for _ in 0..4 {
         let positions = [left.value(), right.value()];
-        let scroll_requests = window.diff.full_scroll_requests();
+        let scroll_requests = window.diff().full_scroll_requests();
         assert!(press(gtk::gdk::Key::Return));
-        assert!(window.diff.panes_presented());
-        assert_ne!(window.diff.active_left_view().buffer(), full_buffers[0]);
-        assert_ne!(window.diff.active_right_view().buffer(), full_buffers[1]);
-        assert_eq!(window.diff.left_view.buffer(), full_buffers[0]);
-        assert_eq!(window.diff.right_view.buffer(), full_buffers[1]);
+        assert!(window.diff().panes_presented());
+        assert_ne!(window.diff().active_left_view().buffer(), full_buffers[0]);
+        assert_ne!(window.diff().active_right_view().buffer(), full_buffers[1]);
+        assert_eq!(window.diff().left_view.buffer(), full_buffers[0]);
+        assert_eq!(window.diff().right_view.buffer(), full_buffers[1]);
         assert!((left.value() - positions[0]).abs() < 1.0);
         assert!((right.value() - positions[1]).abs() < 1.0);
-        wait_for(|| window.diff.panes_ready());
+        wait_for(|| window.diff().panes_ready());
         let start = std::time::Instant::now();
         assert!(press(gtk::gdk::Key::Escape));
         return_time += start.elapsed();
-        assert!(window.diff.panes_presented());
+        assert!(window.diff().panes_presented());
         assert!(
-            window.diff.panes_ready(),
+            window.diff().panes_ready(),
             "an unchanged return must not wait for placement frames"
         );
-        assert_eq!(window.diff.active_left_view().buffer(), full_buffers[0]);
-        assert_eq!(window.diff.active_right_view().buffer(), full_buffers[1]);
-        assert_eq!(window.diff.full_scroll_requests(), scroll_requests);
+        assert_eq!(window.diff().active_left_view().buffer(), full_buffers[0]);
+        assert_eq!(window.diff().active_right_view().buffer(), full_buffers[1]);
+        assert_eq!(window.diff().full_scroll_requests(), scroll_requests);
         assert_eq!(toggle_edits.get(), 0);
         assert!((left.value() - positions[0]).abs() < 1.0);
         assert!((right.value() - positions[1]).abs() < 1.0);
@@ -893,21 +919,21 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert!(press(gtk::gdk::Key::Up));
     assert!(press(gtk::gdk::Key::Escape));
     assert_focus_visible(&window);
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert_focus_visible(&window);
 
     // Keep an intentionally off-centre viewport, including horizontal scroll,
     // rather than merely centring the same hunk again on every return.
     left.set_value(left.value() + 37.0);
-    let horizontal = window.diff.left_view.hadjustment().unwrap();
+    let horizontal = window.diff().left_view.hadjustment().unwrap();
     horizontal.set_value(64.0);
     assert!(horizontal.value() > 0.0);
     let positions = [left.value(), right.value(), horizontal.value()];
     assert_focus_visible(&window);
     assert!(press(gtk::gdk::Key::Return));
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert!(press(gtk::gdk::Key::Escape));
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert!((left.value() - positions[0]).abs() < 1.0);
     assert!((right.value() - positions[1]).abs() < 1.0);
     assert!((horizontal.value() - positions[2]).abs() < 1.0);
@@ -922,12 +948,12 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         "inspection accepts must retain the full live buffer"
     );
     assert!(press(gtk::gdk::Key::Escape));
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert_focus_visible(&window);
     assert!(press(gtk::gdk::Key::Return));
     assert!(press(gtk::gdk::Key::Left));
     assert!(press(gtk::gdk::Key::Escape));
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert_focus_visible(&window);
 
     // Superseded transition callbacks must not expose an obsolete viewport.
@@ -939,7 +965,7 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         assert!(press(gtk::gdk::Key::Return));
         assert!(press(gtk::gdk::Key::Escape));
     }
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert_focus_visible(&window);
     window.window.destroy();
 }
@@ -1106,17 +1132,19 @@ fn context_menu_model_button(root: &gtk::Widget, text: &str) -> Option<gtk::Widg
 fn open_editor_context_menu(window: &AppWindow) {
     assert!(
         window
+            .active_tab()
             .editor_view
             .activate_action("menu.popup", None)
             .is_ok()
     );
     wait_for(|| {
-        editor_context_menu(&window.editor_view).is_some_and(|popover| popover.is_mapped())
+        editor_context_menu(&window.active_tab().editor_view)
+            .is_some_and(|popover| popover.is_mapped())
     });
 }
 
 fn close_editor_context_menu(window: &AppWindow) {
-    let popover = editor_context_menu(&window.editor_view).unwrap();
+    let popover = editor_context_menu(&window.active_tab().editor_view).unwrap();
     popover.popdown();
     wait_for(|| !popover.is_visible());
 }
@@ -1153,7 +1181,13 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     wait_for(|| frames.get() >= 3);
     let editor_focused = || {
         gtk::prelude::GtkWindowExt::focus(&window.window)
-            == Some(window.editor_view.clone().upcast::<gtk::Widget>())
+            == Some(
+                window
+                    .active_tab()
+                    .editor_view
+                    .clone()
+                    .upcast::<gtk::Widget>(),
+            )
     };
     let menu = descendants(window.window.upcast_ref())
         .into_iter()
@@ -1166,25 +1200,31 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     menu.popover().unwrap().set_autohide(false);
 
     // Closing the menu with no selection restores editing focus.
-    window.editor_view.grab_focus();
+    window.active_tab().editor_view.grab_focus();
     menu.popup();
     wait_for(|| menu.popover().unwrap().is_mapped());
     menu.popdown();
     wait_for(editor_focused);
 
     window.set_editor_text("");
-    window.flags.dirty.set(false);
+    window.active_tab().flags.dirty.set(false);
 
-    // Dismissing the unsaved-changes prompt restores editing focus. The
-    // prompt has no Cancel button; Esc and close abort the pending New File.
-    window.editor_buffer.insert_at_cursor("unsaved text");
+    // Dismissing the unsaved-changes prompt restores editing focus.
+    window
+        .active_tab()
+        .editor_buffer
+        .insert_at_cursor("unsaved text");
     menu.grab_focus();
-    window.window.lookup_action("new").unwrap().activate(None);
+    window
+        .window
+        .lookup_action("close-tab")
+        .unwrap()
+        .activate(None);
     let dialog = window.window.visible_dialog().unwrap();
     dialog.close();
     wait_for(|| window.window.visible_dialog().is_none() && editor_focused());
     assert_eq!(window.current_text(), "unsaved text");
-    assert!(window.flags.dirty.get());
+    assert!(window.active_tab().flags.dirty.get());
 
     // A menu action opening a dialog must keep that dialog's focus. On close,
     // Manage App returns focus to the editor.
@@ -1219,20 +1259,24 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     menu.popdown();
     wait_for(|| {
         gtk::prelude::GtkWindowExt::focus(&window.window).is_some_and(|focus| {
-            focus == window.search_entry || focus.is_ancestor(&window.search_entry)
+            focus == window.active_tab().search_entry
+                || focus.is_ancestor(&window.active_tab().search_entry)
         })
     });
-    assert!(window.search_bar.is_search_mode());
-    window.search_bar.set_search_mode(false);
+    assert!(window.active_tab().search_bar.is_search_mode());
+    window.active_tab().search_bar.set_search_mode(false);
 
     // Diff Mode returns to a visible pane, never to the hidden editor.
-    window.stack.set_visible_child_name("diff");
+    let _ = window.ensure_diff_for_test();
+    window.active_tab().stack.set_visible_child_name("diff");
+    wait_for(|| window.diff().left_view.is_mapped());
+    menu.grab_focus();
     menu.popup();
     wait_for(|| menu.popover().unwrap().is_mapped());
     menu.popdown();
     wait_for(|| {
         gtk::prelude::GtkWindowExt::focus(&window.window)
-            == Some(window.diff.left_view.clone().upcast::<gtk::Widget>())
+            == Some(window.diff().left_view.clone().upcast::<gtk::Widget>())
     });
     window
         .window
@@ -1243,7 +1287,7 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     wait_for(|| {
         window.window.visible_dialog().is_none()
             && gtk::prelude::GtkWindowExt::focus(&window.window)
-                == Some(window.diff.left_view.clone().upcast::<gtk::Widget>())
+                == Some(window.diff().left_view.clone().upcast::<gtk::Widget>())
     });
     window.window.destroy();
 }
@@ -1254,19 +1298,27 @@ fn context_menu_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     wait_for(|| window.window.is_mapped());
     let editor_focused = || {
         gtk::prelude::GtkWindowExt::focus(&window.window)
-            == Some(window.editor_view.clone().upcast::<gtk::Widget>())
+            == Some(
+                window
+                    .active_tab()
+                    .editor_view
+                    .clone()
+                    .upcast::<gtk::Widget>(),
+            )
     };
 
     assert!(
         window
+            .active_tab()
             .editor_view
             .activate_action("menu.popup", None)
             .is_ok()
     );
     wait_for(|| {
-        editor_context_menu(&window.editor_view).is_some_and(|popover| popover.is_mapped())
+        editor_context_menu(&window.active_tab().editor_view)
+            .is_some_and(|popover| popover.is_mapped())
     });
-    let context = editor_context_menu(&window.editor_view).unwrap();
+    let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.
@@ -1280,7 +1332,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
     window.window.present();
     wait_for(|| window.window.is_mapped());
-    let buffer = window.editor_buffer.clone();
+    let buffer = window.active_tab().editor_buffer.clone();
     let leading = window
         .window
         .lookup_action("trim-leading-whitespace")
@@ -1307,7 +1359,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!blank_remove.is_enabled());
     assert!(!blank_strip.is_enabled());
     assert!(!submenu.is_enabled());
-    let context = editor_context_menu(&window.editor_view).unwrap();
+    let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
     assert!(
         !context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
@@ -1323,7 +1375,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!blank_remove.is_enabled());
     assert!(!blank_strip.is_enabled());
     assert!(!submenu.is_enabled());
-    let context = editor_context_menu(&window.editor_view).unwrap();
+    let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
     assert!(
         !context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
@@ -1362,7 +1414,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(leading.is_enabled());
     assert!(!trailing.is_enabled());
     assert!(submenu.is_enabled());
-    let context = editor_context_menu(&window.editor_view).unwrap();
+    let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
     assert!(
         context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
@@ -1591,22 +1643,23 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.set_read_only(false);
 
     // Diff Mode does nothing.
-    window.stack.set_visible_child_name("diff");
+    let _ = window.ensure_diff_for_test();
+    window.active_tab().stack.set_visible_child_name("diff");
     window.trim_leading_whitespace();
     window.trim_trailing_whitespace();
     window.trim_blank_lines_remove();
     window.trim_blank_lines_strip();
     assert_eq!(window.current_text(), " a \n");
-    window.stack.set_visible_child_name("editor");
+    window.active_tab().stack.set_visible_child_name("editor");
 
     window.window.destroy();
 }
 
 fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    let assert_plain_text = |window: &AppWindow| {
-        assert!(window.editor_buffer.language().is_none());
-        assert!(!window.editor_buffer.is_highlight_syntax());
-        for view in window.diff.copy_views() {
+    let assert_plain_text = |window: &Rc<AppWindow>| {
+        assert!(window.active_tab().editor_buffer.language().is_none());
+        assert!(!window.active_tab().editor_buffer.is_highlight_syntax());
+        for view in window.ensure_diff_for_test().copy_views() {
             let buffer = view.buffer().downcast::<sourceview5::Buffer>().unwrap();
             assert!(buffer.language().is_none());
             assert!(!buffer.is_highlight_syntax());
@@ -1627,7 +1680,7 @@ fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         "fn main() { println!(\"plain\"); }\n"
     );
     assert_eq!(
-        window.editor_buffer.cursor_position(),
+        window.active_tab().editor_buffer.cursor_position(),
         0,
         "a newly opened file starts at the top"
     );
@@ -1637,7 +1690,7 @@ fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     std::fs::write(&markdown, "# Title\n\n* emphasis * and `code`\n").unwrap();
     AppWindow::open_path(&window, &markdown);
     assert_plain_text(&window);
-    assert_eq!(window.editor_buffer.cursor_position(), 0);
+    assert_eq!(window.active_tab().editor_buffer.cursor_position(), 0);
     window.window.destroy();
 }
 
@@ -1645,61 +1698,61 @@ fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let window = AppWindow::with_store(app, store.clone());
 
     // An emptied untitled document has nothing to save.
-    window.editor_buffer.insert_at_cursor("x");
-    assert!(window.flags.dirty.get());
+    window.active_tab().editor_buffer.insert_at_cursor("x");
+    assert!(window.active_tab().flags.dirty.get());
     assert!(window.window.has_css_class(theme::DIRTY_CLASS));
-    window.editor_buffer.set_text("");
-    assert!(!window.flags.dirty.get());
+    window.active_tab().editor_buffer.set_text("");
+    assert!(!window.active_tab().flags.dirty.get());
     assert!(!window.window.has_css_class(theme::DIRTY_CLASS));
 
     // Loading a document clears the last-edit stamp; typing sets it.
     let path = dir.join("state.md");
     std::fs::write(&path, "alpha beta gamma\n").unwrap();
     AppWindow::open_path(&window, &path);
-    assert!(!window.status_state.has_edit());
-    window.editor_buffer.insert_at_cursor("x");
-    assert!(window.status_state.has_edit());
+    assert!(!window.active_tab().status_state.has_edit());
+    window.active_tab().editor_buffer.insert_at_cursor("x");
+    assert!(window.active_tab().status_state.has_edit());
     window.update_last_edit();
 
     // Save As preserves the last edit.
     window.persist(Some(&dir.join("state-saved.md"))).unwrap();
-    assert!(window.status_state.has_edit());
+    assert!(window.active_tab().status_state.has_edit());
     window.persist(None).unwrap();
-    assert!(window.status_state.has_edit());
-    AppWindow::open_path(&window, &dir.join("state-saved.md"));
-    assert!(!window.status_state.has_edit());
+    assert!(window.active_tab().status_state.has_edit());
+    AppWindow::open_path(&window, &path);
+    assert!(!window.active_tab().status_state.has_edit());
 
     // Undoing back to the saved text makes a file-backed document clean.
-    assert!(!window.flags.dirty.get());
-    window.editor_buffer.insert_at_cursor("y");
+    assert!(!window.active_tab().flags.dirty.get());
+    window.active_tab().editor_buffer.insert_at_cursor("y");
     window.settle_dirty();
-    assert!(window.flags.dirty.get());
-    window.editor_buffer.undo();
+    assert!(window.active_tab().flags.dirty.get());
+    window.active_tab().editor_buffer.undo();
     window.settle_dirty();
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
 
     // Equal character counts still require exact text comparison.
     let original = window.current_text();
     let replacement = original.replacen("alpha", "omega", 1);
     assert_ne!(original, replacement);
     assert_eq!(original.chars().count(), replacement.chars().count());
-    window.editor_buffer.set_text(&replacement);
+    window.active_tab().editor_buffer.set_text(&replacement);
     window.settle_dirty();
-    assert!(window.flags.dirty.get());
-    window.editor_buffer.set_text(&original);
+    assert!(window.active_tab().flags.dirty.get());
+    window.active_tab().editor_buffer.set_text(&original);
     window.settle_dirty();
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
 
     // The actual idle callback coalesces edits and clears the pending flag.
-    window.editor_buffer.insert_at_cursor("z");
-    window.editor_buffer.undo();
-    assert!(window.flags.dirty.get());
-    assert!(window.flags.dirty_check_pending.get());
+    window.active_tab().editor_buffer.insert_at_cursor("z");
+    window.active_tab().editor_buffer.undo();
+    assert!(window.active_tab().flags.dirty.get());
+    assert!(window.active_tab().flags.dirty_check_pending.get());
     let context = gtk::glib::MainContext::default();
-    while window.flags.dirty_check_pending.get() {
+    while window.active_tab().flags.dirty_check_pending.get() {
         context.iteration(false);
     }
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
     window.window.destroy();
 }
 
@@ -1713,6 +1766,7 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     window.set_editor_text("local edit\n");
     std::fs::write(&path, "disk two\n").unwrap();
     window
+        .active_tab()
         .doc
         .borrow_mut()
         .set_last_mtime(Some(SystemTime::UNIX_EPOCH));
@@ -1738,9 +1792,9 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
         .unwrap()
         .emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
-    assert!(!window.flags.external_dialog_open.get());
+    assert!(!window.active_tab().flags.external_dialog_open.get());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "disk two\n");
-    assert!(window.doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().externally_modified());
 
     // Save As to the current path must use the same overwrite guard.
     window.save_as_path(&path, None);
@@ -1761,7 +1815,7 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
         .emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit\n");
-    assert!(!window.doc.borrow().externally_modified());
+    assert!(!window.active_tab().doc.borrow().externally_modified());
 
     std::fs::remove_file(&path).unwrap();
     window.set_editor_text("draft after removal\n");
@@ -1781,164 +1835,42 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     wait_for(|| window.window.visible_dialog().is_none());
     window.window.destroy();
 }
-fn quit_scenario(app: &adw::Application, store: SnapshotStore) {
+fn quit_sequential_tabs_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let f1 = dir.join("quit-seq-1.txt");
+    let f2 = dir.join("quit-seq-2.txt");
+    std::fs::write(&f1, "one\n").unwrap();
+    std::fs::write(&f2, "two\n").unwrap();
+
     let window = AppWindow::with_store(app, store.clone());
-    let clean = AppWindow::with_store(app, store);
     window.window.present();
-    clean.window.present();
-    window.editor_buffer.insert_at_cursor("dirty");
-    assert!(window.flags.dirty.get());
 
-    // Quit handles all windows at once: the clean window closes while the
-    // dirty window shows its normal close prompt.
-    assert!(gtk::prelude::WidgetExt::activate_action(&window.window, "win.quit", None).is_ok());
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-            && !clean.window.is_visible()
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Cancel")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert!(window.window.is_visible());
-    assert!(!clean.window.is_visible());
-    assert!(
-        app.windows()
-            .iter()
-            .any(|candidate| { candidate == window.window.upcast_ref::<gtk::Window>() })
-    );
-
-    // Discarding the dirty window completes the quit.
-    assert!(gtk::prelude::WidgetExt::activate_action(&window.window, "win.quit", None).is_ok());
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|d| d.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Discard Changes")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| app.windows().is_empty());
-}
-
-fn quit_prompts_all_windows_at_once_scenario(
-    app: &adw::Application,
-    dir: &Path,
-    store: &SnapshotStore,
-) {
-    let mut windows = Vec::new();
-    for name in ["first", "second", "third"] {
-        let path = dir.join(format!("quit-at-once-{name}.txt"));
-        std::fs::write(&path, "baseline\n").unwrap();
-        let window = AppWindow::with_store(app, store.clone());
-        AppWindow::open_path(&window, &path);
-        window.editor_buffer.insert_at_cursor("x");
-        window.window.present();
-        windows.push(window);
-    }
-    let third = &windows[2];
-    assert!(gtk::prelude::WidgetExt::activate_action(&third.window, "win.quit", None).is_ok());
-    wait_for(|| {
-        windows.iter().all(|window| {
-            window
-                .window
-                .visible_dialog()
-                .is_some_and(|dialog| dialog.is_mapped())
-        })
-    });
-    assert!(
-        windows.iter().all(|window| window.window.is_visible()),
-        "every prompted window must remain open"
-    );
-    for window in &windows {
-        window.window.visible_dialog().unwrap().close();
-    }
-    wait_for(|| {
-        windows
-            .iter()
-            .all(|window| window.window.visible_dialog().is_none())
-    });
-    for window in windows {
-        window.window.destroy();
-    }
-}
-
-fn quit_closes_clean_initiator_while_prompting_background_scenario(
-    app: &adw::Application,
-    dir: &Path,
-    store: &SnapshotStore,
-) {
-    let path = dir.join("quit-clean-initiator.txt");
-    std::fs::write(&path, "baseline\n").unwrap();
-    let dirty = AppWindow::with_store(app, store.clone());
-    AppWindow::open_path(&dirty, &path);
-    dirty.editor_buffer.insert_at_cursor("x");
-    dirty.window.present();
-
-    // The initiating window is clean, but a background window is not. The
-    // clean initiator closes immediately while the background prompt opens.
-    let clean = AppWindow::with_store(app, store.clone());
-    clean.window.present();
-
-    clean.window.lookup_action("quit").unwrap().activate(None);
-    wait_for(|| {
-        !clean.window.is_visible()
-            && dirty
-                .window
-                .visible_dialog()
-                .is_some_and(|dialog| dialog.is_mapped())
-    });
-    assert!(
-        !app.windows()
-            .iter()
-            .any(|window| { window == clean.window.upcast_ref::<gtk::Window>() }),
-        "the clean initiating window must close without waiting for the prompt"
-    );
-    dirty.window.visible_dialog().unwrap().close();
-    dirty.window.destroy();
-}
-
-fn quit_review_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    let path = dir.join("quit-review.txt");
-    std::fs::write(&path, "one\ntwo\n").unwrap();
-
-    let window = AppWindow::with_store(app, store.clone());
-    let clean = AppWindow::with_store(app, store.clone());
-    AppWindow::open_path(&window, &path);
+    // Tab 1: clean file with accepted diff review.
+    AppWindow::open_path(&window, &f1);
     window.create_baseline();
-    window.set_editor_text("one\nTWO\n");
-    window.flags.dirty.set(true);
+    window.set_editor_text("ONE\n");
+    window.active_tab().flags.dirty.set(true);
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
     window.accept_focused();
     assert!(window.has_accepted_diff());
-    window.window.present();
-    clean.window.present();
 
+    // Tab 2: dirty file.
+    AppWindow::open_path(&window, &f2);
+    window.active_tab().editor_buffer.insert_at_cursor("dirty ");
+    assert!(window.active_tab().flags.dirty.get());
+
+    // Tab 3: clean untitled tab.
+    window.new_tab_and_select();
+    assert_eq!(window.tab_view.n_pages(), 3);
+
+    // Quit steps sequentially: first Tab 1 (reviewing), then Tab 2 (dirty).
     assert!(gtk::prelude::WidgetExt::activate_action(&window.window, "win.quit", None).is_ok());
     wait_for(|| {
         window
             .window
             .visible_dialog()
             .is_some_and(|d| d.is_mapped())
-            && !clean.window.is_visible()
     });
     let dialog = window
         .window
@@ -1951,15 +1883,32 @@ fn quit_review_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
         Some("Discard accepted changes?")
     );
     assert!(dialog.body().contains("continue quitting?"));
-    assert!(find_response_button(dialog.upcast_ref(), "Discard and Quit").is_some());
+    // Discarding Tab 1 closes Tab 1 and immediately prompts Tab 2.
+    find_response_button(dialog.upcast_ref(), "Discard and Quit")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .and_then(|d| d.downcast::<adw::AlertDialog>().ok())
+            .is_some_and(|d| d.is_mapped() && d.heading().as_deref() == Some("Save changes?"))
+    });
+    // Cancelling on Tab 2 aborts Quit, leaving Tab 2 open (and Tab 1 already closed).
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
     find_response_button(dialog.upcast_ref(), "Cancel")
         .unwrap()
         .emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
     assert!(window.window.is_visible());
-    assert!(!clean.window.is_visible());
-    assert!(window.diff_active());
+    assert_eq!(window.tab_view.n_pages(), 2);
 
+    // Quitting again prompts Tab 2; discarding finishes closing the window.
     assert!(gtk::prelude::WidgetExt::activate_action(&window.window, "win.quit", None).is_ok());
     wait_for(|| {
         window
@@ -1973,75 +1922,26 @@ fn quit_review_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    find_response_button(dialog.upcast_ref(), "Discard and Quit")
+    find_response_button(dialog.upcast_ref(), "Discard Changes")
         .unwrap()
         .emit_clicked();
     wait_for(|| app.windows().is_empty());
 }
 
-fn open_file_save_prompt_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    let first = dir.join("open-prompt-first.txt");
-    let second = dir.join("open-prompt-second.txt");
-    let third = dir.join("open-prompt-third.txt");
-    std::fs::write(&first, "first\n").unwrap();
-    std::fs::write(&second, "second\n").unwrap();
-    std::fs::write(&third, "third\n").unwrap();
+fn close_tab_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let path = dir.join("close-tab.txt");
+    std::fs::write(&path, "hello\n").unwrap();
 
     let window = AppWindow::with_store(app, store.clone());
-    AppWindow::open_path(&window, &first);
     window.window.present();
-    window
-        .editor_buffer
-        .place_cursor(&window.editor_buffer.end_iter());
-    window.editor_buffer.insert_at_cursor("dirty");
-    assert!(window.flags.dirty.get());
-    let first_canonical = first.canonicalize().unwrap();
+    AppWindow::open_path(&window, &path);
+    window.active_tab().editor_buffer.insert_at_cursor("dirty ");
+    assert!(window.active_tab().flags.dirty.get());
 
-    // Simulate the file chooser returning the second file. The save prompt
-    // comes after the chooser and has no Cancel button.
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&second)));
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    assert_eq!(dialog.heading().as_deref(), Some("Save changes?"));
-    assert_eq!(dialog.body().as_str(), "The document has unsaved changes.");
-    assert!(find_response_button(dialog.upcast_ref(), "Cancel").is_none());
-    assert!(find_response_button(dialog.upcast_ref(), "Save").is_some());
-    assert!(find_response_button(dialog.upcast_ref(), "Discard Changes").is_some());
-    assert!(find_response_button(dialog.upcast_ref(), "Open New Window").is_some());
-    assert_eq!(
-        dialog.response_appearance("save"),
-        adw::ResponseAppearance::Suggested
+    // Ctrl+W on a dirty tab prompts Save / Discard Changes / Cancel.
+    assert!(
+        gtk::prelude::WidgetExt::activate_action(&window.window, "win.close-tab", None).is_ok()
     );
-    assert_eq!(
-        dialog.response_appearance("discard"),
-        adw::ResponseAppearance::Destructive
-    );
-    assert_eq!(
-        dialog.response_appearance("new-window"),
-        adw::ResponseAppearance::Default
-    );
-    assert_eq!(dialog.close_response().as_str(), "cancel");
-
-    // Dismissing the prompt aborts the pending Open.
-    dialog.close();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(first_canonical.as_path()));
-    assert_eq!(window.current_text(), "first\ndirty");
-    assert!(window.flags.dirty.get());
-
-    // Opening in a new window preserves the current dirty document.
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&second)));
     wait_for(|| {
         window
             .window
@@ -2054,39 +1954,18 @@ fn open_file_save_prompt_scenario(app: &adw::Application, dir: &Path, store: &Sn
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    find_response_button(dialog.upcast_ref(), "Open New Window")
+    assert_eq!(dialog.heading().as_deref(), Some("Save changes?"));
+    find_response_button(dialog.upcast_ref(), "Cancel")
         .unwrap()
         .emit_clicked();
-    wait_for(|| super::WINDOWS.with_borrow(|windows| windows.len() == before + 1));
-    let created = super::WINDOWS
-        .with_borrow(|windows| {
-            windows
-                .iter()
-                .find(|candidate| !Rc::ptr_eq(candidate, &window))
-                .cloned()
-        })
-        .expect("new window");
-    assert_eq!(window.doc.borrow().path(), Some(first_canonical.as_path()));
-    assert_eq!(window.current_text(), "first\ndirty");
-    assert!(window.flags.dirty.get());
-    let second_canonical = second.canonicalize().unwrap();
-    assert_eq!(
-        created.doc.borrow().path(),
-        Some(second_canonical.as_path())
-    );
-    assert_eq!(created.current_text(), "second\n");
-    assert!(!created.diff_active());
-    created.window.destroy();
-    wait_for(|| {
-        super::WINDOWS.with_borrow(|windows| {
-            !windows
-                .iter()
-                .any(|candidate| Rc::ptr_eq(candidate, &created))
-        })
-    });
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert!(window.active_tab().flags.dirty.get());
 
-    // Discard Changes opens the selected file in this window.
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&second)));
+    // Discarding closes the last tab and spawns a fresh empty untitled tab.
+    assert!(
+        gtk::prelude::WidgetExt::activate_action(&window.window, "win.close-tab", None).is_ok()
+    );
     wait_for(|| {
         window
             .window
@@ -2102,228 +1981,51 @@ fn open_file_save_prompt_scenario(app: &adw::Application, dir: &Path, store: &Sn
     find_response_button(dialog.upcast_ref(), "Discard Changes")
         .unwrap()
         .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(second_canonical.as_path()));
-    assert_eq!(window.current_text(), "second\n");
-    assert!(!window.flags.dirty.get());
-
-    // Save first, then open the third file in this window.
-    window
-        .editor_buffer
-        .place_cursor(&window.editor_buffer.end_iter());
-    window.editor_buffer.insert_at_cursor("dirty");
-    assert!(window.flags.dirty.get());
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&third)));
     wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|d| d.is_mapped())
+        window.window.visible_dialog().is_none()
+            && window.active_tab().doc.borrow().path().is_none()
     });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Save")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(std::fs::read_to_string(&second).unwrap(), "second\ndirty");
-    let third_canonical = third.canonicalize().unwrap();
-    assert_eq!(window.doc.borrow().path(), Some(third_canonical.as_path()));
-    assert_eq!(window.current_text(), "third\n");
-    assert!(!window.flags.dirty.get());
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.current_text(), "");
+    assert!(!window.active_tab().flags.dirty.get());
+
     window.window.destroy();
 }
 
-fn new_file_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    let path = dir.join("new-file-first.txt");
-    std::fs::write(&path, "first file\n").unwrap();
+fn tab_open_and_new_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let f1 = dir.join("tab-first.txt");
+    let f2 = dir.join("tab-second.txt");
+    std::fs::write(&f1, "first\n").unwrap();
+    std::fs::write(&f2, "second\n").unwrap();
 
     let window = AppWindow::with_store(app, store.clone());
-    AppWindow::open_path(&window, &path);
-    window.create_baseline();
     window.window.present();
-    let canonical = path.canonicalize().unwrap();
+    assert_eq!(window.tab_view.n_pages(), 1);
 
-    // New File prompts before replacing a dirty document. The neutral button
-    // opens an empty window instead; there is no Cancel button.
-    window
-        .editor_buffer
-        .place_cursor(&window.editor_buffer.end_iter());
-    window.editor_buffer.insert_at_cursor("unsaved");
-    assert_eq!(window.current_text(), "first file\nunsaved");
-    assert!(window.flags.dirty.get());
+    // Opening a file reuses the initial untouched empty untitled tab.
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&f1)));
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.current_text(), "first\n");
+
+    // Opening a second file creates a new tab without disturbing the first.
+    window.active_tab().editor_buffer.insert_at_cursor("dirty ");
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&f2)));
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.current_text(), "second\n");
+
+    // New File (Ctrl+N) opens a fresh untitled tab without prompting.
     window.new_button.emit_clicked();
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    assert_eq!(dialog.heading().as_deref(), Some("Save changes?"));
-    assert_eq!(dialog.body().as_str(), "The document has unsaved changes.");
-    assert!(find_response_button(dialog.upcast_ref(), "Cancel").is_none());
-    assert!(find_response_button(dialog.upcast_ref(), "Save").is_some());
-    assert!(find_response_button(dialog.upcast_ref(), "Discard Changes").is_some());
-    assert!(find_response_button(dialog.upcast_ref(), "Open New Window").is_some());
-    assert_eq!(
-        dialog.response_appearance("save"),
-        adw::ResponseAppearance::Suggested
-    );
-    assert_eq!(
-        dialog.response_appearance("discard"),
-        adw::ResponseAppearance::Destructive
-    );
-    assert_eq!(
-        dialog.response_appearance("new-window"),
-        adw::ResponseAppearance::Default
-    );
-
-    // Dismissing the prompt leaves the dirty document in place.
-    dialog.close();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(canonical.as_path()));
-    assert_eq!(window.current_text(), "first file\nunsaved");
-    assert!(window.flags.dirty.get());
-
-    // Open New Window opens an empty window and keeps this draft.
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    window.window.lookup_action("new").unwrap().activate(None);
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Open New Window")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| super::WINDOWS.with_borrow(|windows| windows.len() == before + 1));
-    let created = super::WINDOWS
-        .with_borrow(|windows| {
-            windows
-                .iter()
-                .find(|candidate| !Rc::ptr_eq(candidate, &window))
-                .cloned()
-        })
-        .expect("new window");
-    assert!(created.doc.borrow().path().is_none());
-    assert_eq!(created.current_text(), "");
-    assert_eq!(created.window.title().as_deref(), Some("Untitled"));
-    assert!(!created.flags.dirty.get());
-    assert_eq!(window.doc.borrow().path(), Some(canonical.as_path()));
-    assert_eq!(window.current_text(), "first file\nunsaved");
-    assert!(window.flags.dirty.get());
-    created.window.destroy();
-    wait_for(|| {
-        super::WINDOWS.with_borrow(|windows| {
-            !windows
-                .iter()
-                .any(|candidate| Rc::ptr_eq(candidate, &created))
-        })
-    });
-
-    // Discard Changes resets this window to an untitled, editable document.
-    window.window.lookup_action("new").unwrap().activate(None);
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Discard Changes")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert!(window.doc.borrow().path().is_none());
-    assert_eq!(window.current_text(), "");
-    assert_eq!(window.window.title().as_deref(), Some("Untitled"));
-    assert!(!window.flags.dirty.get());
-    assert!(!window.flags.read_only.get());
-    assert!(!window.diff_active());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "first file\n");
-    // Replacing the document leaves the old file's baseline on disk.
-    assert!(store.has_for_canonical(&canonical));
-
-    // Save writes the draft first, then starts the new document.
-    AppWindow::open_path(&window, &path);
-    window
-        .editor_buffer
-        .place_cursor(&window.editor_buffer.end_iter());
-    window.editor_buffer.insert_at_cursor("saved");
-    assert!(window.flags.dirty.get());
-    window.window.lookup_action("new").unwrap().activate(None);
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Save")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "first file\nsaved");
-    assert!(window.doc.borrow().path().is_none());
-    assert_eq!(window.current_text(), "");
-    assert!(!window.flags.dirty.get());
-
-    // New Window opens another empty window and leaves this one untouched.
-    let open_before = super::WINDOWS.with_borrow(|windows| windows.len());
-    window
-        .window
-        .lookup_action("new-window")
-        .unwrap()
-        .activate(None);
-    let created = super::WINDOWS
-        .with_borrow(|windows| {
-            assert_eq!(windows.len(), open_before + 1);
-            windows.last().cloned()
-        })
-        .expect("new window");
-    assert!(!Rc::ptr_eq(&created, &window));
-    assert!(created.doc.borrow().path().is_none());
-    assert_eq!(created.current_text(), "");
-    assert_eq!(created.window.title().as_deref(), Some("Untitled"));
+    assert_eq!(window.tab_view.n_pages(), 3);
+    assert!(window.active_tab().doc.borrow().path().is_none());
     assert_eq!(window.current_text(), "");
 
-    created.window.destroy();
-    wait_for(|| {
-        super::WINDOWS.with_borrow(|windows| {
-            !windows
-                .iter()
-                .any(|candidate| Rc::ptr_eq(candidate, &created))
-        })
-    });
+    // Next/Previous tab actions cycle through tabs.
+    window.select_relative_tab(1);
+    assert_eq!(window.current_text(), "dirty first\n");
+    window.select_relative_tab(-1);
+    assert_eq!(window.current_text(), "");
+
     window.window.destroy();
-    wait_for(|| {
-        super::WINDOWS.with_borrow(|windows| {
-            !windows
-                .iter()
-                .any(|candidate| Rc::ptr_eq(candidate, &window))
-        })
-    });
 }
 
 fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
@@ -2346,9 +2048,15 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     window.title_popover.set_autohide(false);
     let editor_focused = || {
         gtk::prelude::GtkWindowExt::focus(&window.window)
-            == Some(window.editor_view.clone().upcast::<gtk::Widget>())
+            == Some(
+                window
+                    .active_tab()
+                    .editor_view
+                    .clone()
+                    .upcast::<gtk::Widget>(),
+            )
     };
-    window.editor_view.grab_focus();
+    window.active_tab().editor_view.grab_focus();
     assert!(editor_focused());
     window.title_popover.popup();
     wait_for(|| window.title_popover.is_visible());
@@ -2365,7 +2073,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
 
-    window.editor_view.grab_focus();
+    window.active_tab().editor_view.grab_focus();
     window.last_toast.take();
     window.title_popover.popup();
     wait_for(|| window.title_popover.is_visible());
@@ -2387,7 +2095,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         "copying the file name must not show a toast"
     );
 
-    window.editor_view.grab_focus();
+    window.active_tab().editor_view.grab_focus();
     window.last_toast.take();
     window.title_popover.popup();
     wait_for(|| window.title_popover.is_visible());
@@ -2411,7 +2119,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
 
     // Untitled documents have no title tooltip or copy actions.
     window.window.lookup_action("new").unwrap().activate(None);
-    assert!(window.doc.borrow().path().is_none());
+    assert!(window.active_tab().doc.borrow().path().is_none());
     assert!(window.title_label.tooltip_text().is_none());
     assert_eq!(window.title_label.label().as_str(), "Untitled");
     for name in ["copy-file-name", "copy-full-path"] {
@@ -2490,13 +2198,16 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
 
     row.entry.emit_by_name::<()>("activate", &[]);
     wait_for(|| !window.open_popover.is_visible());
-    assert_eq!(window.doc.borrow().path(), Some(target_canonical.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(target_canonical.as_path())
+    );
     assert_eq!(window.current_text(), "target\n");
 
     // A missing typed path flashes the field red, keeps the menu open, and
     // still reports nothing before the dirty document's save prompt.
-    window.editor_buffer.insert_at_cursor("dirty");
-    assert!(window.flags.dirty.get());
+    window.active_tab().editor_buffer.insert_at_cursor("dirty");
+    assert!(window.active_tab().flags.dirty.get());
     window.open_button.emit_clicked();
     assert!(window.open_popover.is_visible());
     let row = window.open_location_row.borrow().clone().unwrap();
@@ -2505,9 +2216,12 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     assert!(window.open_popover.is_visible());
     assert!(row.entry.has_css_class("based-open-location-error"));
     assert!(window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(target_canonical.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(target_canonical.as_path())
+    );
     assert_eq!(window.current_text(), "dirtytarget\n");
-    assert!(window.flags.dirty.get());
+    assert!(window.active_tab().flags.dirty.get());
     wait_for(|| !row.entry.has_css_class("based-open-location-error"));
     window.open_popover.popdown();
 
@@ -2536,32 +2250,32 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     );
     dialog.close();
     wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(target_canonical.as_path()));
-    assert!(window.flags.dirty.get());
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(target_canonical.as_path())
+    );
+    assert!(window.active_tab().flags.dirty.get());
 
-    // A valid typed path still asks before replacing the dirty document.
+    // A valid typed path opens/focuses its tab without prompting, leaving the
+    // dirty tab intact.
+    let dirty_tab = window.active_tab();
     window.open_popover.popdown();
     window.open_button.emit_clicked();
     assert!(window.open_popover.is_visible());
     let row = window.open_location_row.borrow().clone().unwrap();
     row.entry.set_text("open-location-current.md");
     row.entry.emit_by_name::<()>("activate", &[]);
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    assert_eq!(dialog.heading().as_deref(), Some("Save changes?"));
-    dialog.close();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(target_canonical.as_path()));
+    assert!(window.window.visible_dialog().is_none());
+    let current_canonical = current.canonicalize().unwrap();
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(current_canonical.as_path())
+    );
+    assert_eq!(
+        dirty_tab.doc.borrow().path(),
+        Some(target_canonical.as_path())
+    );
+    assert!(dirty_tab.flags.dirty.get());
     window.window.destroy();
 
     // With no recent paths the button still shows the menu, whose only item is
@@ -2654,29 +2368,13 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
         .downcast::<gtk::Box>()
         .unwrap();
     assert_eq!(content.orientation(), gtk::Orientation::Vertical);
-    let name_row = content
-        .first_child()
-        .unwrap()
-        .downcast::<gtk::Box>()
-        .unwrap();
-    assert_eq!(name_row.orientation(), gtk::Orientation::Horizontal);
-    let name_label = name_row
+    let name_label = content
         .first_child()
         .unwrap()
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(name_label.label().as_str(), "recent-second.txt");
     assert!(name_label.attributes().is_some());
-    let new_window_icon = name_row
-        .last_child()
-        .unwrap()
-        .downcast::<gtk::Image>()
-        .unwrap();
-    assert_eq!(
-        new_window_icon.icon_name().as_deref(),
-        Some("adw-external-link-symbolic")
-    );
-    assert!(!new_window_icon.is_visible());
     assert!(rows[0].open.tooltip_text().is_none());
     assert!(rows[0].trash.tooltip_text().is_none());
     let directory_label = content
@@ -2721,47 +2419,56 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     // moves the path to the front of the list.
     let first_row = rows[1].open.clone();
     first_row.emit_clicked();
-    assert_eq!(window.doc.borrow().path(), Some(first.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(first.as_path())
+    );
     assert_eq!(
         window.recent.pruned_entries(),
         vec![first.clone(), second.clone()]
     );
 
-    // A dirty document gets the same save prompt as the chooser.
-    window
+    // Opening a recent file switches to its tab without prompting, leaving the
+    // dirty draft intact in its own tab.
+    let first_tab = window.active_tab();
+    first_tab
         .editor_buffer
-        .place_cursor(&window.editor_buffer.end_iter());
-    window.editor_buffer.insert_at_cursor("dirty");
+        .place_cursor(&first_tab.editor_buffer.end_iter());
+    first_tab.editor_buffer.insert_at_cursor("dirty");
     let parameter = second.to_str().unwrap().to_variant();
     window
         .window
         .lookup_action("open-recent")
         .unwrap()
         .activate(Some(&parameter));
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let dialog = window
+    assert!(window.window.visible_dialog().is_none());
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(second.as_path())
+    );
+    assert!(first_tab.flags.dirty.get());
+
+    // Switch back to `first` for Save As and Rename checks below.
+    let parameter_first = first.to_str().unwrap().to_variant();
+    window
         .window
-        .visible_dialog()
+        .lookup_action("open-recent")
         .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    assert_eq!(dialog.heading().as_deref(), Some("Save changes?"));
-    dialog.close();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(first.as_path()));
-    assert!(window.flags.dirty.get());
+        .activate(Some(&parameter_first));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(first.as_path())
+    );
 
     // Save As and Rename or Move record the new canonical path; the stale old
     // path is pruned when the list is next used.
     let third_file = dir.join("recent-third.txt");
     window.persist(Some(&third_file)).unwrap();
     let third = third_file.canonicalize().unwrap();
-    assert_eq!(window.doc.borrow().path(), Some(third.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(third.as_path())
+    );
     assert_eq!(
         window.recent.pruned_entries(),
         vec![third.clone(), first.clone(), second.clone()]
@@ -2769,7 +2476,10 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
 
     window.rename_file("recent-renamed.txt");
     let renamed = dir.join("recent-renamed.txt").canonicalize().unwrap();
-    assert_eq!(window.doc.borrow().path(), Some(renamed.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(renamed.as_path())
+    );
     assert_eq!(
         window.recent.pruned_entries(),
         vec![renamed.clone(), first.clone(), second.clone()]
@@ -2820,67 +2530,6 @@ fn recent_trash_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     window.open_button.emit_clicked();
     let rows = window.open_recent_rows.borrow().clone();
     assert_eq!(rows.len(), 2);
-    assert!(!rows[0].new_window_icon.is_visible());
-    assert!(!rows[1].new_window_icon.is_visible());
-
-    // Holding Shift in the Open menu reveals the new-window icon on every
-    // recent row and resets when released.
-    window.set_open_menu_shift(true);
-    assert!(rows[0].new_window_icon.is_visible());
-    assert!(rows[1].new_window_icon.is_visible());
-    window.set_open_menu_shift(false);
-    assert!(!rows[0].new_window_icon.is_visible());
-    assert!(!rows[1].new_window_icon.is_visible());
-
-    // Shift-activating a recent entry, Shift+Enter in the path field, and
-    // Shift-Browse each open the target file in a new window without touching
-    // a dirty current document.
-    window.editor_buffer.insert_at_cursor("unsaved\n");
-    assert!(window.flags.dirty.get());
-    let before_windows = super::WINDOWS.with_borrow(Vec::len);
-    let context = gtk::glib::MainContext::default();
-    window.request_open_recent(first.clone(), true);
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before_windows + 1);
-    assert!(window.window.visible_dialog().is_none());
-    assert_eq!(window.doc.borrow().path(), Some(second.as_path()));
-    let opened_recent = super::WINDOWS
-        .with_borrow(|windows| windows.last().cloned())
-        .unwrap();
-    assert_eq!(opened_recent.doc.borrow().path(), Some(first.as_path()));
-    opened_recent.window.destroy();
-    while context.pending() {
-        context.iteration(false);
-    }
-
-    window.request_open_location_in(&first.to_string_lossy(), true);
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before_windows + 1);
-    assert!(window.window.visible_dialog().is_none());
-    let opened_location = super::WINDOWS
-        .with_borrow(|windows| windows.last().cloned())
-        .unwrap();
-    assert_eq!(opened_location.doc.borrow().path(), Some(first.as_path()));
-    opened_location.window.destroy();
-    while context.pending() {
-        context.iteration(false);
-    }
-
-    AppWindow::finish_open_dialog_in(&window, Ok(gtk::gio::File::for_path(&first)), true);
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before_windows + 1);
-    assert!(window.window.visible_dialog().is_none());
-    let opened_browse = super::WINDOWS
-        .with_borrow(|windows| windows.last().cloned())
-        .unwrap();
-    assert_eq!(opened_browse.doc.borrow().path(), Some(first.as_path()));
-    opened_browse.window.destroy();
-    while context.pending() {
-        context.iteration(false);
-    }
-    window.flags.dirty.set(false);
-    window.recent.record(&second);
-
-    window.open_button.emit_clicked();
-    let rows = window.open_recent_rows.borrow().clone();
-    assert_eq!(rows.len(), 2);
 
     rows[0].trash.emit_clicked();
     assert_eq!(window.recent.pruned_entries(), vec![first.clone()]);
@@ -2902,73 +2551,151 @@ fn recent_trash_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     window.window.destroy();
 }
 
-fn diff_file_actions_disabled_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    let path = dir.join("diff-locked-actions.txt");
-    std::fs::write(&path, "base\n").unwrap();
+fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let path1 = dir.join("per-tab-diff-1.txt");
+    let path2 = dir.join("per-tab-diff-2.txt");
+    std::fs::write(&path1, "base\n").unwrap();
+    std::fs::write(&path2, "other\n").unwrap();
 
     let window = AppWindow::with_store(app, store.clone());
-    AppWindow::open_path(&window, &path);
+    AppWindow::open_path(&window, &path1);
+    // DiffPage is lazily instantiated: not built until Diff Mode is entered.
+    assert!(window.active_tab().diff_page().is_none());
     window.create_baseline();
     window.set_editor_text("changed\n");
     window.persist(None).unwrap();
-    assert_eq!(
-        window.open_button.tooltip_text().as_deref(),
-        Some("Open File (Ctrl+O)")
-    );
-    assert_eq!(
-        window.new_button.tooltip_text().as_deref(),
-        Some("New File (Ctrl+N)")
-    );
     window.enter_diff();
+    assert!(window.active_tab().diff_page().is_some());
     window.focus_relative(1);
     window.accept_focused();
     assert!(window.has_accepted_diff());
     window.window.present();
 
-    for name in ["new", "open", "open-recent", "save-as", "rename"] {
+    // Save As and Rename are disabled on the Diff Mode tab, while New and Open
+    // remain enabled so the user can open additional tabs.
+    for name in ["save-as", "rename"] {
         assert!(
             !window.window.lookup_action(name).unwrap().is_enabled(),
             "{name} must be disabled in Diff Mode"
         );
     }
-    assert!(
-        window
-            .window
-            .lookup_action("new-window")
-            .unwrap()
-            .is_enabled()
-    );
-    assert!(!window.open_button.is_sensitive());
-    assert!(window.open_button.tooltip_text().is_none());
-    assert!(!window.new_button.is_sensitive());
-    assert!(window.new_button.tooltip_text().is_none());
-
-    // Disabled actions must not open a prompt or disturb the review session.
-    window.window.lookup_action("new").unwrap().activate(None);
-    window.window.lookup_action("open").unwrap().activate(None);
-    assert!(window.window.visible_dialog().is_none());
-    assert!(window.diff_active());
-    assert!(window.has_accepted_diff());
-    assert_eq!(window.current_text(), "changed\n");
-
-    // Leaving Diff Mode restores the actions and their tooltips.
-    window.undo_accept();
-    assert!(!window.has_accepted_diff());
-    window.exit_diff();
-    assert!(!window.diff_active());
-    for name in ["new", "open", "open-recent", "save-as", "rename"] {
-        assert!(window.window.lookup_action(name).unwrap().is_enabled());
+    for name in ["new", "open", "open-recent"] {
+        assert!(
+            window.window.lookup_action(name).unwrap().is_enabled(),
+            "{name} must stay enabled in Diff Mode"
+        );
     }
     assert!(window.open_button.is_sensitive());
-    assert_eq!(
-        window.open_button.tooltip_text().as_deref(),
-        Some("Open File (Ctrl+O)")
-    );
-    assert_eq!(
-        window.new_button.tooltip_text().as_deref(),
-        Some("New File (Ctrl+N)")
-    );
     assert!(window.new_button.is_sensitive());
+
+    // Open Tab 2 while Tab 1 remains in Diff Mode.
+    let tab1 = window.active_tab();
+    AppWindow::open_path(&window, &path2);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert!(!window.diff_active());
+    assert!(window.active_tab().diff_page().is_none());
+    for name in ["save-as", "rename"] {
+        assert!(window.window.lookup_action(name).unwrap().is_enabled());
+    }
+
+    // Switching back to Tab 1 restores Diff Mode and disables Save As/Rename.
+    window.tab_view.set_selected_page(tab1.page());
+    assert!(window.diff_active());
+    assert!(window.has_accepted_diff());
+    for name in ["save-as", "rename"] {
+        assert!(!window.window.lookup_action(name).unwrap().is_enabled());
+    }
+
+    // Leaving Diff Mode restores Save As and Rename.
+    window.undo_accept();
+    window.exit_diff();
+    assert!(!window.diff_active());
+    for name in ["save-as", "rename"] {
+        assert!(window.window.lookup_action(name).unwrap().is_enabled());
+    }
+    window.window.destroy();
+}
+
+fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let root = dir.join("explorer-root");
+    let sub = root.join("alpha");
+    std::fs::create_dir_all(&sub).unwrap();
+    let f_top = root.join("top.md");
+    let f_sub = sub.join("nested.md");
+    let f_hidden = root.join(".secret");
+    std::fs::write(&f_top, "top file\n").unwrap();
+    std::fs::write(&f_sub, "nested file\n").unwrap();
+    std::fs::write(&f_hidden, "hidden\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+
+    // Explorer starts collapsed.
+    assert!(!window.explorer.root.is_visible());
+    assert_eq!(
+        window.explorer.visible_page_name().as_deref(),
+        Some("empty")
+    );
+
+    // Toggling Explorer reveals the empty state.
+    window
+        .window
+        .lookup_action("toggle-explorer")
+        .unwrap()
+        .activate(None);
+    assert!(window.explorer.root.is_visible());
+
+    // Opening a folder switches to the tree and loads direct children lazily.
+    window.set_explorer_folder(&root);
+    assert_eq!(window.explorer.visible_page_name().as_deref(), Some("tree"));
+    assert_eq!(window.default_search_folder(), root.canonicalize().unwrap());
+
+    let model = window.explorer.tree_model().unwrap();
+    // Directory `alpha` first, then `top.md` (`.secret` hidden).
+    assert_eq!(model.n_items(), 2);
+
+    // Activating the directory row expands it lazily and reveals `nested.md`.
+    window.explorer.activate_for_test(0);
+    assert_eq!(model.n_items(), 3);
+
+    // Activating `nested.md` (pos 1) opens it in a tab (reusing empty untitled tab).
+    window.explorer.activate_for_test(1);
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.current_text(), "nested file\n");
+
+    // Activating `top.md` (pos 2) opens a second tab.
+    window.explorer.activate_for_test(2);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.current_text(), "top file\n");
+
+    // Activating `nested.md` again focuses its existing tab without opening a 3rd tab.
+    window.explorer.activate_for_test(1);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.current_text(), "nested file\n");
+
+    // Toggling Show Hidden Files reveals `.secret`.
+    window.explorer.set_show_hidden_for_test(true);
+    let model = window.explorer.tree_model().unwrap();
+    assert_eq!(model.n_items(), 3);
+
+    // Refresh picks up newly added files.
+    std::fs::write(root.join("added.md"), "added\n").unwrap();
+    window
+        .window
+        .lookup_action("refresh-explorer")
+        .unwrap()
+        .activate(None);
+    let model = window.explorer.tree_model().unwrap();
+    assert_eq!(model.n_items(), 4);
+
+    // Toggling Explorer off hides it again.
+    window
+        .window
+        .lookup_action("toggle-explorer")
+        .unwrap()
+        .activate(None);
+    assert!(!window.explorer.root.is_visible());
+
     window.window.destroy();
 }
 
@@ -3011,6 +2738,7 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     std::fs::write(&path, disk).unwrap();
     // Force a distinct remembered time, independent of filesystem resolution.
     window
+        .active_tab()
         .doc
         .borrow_mut()
         .set_last_mtime(Some(SystemTime::UNIX_EPOCH));
@@ -3035,18 +2763,18 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     assert!(dialog.has_response("keep"));
     assert!(dialog.has_response("reload"));
     assert!(!dialog.close());
-    assert!(window.flags.external_dialog_open.get());
+    assert!(window.active_tab().flags.external_dialog_open.get());
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
     assert_eq!(window.current_text(), live);
     response_button(dialog.upcast_ref(), "Keep Current Text")
         .unwrap()
         .emit_clicked();
-    wait_for(|| !window.flags.external_dialog_open.get());
+    wait_for(|| !window.active_tab().flags.external_dialog_open.get());
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
     assert_eq!(window.current_text(), live);
-    assert!(window.doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().externally_modified());
 
     // The same disk change must prompt again after Keep, without a new write.
     window.check_external(ExternalCheck::Focus);
@@ -3065,12 +2793,18 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     response_button(dialog.upcast_ref(), "Reload from Disk")
         .unwrap()
         .emit_clicked();
-    wait_for(|| !window.flags.external_dialog_open.get());
+    wait_for(|| !window.active_tab().flags.external_dialog_open.get());
     assert!(!window.diff_active());
-    assert!(window.diff_state.borrow().is_none());
+    assert!(window.active_tab().diff_state.borrow().is_none());
     assert_eq!(window.current_text(), disk);
-    assert!(!window.flags.dirty.get());
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    assert!(!window.active_tab().flags.dirty.get());
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
         Some(baseline)
@@ -3078,6 +2812,7 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     // Keep also continues a pending request to enter Diff Mode.
     std::fs::write(&path, "another external change\n").unwrap();
     window
+        .active_tab()
         .doc
         .borrow_mut()
         .set_last_mtime(Some(SystemTime::UNIX_EPOCH));
@@ -3097,10 +2832,10 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     response_button(dialog.upcast_ref(), "Keep Current Text")
         .unwrap()
         .emit_clicked();
-    wait_for(|| !window.flags.external_dialog_open.get());
+    wait_for(|| !window.active_tab().flags.external_dialog_open.get());
     assert!(window.diff_active());
     assert_eq!(window.current_text(), disk);
-    assert!(window.doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().externally_modified());
     window.window.destroy();
 }
 
@@ -3108,7 +2843,7 @@ fn theme_scenario(app: &adw::Application, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
     let hunk_red = |window: &AppWindow| {
         window
-            .diff
+            .diff()
             .left_view
             .buffer()
             .tag_table()
@@ -3118,13 +2853,20 @@ fn theme_scenario(app: &adw::Application, store: &SnapshotStore) {
             .unwrap()
             .red()
     };
+    let _ = window.ensure_diff_for_test();
     for selected in theme::catalog() {
         theme::apply(selected.clone());
-        assert_eq!(window.editor_buffer.style_scheme(), selected.scheme);
-        window.diff.assert_theme_smoke(&selected);
+        assert_eq!(
+            window.active_tab().editor_buffer.style_scheme(),
+            selected.scheme
+        );
+        window.diff().assert_theme_smoke(&selected);
         let future = AppWindow::with_store(app, store.clone());
-        assert_eq!(future.editor_buffer.style_scheme(), selected.scheme);
-        future.diff.assert_theme_smoke(&selected);
+        assert_eq!(
+            future.active_tab().editor_buffer.style_scheme(),
+            selected.scheme
+        );
+        future.ensure_diff_for_test().assert_theme_smoke(&selected);
         future.window.destroy();
     }
     let dark = theme::by_id("dark").unwrap();
@@ -3232,17 +2974,17 @@ fn focused_line_number_color_scenario(app: &adw::Application, dir: &Path, store:
     window.focus_relative(1);
     gtk::test_widget_wait_for_draw(&window.window);
 
-    assert_eq!(window.diff.full_line_number_strong(false), Some((1, 2)));
-    assert_eq!(window.diff.full_line_number_strong(true), Some((1, 2)));
+    assert_eq!(window.diff().full_line_number_strong(false), Some((1, 2)));
+    assert_eq!(window.diff().full_line_number_strong(true), Some((1, 2)));
     // The gutter's derived 50% opacity must not dim the custom renderer's
     // already-opaque markup colours a second time.
-    assert_eq!(window.diff.line_number_color_alpha(false), 1.0);
-    assert_eq!(window.diff.line_number_color_alpha(true), 1.0);
+    assert_eq!(window.diff().line_number_color_alpha(false), 1.0);
+    assert_eq!(window.diff().line_number_color_alpha(true), 1.0);
 
-    let strong = window.diff.line_number_markup_for_test(false, 1);
+    let strong = window.diff().line_number_markup_for_test(false, 1);
     assert!(strong.contains(r##"foreground="#f8f8f2""##), "{strong}");
     assert!(strong.contains(r##"weight="bold""##), "{strong}");
-    let normal = window.diff.line_number_markup_for_test(false, 0);
+    let normal = window.diff().line_number_markup_for_test(false, 0);
     assert!(normal.contains(r##"foreground="#a4a1ad""##), "{normal}");
     assert!(!normal.contains(r##"weight="bold""##), "{normal}");
 
@@ -3252,9 +2994,16 @@ fn focused_line_number_color_scenario(app: &adw::Application, dir: &Path, store:
 
 fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let editor = AppWindow::with_store(app, store.clone());
-    let buffer = &editor.editor_buffer;
+    let editor_tab = editor.active_tab();
+    let buffer = &editor_tab.editor_buffer;
     // Ordinary typing must not implicitly open Find when editor focus is lost.
-    assert!(editor.search_bar.key_capture_widget().is_none());
+    assert!(
+        editor
+            .active_tab()
+            .search_bar
+            .key_capture_widget()
+            .is_none()
+    );
     editor.window.present();
     gtk::prelude::GtkWindowExt::set_focus(&editor.window, None::<&gtk::Widget>);
     assert!(gtk::prelude::GtkWindowExt::focus(&editor.window).is_none());
@@ -3268,17 +3017,23 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     );
     assert_eq!(
         gtk::prelude::GtkWindowExt::focus(&editor.window),
-        Some(editor.editor_view.clone().upcast::<gtk::Widget>())
+        Some(
+            editor
+                .active_tab()
+                .editor_view
+                .clone()
+                .upcast::<gtk::Widget>()
+        )
     );
     assert_eq!(editor.current_text(), before);
-    assert!(!editor.search_bar.is_search_mode());
+    assert!(!editor.active_tab().search_bar.is_search_mode());
     let replace = editor.window.lookup_action("replace").unwrap();
     let one = editor.window.lookup_action("replace-one").unwrap();
     let all = editor.window.lookup_action("replace-all").unwrap();
     assert!(replace.is_enabled());
     assert!(!all.is_enabled());
     replace.activate(None);
-    assert!(editor.search_bar.is_search_mode());
+    assert!(editor.active_tab().search_bar.is_search_mode());
 
     // Escape closes the whole bar and restores editor focus from every focus
     // target in the window: the replace entry, a search control, the search
@@ -3305,48 +3060,69 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         "key-pressed",
         &[&gtk::gdk::Key::a, &0u32, &gtk::gdk::ModifierType::empty()],
     ));
-    assert!(editor.search_bar.is_search_mode());
+    assert!(editor.active_tab().search_bar.is_search_mode());
 
     for target in [
         editor
+            .active_tab()
             .search_controls
             .replacement
             .clone()
             .upcast::<gtk::Widget>(),
         editor
+            .active_tab()
             .search_controls
             .match_case
             .clone()
             .upcast::<gtk::Widget>(),
-        editor.search_entry.clone().upcast::<gtk::Widget>(),
-        editor.editor_view.clone().upcast::<gtk::Widget>(),
+        editor
+            .active_tab()
+            .search_entry
+            .clone()
+            .upcast::<gtk::Widget>(),
+        editor
+            .active_tab()
+            .editor_view
+            .clone()
+            .upcast::<gtk::Widget>(),
     ] {
         target.grab_focus();
         assert!(escape());
-        assert!(!editor.search_bar.is_search_mode());
+        assert!(!editor.active_tab().search_bar.is_search_mode());
         assert_eq!(
             gtk::prelude::GtkWindowExt::focus(&editor.window),
-            Some(editor.editor_view.clone().upcast::<gtk::Widget>())
+            Some(
+                editor
+                    .active_tab()
+                    .editor_view
+                    .clone()
+                    .upcast::<gtk::Widget>()
+            )
         );
         replace.activate(None);
-        assert!(editor.search_bar.is_search_mode());
+        assert!(editor.active_tab().search_bar.is_search_mode());
     }
 
     // With the bar closed, Escape is left to the focused widget.
-    editor.search_bar.set_search_mode(false);
-    editor.editor_view.grab_focus();
+    editor.active_tab().search_bar.set_search_mode(false);
+    editor.active_tab().editor_view.grab_focus();
     assert!(!escape());
-    assert!(!editor.search_bar.is_search_mode());
+    assert!(!editor.active_tab().search_bar.is_search_mode());
 
     replace.activate(None);
-    assert!(editor.search_bar.is_search_mode());
+    assert!(editor.active_tab().search_bar.is_search_mode());
 
     editor.set_editor_text("Cat cat CAT\né 猫 é\n");
-    editor.search_entry.set_text("cat");
+    editor.active_tab().search_entry.set_text("cat");
     editor
+        .active_tab()
         .search_entry
         .emit_by_name::<()>("search-changed", &[]);
-    editor.search_controls.replacement.set_text("dog");
+    editor
+        .active_tab()
+        .search_controls
+        .replacement
+        .set_text("dog");
     assert!(one.is_enabled());
     assert_eq!(editor.selection_offsets(), Some((0, 3)));
     one.activate(None);
@@ -3360,21 +3136,29 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(editor.current_text(), "dog dog dog\né 猫 é\n");
     buffer.undo();
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
-    editor.search_controls.match_case.set_active(true);
+    editor
+        .active_tab()
+        .search_controls
+        .match_case
+        .set_active(true);
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat dog CAT\né 猫 é\n");
     buffer.undo();
 
     // Character offsets, tab conversion and replacement containing the query.
-    editor.search_entry.set_text("é");
-    editor.search_controls.replacement.set_text("é\t猫");
+    editor.active_tab().search_entry.set_text("é");
+    editor
+        .active_tab()
+        .search_controls
+        .replacement
+        .set_text("é\t猫");
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 猫 é 猫\n");
     buffer.undo();
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
 
     // Empty replacement deletes; a non-match selection is never replaced.
-    editor.search_controls.replacement.set_text("");
+    editor.active_tab().search_controls.replacement.set_text("");
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\n 猫 \n");
     buffer.undo();
@@ -3385,30 +3169,47 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 
     // Literal matching, non-overlapping matches and no-match no-ops.
     editor.set_editor_text(".* .* aaaa\r\n");
-    editor.search_entry.set_text(".*");
-    editor.search_controls.replacement.set_text("x");
+    editor.active_tab().search_entry.set_text(".*");
+    editor
+        .active_tab()
+        .search_controls
+        .replacement
+        .set_text("x");
     all.activate(None);
     assert_eq!(editor.current_text(), "x x aaaa\r\n");
     buffer.undo();
-    editor.search_entry.set_text("aa");
-    editor.search_controls.replacement.set_text("aaa");
+    editor.active_tab().search_entry.set_text("aa");
+    editor
+        .active_tab()
+        .search_controls
+        .replacement
+        .set_text("aaa");
     all.activate(None);
     assert_eq!(editor.current_text(), ".* .* aaaaaa\r\n");
     buffer.undo();
-    editor.search_entry.set_text("missing");
-    editor.flags.dirty.set(false);
+    editor.active_tab().search_entry.set_text("missing");
+    editor.active_tab().flags.dirty.set(false);
     all.activate(None);
     assert_eq!(editor.current_text(), ".* .* aaaa\r\n");
-    assert!(!editor.flags.dirty.get());
+    assert!(!editor.active_tab().flags.dirty.get());
 
     // Find still wraps and shares Match Case with Replace.
-    editor.search_entry.set_text(".*");
+    editor.active_tab().search_entry.set_text(".*");
     buffer.place_cursor(&buffer.end_iter());
-    editor.search_entry.emit_by_name::<()>("activate", &[]);
+    editor
+        .active_tab()
+        .search_entry
+        .emit_by_name::<()>("activate", &[]);
     assert_eq!(editor.selection_offsets(), Some((0, 2)));
-    editor.search_entry.emit_by_name::<()>("activate", &[]);
+    editor
+        .active_tab()
+        .search_entry
+        .emit_by_name::<()>("activate", &[]);
     assert_eq!(editor.selection_offsets(), Some((3, 5)));
-    editor.search_entry.emit_by_name::<()>("activate", &[]);
+    editor
+        .active_tab()
+        .search_entry
+        .emit_by_name::<()>("activate", &[]);
     assert_eq!(editor.selection_offsets(), Some((0, 2)));
 
     // Previous/Next navigation works bidirectionally and even when the search
@@ -3433,7 +3234,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .unwrap();
     find_prev.activate(None);
     assert_eq!(editor.selection_offsets(), Some((3, 5)));
-    editor.search_bar.set_search_mode(false);
+    editor.active_tab().search_bar.set_search_mode(false);
     find_next.activate(None);
     assert_eq!(editor.selection_offsets(), Some((0, 2)));
     find_prev.activate(None);
@@ -3442,44 +3243,78 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     // Selection pre-population on Ctrl+F (single-line only) and cursor-anchored
     // incremental search.
     editor.set_editor_text("cat scatter cat\nsecond line\n");
-    editor.search_controls.match_case.set_active(false);
-    editor.search_controls.whole_word.set_active(false);
+    editor
+        .active_tab()
+        .search_controls
+        .match_case
+        .set_active(false);
+    editor
+        .active_tab()
+        .search_controls
+        .whole_word
+        .set_active(false);
     buffer.select_range(&buffer.iter_at_offset(12), &buffer.iter_at_offset(15));
     find_action.activate(None);
-    assert_eq!(editor.search_entry.text().as_str(), "cat");
-    assert_eq!(editor.search_entry.selection_bounds(), Some((0, 3)));
+    assert_eq!(editor.active_tab().search_entry.text().as_str(), "cat");
+    assert_eq!(
+        editor.active_tab().search_entry.selection_bounds(),
+        Some((0, 3))
+    );
     // Multi-line selection leaves the existing query intact.
     buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(20));
     find_action.activate(None);
-    assert_eq!(editor.search_entry.text().as_str(), "cat");
+    assert_eq!(editor.active_tab().search_entry.text().as_str(), "cat");
 
     // Incremental search starts from the cursor anchor rather than line 1.
-    editor.search_bar.set_search_mode(false);
+    editor.active_tab().search_bar.set_search_mode(false);
     buffer.place_cursor(&buffer.iter_at_offset(10));
     find_action.activate(None);
-    editor.search_entry.set_text("cat");
+    editor.active_tab().search_entry.set_text("cat");
     editor
+        .active_tab()
         .search_entry
         .emit_by_name::<()>("search-changed", &[]);
     assert_eq!(editor.selection_offsets(), Some((12, 15)));
 
     // Whole Word matches "cat" but skips "scatter".
-    editor.search_controls.whole_word.set_active(true);
+    editor
+        .active_tab()
+        .search_controls
+        .whole_word
+        .set_active(true);
     buffer.place_cursor(&buffer.start_iter());
     find_next.activate(None);
     assert_eq!(editor.selection_offsets(), Some((0, 3)));
     find_next.activate(None);
     assert_eq!(editor.selection_offsets(), Some((12, 15)));
-    editor.search_controls.whole_word.set_active(false);
+    editor
+        .active_tab()
+        .search_controls
+        .whole_word
+        .set_active(false);
 
     // Live match count and zero-match disabling after the async scan settles.
     wait_for(|| {
-        editor.search_controls.match_count.is_visible()
-            && editor.search_controls.match_count.text().as_str() == "3 of 3"
+        editor.active_tab().search_controls.match_count.is_visible()
+            && editor
+                .active_tab()
+                .search_controls
+                .match_count
+                .text()
+                .as_str()
+                == "3 of 3"
     });
 
-    editor.search_entry.set_text("not-present");
-    wait_for(|| editor.search_controls.match_count.text().as_str() == "No matches");
+    editor.active_tab().search_entry.set_text("not-present");
+    wait_for(|| {
+        editor
+            .active_tab()
+            .search_controls
+            .match_count
+            .text()
+            .as_str()
+            == "No matches"
+    });
     assert!(!one.is_enabled());
     assert!(!all.is_enabled());
     assert!(!find_next.is_enabled());
@@ -3487,21 +3322,32 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 
     // Smart Ctrl+H focuses the Replace field when Find is already open with a
     // query and no new selection was pre-populated.
-    editor.search_entry.set_text("cat");
+    editor.active_tab().search_entry.set_text("cat");
     buffer.place_cursor(&buffer.start_iter());
     replace.activate(None);
-    assert!(editor.search_controls.replace_toggle.is_active());
+    assert!(
+        editor
+            .active_tab()
+            .search_controls
+            .replace_toggle
+            .is_active()
+    );
     let focus = gtk::prelude::GtkWindowExt::focus(&editor.window).unwrap();
     assert!(
-        focus == editor.search_controls.replacement
-            || focus.is_ancestor(&editor.search_controls.replacement)
+        focus == editor.active_tab().search_controls.replacement
+            || focus.is_ancestor(&editor.active_tab().search_controls.replacement)
     );
 
     editor.set_editor_text(".* .* aaaa\r\n");
-    editor.search_entry.set_text(".*");
-    editor.search_controls.match_case.set_active(true);
+    editor.active_tab().search_entry.set_text(".*");
+    editor
+        .active_tab()
+        .search_controls
+        .match_case
+        .set_active(true);
     wait_for(|| {
         editor
+            .active_tab()
             .search_controls
             .match_count
             .text()
@@ -3518,8 +3364,9 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(editor.current_text(), ".* .* aaaa\r\n");
     editor.set_read_only(false);
     assert!(all.is_enabled());
-    editor.search_entry.set_text("");
+    editor.active_tab().search_entry.set_text("");
     editor
+        .active_tab()
         .search_entry
         .emit_by_name::<()>("search-changed", &[]);
     assert!(!one.is_enabled());
@@ -3530,12 +3377,12 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     AppWindow::open_path(&editor, &path);
     editor.create_baseline();
     editor.set_editor_text("changed\n");
-    editor.search_entry.set_text("changed");
+    editor.active_tab().search_entry.set_text("changed");
     editor.enter_diff();
     assert!(editor.diff_active());
     assert!(!replace.is_enabled());
     assert!(!all.is_enabled());
-    assert!(!editor.search_bar.is_search_mode());
+    assert!(!editor.active_tab().search_bar.is_search_mode());
     editor.exit_diff();
     assert!(replace.is_enabled());
     assert!(all.is_enabled());
@@ -3552,7 +3399,7 @@ fn review_button_follows_text_scenario(app: &adw::Application, dir: &Path, store
 
     // Edit and undo before the queued dirty check runs: Review must fall back
     // to disabled once the text matches the baseline again.
-    let buffer = window.editor_buffer.clone();
+    let buffer = window.active_tab().editor_buffer.clone();
     let mut inserted = buffer.start_iter();
     buffer.insert(&mut inserted, "x");
     assert!(window.diff_button.is_sensitive(), "an edit enables Review");
@@ -3573,18 +3420,24 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.set_editor_text("plain text\n");
     window.set_read_only(true);
     window.window.present();
-    window.editor_view.grab_focus();
+    window.active_tab().editor_view.grab_focus();
     wait_for(|| {
-        window.editor_view.is_mapped()
-            && GtkWindowExt::focus(&window.window).as_ref() == Some(window.editor_view.upcast_ref())
+        window.active_tab().editor_view.is_mapped()
+            && GtkWindowExt::focus(&window.window).as_ref()
+                == Some(window.active_tab().editor_view.upcast_ref())
     });
     let editor_focus = GtkWindowExt::focus(&window.window);
-    let popover = window.status.mode_popover();
-    let keys = named_key_controller(window.editor_view.upcast_ref(), "based-read-only-keys");
+    let tab = window.active_tab();
+    let popover = tab.status.mode_popover();
+    let keys = named_key_controller(
+        window.active_tab().editor_view.upcast_ref(),
+        "based-read-only-keys",
+    );
     let press = |key: Key, modifiers: Mod| {
         keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &modifiers])
     };
-    let buffer = &window.editor_buffer;
+    let tab = window.active_tab();
+    let buffer = &tab.editor_buffer;
     buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(5));
     let selection = buffer.selection_bounds();
 
@@ -3592,7 +3445,10 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!press(Key::Left, Mod::SHIFT_MASK));
     assert!(!press(Key::Tab, Mod::empty()));
     assert!(!press(Key::c, Mod::CONTROL_MASK));
-    window.editor_view.emit_by_name::<()>("copy-clipboard", &[]);
+    window
+        .active_tab()
+        .editor_view
+        .emit_by_name::<()>("copy-clipboard", &[]);
     assert!(!popover.is_visible());
 
     assert!(press(Key::a, Mod::empty()));
@@ -3610,13 +3466,17 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
 
     // Native editing actions also report the warning before mutating text.
     for signal in ["backspace", "cut-clipboard", "paste-clipboard"] {
-        window.editor_view.emit_by_name::<()>(signal, &[]);
+        window
+            .active_tab()
+            .editor_view
+            .emit_by_name::<()>(signal, &[]);
         assert!(popover.is_visible(), "{signal} did not open the warning");
         assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
         assert_eq!(buffer.selection_bounds(), selection);
         popover.popdown();
     }
     window
+        .active_tab()
         .editor_view
         .emit_by_name::<()>("delete-from-cursor", &[&gtk::DeleteType::Chars, &1i32]);
     assert!(popover.is_visible());
@@ -3649,7 +3509,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     // (overwriting in overwrite mode), selections indent and outdent, and
     // programmatic loads keep tabs for read-only documents.
     let editor = AppWindow::with_store(app, store.clone());
-    let buffer = editor.editor_buffer.clone();
+    let buffer = editor.active_tab().editor_buffer.clone();
     editor.set_editor_text("ab\ncd\n");
     buffer.place_cursor(&buffer.start_iter());
     buffer.insert_at_cursor("x\ty");
@@ -3658,10 +3518,10 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     buffer.place_cursor(&buffer.start_iter());
     editor.press_tab(false);
     assert_eq!(editor.current_text(), " x yab\ncd\n");
-    editor.editor_view.set_overwrite(true);
+    editor.active_tab().editor_view.set_overwrite(true);
     editor.press_tab(false);
     assert_eq!(editor.current_text(), "   yab\ncd\n");
-    editor.editor_view.set_overwrite(false);
+    editor.active_tab().editor_view.set_overwrite(false);
 
     editor.set_editor_text("a\n\nb\n");
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
@@ -3674,20 +3534,20 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     editor.set_editor_text("a\tb\n");
     assert_eq!(editor.current_text(), "a\tb\n");
     editor.set_read_only(true);
-    assert!(!editor.editor_view.is_editable());
+    assert!(!editor.active_tab().editor_view.is_editable());
     assert_eq!(editor.edit_mode(), EditMode::ReadOnly);
     editor.set_read_only(false);
-    assert!(editor.editor_view.is_editable());
+    assert!(editor.active_tab().editor_view.is_editable());
 
     // The status-bar Read Only toggle locks and unlocks a tab-free document.
     let toggle = editor.window.lookup_action("read-only").unwrap();
     editor.set_editor_text("plain\n");
     assert_eq!(toggle.state().unwrap().get::<bool>(), Some(false));
     toggle.activate(None);
-    assert!(!editor.editor_view.is_editable());
+    assert!(!editor.active_tab().editor_view.is_editable());
     assert_eq!(toggle.state().unwrap().get::<bool>(), Some(true));
     toggle.activate(None);
-    assert!(editor.editor_view.is_editable());
+    assert!(editor.active_tab().editor_view.is_editable());
     assert_eq!(toggle.state().unwrap().get::<bool>(), Some(false));
 
     // Unlocking tabs only succeeds after Yes; No and Cancel keep the lock.
@@ -3711,7 +3571,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
             context.iteration(false);
         }
         let unlocked = response == "yes";
-        assert_eq!(editor.editor_view.is_editable(), unlocked);
+        assert_eq!(editor.active_tab().editor_view.is_editable(), unlocked);
         assert_eq!(toggle.state().unwrap().get::<bool>(), Some(!unlocked));
         assert_eq!(
             editor.current_text(),
@@ -3719,7 +3579,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
         );
         if unlocked {
             assert_eq!(buffer.cursor_position(), 2);
-            assert!(editor.flags.dirty.get());
+            assert!(editor.active_tab().flags.dirty.get());
         }
     }
 
@@ -3728,8 +3588,9 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let unlock = AppWindow::with_store(app, store.clone());
     unlock.set_editor_text("a\tb\n");
     unlock
+        .active_tab()
         .editor_buffer
-        .place_cursor(&unlock.editor_buffer.iter_at_offset(2));
+        .place_cursor(&unlock.active_tab().editor_buffer.iter_at_offset(2));
     unlock.set_read_only(true);
     unlock.last_toast.take();
     unlock
@@ -3745,15 +3606,15 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
         .downcast::<adw::AlertDialog>()
         .unwrap();
     dialog.emit_by_name::<()>("response", &[&"yes"]);
-    wait_for(|| unlock.editor_view.is_editable());
+    wait_for(|| unlock.active_tab().editor_view.is_editable());
     assert_eq!(unlock.current_text(), "a b\n");
-    assert_eq!(unlock.editor_buffer.cursor_position(), 2);
-    assert!(unlock.flags.dirty.get());
+    assert_eq!(unlock.active_tab().editor_buffer.cursor_position(), 2);
+    assert!(unlock.active_tab().flags.dirty.get());
     assert!(
-        !unlock.editor_buffer.can_undo(),
+        !unlock.active_tab().editor_buffer.can_undo(),
         "the unlock conversion must not add an undo step"
     );
-    unlock.editor_buffer.undo();
+    unlock.active_tab().editor_buffer.undo();
     assert_eq!(unlock.current_text(), "a b\n");
     assert!(
         unlock.last_toast.borrow().is_none(),
@@ -3766,19 +3627,32 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     editor.set_editor_text("a\nb\r\nc\n");
     editor.convert_line_endings(LineEnding::CrLf);
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
-    editor.editor_buffer.undo();
+    editor.active_tab().editor_buffer.undo();
     assert_eq!(editor.current_text(), "a\nb\r\nc\n");
-    assert_eq!(editor.doc.borrow().line_ending(), LineEnding::Mixed);
-    editor.editor_buffer.redo();
+    assert_eq!(
+        editor.active_tab().doc.borrow().line_ending(),
+        LineEnding::Mixed
+    );
+    editor.active_tab().editor_buffer.redo();
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
-    assert_eq!(editor.doc.borrow().line_ending(), LineEnding::CrLf);
+    assert_eq!(
+        editor.active_tab().doc.borrow().line_ending(),
+        LineEnding::CrLf
+    );
     editor.set_editor_text("a\r\nb\r\nc\r\n");
-    editor.doc.borrow_mut().set_line_ending(LineEnding::CrLf);
+    editor
+        .active_tab()
+        .doc
+        .borrow_mut()
+        .set_line_ending(LineEnding::CrLf);
     editor.convert_line_endings(LineEnding::Lf);
     assert_eq!(editor.current_text(), "a\nb\nc\n");
-    editor.editor_buffer.undo();
+    editor.active_tab().editor_buffer.undo();
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
-    assert_eq!(editor.doc.borrow().line_ending(), LineEnding::CrLf);
+    assert_eq!(
+        editor.active_tab().doc.borrow().line_ending(),
+        LineEnding::CrLf
+    );
     editor.convert_line_endings(LineEnding::Lf);
     assert_eq!(editor.current_text(), "a\nb\nc\n");
     editor.set_read_only(true);
@@ -3788,7 +3662,11 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
 
     // New line breaks follow the document. This covers Enter and pasted text.
     editor.set_editor_text("a\r\nb\r\n");
-    editor.doc.borrow_mut().set_line_ending(LineEnding::CrLf);
+    editor
+        .active_tab()
+        .doc
+        .borrow_mut()
+        .set_line_ending(LineEnding::CrLf);
     buffer.place_cursor(&buffer.end_iter());
     buffer.insert_at_cursor("\n");
     assert_eq!(editor.current_text(), "a\r\nb\r\n\r\n");
@@ -3796,7 +3674,11 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     buffer.insert_at_cursor("x\ny");
     assert_eq!(editor.current_text(), "a\r\nb\r\n\r\nx\r\ny");
     editor.set_editor_text("a\nb\n");
-    editor.doc.borrow_mut().set_line_ending(LineEnding::Lf);
+    editor
+        .active_tab()
+        .doc
+        .borrow_mut()
+        .set_line_ending(LineEnding::Lf);
     buffer.place_cursor(&buffer.end_iter());
     buffer.insert_at_cursor("\r\n");
     assert_eq!(editor.current_text(), "a\nb\n\n");
@@ -3825,7 +3707,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     // matched, one undo step, inserted text selected, tabs converted,
     // and read-only documents refused.
     let inserter = AppWindow::with_store(app, store.clone());
-    let ibuf = inserter.editor_buffer.clone();
+    let ibuf = inserter.active_tab().editor_buffer.clone();
     let source = dir.join("insert-me.txt");
     inserter.set_editor_text("a\nb\n");
     std::fs::write(&source, "\u{feff}X\r\nY\r\n").unwrap();
@@ -3835,7 +3717,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let (start, end) = ibuf.selection_bounds().unwrap();
     assert_eq!(ibuf.text(&start, &end, true).as_str(), "X\nY\n");
     assert_eq!(ibuf.cursor_position(), end.offset());
-    assert!(inserter.flags.dirty.get());
+    assert!(inserter.active_tab().flags.dirty.get());
     ibuf.undo();
     assert_eq!(inserter.current_text(), "a\nb\n");
 
@@ -3869,7 +3751,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     assert_eq!(inserter.current_text(), format!("keep {path_text} keep\n"));
     let (start, end) = ibuf.selection_bounds().unwrap();
     assert_eq!(ibuf.text(&start, &end, true).as_str(), path_text);
-    assert!(inserter.flags.dirty.get());
+    assert!(inserter.active_tab().flags.dirty.get());
     ibuf.undo();
     assert_eq!(inserter.current_text(), "keep SELECTED keep\n");
 
@@ -3915,8 +3797,8 @@ fn click_trailing_dot(dot: &gtk::Label) {
 
 fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
-    let buffer = window.editor_buffer.clone();
-    let dot = window.status.trailing_label().unwrap().clone();
+    let buffer = window.active_tab().editor_buffer.clone();
+    let dot = window.active_tab().status.trailing_label().unwrap().clone();
     let find = window
         .window
         .lookup_action("find-next-trailing-whitespace")
@@ -4053,7 +3935,7 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
     let path = dir.join("trailing-diff.txt");
     std::fs::write(&path, "base \n").unwrap();
     let review = AppWindow::with_store(app, store.clone());
-    let review_buffer = review.editor_buffer.clone();
+    let review_buffer = review.active_tab().editor_buffer.clone();
     AppWindow::open_path(&review, &path);
     review.create_baseline();
     review.set_editor_text("changed \n \n");
@@ -4078,7 +3960,7 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
 
 fn indentation_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
-    let buffer = window.editor_buffer.clone();
+    let buffer = window.active_tab().editor_buffer.clone();
     let increase = window
         .window
         .lookup_action("indent-increase-include-empty")
@@ -4186,12 +4068,21 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     std::fs::write(&before, "alpha\n").unwrap();
     AppWindow::open_path(&renamer, &before);
     renamer.create_baseline();
-    let before_canonical = renamer.doc.borrow().path().unwrap().to_path_buf();
+    let before_canonical = renamer
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     assert!(renamer.store.has_for_canonical(&before_canonical));
 
     renamer.rename_file("after.md");
     let after = before_canonical.with_file_name("after.md");
-    assert_eq!(renamer.doc.borrow().path(), Some(after.as_path()));
+    assert_eq!(
+        renamer.active_tab().doc.borrow().path(),
+        Some(after.as_path())
+    );
     assert!(!renamer.store.has_for_canonical(&before_canonical));
     assert!(renamer.store.has_for_canonical(&after));
     assert_eq!(renamer.diff_button.label().as_deref(), Some(REVIEW_LABEL));
@@ -4200,7 +4091,10 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     std::fs::create_dir_all(&sub).unwrap();
     renamer.rename_file("sub/");
     let moved = sub.join("after.md");
-    assert_eq!(renamer.doc.borrow().path(), Some(moved.as_path()));
+    assert_eq!(
+        renamer.active_tab().doc.borrow().path(),
+        Some(moved.as_path())
+    );
     assert!(moved.exists() && !after.exists());
     assert!(!renamer.store.has_for_canonical(&after));
     assert_eq!(
@@ -4210,7 +4104,10 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
 
     // A refused rename changes nothing.
     renamer.rename_file("nope/x.md");
-    assert_eq!(renamer.doc.borrow().path(), Some(moved.as_path()));
+    assert_eq!(
+        renamer.active_tab().doc.borrow().path(),
+        Some(moved.as_path())
+    );
 
     // Link round trip: the dialog's target, then an orphan moved onto a
     // document that has no baseline.
@@ -4218,7 +4115,13 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let fresh = dir.join("fresh.md");
     std::fs::write(&fresh, "fresh\n").unwrap();
     AppWindow::open_path(&linker, &fresh);
-    let fresh_canonical = linker.doc.borrow().path().unwrap().to_path_buf();
+    let fresh_canonical = linker
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     let target = linker.link_target().unwrap();
     assert_eq!(target.path, fresh_canonical);
     assert_eq!(target.text, "fresh\n");
@@ -4244,7 +4147,13 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let copy_path = dir.join("copy.md");
     std::fs::write(&copy_path, "alpha\n").unwrap();
     AppWindow::open_path(&copier, &copy_path);
-    let copy_canonical = copier.doc.borrow().path().unwrap().to_path_buf();
+    let copy_canonical = copier
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     copier.copy_baseline_from(&moved);
     assert_eq!(
         copier
@@ -4265,101 +4174,84 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
 fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let shared = dir.join("duplicate-shared.txt");
     std::fs::write(&shared, "shared\n").unwrap();
-    let owner = AppWindow::with_store(app, store.clone());
-    owner.window.present();
-    AppWindow::open_path(&owner, &shared);
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    AppWindow::open_path(&window, &shared);
     let canonical = shared.canonicalize().unwrap();
-    assert_eq!(owner.doc.borrow().path(), Some(canonical.as_path()));
-
-    // Another window's open request raises the owner and leaves both
-    // documents alone.
-    let requester = AppWindow::with_store(app, store.clone());
-    requester.window.present();
-    requester.set_editor_text("draft\n");
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    AppWindow::finish_open_dialog(&requester, Ok(gio::File::for_path(&shared)));
-    assert_eq!(super::WINDOWS.with_borrow(|windows| windows.len()), before);
-    assert!(requester.doc.borrow().path().is_none());
-    assert_eq!(requester.current_text(), "draft\n");
-    assert_toast(
-        &owner,
-        ToastKind::Info,
-        "File is already open in this window",
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(canonical.as_path())
     );
-    assert_toast(
-        &requester,
-        ToastKind::Info,
-        "File is already open in another window",
-    );
+    let tab1 = window.active_tab();
 
-    // Opening the current window's own path is a reload, not a duplicate.
-    // A clean document follows the disk text without a prompt.
+    // Opening the same file from a second tab focuses Tab 1 without creating a 3rd tab.
+    window.new_tab_and_select();
+    window.set_editor_text("draft\n");
+    assert_eq!(window.tab_view.n_pages(), 2);
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.active_tab().id, tab1.id);
+
+    // Re-opening the active tab's own path is a reload, not a duplicate.
     std::fs::write(&shared, "changed on disk\n").unwrap();
-    assert_eq!(owner.current_text(), "shared\n");
-    AppWindow::finish_open_dialog(&owner, Ok(gio::File::for_path(&shared)));
-    assert_eq!(owner.current_text(), "changed on disk\n");
-    assert!(!owner.flags.dirty.get());
-    assert_eq!(owner.doc.borrow().path(), Some(canonical.as_path()));
+    assert_eq!(window.current_text(), "shared\n");
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    assert_eq!(window.current_text(), "changed on disk\n");
+    assert!(!window.active_tab().flags.dirty.get());
 
-    // Identical content is left untouched, preserving cursor, scroll and
-    // undo history.
-    let before_text = owner.current_text();
-    AppWindow::finish_open_dialog(&owner, Ok(gio::File::for_path(&shared)));
-    assert_eq!(owner.current_text(), before_text);
+    // Identical content is left untouched, preserving cursor, scroll and undo history.
+    let before_text = window.current_text();
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    assert_eq!(window.current_text(), before_text);
     assert_toast(
-        &owner,
+        &window,
         ToastKind::Info,
         "Document is identical with its file on disk",
     );
 
-    // A changed mtime with identical text is acknowledged without replacing
-    // the buffer, so the external-change prompt does not return.
-    owner.doc.borrow_mut().set_last_mtime(None);
-    assert!(owner.doc.borrow().externally_modified());
-    AppWindow::finish_open_dialog(&owner, Ok(gio::File::for_path(&shared)));
-    assert_eq!(owner.current_text(), before_text);
-    assert!(!owner.doc.borrow().externally_modified());
-    assert_toast(
-        &owner,
-        ToastKind::Info,
-        "Document is identical with its file on disk",
-    );
+    // A changed mtime with identical text is acknowledged without replacing the buffer.
+    window.active_tab().doc.borrow_mut().set_last_mtime(None);
+    assert!(window.active_tab().doc.borrow().externally_modified());
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    assert_eq!(window.current_text(), before_text);
+    assert!(!window.active_tab().doc.borrow().externally_modified());
 
     // Unsaved edits require confirmation. Cancel keeps them.
-    owner
-        .editor_buffer
-        .place_cursor(&owner.editor_buffer.end_iter());
-    owner.editor_buffer.insert_at_cursor("dirty");
-    assert!(owner.flags.dirty.get());
-    AppWindow::finish_open_dialog(&owner, Ok(gio::File::for_path(&shared)));
+    {
+        let tab = window.active_tab();
+        tab.editor_buffer
+            .place_cursor(&tab.editor_buffer.end_iter());
+        tab.editor_buffer.insert_at_cursor("dirty");
+    }
+    assert!(window.active_tab().flags.dirty.get());
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
     wait_for(|| {
-        owner
+        window
             .window
             .visible_dialog()
             .is_some_and(|dialog| dialog.is_mapped())
     });
-    let dialog = owner
+    let dialog = window
         .window
         .visible_dialog()
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
     assert_eq!(dialog.heading().as_deref(), Some("Reload from Disk?"));
-    assert_eq!(dialog.body().as_str(), "The document has unsaved changes.");
     dialog.close();
-    wait_for(|| owner.window.visible_dialog().is_none());
-    assert_eq!(owner.current_text(), "changed on disk\ndirty");
-    assert!(owner.flags.dirty.get());
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(window.current_text(), "changed on disk\ndirty");
+    assert!(window.active_tab().flags.dirty.get());
 
     // Confirming reloads the saved disk text and clears the dirty state.
-    AppWindow::finish_open_dialog(&owner, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
     wait_for(|| {
-        owner
+        window
             .window
             .visible_dialog()
             .is_some_and(|dialog| dialog.is_mapped())
     });
-    let dialog = owner
+    let dialog = window
         .window
         .visible_dialog()
         .unwrap()
@@ -4368,106 +4260,38 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     find_response_button(dialog.upcast_ref(), "Reload from Disk")
         .unwrap()
         .emit_clicked();
-    wait_for(|| owner.window.visible_dialog().is_none());
-    assert_eq!(owner.current_text(), "changed on disk\n");
-    assert!(!owner.flags.dirty.get());
-    assert_eq!(
-        owner.editor_buffer.cursor_position(),
-        0,
-        "a reload starts at the top"
-    );
-
-    // A new-window request for the same path does not create a window.
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    super::open_window_for_path_with(
-        app,
-        &shared,
-        store.clone(),
-        false,
-        RecentDocuments::disabled(),
-        Some(&requester),
-    );
-    assert_eq!(super::WINDOWS.with_borrow(|windows| windows.len()), before);
-    assert_toast(
-        &owner,
-        ToastKind::Info,
-        "File is already open in this window",
-    );
-    assert_toast(
-        &requester,
-        ToastKind::Info,
-        "File is already open in another window",
-    );
-
-    // A pending Convert Tabs prompt reserves the path as well.
-    let tabs_file = dir.join("duplicate-tabs.txt");
-    std::fs::write(&tabs_file, "a\tb\n").unwrap();
-    AppWindow::open_path(&owner, &tabs_file);
-    wait_for(|| {
-        owner
-            .window
-            .visible_dialog()
-            .is_some_and(|dialog| dialog.is_mapped())
-    });
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    AppWindow::finish_open_dialog(&requester, Ok(gio::File::for_path(&tabs_file)));
-    assert_eq!(super::WINDOWS.with_borrow(|windows| windows.len()), before);
-    assert!(requester.doc.borrow().path().is_none());
-    assert_toast(
-        &owner,
-        ToastKind::Info,
-        "File is already open in this window",
-    );
-    assert_toast(
-        &requester,
-        ToastKind::Info,
-        "File is already open in another window",
-    );
-    owner.window.visible_dialog().unwrap().close();
-    wait_for(|| owner.window.visible_dialog().is_none());
-    assert_eq!(owner.doc.borrow().path(), Some(canonical.as_path()));
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(window.current_text(), "changed on disk\n");
+    assert!(!window.active_tab().flags.dirty.get());
+    assert_eq!(window.active_tab().editor_buffer.cursor_position(), 0);
 
     // Rename or Move updates the path that duplicate detection follows.
-    owner.rename_file("duplicate-renamed.txt");
+    window.rename_file("duplicate-renamed.txt");
     let renamed = dir.join("duplicate-renamed.txt").canonicalize().unwrap();
-    assert_eq!(owner.doc.borrow().path(), Some(renamed.as_path()));
-    let before = super::WINDOWS.with_borrow(|windows| windows.len());
-    super::open_window_for_path_with(
-        app,
-        &renamed,
-        store.clone(),
-        false,
-        RecentDocuments::disabled(),
-        Some(&requester),
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(renamed.as_path())
     );
-    assert_eq!(super::WINDOWS.with_borrow(|windows| windows.len()), before);
-    assert_toast(
-        &owner,
-        ToastKind::Info,
-        "File is already open in this window",
-    );
-    assert_toast(
-        &requester,
-        ToastKind::Info,
-        "File is already open in another window",
-    );
+    window.select_relative_tab(1);
+    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&renamed)));
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.active_tab().id, tab1.id);
 
-    requester.window.destroy();
-    owner.window.destroy();
+    window.window.destroy();
 }
 
 fn save_as_duplicate_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let owned = dir.join("save-as-owned.txt");
     std::fs::write(&owned, "owner\n").unwrap();
-    let owner = AppWindow::with_store(app, store.clone());
-    owner.window.present();
-    AppWindow::open_path(&owner, &owned);
-    let owner_path = owner.doc.borrow().path().map(Path::to_path_buf);
-    assert!(owner_path.is_some());
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    AppWindow::open_path(&window, &owned);
+    let tab1 = window.active_tab();
+    assert!(tab1.doc.borrow().path().is_some());
 
-    let draft = AppWindow::with_store(app, store.clone());
-    draft.window.present();
-    draft.set_editor_text("draft\n");
+    // Open a second untitled tab and try Save As onto Tab 1's path.
+    window.new_tab_and_select();
+    window.set_editor_text("draft\n");
 
     let expect_refused = |window: &Rc<AppWindow>| {
         wait_for(|| {
@@ -4485,51 +4309,37 @@ fn save_as_duplicate_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         assert_eq!(dialog.heading().as_deref(), Some("Could not save"));
         assert_eq!(
             dialog.body().as_str(),
-            "That file is already open in another window."
+            "That file is already open in another tab."
         );
         dialog.close();
         wait_for(|| window.window.visible_dialog().is_none());
     };
 
-    // Save As must not write over a file owned by another window.
-    draft.save_as_path(&owned, None);
-    expect_refused(&draft);
-    assert!(draft.doc.borrow().path().is_none());
-    assert_eq!(draft.current_text(), "draft\n");
+    window.save_as_path(&owned, None);
+    expect_refused(&window);
+    assert!(window.active_tab().doc.borrow().path().is_none());
+    assert_eq!(window.current_text(), "draft\n");
     assert_eq!(std::fs::read_to_string(&owned).unwrap(), "owner\n");
-    assert_eq!(owner.doc.borrow().path(), owner_path.as_deref());
-    assert_eq!(owner.current_text(), "owner\n");
 
     // A symlink resolves to the same canonical target.
     let link = dir.join("save-as-owned-link.txt");
     std::os::unix::fs::symlink(&owned, &link).unwrap();
-    draft.save_as_path(&link, None);
-    expect_refused(&draft);
-    assert!(draft.doc.borrow().path().is_none());
+    window.save_as_path(&link, None);
+    expect_refused(&window);
+    assert!(window.active_tab().doc.borrow().path().is_none());
 
-    // A file deleted from disk is still owned by the window that has it open.
-    let removed = dir.join("save-as-removed.txt");
-    std::fs::write(&removed, "removed\n").unwrap();
-    let removed_window = AppWindow::with_store(app, store.clone());
-    removed_window.window.present();
-    AppWindow::open_path(&removed_window, &removed);
-    std::fs::remove_file(&removed).unwrap();
-    draft.save_as_path(&removed, None);
-    expect_refused(&draft);
-    assert!(draft.doc.borrow().path().is_none());
-    assert!(!removed.exists());
-
-    // A path with no other owner still saves normally.
+    // A path with no other owner saves normally.
     let fresh = dir.join("save-as-fresh.txt");
-    draft.save_as_path(&fresh, None);
+    window.save_as_path(&fresh, None);
     let canonical = fresh.canonicalize().unwrap();
-    assert_eq!(draft.doc.borrow().path(), Some(canonical.as_path()));
+    assert_eq!(
+        window.active_tab().doc.borrow().path(),
+        Some(canonical.as_path())
+    );
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "draft\n");
-    assert_toast(&draft, ToastKind::Success, "Saved");
+    assert_toast(&window, ToastKind::Success, "Saved");
 
-    removed_window.window.destroy();
-    draft.window.destroy();
-    owner.window.destroy();
+    window.window.destroy();
 }
 
 fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
@@ -4542,7 +4352,13 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
     window.create_baseline();
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     window.set_editor_text(live);
     window.persist(None).unwrap();
     window.window.present();
@@ -4557,9 +4373,12 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.enter_diff();
     assert!(press(Key::Down));
     assert!(press(Key::Return));
-    assert_eq!(window.diff.accept_button.label().as_deref(), Some("Accept"));
+    assert_eq!(
+        window.diff().accept_button.label().as_deref(),
+        Some("Accept")
+    );
     let selected_tag = window
-        .diff
+        .diff()
         .active_left_view()
         .buffer()
         .tag_table()
@@ -4567,8 +4386,8 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         .unwrap();
     assert_eq!(selected_tag.underline(), gtk::pango::Underline::None);
     for view in [
-        window.diff.active_left_view(),
-        window.diff.active_right_view(),
+        window.diff().active_left_view(),
+        window.diff().active_right_view(),
     ] {
         let buffer = view.buffer();
         // The hunk is already isolated: unchanged context needs no background.
@@ -4580,7 +4399,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
             }
         }
     }
-    let buffer = window.diff.active_left_view().buffer();
+    let buffer = window.diff().active_left_view().buffer();
     let pending = buffer.tag_table().lookup("based-inline-normal").unwrap();
     assert!(buffer.iter_at_offset(19).has_tag(&pending));
     assert_eq!(
@@ -4605,7 +4424,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         ))
     );
     // The persistent full-diff views retain whole-hunk highlighting.
-    let full = window.diff.left_view.buffer();
+    let full = window.diff().left_view.buffer();
     let hunk_tag = full.tag_table().lookup("based-hunk").unwrap();
     assert!(full.start_iter().has_tag(&hunk_tag));
     let word_tag = full.tag_table().lookup("based-word").unwrap();
@@ -4615,7 +4434,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     );
     assert!(
         window
-            .diff
+            .diff()
             .active_left_view()
             .buffer()
             .iter_at_offset(4)
@@ -4623,7 +4442,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     );
     assert!(
         !window
-            .diff
+            .diff()
             .active_left_view()
             .buffer()
             .iter_at_offset(19)
@@ -4632,7 +4451,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert!(press(Key::Down));
     assert!(
         !window
-            .diff
+            .diff()
             .active_left_view()
             .buffer()
             .iter_at_offset(4)
@@ -4640,7 +4459,7 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     );
     assert!(
         window
-            .diff
+            .diff()
             .active_left_view()
             .buffer()
             .iter_at_offset(19)
@@ -4649,11 +4468,18 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert!(press(Key::Right));
     let accepted = "The quick brown fox sleeps.\r\n";
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         accepted
     );
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -4668,15 +4494,30 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         Some(old)
     );
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
     assert!(press(Key::Left));
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().inline_focus(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .inline_focus(),
         Some(1)
     );
-    assert_eq!(window.diff_state.borrow().as_ref().unwrap().baseline(), old);
+    assert_eq!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
+        old
+    );
     assert!(press(Key::Right));
 
     // Failed Confirm preserves the inline selection and its undo history.
@@ -4684,10 +4525,19 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     let backup = snapshot.with_extension("backup");
     std::fs::rename(&snapshot, &backup).unwrap();
     std::fs::create_dir(&snapshot).unwrap();
-    window.diff.exit_button.emit_clicked();
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    window.diff().exit_button.emit_clicked();
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -4697,40 +4547,71 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
             .kind,
         ChangeKind::Ending
     );
-    assert!(window.diff.undo_button.is_sensitive());
+    assert!(window.diff().undo_button.is_sensitive());
     window.window.visible_dialog().unwrap().close();
     wait_for(|| window.window.visible_dialog().is_none());
     std::fs::remove_dir(&snapshot).unwrap();
     std::fs::rename(&backup, &snapshot).unwrap();
 
-    window.diff.exit_button.emit_clicked();
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Back"));
+    window.diff().exit_button.emit_clicked();
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Back"));
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
         Some(accepted)
     );
-    assert!(!window.diff.undo_button.is_sensitive());
+    assert!(!window.diff().undo_button.is_sensitive());
     assert!(press(Key::Right));
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         "The quick brown fox sleeps.\n"
     );
     assert!(press(Key::Escape));
-    assert_eq!(window.diff.accept_button.label().as_deref(), Some("Accept"));
+    assert_eq!(
+        window.diff().accept_button.label().as_deref(),
+        Some("Accept")
+    );
     assert!(press(Key::Return));
     assert!(press(Key::Right));
-    assert!(!window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    assert!(
+        !window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         live
     );
-    assert!(window.diff.exit_button.has_css_class("success"));
+    assert!(window.diff().exit_button.has_css_class("success"));
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (2 changes)")
     );
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
@@ -4742,10 +4623,11 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.set_editor_text(insertion);
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    assert_eq!(window.diff.inspection_caret(true), (true, Some(19)));
+    window.diff().inspect_button.emit_clicked();
+    assert_eq!(window.diff().inspection_caret(true), (true, Some(19)));
     assert!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -4757,12 +4639,24 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     );
     window.accept_focused();
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         insertion
     );
     window.undo_accept();
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         live
     );
     window.window.destroy();
@@ -4780,12 +4674,13 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    wait_for(|| window.diff.panes_ready());
-    let view = window.diff.active_left_view();
+    window.diff().inspect_button.emit_clicked();
+    wait_for(|| window.diff().panes_ready());
+    let diff = window.diff();
+    let view = diff.active_left_view();
     assert_eq!(view.vadjustment().unwrap().value(), 0.0);
     window.focus_relative(1);
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     let offset = live.find("newend").unwrap() as i32;
     let location = view.iter_location(&view.buffer().iter_at_offset(offset));
     let visible = view.visible_rect();
@@ -4793,13 +4688,34 @@ fn inline_inspection_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert!(location.y() >= visible.y() && location.y() < visible.y() + visible.height());
     window.accept_focused();
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().baseline(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
         old.replace("oldend", "newend")
     );
     window.undo_accept();
-    assert_eq!(window.diff_state.borrow().as_ref().unwrap().baseline(), old);
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().inline_focus(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .baseline(),
+        old
+    );
+    assert_eq!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .inline_focus(),
         Some(1)
     );
     window.window.destroy();
@@ -4818,12 +4734,12 @@ fn whitespace_highlight_scenario(app: &adw::Application, dir: &Path, store: &Sna
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    wait_for(|| window.diff.inspection_active() && window.diff.panes_ready());
+    window.diff().inspect_button.emit_clicked();
+    wait_for(|| window.diff().inspection_active() && window.diff().panes_ready());
     window.focus_relative(1);
 
     let assert_tight = |window: &AppWindow| {
-        let buffer = window.diff.active_left_view().buffer();
+        let buffer = window.diff().active_left_view().buffer();
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
         let relative = text.find("relative").unwrap() as i32;
         let after_to = relative + "relative to".len() as i32;
@@ -4860,7 +4776,13 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
     window.create_baseline();
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     window.set_editor_text(&live);
     window.persist(None).unwrap();
     window.window.present();
@@ -4882,15 +4804,15 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         // the document text and leave marker-specific assertions to the
         // dedicated blank-marker scenario.
         assert_eq!(
-            pane(window.diff.active_left_view()).replace('\u{b6}', ""),
+            pane(window.diff().active_left_view()).replace('\u{b6}', ""),
             left
         );
         assert_eq!(
-            pane(window.diff.active_right_view()).replace('\u{b6}', ""),
+            pane(window.diff().active_right_view()).replace('\u{b6}', ""),
             right
         );
-        assert_eq!(window.diff.active_left_view().wrap_mode(), wrap);
-        assert_eq!(window.diff.active_right_view().wrap_mode(), wrap);
+        assert_eq!(window.diff().active_left_view().wrap_mode(), wrap);
+        assert_eq!(window.diff().active_right_view().wrap_mode(), wrap);
     };
     let assert_snapshot = |text: &str| {
         assert_eq!(
@@ -4910,105 +4832,120 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
 
     window.enter_diff();
     assert_eq!(
-        window.diff.header_texts().0,
+        window.diff().header_texts().0,
         crate::ui::display_path(&canonical, &gtk::glib::home_dir())
     );
     assert_eq!(
-        window.diff.document_path_tooltip().as_deref(),
+        window.diff().document_path_tooltip().as_deref(),
         Some(canonical.to_string_lossy().as_ref())
     );
-    let (left_time, right_time) = window.diff.header_times();
+    let (left_time, right_time) = window.diff().header_times();
     assert_timestamp(&left_time);
     assert_timestamp(&right_time);
     assert_eq!(
-        window.diff.header_tooltips(),
+        window.diff().header_tooltips(),
         (
             Some("Last saved".to_string()),
             Some("Last saved".to_string())
         )
     );
-    assert!(!window.diff.inspect_button.is_sensitive());
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
+    assert!(!window.diff().inspect_button.is_sensitive());
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
     // The toolbar is immediately followed by the panes, with no information
     // row (including hidden/reserved labels) between them.
-    let toolbar = window.diff.root.first_child().unwrap();
+    let toolbar = window.diff().root.first_child().unwrap();
     assert!(toolbar.has_css_class("diff-toolbar"));
     assert!(toolbar.next_sibling().unwrap().next_sibling().is_none());
     assert_eq!(
-        window.diff.inspect_button.tooltip_text().as_deref(),
+        window.diff().inspect_button.tooltip_text().as_deref(),
         Some("Inspect selected hunk (Enter)")
     );
     assert_eq!(
-        window.diff.accept_button.tooltip_text().as_deref(),
+        window.diff().accept_button.tooltip_text().as_deref(),
         Some("Accept selected hunk (Right)")
     );
     assert_eq!(
-        window.diff.undo_button.tooltip_text().as_deref(),
+        window.diff().undo_button.tooltip_text().as_deref(),
         Some("Undo last accept (Left)")
     );
-    assert!(window.diff.exit_button.tooltip_text().is_none());
+    assert!(window.diff().exit_button.tooltip_text().is_none());
     assert!(!press(Key::Return));
     assert!(press(Key::Down));
-    assert!(window.diff.inspect_button.is_sensitive());
-    window.diff.inspect_button.emit_clicked();
-    wait_for(|| window.diff.inspection_active() && window.diff.panes_ready());
+    assert!(window.diff().inspect_button.is_sensitive());
+    window.diff().inspect_button.emit_clicked();
+    wait_for(|| window.diff().inspection_active() && window.diff().panes_ready());
     assert_panes(&new, &old, wrapped);
     // Full-diff blank lines inside a hunk carry the display-only pilcrow.
-    let left = pane(&window.diff.left_view).replace('\u{b6}', "");
-    let right = pane(&window.diff.right_view).replace('\u{b6}', "");
+    let left = pane(&window.diff().left_view).replace('\u{b6}', "");
+    let right = pane(&window.diff().right_view).replace('\u{b6}', "");
     assert_eq!(left, live);
     assert_eq!(right, baseline);
-    assert!(!window.diff.active_left_view().is_editable());
-    assert!(!window.diff.active_right_view().is_editable());
-    assert!(!window.diff.inspect_button.is_visible());
-    assert!(!window.diff.accept_all_button.is_visible());
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Back"));
+    assert!(!window.diff().active_left_view().is_editable());
+    assert!(!window.diff().active_right_view().is_editable());
+    assert!(!window.diff().inspect_button.is_visible());
+    assert!(!window.diff().accept_all_button.is_visible());
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Back"));
     assert_eq!(
-        window.diff.exit_button.tooltip_text().as_deref(),
+        window.diff().exit_button.tooltip_text().as_deref(),
         Some("Return to full view (Enter)")
     );
     assert_eq!(
-        window.diff.inspect_button.next_sibling().as_ref(),
-        Some(window.diff.accept_button.upcast_ref::<gtk::Widget>())
+        window.diff().inspect_button.next_sibling().as_ref(),
+        Some(window.diff().accept_button.upcast_ref::<gtk::Widget>())
     );
-    assert_eq!(window.diff.accept_button.label().as_deref(), Some("Accept"));
+    assert_eq!(
+        window.diff().accept_button.label().as_deref(),
+        Some("Accept")
+    );
     assert_eq!(
         toolbar.last_child().as_ref(),
-        Some(window.diff.exit_button.upcast_ref::<gtk::Widget>())
+        Some(window.diff().exit_button.upcast_ref::<gtk::Widget>())
     );
     assert_eq!(
-        window.diff.previous_button.tooltip_text().as_deref(),
+        window.diff().previous_button.tooltip_text().as_deref(),
         Some("Previous change (Up)")
     );
     assert_eq!(
-        window.diff.next_button.tooltip_text().as_deref(),
+        window.diff().next_button.tooltip_text().as_deref(),
         Some("Next change (Down)")
     );
     assert_eq!(
-        window.diff.accept_button.tooltip_text().as_deref(),
+        window.diff().accept_button.tooltip_text().as_deref(),
         Some("Accept selected change (Right)")
     );
-    let initial_focus = window.diff_state.borrow().as_ref().unwrap().focus();
-    window.diff.exit_button.emit_clicked();
+    let initial_focus = window
+        .active_tab()
+        .diff_state
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .focus();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
     assert_panes(&live, &baseline, full);
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().focus(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focus(),
         initial_focus
     );
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
-    assert!(window.diff.exit_button.tooltip_text().is_none());
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
+    assert!(window.diff().exit_button.tooltip_text().is_none());
     assert_snapshot(&baseline);
     assert!(press(Key::Return));
     assert_panes(&new, &old, wrapped);
 
     // Both excerpts overflow after wrapping. Wait for the existing scroll
     // placement callback to settle before checking pane independence.
-    let left = window.diff.active_left_view().vadjustment().unwrap();
-    let right = window.diff.active_right_view().vadjustment().unwrap();
+    let left = window.diff().active_left_view().vadjustment().unwrap();
+    let right = window.diff().active_right_view().vadjustment().unwrap();
     let frames = Rc::new(std::cell::Cell::new(0));
     let ticks = frames.clone();
-    window.diff.root.add_tick_callback(move |_, _| {
+    window.diff().root.add_tick_callback(move |_, _| {
         ticks.set(ticks.get() + 1);
         if ticks.get() == 4 {
             gtk::glib::ControlFlow::Break
@@ -5025,9 +4962,10 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
 
     assert!(press(Key::Right));
     assert_panes(added, "", wrapped);
-    assert_selected_block(window.diff.active_left_view());
+    assert_selected_block(window.diff().active_left_view());
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5037,19 +4975,20 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
             .kind,
         ChangeKind::Block
     );
-    assert_eq!(pane(&window.diff.left_view).replace('\u{b6}', ""), live);
+    assert_eq!(pane(&window.diff().left_view).replace('\u{b6}', ""), live);
     assert_eq!(
-        pane(&window.diff.right_view).replace('\u{b6}', ""),
+        pane(&window.diff().right_view).replace('\u{b6}', ""),
         first_accepted
     );
-    assert_eq!(window.diff.header_texts().1, "Baseline");
+    assert_eq!(window.diff().header_texts().1, "Baseline");
     assert_snapshot(&baseline);
 
     assert!(press(Key::Down));
     assert_panes("", removed, wrapped);
-    assert_selected_block(window.diff.active_right_view());
+    assert_selected_block(window.diff().active_right_view());
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5060,18 +4999,25 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         ChangeKind::Block
     );
     assert_eq!(
-        window.diff.header_texts().0,
+        window.diff().header_texts().0,
         crate::ui::display_path(&canonical, &gtk::glib::home_dir())
     );
     assert_eq!(
-        window.diff.document_path_tooltip().as_deref(),
+        window.diff().document_path_tooltip().as_deref(),
         Some(canonical.to_string_lossy().as_ref())
     );
     assert!(press(Key::Up));
     assert_panes(added, "", wrapped);
 
-    let focus = window.diff_state.borrow().as_ref().unwrap().focus();
+    let focus = window
+        .active_tab()
+        .diff_state
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .focus();
     let selected = window
+        .active_tab()
         .diff_state
         .borrow()
         .as_ref()
@@ -5079,18 +5025,28 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         .selected_inline()
         .cloned();
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
     assert!(press(Key::Escape));
     assert_panes(&live, &first_accepted, full);
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
-    assert_eq!(window.diff_state.borrow().as_ref().unwrap().focus(), focus);
     assert_eq!(
         window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focus(),
+        focus
+    );
+    assert_eq!(
+        window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5099,12 +5055,13 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         1
     );
     assert_snapshot(&baseline);
-    assert!(window.diff.undo_button.is_sensitive());
-    assert!(window.diff.accept_all_button.is_visible());
+    assert!(window.diff().undo_button.is_sensitive());
+    assert!(window.diff().accept_all_button.is_visible());
     assert!(press(Key::KP_Enter));
     assert_panes(added, "", wrapped);
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5114,71 +5071,71 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     );
     assert!(press(Key::Left));
     assert_panes(&new, &old, wrapped);
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Back"));
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Back"));
     assert!(press(Key::Return));
     assert_panes(&live, &baseline, full);
-    window.diff.inspect_button.emit_clicked();
+    window.diff().inspect_button.emit_clicked();
     assert!(press(Key::Escape));
     assert_panes(&live, &baseline, full);
 
     assert!(press(Key::Return));
-    window.diff.accept_button.emit_clicked();
+    window.diff().accept_button.emit_clicked();
 
-    window.flags.dirty.set(true);
-    window.diff.exit_button.emit_clicked();
+    window.active_tab().flags.dirty.set(true);
+    window.diff().exit_button.emit_clicked();
     assert!(!press(Key::Return));
     assert!(!press(Key::Escape));
     window.window.visible_dialog().unwrap().close();
     wait_for(|| window.window.visible_dialog().is_none());
-    window.flags.dirty.set(false);
+    window.active_tab().flags.dirty.set(false);
     assert_panes(added, "", wrapped);
     assert_snapshot(&baseline);
 
     // A partial Confirm checkpoints the baseline without leaving inspection.
     assert_eq!(
-        window.diff.exit_button.tooltip_text().as_deref(),
+        window.diff().exit_button.tooltip_text().as_deref(),
         Some("Update baseline")
     );
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert_panes(added, "", wrapped);
-    assert!(!window.diff.undo_button.is_sensitive());
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Back"));
+    assert!(!window.diff().undo_button.is_sensitive());
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Back"));
     assert_eq!(
-        window.diff.exit_button.tooltip_text().as_deref(),
+        window.diff().exit_button.tooltip_text().as_deref(),
         Some("Return to full view (Enter)")
     );
     assert_snapshot(&first_accepted);
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
     assert_panes(&live, &first_accepted, full);
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
     assert!(press(Key::Return));
     assert_panes(added, "", wrapped);
-    window.diff.accept_button.emit_clicked();
+    window.diff().accept_button.emit_clicked();
     assert_panes("", removed, wrapped);
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
-    window.diff.accept_button.emit_clicked();
+    window.diff().accept_button.emit_clicked();
     assert_panes(&live, &live, full);
-    assert!(window.diff.exit_button.has_css_class("success"));
+    assert!(window.diff().exit_button.has_css_class("success"));
     assert_eq!(
-        window.diff.exit_button.tooltip_text().as_deref(),
+        window.diff().exit_button.tooltip_text().as_deref(),
         Some("Sync baseline")
     );
-    assert!(!window.diff.inspect_button.is_sensitive());
+    assert!(!window.diff().inspect_button.is_sensitive());
 
     // Undoing the final accept restores a selection in the full diff.
     assert!(press(Key::Left));
-    assert_eq!(window.diff.left_view.wrap_mode(), full);
-    assert!(window.diff.inspect_button.is_sensitive());
+    assert_eq!(window.diff().left_view.wrap_mode(), full);
+    assert!(window.diff().inspect_button.is_sensitive());
     assert!(press(Key::Return));
     assert_panes("", removed, wrapped);
-    assert_selected_block(window.diff.active_right_view());
+    assert_selected_block(window.diff().active_right_view());
     assert!(press(Key::Escape));
-    window.diff.accept_all_button.emit_clicked();
-    window.diff.exit_button.emit_clicked();
+    window.diff().accept_all_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
     assert_snapshot(&live);
     window.window.destroy();
@@ -5190,9 +5147,15 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
     window.create_baseline();
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     window.set_editor_text("A\nb\nC\nd\nE\n");
-    window.flags.dirty.set(true);
+    window.active_tab().flags.dirty.set(true);
     window.persist(None).unwrap();
     window.enter_diff();
     let save_as = window.window.lookup_action("save-as").unwrap();
@@ -5203,34 +5166,40 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     assert!(!goto_line.is_enabled());
     window.focus_relative(1);
     window.accept_focused();
-    let focus = window.diff_state.borrow().as_ref().unwrap().focus();
-    let left = window.diff.left_view.vadjustment().unwrap();
-    let right = window.diff.right_view.vadjustment().unwrap();
+    let focus = window
+        .active_tab()
+        .diff_state
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .focus();
+    let left = window.diff().left_view.vadjustment().unwrap();
+    let right = window.diff().right_view.vadjustment().unwrap();
     let left_scroll = left.value();
     let right_scroll = right.value();
 
     // Cancelling the save-first prompt must not reset pending accepts.
-    window.flags.dirty.set(true);
-    window.diff.exit_button.emit_clicked();
+    window.active_tab().flags.dirty.set(true);
+    window.diff().exit_button.emit_clicked();
     window.window.visible_dialog().unwrap().close();
     wait_for(|| window.window.visible_dialog().is_none());
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
-    assert!(window.diff.undo_button.is_sensitive());
-    window.flags.dirty.set(false);
+    assert!(window.diff().undo_button.is_sensitive());
+    window.active_tab().flags.dirty.set(false);
 
     // A failed snapshot write must also preserve the session for retry.
     let snapshot = store.snapshot_path_for_canonical(&canonical);
     let backup = snapshot.with_extension("backup");
     std::fs::rename(&snapshot, &backup).unwrap();
     std::fs::create_dir(&snapshot).unwrap();
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
-    assert!(window.diff.undo_button.is_sensitive());
-    assert_eq!(window.diff.header_texts().1, "Baseline");
+    assert!(window.diff().undo_button.is_sensitive());
+    assert_eq!(window.diff().header_texts().1, "Baseline");
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
     window.window.visible_dialog().unwrap().close();
@@ -5238,13 +5207,22 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     std::fs::remove_dir(&snapshot).unwrap();
     std::fs::rename(&backup, &snapshot).unwrap();
 
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
-    assert_eq!(window.diff.header_texts().1, "Baseline");
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
-    assert!(!window.diff.exit_button.has_css_class("success"));
-    assert!(!window.diff.undo_button.is_sensitive());
-    assert_eq!(window.diff_state.borrow().as_ref().unwrap().focus(), focus);
+    assert_eq!(window.diff().header_texts().1, "Baseline");
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
+    assert!(!window.diff().exit_button.has_css_class("success"));
+    assert!(!window.diff().undo_button.is_sensitive());
+    assert_eq!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focus(),
+        focus
+    );
     assert_eq!(left.value(), left_scroll);
     assert_eq!(right.value(), right_scroll);
     assert_eq!(
@@ -5254,6 +5232,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     window.undo_accept();
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5263,7 +5242,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     );
 
     // Close preserves the checkpoint without accepting the remaining hunks.
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
     assert!(save_as.is_enabled());
     assert!(rename.is_enabled());
@@ -5271,15 +5250,15 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     window.enter_diff();
     window.focus_relative(1);
     window.accept_focused();
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
         Some("A\nb\nC\nd\ne\n")
     );
     window.accept_focused();
-    assert!(window.diff.exit_button.has_css_class("success"));
-    window.diff.exit_button.emit_clicked();
+    assert!(window.diff().exit_button.has_css_class("success"));
+    window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
@@ -5320,21 +5299,36 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
     assert!(window.diff_button.is_sensitive());
-    assert_eq!(window.doc.borrow().text(), "one\ntwo\nthree\n");
-    assert!(window.editor_view.has_css_class(theme::CONTENT_CLASS));
-    assert!(window.diff.left_view.has_css_class(theme::CONTENT_CLASS));
-    assert!(window.diff.right_view.has_css_class(theme::CONTENT_CLASS));
+    assert_eq!(window.active_tab().doc.borrow().text(), "one\ntwo\nthree\n");
+    assert!(
+        window
+            .active_tab()
+            .editor_view
+            .has_css_class(theme::CONTENT_CLASS)
+    );
+    let diff = window.ensure_diff_for_test();
+    assert!(diff.left_view.has_css_class(theme::CONTENT_CLASS));
+    assert!(diff.right_view.has_css_class(theme::CONTENT_CLASS));
 
     let wrap = window.window.lookup_action("word-wrap").unwrap();
     assert!(wrap.is_enabled());
     assert_eq!(wrap.state().unwrap().get::<bool>(), Some(true));
-    assert_eq!(window.editor_view.wrap_mode(), gtk::WrapMode::WordChar);
+    assert_eq!(
+        window.active_tab().editor_view.wrap_mode(),
+        gtk::WrapMode::WordChar
+    );
     wrap.activate(None);
     assert_eq!(wrap.state().unwrap().get::<bool>(), Some(false));
-    assert_eq!(window.editor_view.wrap_mode(), gtk::WrapMode::None);
-    assert_eq!(untitled.editor_view.wrap_mode(), gtk::WrapMode::WordChar);
+    assert_eq!(
+        window.active_tab().editor_view.wrap_mode(),
+        gtk::WrapMode::None
+    );
+    assert_eq!(
+        untitled.active_tab().editor_view.wrap_mode(),
+        gtk::WrapMode::WordChar
+    );
     assert_eq!(window.current_text(), "one\ntwo\nthree\n");
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
 
     assert_eq!(window.diff_button.label().as_deref(), Some(CREATE_LABEL));
     assert!(!window.diff_button.has_css_class("suggested-action"));
@@ -5351,7 +5345,13 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     assert!(!window.diff_active());
 
     window.create_baseline();
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     assert_eq!(
         window
             .store
@@ -5371,7 +5371,7 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
             .is_some_and(|text| text == "Compare with baseline")
     );
     window.set_editor_text("one\nTWO changed\nthree\n");
-    window.flags.dirty.set(true);
+    window.active_tab().flags.dirty.set(true);
     window.persist(None).unwrap();
     assert!(window.diff_button.is_sensitive());
 
@@ -5380,9 +5380,10 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     assert!(!window.diff_button.is_sensitive());
     assert!(window.diff_button.tooltip_text().is_none());
     assert!(!wrap.is_enabled());
-    assert_eq!(window.diff.left_view.wrap_mode(), gtk::WrapMode::None);
-    assert_eq!(window.diff.right_view.wrap_mode(), gtk::WrapMode::None);
+    assert_eq!(window.diff().left_view.wrap_mode(), gtk::WrapMode::None);
+    assert_eq!(window.diff().right_view.wrap_mode(), gtk::WrapMode::None);
     let hunks = window
+        .active_tab()
         .diff_state
         .borrow()
         .as_ref()
@@ -5391,9 +5392,10 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         .hunks
         .clone();
     assert_eq!(hunks.len(), 1);
-    assert_eq!(window.diff.header_texts().1, "Baseline");
+    assert_eq!(window.diff().header_texts().1, "Baseline");
     assert!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5401,12 +5403,13 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
             .focus()
             .is_none()
     );
-    assert!(!window.diff.accept_button.is_sensitive());
+    assert!(!window.diff().accept_button.is_sensitive());
 
     // Accepting with nothing focused does nothing.
     window.accept_focused();
     assert_eq!(
         window
+            .active_tab()
             .diff_state
             .borrow()
             .as_ref()
@@ -5420,17 +5423,24 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     // The first navigation input focuses the first hunk, whichever direction.
     window.focus_relative(-1);
     assert_eq!(
-        window.diff_state.borrow().as_ref().unwrap().focus(),
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focus(),
         Some(0)
     );
-    assert!(window.diff.accept_button.is_sensitive());
+    assert!(window.diff().accept_button.is_sensitive());
 
     window.accept_focused();
     {
-        let state = window.diff_state.borrow();
+        let tab = window.active_tab();
+        let state = tab.diff_state.borrow();
         assert!(state.as_ref().unwrap().diff().is_empty());
     }
-    assert_eq!(window.diff.header_texts().1, "Baseline");
+    assert_eq!(window.diff().header_texts().1, "Baseline");
     // Accepts stay in memory until Confirm.
     assert_eq!(
         window
@@ -5441,10 +5451,10 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         Some("one\ntwo\nthree\n")
     );
     assert_eq!(
-        window.diff.exit_button.label().as_deref(),
+        window.diff().exit_button.label().as_deref(),
         Some("Confirm (1 change)")
     );
-    assert!(window.diff.exit_button.has_css_class("success"));
+    assert!(window.diff().exit_button.has_css_class("success"));
 
     window.undo_accept();
     assert_eq!(
@@ -5455,9 +5465,9 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
             .as_deref(),
         Some("one\ntwo\nthree\n")
     );
-    assert_eq!(window.diff.header_texts().1, "Baseline");
-    assert_eq!(window.diff.exit_button.label().as_deref(), Some("Close"));
-    assert!(!window.diff.exit_button.has_css_class("success"));
+    assert_eq!(window.diff().header_texts().1, "Baseline");
+    assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
+    assert!(!window.diff().exit_button.has_css_class("success"));
 
     // Confirm commits the accepted baseline in one write, then leaves.
     window.focus_relative(1);
@@ -5472,10 +5482,16 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
             .is_some_and(|text| text == "Compare with baseline")
     );
     assert!(wrap.is_enabled());
-    assert_eq!(window.editor_view.wrap_mode(), gtk::WrapMode::None);
+    assert_eq!(
+        window.active_tab().editor_view.wrap_mode(),
+        gtk::WrapMode::None
+    );
     wrap.activate(None);
     assert_eq!(wrap.state().unwrap().get::<bool>(), Some(true));
-    assert_eq!(window.editor_view.wrap_mode(), gtk::WrapMode::WordChar);
+    assert_eq!(
+        window.active_tab().editor_view.wrap_mode(),
+        gtk::WrapMode::WordChar
+    );
     assert_eq!(
         window
             .store
@@ -5488,7 +5504,7 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     // Closing the window confirms before discarding accepted hunks. The
     // snapshot keeps the last confirmed value.
     window.set_editor_text("one\nTWO changed\nTHREE changed\n");
-    window.flags.dirty.set(true);
+    window.active_tab().flags.dirty.set(true);
     window.persist(None).unwrap();
     assert!(window.diff_button.is_sensitive());
     window.enter_diff();
@@ -5496,7 +5512,7 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     window.focus_relative(1);
     window.accept_focused();
     assert!(window.has_accepted_diff());
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
     // GTK only handles close requests for realized windows.
     window.window.present();
     assert!(window.window.is_realized());
@@ -5519,7 +5535,7 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         dialog.heading().as_deref(),
         Some("Discard accepted changes?")
     );
-    assert!(dialog.body().contains("close this window?"));
+    assert!(dialog.body().contains("continue quitting?"));
     find_response_button(dialog.upcast_ref(), "Cancel")
         .unwrap()
         .emit_clicked();
@@ -5541,7 +5557,7 @@ fn diff_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    find_response_button(dialog.upcast_ref(), "Discard and Close")
+    find_response_button(dialog.upcast_ref(), "Discard and Quit")
         .unwrap()
         .emit_clicked();
     wait_for(|| !window.window.is_visible());
@@ -5586,7 +5602,8 @@ fn diff_key_modifiers_scenario(app: &adw::Application, dir: &Path, store: &Snaps
         keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &modifiers])
     };
     let state = |window: &AppWindow| {
-        let state = window.diff_state.borrow();
+        let tab = window.active_tab();
+        let state = tab.diff_state.borrow();
         let session = state.as_ref().unwrap();
         (
             session.accepted_hunks(),
@@ -5683,9 +5700,15 @@ fn review_exit_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
     window.create_baseline();
-    let canonical = window.doc.borrow().path().unwrap().to_path_buf();
+    let canonical = window
+        .active_tab()
+        .doc
+        .borrow()
+        .path()
+        .unwrap()
+        .to_path_buf();
     window.set_editor_text("one\nTWO\n");
-    window.flags.dirty.set(true);
+    window.active_tab().flags.dirty.set(true);
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
@@ -5779,7 +5802,15 @@ fn review_exit_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     window.enter_diff();
     window.focus_relative(1);
     assert!(press(gtk::gdk::Key::Return));
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     assert!(press(gtk::gdk::Key::Escape));
     assert!(
         !window
@@ -5788,7 +5819,15 @@ fn review_exit_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
             .is_some_and(|d| d.is_mapped())
     );
     assert!(window.diff_active());
-    assert!(!window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    assert!(
+        !window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     assert!(press(gtk::gdk::Key::Escape));
     assert!(!window.diff_active());
     window.window.destroy();
@@ -5801,29 +5840,30 @@ fn font_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     let previous_theme = theme::current();
     let first = AppWindow::with_store(app, store.clone());
     first.set_editor_text("font changes preserve this draft");
-    first.flags.dirty.set(true);
+    first.active_tab().flags.dirty.set(true);
     let second = AppWindow::with_store(app, store.clone());
     let chosen = Appearance::new("monospace", 20).unwrap();
     theme::apply_appearance(chosen.clone());
     theme::apply(theme::by_id("light").unwrap());
     assert_eq!(theme::appearance(), chosen);
     assert_eq!(first.current_text(), "font changes preserve this draft");
-    assert!(first.flags.dirty.get());
+    assert!(first.active_tab().flags.dirty.get());
     assert_eq!(second.current_text(), "");
-    assert!(!second.flags.dirty.get());
+    assert!(!second.active_tab().flags.dirty.get());
     let third = AppWindow::with_store(app, store.clone());
     for window in [&first, &second, &third] {
+        let diff = window.ensure_diff_for_test();
         for view in [
-            &window.editor_view,
-            &window.diff.left_view,
-            &window.diff.right_view,
+            &window.active_tab().editor_view,
+            &diff.left_view,
+            &diff.right_view,
         ] {
             assert!(view.has_css_class(theme::CONTENT_CLASS));
         }
     }
     theme::apply(previous_theme);
     theme::apply_appearance(previous_font);
-    first.flags.dirty.set(false);
+    first.active_tab().flags.dirty.set(false);
     for window in [&first, &second, &third] {
         window.window.destroy();
     }
@@ -5899,18 +5939,18 @@ fn diff_line_number_width_scenario(app: &adw::Application, dir: &Path, store: &S
     window.window.present();
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| true);
-    let medium = window.diff.full_line_number_widths();
+    let medium = window.diff().full_line_number_widths();
     assert!(medium[0] > 0 && medium[1] > 0);
 
     theme::apply_appearance(Appearance::new("monospace", 12).unwrap());
     gtk::test_widget_wait_for_draw(&window.window);
-    wait_for(|| window.diff.full_line_number_widths()[0] < medium[0]);
-    let small = window.diff.full_line_number_widths();
+    wait_for(|| window.diff().full_line_number_widths()[0] < medium[0]);
+    let small = window.diff().full_line_number_widths();
 
     theme::apply_appearance(Appearance::new("monospace", 32).unwrap());
     gtk::test_widget_wait_for_draw(&window.window);
-    wait_for(|| window.diff.full_line_number_widths()[0] > small[0]);
-    let large = window.diff.full_line_number_widths();
+    wait_for(|| window.diff().full_line_number_widths()[0] > small[0]);
+    let large = window.diff().full_line_number_widths();
     assert!(
         large[1] > small[1],
         "a larger font must widen the baseline gutter too"
@@ -5918,8 +5958,8 @@ fn diff_line_number_width_scenario(app: &adw::Application, dir: &Path, store: &S
 
     theme::apply_appearance(Appearance::new("monospace", 12).unwrap());
     gtk::test_widget_wait_for_draw(&window.window);
-    wait_for(|| window.diff.full_line_number_widths() == small);
-    assert_eq!(window.diff.full_line_number_widths(), small);
+    wait_for(|| window.diff().full_line_number_widths() == small);
+    assert_eq!(window.diff().full_line_number_widths(), small);
 
     theme::apply_appearance(previous_font);
     window.window.destroy();
@@ -5944,10 +5984,10 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    wait_for(|| window.diff.inspection_caret_ready(true));
+    window.diff().inspect_button.emit_clicked();
+    wait_for(|| window.diff().inspection_caret_ready(true));
     let small_height = window
-        .diff
+        .diff()
         .inspection_caret_geometry(true)
         .expect("inspection caret geometry")
         .2;
@@ -5956,7 +5996,7 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| {
         window
-            .diff
+            .diff()
             .inspection_caret_geometry(true)
             .is_some_and(|geometry| geometry.2 > small_height)
     });
@@ -5964,11 +6004,11 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| {
         window
-            .diff
+            .diff()
             .inspection_caret_geometry(true)
             .is_some_and(|geometry| geometry.2 == small_height)
     });
-    window.diff.exit_button.emit_clicked();
+    window.diff().exit_button.emit_clicked();
     window.window.destroy();
 
     // Full-pane boundary caret: a whole-line insertion leaves its side empty.
@@ -5982,9 +6022,9 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    wait_for(|| window.diff.full_boundary_marker_ready(true));
+    wait_for(|| window.diff().full_boundary_marker_ready(true));
     let small_height = window
-        .diff
+        .diff()
         .full_boundary_marker_geometry(true)
         .expect("full boundary caret geometry")
         .2;
@@ -5993,7 +6033,7 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| {
         window
-            .diff
+            .diff()
             .full_boundary_marker_geometry(true)
             .is_some_and(|geometry| geometry.2 > small_height)
     });
@@ -6001,7 +6041,7 @@ fn caret_font_size_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| {
         window
-            .diff
+            .diff()
             .full_boundary_marker_geometry(true)
             .is_some_and(|geometry| geometry.2 == small_height)
     });
@@ -6024,23 +6064,24 @@ fn inspection_caret_resize_scenario(app: &adw::Application, dir: &Path, store: &
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    wait_for(|| window.diff.inspection_caret_ready(true));
+    window.diff().inspect_button.emit_clicked();
+    wait_for(|| window.diff().inspection_caret_ready(true));
 
     let offset = window
-        .diff
+        .diff()
         .inspection_caret(true)
         .1
         .expect("inspection caret offset");
     let expected = |offset: i32| {
-        let view = window.diff.active_right_view();
+        let diff = window.diff();
+        let view = diff.active_right_view();
         let buffer = view.buffer();
         let iter = buffer.iter_at_offset(offset);
         let (strong, _) = view.cursor_locations(Some(&iter));
         (strong.x(), strong.y(), strong.height())
     };
     let wide = window
-        .diff
+        .diff()
         .inspection_caret_geometry(true)
         .expect("inspection caret geometry");
     assert_eq!(Some(wide), Some(expected(offset)));
@@ -6049,12 +6090,12 @@ fn inspection_caret_resize_scenario(app: &adw::Application, dir: &Path, store: &
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(|| {
         window
-            .diff
+            .diff()
             .inspection_caret_geometry(true)
             .is_some_and(|geometry| geometry.1 > wide.1)
     });
     let narrow = window
-        .diff
+        .diff()
         .inspection_caret_geometry(true)
         .expect("narrow caret geometry");
     assert_eq!(
@@ -6065,7 +6106,7 @@ fn inspection_caret_resize_scenario(app: &adw::Application, dir: &Path, store: &
 
     window.window.set_default_size(1120, 780);
     gtk::test_widget_wait_for_draw(&window.window);
-    wait_for(|| window.diff.inspection_caret_geometry(true) == Some(wide));
+    wait_for(|| window.diff().inspection_caret_geometry(true) == Some(wide));
     assert_eq!(Some(expected(offset)), Some(wide));
 
     window.window.destroy();
@@ -6095,6 +6136,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     let catalog_ids: Vec<_> = theme::catalog().iter().map(|t| t.id.clone()).collect();
     let first = AppWindow::with_store(app, store.clone());
     first
+        .active_tab()
         .editor_buffer
         .insert_at_cursor("keep this draft and undo history");
     let second = AppWindow::with_store(app, store.clone());
@@ -6168,8 +6210,8 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
         .unwrap();
     assert!(dark_check.is_active());
     assert_eq!(first.current_text(), "keep this draft and undo history");
-    assert!(first.flags.dirty.get());
-    assert!(first.editor_buffer.can_undo());
+    assert!(first.active_tab().flags.dirty.get());
+    assert!(first.active_tab().editor_buffer.can_undo());
     assert_eq!(
         theme::catalog()
             .iter()
@@ -6184,7 +6226,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(family.text(), Appearance::default().font_family());
     assert_eq!(size.value_as_int(), 12);
     reopened.force_close();
-    first.flags.dirty.set(false);
+    first.active_tab().flags.dirty.set(false);
     first.window.destroy();
     second.window.destroy();
     theme::apply(previous_theme);
@@ -6202,7 +6244,7 @@ fn blank_marker_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     window.enter_diff();
 
     let has = |tags: &[String], name: &str| tags.iter().any(|tag| tag == name);
-    let unfocused = window.diff.full_marker_tags(false);
+    let unfocused = window.diff().full_marker_tags(false);
     assert!(
         !unfocused.is_empty(),
         "the inserted blank line needs a marker"
@@ -6216,7 +6258,7 @@ fn blank_marker_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     }
 
     window.focus_relative(1);
-    let focused = window.diff.full_marker_tags(false);
+    let focused = window.diff().full_marker_tags(false);
     assert!(
         focused
             .iter()
@@ -6245,13 +6287,21 @@ fn inspection_blank_marker_layer_scenario(
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    window.diff.inspect_button.emit_clicked();
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    window.diff().inspect_button.emit_clicked();
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
 
     // The inserted x is the selected change; its zero-width baseline
     // counterpart lands on a blank line, so the pilcrow takes the selected
     // highlight instead of an overlay caret.
-    let markers = window.diff.inspection_marker_tags(true);
+    let markers = window.diff().inspection_marker_tags(true);
     assert_eq!(
         markers.len(),
         1,
@@ -6267,11 +6317,11 @@ fn inspection_blank_marker_layer_scenario(
         "a selected zero-width side on a blank line must highlight its pilcrow: {tags:?}"
     );
     assert_eq!(
-        window.diff.inspection_caret(true),
+        window.diff().inspection_caret(true),
         (false, None),
         "a highlighted blank-line pilcrow must not also draw an overlay caret"
     );
-    assert!(window.diff.inspection_marker_tags(false).is_empty());
+    assert!(window.diff().inspection_marker_tags(false).is_empty());
     window.window.destroy();
 }
 
@@ -6293,7 +6343,8 @@ fn full_boundary_marker_after_accept_scenario(
     window.enter_diff();
 
     let expected = |offset: i32| {
-        let view = window.diff.active_right_view();
+        let diff = window.diff();
+        let view = diff.active_right_view();
         let buffer = view.buffer();
         let iter = buffer.iter_at_offset(offset);
         let (strong, _) = view.cursor_locations(Some(&iter));
@@ -6301,31 +6352,31 @@ fn full_boundary_marker_after_accept_scenario(
     };
 
     window.focus_relative(1);
-    wait_for(|| window.diff.panes_ready());
-    assert_eq!(window.diff.full_boundary_marker(true), (true, Some(0)));
+    wait_for(|| window.diff().panes_ready());
+    assert_eq!(window.diff().full_boundary_marker(true), (true, Some(0)));
     assert_eq!(
-        window.diff.full_boundary_marker_geometry(true),
+        window.diff().full_boundary_marker_geometry(true),
         Some(expected(0))
     );
 
     window.accept_focused();
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     assert_eq!(
-        window.diff.full_boundary_marker(true),
+        window.diff().full_boundary_marker(true),
         (true, Some(27)),
         "the marker must move to the remaining insertion"
     );
     assert_eq!(
-        window.diff.full_boundary_marker_geometry(true),
+        window.diff().full_boundary_marker_geometry(true),
         Some(expected(27)),
         "the marker row must match the rewritten pane"
     );
 
     window.undo_accept();
-    wait_for(|| window.diff.panes_ready());
-    assert_eq!(window.diff.full_boundary_marker(true), (true, Some(0)));
+    wait_for(|| window.diff().panes_ready());
+    assert_eq!(window.diff().full_boundary_marker(true), (true, Some(0)));
     assert_eq!(
-        window.diff.full_boundary_marker_geometry(true),
+        window.diff().full_boundary_marker_geometry(true),
         Some(expected(0)),
         "undo must restore the marker row"
     );
@@ -6355,26 +6406,27 @@ fn full_boundary_marker_scroll_scenario(app: &adw::Application, dir: &Path, stor
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
     let expected_offset = window
-        .diff
+        .diff()
         .active_right_view()
         .buffer()
         .iter_at_line(12)
         .unwrap()
         .offset();
     assert_eq!(
-        window.diff.full_boundary_marker(true),
+        window.diff().full_boundary_marker(true),
         (true, Some(expected_offset))
     );
 
-    let scroller = window.diff.full_scrollers()[1];
+    let diff = window.diff();
+    let scroller = diff.full_scrollers()[1];
     let vertical = scroller.vadjustment();
     let before_value = vertical.value();
-    let before = window.diff.full_boundary_marker_allocation(true).unwrap();
+    let before = window.diff().full_boundary_marker_allocation(true).unwrap();
     vertical.set_value(before_value + 42.0);
-    wait_for(|| window.diff.full_boundary_marker_allocation(true) != Some(before));
-    let after = window.diff.full_boundary_marker_allocation(true).unwrap();
+    wait_for(|| window.diff().full_boundary_marker_allocation(true) != Some(before));
+    let after = window.diff().full_boundary_marker_allocation(true).unwrap();
     let delta = vertical.value() - before_value;
     assert!(
         (f64::from(before.1 - after.1) - delta).abs() <= 1.0,
@@ -6387,13 +6439,13 @@ fn full_boundary_marker_scroll_scenario(app: &adw::Application, dir: &Path, stor
     );
 
     vertical.set_value(before_value);
-    wait_for(|| window.diff.full_boundary_marker_allocation(true) == Some(before));
+    wait_for(|| window.diff().full_boundary_marker_allocation(true) == Some(before));
     let horizontal = scroller.hadjustment();
     let before_value = horizontal.value();
-    let before = window.diff.full_boundary_marker_allocation(true).unwrap();
+    let before = window.diff().full_boundary_marker_allocation(true).unwrap();
     horizontal.set_value(before_value + 40.0);
-    wait_for(|| window.diff.full_boundary_marker_allocation(true) != Some(before));
-    let after = window.diff.full_boundary_marker_allocation(true).unwrap();
+    wait_for(|| window.diff().full_boundary_marker_allocation(true) != Some(before));
+    let after = window.diff().full_boundary_marker_allocation(true).unwrap();
     let delta = horizontal.value() - before_value;
     assert!(
         (f64::from(before.0 - after.0) - delta).abs() <= 1.0,
@@ -6418,15 +6470,15 @@ fn focused_line_number_scenario(app: &adw::Application, dir: &Path, store: &Snap
     window.set_editor_text("a\nB\nC\n");
     window.persist(None).unwrap();
     window.enter_diff();
-    assert_eq!(window.diff.full_line_number_strong(false), None);
-    assert_eq!(window.diff.full_line_number_strong(true), None);
+    assert_eq!(window.diff().full_line_number_strong(false), None);
+    assert_eq!(window.diff().full_line_number_strong(true), None);
     window.focus_relative(1);
-    assert_eq!(window.diff.full_line_number_strong(false), Some((1, 3)));
-    assert_eq!(window.diff.full_line_number_strong(true), Some((1, 3)));
+    assert_eq!(window.diff().full_line_number_strong(false), Some((1, 3)));
+    assert_eq!(window.diff().full_line_number_strong(true), Some((1, 3)));
 
     window.accept_focused();
-    assert_eq!(window.diff.full_line_number_strong(false), None);
-    assert_eq!(window.diff.full_line_number_strong(true), None);
+    assert_eq!(window.diff().full_line_number_strong(false), None);
+    assert_eq!(window.diff().full_line_number_strong(true), None);
     window.window.destroy();
 
     // An empty hunk side emphasises its single boundary row on both panes.
@@ -6439,8 +6491,8 @@ fn focused_line_number_scenario(app: &adw::Application, dir: &Path, store: &Snap
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    assert_eq!(window.diff.full_line_number_strong(false), Some((2, 3)));
-    assert_eq!(window.diff.full_line_number_strong(true), Some((2, 3)));
+    assert_eq!(window.diff().full_line_number_strong(false), Some((2, 3)));
+    assert_eq!(window.diff().full_line_number_strong(true), Some((2, 3)));
     window.window.destroy();
 }
 
@@ -6459,9 +6511,9 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    wait_for(|| window.diff.panes_ready());
+    wait_for(|| window.diff().panes_ready());
 
-    let unfocused = window.diff.full_marker_tags(false);
+    let unfocused = window.diff().full_marker_tags(false);
     assert_eq!(
         unfocused.len(),
         2,
@@ -6471,9 +6523,9 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
         unfocused.iter().all(|(_, tags)| has(tags, "based-word")),
         "the trailing marker must use the normal word layer: {unfocused:?}"
     );
-    assert!(window.diff.full_marker_tags(true).is_empty());
+    assert!(window.diff().full_marker_tags(true).is_empty());
 
-    let focused = window.diff.full_marker_tags(false);
+    let focused = window.diff().full_marker_tags(false);
     assert!(
         focused
             .iter()
@@ -6481,14 +6533,22 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
         "the focused trailing marker must use the strong red layer: {focused:?}"
     );
 
-    window.diff.inspect_button.emit_clicked();
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    window.diff().inspect_button.emit_clicked();
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     assert_eq!(
-        window.diff.inspection_marker_tags(false).len(),
+        window.diff().inspection_marker_tags(false).len(),
         2,
         "inspection must mark both blank lines of the final hunk"
     );
-    assert!(window.diff.inspection_marker_tags(true).is_empty());
+    assert!(window.diff().inspection_marker_tags(true).is_empty());
     window.window.destroy();
 
     // Removing a final newline marks the baseline pane instead.
@@ -6501,8 +6561,8 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    assert_eq!(window.diff.full_marker_tags(true).len(), 2);
-    assert!(window.diff.full_marker_tags(false).is_empty());
+    assert_eq!(window.diff().full_marker_tags(true).len(), 2);
+    assert!(window.diff().full_marker_tags(false).is_empty());
     window.window.destroy();
 
     // No trailing marker when both sides already end with a newline.
@@ -6515,7 +6575,7 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    let markers = window.diff.full_marker_tags(false);
+    let markers = window.diff().full_marker_tags(false);
     assert_eq!(
         markers.len(),
         1,
@@ -6535,14 +6595,14 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    let markers = window.diff.full_marker_tags(false);
+    let markers = window.diff().full_marker_tags(false);
     assert_eq!(
         markers.len(),
         3,
         "one leading and two trailing blank lines need markers: {markers:?}"
     );
-    window.diff.inspect_button.emit_clicked();
-    let markers = window.diff.inspection_marker_tags(false);
+    window.diff().inspect_button.emit_clicked();
+    let markers = window.diff().inspection_marker_tags(false);
     assert_eq!(
         markers.len(),
         3,
@@ -6567,11 +6627,11 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    assert!(window.diff.full_marker_tags(false).is_empty());
-    assert!(window.diff.full_marker_tags(true).is_empty());
-    window.diff.inspect_button.emit_clicked();
-    assert!(window.diff.inspection_marker_tags(false).is_empty());
-    assert!(window.diff.inspection_marker_tags(true).is_empty());
+    assert!(window.diff().full_marker_tags(false).is_empty());
+    assert!(window.diff().full_marker_tags(true).is_empty());
+    window.diff().inspect_button.emit_clicked();
+    assert!(window.diff().inspection_marker_tags(false).is_empty());
+    assert!(window.diff().inspection_marker_tags(true).is_empty());
     window.window.destroy();
 
     // The mirror insertion at EOF leaves the baseline side's final newline
@@ -6585,11 +6645,11 @@ fn trailing_blank_marker_scenario(app: &adw::Application, dir: &Path, store: &Sn
     window.persist(None).unwrap();
     window.enter_diff();
     window.focus_relative(1);
-    assert!(window.diff.full_marker_tags(false).is_empty());
-    assert!(window.diff.full_marker_tags(true).is_empty());
-    window.diff.inspect_button.emit_clicked();
-    assert!(window.diff.inspection_marker_tags(false).is_empty());
-    assert!(window.diff.inspection_marker_tags(true).is_empty());
+    assert!(window.diff().full_marker_tags(false).is_empty());
+    assert!(window.diff().full_marker_tags(true).is_empty());
+    window.diff().inspect_button.emit_clicked();
+    assert!(window.diff().inspection_marker_tags(false).is_empty());
+    assert!(window.diff().inspection_marker_tags(true).is_empty());
     window.window.destroy();
 }
 
@@ -6608,32 +6668,32 @@ fn full_boundary_marker_scenario(app: &adw::Application, dir: &Path, store: &Sna
 
     // The replacement hunk has content on both sides: no boundary marker.
     window.focus_relative(1);
-    assert_eq!(window.diff.full_boundary_marker(false), (false, None));
-    assert_eq!(window.diff.full_boundary_marker(true), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(false), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(true), (false, None));
 
     // The insertion leaves the baseline side empty; mark its line boundary
     // (the empty line after delta, at character offset 23).
     window.focus_relative(1);
-    assert_eq!(window.diff.full_boundary_marker(false), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(false), (false, None));
     assert_eq!(
-        window.diff.full_boundary_marker(true),
+        window.diff().full_boundary_marker(true),
         (true, Some(23)),
         "the insertion boundary must be marked on the baseline side"
     );
     gtk::test_widget_wait_for_draw(&window.window);
     assert!(
-        window.diff.full_boundary_marker_ready(true),
+        window.diff().full_boundary_marker_ready(true),
         "the boundary marker must be mapped and sized"
     );
     assert_eq!(
-        window.diff.full_boundary_marker_width(true),
+        window.diff().full_boundary_marker_width(true),
         3,
         "the boundary marker must be three pixels wide"
     );
 
     // Moving back to the replacement clears it again.
     window.focus_relative(-1);
-    assert_eq!(window.diff.full_boundary_marker(true), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(true), (false, None));
     window.window.destroy();
 
     // A pure deletion marks the live pane instead.
@@ -6648,22 +6708,38 @@ fn full_boundary_marker_scenario(app: &adw::Application, dir: &Path, store: &Sna
     window.enter_diff();
     window.focus_relative(1);
     assert_eq!(
-        window.diff.full_boundary_marker(false),
+        window.diff().full_boundary_marker(false),
         (true, Some(4)),
         "the deletion boundary must be marked on the live side"
     );
-    assert_eq!(window.diff.full_boundary_marker(true), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(true), (false, None));
     gtk::test_widget_wait_for_draw(&window.window);
-    assert!(window.diff.full_boundary_marker_ready(false));
-    assert_eq!(window.diff.full_boundary_marker_width(false), 3);
+    assert!(window.diff().full_boundary_marker_ready(false));
+    assert_eq!(window.diff().full_boundary_marker_width(false), 3);
     // Returning from inspection restores the marker in the retained full view.
-    window.diff.inspect_button.emit_clicked();
-    assert!(window.diff_state.borrow().as_ref().unwrap().is_inspecting());
-    window.diff.exit_button.emit_clicked();
-    assert!(!window.diff_state.borrow().as_ref().unwrap().is_inspecting());
+    window.diff().inspect_button.emit_clicked();
+    assert!(
+        window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
+    window.diff().exit_button.emit_clicked();
+    assert!(
+        !window
+            .active_tab()
+            .diff_state
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .is_inspecting()
+    );
     gtk::test_widget_wait_for_draw(&window.window);
-    assert_eq!(window.diff.full_boundary_marker(false), (true, Some(4)));
-    assert!(window.diff.full_boundary_marker_ready(false));
+    assert_eq!(window.diff().full_boundary_marker(false), (true, Some(4)));
+    assert!(window.diff().full_boundary_marker_ready(false));
     window.window.destroy();
 
     // An empty baseline still gets a boundary marker at offset zero.
@@ -6677,9 +6753,9 @@ fn full_boundary_marker_scenario(app: &adw::Application, dir: &Path, store: &Sna
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
-    assert_eq!(window.diff.full_boundary_marker(false), (false, None));
+    assert_eq!(window.diff().full_boundary_marker(false), (false, None));
     assert_eq!(
-        window.diff.full_boundary_marker(true),
+        window.diff().full_boundary_marker(true),
         (true, Some(0)),
         "an insertion into an empty baseline must mark offset zero"
     );
@@ -6719,12 +6795,12 @@ fn caret_navigation_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let assert_carets = |label: &str, right: Option<i32>, left: Option<i32>| {
         gtk::test_widget_wait_for_draw(&window.window);
         assert_eq!(
-            window.diff.inspection_caret(true),
+            window.diff().inspection_caret(true),
             (right.is_some(), right),
             "{label}: right caret"
         );
         assert_eq!(
-            window.diff.inspection_caret(false),
+            window.diff().inspection_caret(false),
             (left.is_some(), left),
             "{label}: left caret"
         );
@@ -6732,11 +6808,11 @@ fn caret_navigation_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
             if offset.is_some() {
                 let is_right = side == "right";
                 assert!(
-                    window.diff.inspection_caret_ready(is_right),
+                    window.diff().inspection_caret_ready(is_right),
                     "{label}: {side} caret was not mapped and sized"
                 );
                 assert_eq!(
-                    window.diff.inspection_caret_width(is_right),
+                    window.diff().inspection_caret_width(is_right),
                     3,
                     "{label}: {side} caret must be three pixels wide"
                 );
@@ -6758,33 +6834,33 @@ fn caret_navigation_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert!(press(Key::Up));
     assert_carets("previous diff via key", None, Some(0));
 
-    window.diff.previous_button.emit_clicked();
+    window.diff().previous_button.emit_clicked();
     assert_carets("previous diff via button", Some(0), None);
-    window.diff.next_button.emit_clicked();
+    window.diff().next_button.emit_clicked();
     assert_carets("next diff via button", None, Some(0));
-    window.diff.next_button.emit_clicked();
+    window.diff().next_button.emit_clicked();
     assert_carets("next diff via button again", Some(0), None);
 
     window.window.destroy();
 }
 
-fn script_output_window_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    // An empty, untitled window is reused in place for script output.
+fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    // An empty, untitled tab is reused in place for script output.
     let window = AppWindow::with_store(app, store.clone());
-    let before = super::WINDOWS.with_borrow(Vec::len);
+    assert_eq!(window.tab_view.n_pages(), 1);
     let output = crate::core::scripts::ScriptOutput {
         stdout: "hello world\nline2\n".to_string(),
         stderr: "Processed 2 items\n".to_string(),
     };
-    window.open_script_output_window("prompt-packer-2026-11-22-090000.md".to_string(), output);
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before);
+    window.open_script_output_tab("prompt-packer-2026-11-22-090000.md".to_string(), output);
+    assert_eq!(window.tab_view.n_pages(), 1);
 
     assert_eq!(
         window.window.title().as_deref(),
         Some("●  prompt-packer-2026-11-22-090000.md")
     );
-    assert!(!window.flags.read_only.get());
-    assert!(window.flags.dirty.get());
+    assert!(!window.active_tab().flags.read_only.get());
+    assert!(window.active_tab().flags.dirty.get());
     assert_eq!(window.current_text(), "hello world\nline2\n");
     assert_eq!(
         window
@@ -6797,28 +6873,27 @@ fn script_output_window_scenario(app: &adw::Application, dir: &Path, store: &Sna
         Some("ℹ️  Processed 2 items")
     );
 
-    // Running again from a non-empty window opens a new window instead.
+    // Running again from a non-empty tab opens a new tab instead.
     let tabbed = crate::core::scripts::ScriptOutput {
         stdout: "col1\tcol2\n".to_string(),
         stderr: String::new(),
     };
-    window.open_script_output_window("tabbed-2026-11-22-090000.txt".to_string(), tabbed);
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before + 1);
-    let ro_window = super::WINDOWS.with_borrow(|windows| windows.last().unwrap().clone());
-    assert!(ro_window.flags.read_only.get());
+    window.open_script_output_tab("tabbed-2026-11-22-090000.txt".to_string(), tabbed);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert!(window.active_tab().flags.read_only.get());
     assert_eq!(
-        ro_window.window.title().as_deref(),
+        window.window.title().as_deref(),
         Some("●  tabbed-2026-11-22-090000.txt (Read-Only)")
     );
-    assert_eq!(ro_window.current_text(), "col1\tcol2\n");
-    ro_window.window.destroy();
+    assert_eq!(window.current_text(), "col1\tcol2\n");
 
-    // Save As clears the untitled timestamped name and saves the file.
+    // Save As on Tab 1 clears the untitled timestamped name and saves the file.
+    window.select_relative_tab(-1);
     let saved = dir.join("script-saved.md");
     window.save_as_path(&saved, None);
-    assert!(window.untitled_name.borrow().is_none());
+    assert!(window.active_tab().untitled_name.borrow().is_none());
     assert_eq!(window.window.title().as_deref(), Some("script-saved.md"));
-    assert!(!window.flags.dirty.get());
+    assert!(!window.active_tab().flags.dirty.get());
     window.window.destroy();
 }
 
@@ -6847,74 +6922,93 @@ fn find_in_files_jump_scenario(app: &adw::Application, dir: &Path, store: &Snaps
         }
     };
 
-    // Even from an empty untitled window, clicking a match opens a new window
-    // (returns false -> keep dialog open) and jumps straight to the match.
     let window = AppWindow::with_store(app, store.clone());
-    let before = super::WINDOWS.with_borrow(Vec::len);
+    window.window.present();
+    // Clicking a match opens the file in a tab (reusing initial empty untitled tab) and jumps.
     assert!(!window.open_search_match(&first, jump(2, 5, "needle")));
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before + 1);
-    let first_win = super::WINDOWS.with_borrow(|windows| windows.last().unwrap().clone());
-    let (start, end) = first_win.editor_buffer.selection_bounds().unwrap();
-    assert_eq!(first_win.editor_buffer.text(&start, &end, false), "needle");
-    assert_eq!(start.line(), 1);
+    assert_eq!(window.tab_view.n_pages(), 1);
+    {
+        let tab = window.active_tab();
+        let (start, end) = tab.editor_buffer.selection_bounds().unwrap();
+        assert_eq!(tab.editor_buffer.text(&start, &end, false), "needle");
+        assert_eq!(start.line(), 1);
+    }
 
-    // Jumping to a second file opens another new window (returns false -> keep dialog open).
+    // Jumping to a second file opens a second tab.
     assert!(!window.open_search_match(&second, jump(3, 6, "needle")));
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before + 2);
-    let second_win = super::WINDOWS.with_borrow(|windows| windows.last().unwrap().clone());
-    let (start, end) = second_win.editor_buffer.selection_bounds().unwrap();
-    assert_eq!(second_win.editor_buffer.text(&start, &end, false), "needle");
-    assert_eq!(start.line(), 2);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    {
+        let tab = window.active_tab();
+        let (start, end) = tab.editor_buffer.selection_bounds().unwrap();
+        assert_eq!(tab.editor_buffer.text(&start, &end, false), "needle");
+        assert_eq!(start.line(), 2);
+    }
 
-    // Jumping back to an already-open file in another window raises it (returns false -> keep dialog open).
-    assert!(!second_win.open_search_match(&first, jump(1, 0, "alpha")));
-    assert_eq!(super::WINDOWS.with_borrow(Vec::len), before + 2);
-    let (start, end) = first_win.editor_buffer.selection_bounds().unwrap();
-    assert_eq!(first_win.editor_buffer.text(&start, &end, false), "alpha");
-
-    // Jumping to a match in the searching window's own open document returns true (-> close dialog).
-    assert!(first_win.open_search_match(&first, jump(2, 5, "needle")));
+    // Jumping back to an already-open file focuses its tab and returns true.
+    assert!(window.open_search_match(&first, jump(1, 0, "alpha")));
+    assert_eq!(window.tab_view.n_pages(), 2);
+    {
+        let tab = window.active_tab();
+        let (start, end) = tab.editor_buffer.selection_bounds().unwrap();
+        assert_eq!(tab.editor_buffer.text(&start, &end, false), "alpha");
+    }
     assert_eq!(stale.get(), 0);
 
-    // An edit to an open buffer can invalidate the old position. Do not
-    // move the selection or close the dialog when revalidation fails.
-    first_win
+    // An edit to an open buffer invalidates the old position and is visible to dirty_open_buffers.
+    {
+        let tab = window.active_tab();
+        tab.editor_buffer
+            .insert(&mut tab.editor_buffer.start_iter(), "unrelated\n");
+    }
+    let dirty_map = super::dirty_open_buffers();
+    assert!(dirty_map.contains_key(&first.canonicalize().unwrap()));
+    let before_selection = window
+        .active_tab()
         .editor_buffer
-        .insert(&mut first_win.editor_buffer.start_iter(), "unrelated\n");
-    let before_selection = first_win.editor_buffer.selection_bounds().unwrap();
-    assert!(!first_win.open_search_match(&first, jump(2, 5, "needle")));
+        .selection_bounds()
+        .unwrap();
+    assert!(!window.open_search_match(&first, jump(2, 5, "needle")));
     assert_eq!(
-        first_win.editor_buffer.selection_bounds().unwrap(),
+        window
+            .active_tab()
+            .editor_buffer
+            .selection_bounds()
+            .unwrap(),
         before_selection
     );
     assert_eq!(stale.get(), 1);
 
     // Unopened files must be validated against the text actually loaded too.
     assert!(!window.open_search_match(&stale_file, jump(1, 0, "needle")));
-    let stale_win = super::WINDOWS.with_borrow(|windows| windows.last().unwrap().clone());
     assert_eq!(stale.get(), 2);
-    assert!(stale_win.editor_buffer.selection_bounds().is_none());
-    assert_eq!(stale_win.editor_buffer.cursor_position(), 0);
-    assert!(stale_win.open_search_match(&stale_file, jump(2, 0, "needle")));
+    assert!(
+        window
+            .active_tab()
+            .editor_buffer
+            .selection_bounds()
+            .is_none()
+    );
+    assert_eq!(window.active_tab().editor_buffer.cursor_position(), 0);
+    assert!(window.open_search_match(&stale_file, jump(2, 0, "needle")));
 
-    // The bytes on disk can still match while the editor text no longer does.
+    // Tabbed file: Convert Tabs changes the buffer so the original tabbed match becomes stale.
     assert!(!window.open_search_match(&tabbed, jump(1, 0, "needle\tphrase")));
-    let tabbed_win = super::WINDOWS.with_borrow(|windows| windows.last().unwrap().clone());
     assert_eq!(stale.get(), 2);
-    wait_for(|| tabbed_win.window.visible_dialog().is_some());
-    let dialog = tabbed_win.window.visible_dialog().unwrap();
+    wait_for(|| window.window.visible_dialog().is_some());
+    let dialog = window.window.visible_dialog().unwrap();
     find_response_button(dialog.upcast_ref(), "Yes")
         .unwrap()
         .emit_clicked();
-    wait_for(|| tabbed_win.window.visible_dialog().is_none());
-    assert_eq!(tabbed_win.current_text(), "needle phrase\n");
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(window.current_text(), "needle phrase\n");
     assert_eq!(stale.get(), 3);
-    assert!(tabbed_win.editor_buffer.selection_bounds().is_none());
+    assert!(
+        window
+            .active_tab()
+            .editor_buffer
+            .selection_bounds()
+            .is_none()
+    );
 
-    tabbed_win.window.destroy();
-    stale_win.window.destroy();
-
-    second_win.window.destroy();
-    first_win.window.destroy();
     window.window.destroy();
 }

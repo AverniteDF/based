@@ -111,7 +111,7 @@ impl AppWindow {
     }
 
     /// Lazily create and wire `tab`'s `DiffPage` on first Diff Mode entry.
-    fn ensure_diff_page(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> Rc<DiffPage> {
+    pub(super) fn ensure_diff_page(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> Rc<DiffPage> {
         if let Some(diff) = tab.diff_page() {
             return diff;
         }

@@ -1,4 +1,27 @@
-# Using notediff
+# Using Based
+
+## Tabs and File Explorer
+
+- **Single-window tabbed editing:** Based runs as a single window with a tab
+  bar (`adw::TabBar` + `adw::TabView`). **Ctrl+N** opens a new empty untitled
+  tab; **Ctrl+O** (or the header Open menu) opens a file in a new tab, reusing
+  the active tab if it is untouched, empty and untitled. Both remain enabled
+  even while the active tab is in Diff Mode.
+- **Tab navigation and closing:** Switch tabs with the tab bar,
+  **Ctrl+Tab** / **Ctrl+Page_Down** (next tab), or
+  **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). **Ctrl+W** closes only
+  the active tab (prompting if dirty or reviewing); closing the last tab opens
+  a fresh empty untitled tab. **Ctrl+Q** or closing the window steps
+  sequentially through each dirty tab or tab with uncommitted accepted review
+  changes.
+- **File Explorer (`Ctrl+B` / `Ctrl+Shift+O`):** A collapsible folder-scoped
+  sidebar, hidden by default until toggled with **Ctrl+B** (or the header
+  sidebar button) or opened via **Ctrl+Shift+O** / **Open Folder…** / a
+  command-line directory argument. Directories expand lazily on click/Enter;
+  clicking a file opens it in a tab (or focuses its existing tab). The sidebar
+  header provides **Open Folder…**, **Refresh**, **Show Hidden Files**, and
+  **Hide Explorer**. When a folder is open in the Explorer, **Find in Files…**
+  defaults to that folder.
 
 ## Using the editor
 
@@ -54,15 +77,15 @@ notes for details and workarounds.
   toast says **Document is identical with its file on disk**, preserving the
   cursor, scroll position and undo history. Reloading follows the usual
   Convert Tabs and read-only rules.
-  Recent paths are kept in `$XDG_DATA_HOME/notediff/recent` (normally
-  `~/.local/share/notediff/recent`). A missing file is removed only when the
+  Recent paths are kept in `$XDG_DATA_HOME/based/recent` (normally
+  `~/.local/share/based/recent`). A missing file is removed only when the
   Open menu is used, so opening the editor does not scan the list at startup.
   Paths on a temporarily unavailable shared volume are kept; renaming or
   moving a file or using Save As updates the list to its new path. Only
   absolute UTF-8 paths without control characters are remembered.
 - The system file chooser's **Open files read-only** checkbox belongs to the
   desktop portal and only restricts file access for sandboxed apps. It does not
-  put notediff into Read-Only mode and does not stop changes from being saved;
+  put Based into Read-Only mode and does not stop changes from being saved;
   use the status-bar **Read Only** toggle to lock a document instead.
 - **Copy Selected Text** (copy icon immediately right of Open File) copies the
   editor selection, or the selection in the last-focused visible Diff Mode or
@@ -98,7 +121,7 @@ notes for details and workarounds.
 - Save with **Ctrl+S**, Save As with **Ctrl+Shift+S**. Save As is unavailable
   while Diff Mode is showing, as are New File, Open File and Rename or Move;
   finish or close the review first. When a file that has a baseline is saved
-  under a new path, notediff offers to copy the baseline to the new file
+  under a new path, Based offers to copy the baseline to the new file
   (**Copy Baseline**); the original keeps its own. If the chosen path is
   already open in another window, Save As is refused with **Could not save**
   and `That file is already open in another window.` and neither document
@@ -182,7 +205,7 @@ notes for details and workarounds.
   If it no longer matches, the selection is left alone. The toast says
   **Aborted stale search** and the Find in Files status bar says **This match
   is out of date. Search again to refresh results.** If the target is in Diff
-  Mode, notediff says **Leave Diff Mode to jump to the search
+  Mode, Based says **Leave Diff Mode to jump to the search
   match**. The dialog stays open unless the result jumps within the searching
   window. Find in Files is available in Diff Mode as well.
 - Click or drag the line-number gutter to select whole lines. The same works
@@ -267,7 +290,7 @@ notes for details and workarounds.
   a single unit (seconds, minutes or hours), with **just now** shown during the
   first second instead of `0 seconds ago`. It appears after the first edit
   and resets when a file is opened or reloaded.
-- notediff has a **no tab characters** policy. Opening a file that contains
+- Based has a **no tab characters** policy. Opening a file that contains
   tabs shows a **Convert Tabs** prompt with **Cancel**, **Yes** (red), and
   **No (Read Only)** (blue, the default for Enter). **Yes** replaces each tab with one
   space (the document opens with unsaved changes), **No (Read Only)** opens the
@@ -282,7 +305,7 @@ notes for details and workarounds.
    instead), or indents each selected non-blank line by one space.
    **Shift+Tab** removes one leading space from the selected lines (or the
    current line when nothing is selected).
-- **About notediff** (menu) shows everything at once: the version (a blue
+- **About Based** (menu) shows everything at once: the version (a blue
   button; click it to copy the version number), a short description, the
   release date, the copyright line and the no-warranty / MIT License notice.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
@@ -310,12 +333,12 @@ notes for details and workarounds.
   cleared out again, closes without a prompt. A saved file whose text again
   matches what is on disk (for example after undoing every edit) is not
   considered modified either.
-- notediff starts with a dark, low-glare theme. Choose Light or an installed user theme in
+- Based starts with a dark, low-glare theme. Choose Light or an installed user theme in
   **Manage App…**, **Appearance** tab; it applies to every window at
   once and is remembered. Editor and diff text (and their line numbers) are
   slightly larger than the rest of the interface and use JetBrains Mono when it is
   installed, falling back to the system monospace font (see Appearance settings).
-- On window focus, and before entering Diff Mode, notediff compares the file's
+- On window focus, and before entering Diff Mode, Based compares the file's
   modification time with the last read and offers to reload or keep the
   in-memory draft. Reloading follows the no-tab policy described above.
   The focus check also works in Diff Mode. Reloading returns to the editor
@@ -475,7 +498,7 @@ entire non-empty side uses the stronger focused-red background, and Right
 accepts the whole block in one undo
 step. Up/Down moves to another change, not between lines of that block. Unequal
 multiline replacements — and unrelated equal-length multiline blocks that share
-no meaningful unchanged text — remain atomic: notediff does not guess which
+no meaningful unchanged text — remain atomic: Based does not guess which
 lines should be paired.
 Use full Diff Mode to accept a whole hunk at once.
 
@@ -555,15 +578,15 @@ applying font fields replaces both font settings globally.
 
 ### Themes
 
-The **Appearance** tab of **Manage App…** lists **notediff Dark** (default),
-**notediff Light**, then installed user themes, each with a small gutter-and-text
+The **Appearance** tab of **Manage App…** lists **Based Dark** (default),
+**Based Light**, then installed user themes, each with a small gutter-and-text
 sample. Click a row to change every open window immediately. The selected ID is
-saved in `$XDG_DATA_HOME/notediff/theme` (normally
-`~/.local/share/notediff/theme`).
+saved in `$XDG_DATA_HOME/based/theme` (normally
+`~/.local/share/based/theme`).
 
 #### User themes
 
-Each immediate subdirectory of `$XDG_DATA_HOME/notediff/themes` is one bundle:
+Each immediate subdirectory of `$XDG_DATA_HOME/based/themes` is one bundle:
 
 ```
 cola-n-cream/
@@ -584,18 +607,18 @@ Blank lines and whole-line `#` comments are allowed. Values are unquoted text;
 unknown or repeated keys, empty values and control characters are errors.
 `mode` is exactly `dark` or `light`. IDs start with an ASCII lowercase letter,
 contain only lowercase letters, digits and hyphens, and have at most 64 bytes.
-`dark`, `light` and the `notediff-` prefix are reserved. Names/descriptions display
+`dark`, `light` and the `based-` prefix are reserved. Names/descriptions display
 as plain text. No palette values belong in the descriptor.
 
 `scheme.xml` is a normal GtkSourceView 5 style scheme whose ID must be
 `user-<descriptor-id>` (for this example, `user-cola-n-cream`). It supplies the
 editor text, selection, cursor, current-line, gutter, bracket and review
-colours. notediff renders documents as plain text, so syntax (`def:*` or
+colours. Based renders documents as plain text, so syntax (`def:*` or
 language-prefixed) styles are not needed. Default GtkSourceView search paths
-remain available for parent schemes. Bundles cannot depend on other notediff
+remain available for parent schemes. Bundles cannot depend on other Based
 user bundles; each is loaded by its own manager. A bundle without a line-number
-sentinel loads its exact `scheme.xml`; when a sentinel is present, notediff
-writes a sanitized copy to `$XDG_DATA_HOME/notediff/styles/<scheme-id>.xml`
+sentinel loads its exact `scheme.xml`; when a sentinel is present, Based
+writes a sanitized copy to `$XDG_DATA_HOME/based/styles/<scheme-id>.xml`
 and loads that copy. The bundle's `scheme.xml` remains the source of truth.
 
 The Cola & Cream example deliberately pairs `mode = dark` (dark application
@@ -610,9 +633,9 @@ percentage such as `70%`:
 <style name="line-numbers" foreground="70%" background="gutter-bg"/>
 ```
 
-`auto`, a missing value and a blank value mean 50% opacity. notediff derives the
+`auto`, a missing value and a blank value mean 50% opacity. Based derives the
 normal gutter colour from the `current-line-number` foreground at that opacity.
-These sentinels are notediff extensions, not GtkSourceView colours; notediff
+These sentinels are Based extensions, not GtkSourceView colours; Based
 sanitizes them before loading the scheme. An explicit `line-numbers` colour
 always wins, and a parent scheme's explicit colour counts as defined unless the
 theme uses a sentinel. Invalid percentages fall back to `auto`.
@@ -624,19 +647,19 @@ affects normal line numbers only; focused Diff Mode numbers use the full
 
 The project includes four example bundles: **Cola & Cream**, **Forest Dusk**,
 **Grape Bubblegum** and **Slate Haze**. `./install.sh` copies any missing
-example themes into `$XDG_DATA_HOME/notediff/themes/` automatically (without
+example themes into `$XDG_DATA_HOME/based/themes/` automatically (without
 overwriting existing directories). To copy or restore them manually from the
 project root:
 
 ```bash
-themes="${XDG_DATA_HOME:-$HOME/.local/share}/notediff/themes"
+themes="${XDG_DATA_HOME:-$HOME/.local/share}/based/themes"
 for theme in cola-n-cream forest-dusk grape-bubblegum slate-haze; do
   mkdir -p "$themes/$theme"
   cp "examples/themes/$theme/theme.conf" "examples/themes/$theme/scheme.xml" "$themes/$theme/"
 done
 ```
 
-**Restart notediff after installing, editing or removing bundles.** The catalog,
+**Restart Based after installing, editing or removing bundles.** The catalog,
 loaded schemes and palettes are retained for the process lifetime; there is no
 live file monitor, Reload button or in-app installer. The Appearance picker and
 theme cycling use the same order: Dark, Light, then bundle directory names sorted case-sensitively
@@ -649,31 +672,31 @@ and on standard error. A missing themes directory is normal. An unavailable save
 ID selects Dark without overwriting the saved preference until another selection.
 
 Review highlights use four dedicated XML styles, with two standard palettes.
-The built-in **notediff Dark** and **notediff Light** schemes include these styles
+The built-in **Based Dark** and **Based Light** schemes include these styles
 as a reference; user bundles may omit any or all of them and inherit the standard
 palette for their declared mode. Dark-mode themes use white foreground
 (`#ffffff`); light-mode themes use black foreground (`#000000`):
 
 | XML style | Dark background | Light background |
 | --- | --- | --- |
-| `notediff:hunk` | `#664400` | `#fff0c2` |
-| `notediff:word` | `#8a5a00` | `#ffd477` |
-| `notediff:focused-hunk` | `#702020` | `#fad6d6` |
-| `notediff:focused-word` | `#ad3030` | `#f39a9a` |
+| `based:hunk` | `#664400` | `#fff0c2` |
+| `based:word` | `#8a5a00` | `#ffd477` |
+| `based:focused-hunk` | `#702020` | `#fad6d6` |
+| `based:focused-word` | `#ad3030` | `#f39a9a` |
 
 For example, add this inside a bundle's `scheme.xml` to override a review style:
 
 ```xml
-<style name="notediff:hunk" foreground="#ffffff" background="#664400"/>
+<style name="based:hunk" foreground="#ffffff" background="#664400"/>
 ```
 
-The dirty header uses a separate `notediff:accent` colour. The standard accents
+The dirty header uses a separate `based:accent` colour. The standard accents
 are `#e0b36b` for dark themes and `#b36605` for light themes; the built-in
 schemes show them as examples. User bundles may omit the style to use the
 mode-standard accent, or override it:
 
 ```xml
-<style name="notediff:accent" foreground="#e0b36b"/>
+<style name="based:accent" foreground="#e0b36b"/>
 ```
 
 Both full diff and inspection use these exact, opaque foreground/background
@@ -690,7 +713,7 @@ editing XML, as for other theme changes.
 Theme previews show the gutter and a non-selected sample line. The gutter uses
 the scheme's normal `line-numbers` colour, including its dimness; the sample text
 uses the `text` colour with a readability fallback. The dirty-header
-tint mixes `notediff:accent` with the header background at 35%. Normal editor
+tint mixes `based:accent` with the header background at 35%. Normal editor
 text is preserved, so an arbitrary user scheme can still contain poor colour
 combinations (low base-text contrast is diagnosed). No automatic guarantee is
 made for every theme style or the libadwaita header across all system settings.
@@ -703,15 +726,15 @@ numbers, spaces, hyphens and underscores, must start with a letter or underscore
 and must not be empty. The list is limited to 256 UTF-8 bytes. Font size is a whole
 number from 6 to 48 pt. Defaults are `JetBrains Mono, monospace` and 12 pt.
 
-**Restore Defaults** at the bottom left immediately restores **notediff Dark**
+**Restore Defaults** at the bottom left immediately restores **Based Dark**
 and the default font family and size for all windows, and remembers both settings.
 It also resets this dialog's font fields, discarding unapplied edits; font drafts
 in other open Appearance dialogs are left alone. There is no confirmation, and
 installed user themes are not removed. If a setting cannot be saved, it still
 applies for this session and a warning is shown.
 
-The app writes `$XDG_DATA_HOME/notediff/appearance` (normally
-`~/.local/share/notediff/appearance`):
+The app writes `$XDG_DATA_HOME/based/appearance` (normally
+`~/.local/share/based/appearance`):
 
 ```
 font_family = Fira Code, monospace
@@ -729,14 +752,14 @@ future work; the font size here is an application-wide preference.
 Baselines live under:
 
 ```
-$XDG_DATA_HOME/notediff/snapshots/
-# normally ~/.local/share/notediff/snapshots/
+$XDG_DATA_HOME/based/snapshots/
+# normally ~/.local/share/based/snapshots/
 ```
 
 The store mirrors the canonical absolute path of each document. For example:
 
 ```
-~/.local/share/notediff/snapshots/home/you/notes/todo.md
+~/.local/share/based/snapshots/home/you/notes/todo.md
 ```
 
 Each baseline is an exact byte-for-byte copy of the text, with no metadata or
@@ -747,7 +770,7 @@ Snapshot writes and live-file saves use a short-lived hidden temporary file and
 a rename. A failure while writing the temporary file leaves the original file
 untouched. Only live-file saves can fall back to direct writes if a shared
 mount rejects the rename. New baseline files and directories are private to the
-current user. The store root is secured when notediff next writes a baseline;
+current user. The store root is secured when Based next writes a baseline;
 if you have an existing store, make sure its root is accessible only to your
 user rather than waiting for another write. Also check any backups or copies
 of the store.
@@ -766,7 +789,7 @@ Deleting an orphan discards only a baseline; live files are never touched.
 
 ### Re-linking baselines
 
-If a file is renamed or moved outside notediff, its baseline is left behind as
+If a file is renamed or moved outside Based, its baseline is left behind as
 an orphan and the file shows **Create Baseline**. Open the file, then open
 **Manage App… → Baseline Snapshots**: a banner at the top shows the current document and
 whether linking is available. It is not available for an untitled document, or
@@ -792,7 +815,7 @@ for you.
 ## Run Script
 
 Press **F6** or choose **Run Script…** in the main menu to run an
-executable script and open its output in notediff. An empty untitled window is
+executable script and open its output in Based. An empty untitled window is
 reused; otherwise output opens in a new window without modifying the current
 document. **Run Script…** remains available while Diff Mode is open.
 
@@ -802,16 +825,16 @@ parameter passing, sandboxing details and language examples), see
 
 ### Discovering and choosing scripts
 
-notediff scans `$XDG_DATA_HOME/notediff/scripts/` (normally
-`~/.local/share/notediff/scripts/`) each time the dialog opens, so newly added
+Based scans `$XDG_DATA_HOME/based/scripts/` (normally
+`~/.local/share/based/scripts/`) each time the dialog opens, so newly added
 or edited scripts appear immediately without restarting. Click **Browse…** in
 the dialog header to pick any executable script elsewhere on disk.
 
 The last-selected script, each script's parameter drafts, any overridden
 sandbox mode, and the chosen writable folder are saved automatically when
 you switch scripts, close the dialog, or click **Run**. They are kept in
-`$XDG_DATA_HOME/notediff/script-state` (normally
-`~/.local/share/notediff/script-state`) and restored across restarts. Click
+`$XDG_DATA_HOME/based/script-state` (normally
+`~/.local/share/based/script-state`) and restored across restarts. Click
 **Presets** beside a script's title to save the current parameters and sandbox
 mode as a named preset for that script (saving with an existing name
 overwrites it), load a saved preset, delete a preset by activating its trashcan
@@ -830,15 +853,15 @@ The repository includes three example scripts under `examples/scripts/`:
   top words of a text file; useful as a compact template for your own scripts.
 
 `./install.sh` copies any missing example scripts into
-`$XDG_DATA_HOME/notediff/scripts/` automatically (without overwriting existing
-files), installs `docs/scripts.md` into `$XDG_DATA_HOME/notediff/docs/`, and
-seeds any missing example presets for `prompt-packer.py` (**Create a notediff
+`$XDG_DATA_HOME/based/scripts/` automatically (without overwriting existing
+files), installs `docs/scripts.md` into `$XDG_DATA_HOME/based/docs/`, and
+seeds any missing example presets for `prompt-packer.py` (**Create a Based
 Script!** and **Greenfield Project Development**) into `script-state` without
 overwriting existing presets of the same name. To copy or restore the example
 scripts manually from the project root:
 
 ```bash
-scripts="${XDG_DATA_HOME:-$HOME/.local/share}/notediff/scripts"
+scripts="${XDG_DATA_HOME:-$HOME/.local/share}/based/scripts"
 mkdir -p "$scripts"
 cp examples/scripts/prompt-packer.py examples/scripts/folder-search.py \
    examples/scripts/file-stats.py "$scripts/"
@@ -848,13 +871,13 @@ chmod +x "$scripts/prompt-packer.py" "$scripts/folder-search.py" "$scripts/file-
 ### Script metadata comment block
 
 A script may include a metadata block near the top (within the first 64 KiB)
-delimited by `--- notediff-script ---` and `--- end-notediff-script ---` inside
+delimited by `--- based-script ---` and `--- end-based-script ---` inside
 `#`, `//` or `--` comments. Scripts without a block still run with no input
 fields.
 
 ```python
 #!/usr/bin/env python3
-# --- notediff-script ---
+# --- based-script ---
 # name = LLM Prompt Packer
 # description = Pack files and project folders into a single Markdown prompt.
 # sandbox = read-only
@@ -872,7 +895,7 @@ fields.
 # type = bool
 # arg = --verbose
 # default = false
-# --- end-notediff-script ---
+# --- end-based-script ---
 ```
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
@@ -892,10 +915,10 @@ Each `[field.<id>]` section defines one input widget in declaration order:
 - `options` (required for `choice` and `slider`, separated by `|` or `,`), and
   `min` / `max` (integer bounds for `int`).
 
-Every field value is also passed via `NOTEDIFF_INPUT_<UPPER_ID>` (with `-`
+Every field value is also passed via `BASED_INPUT_<UPPER_ID>` (with `-`
 replaced by `_`; `1`/`0` for `bool`, newline-joined for `list`/`paths`),
-alongside `NOTEDIFF_CURRENT_FILE`, `NOTEDIFF_CURRENT_DIR`, `NOTEDIFF_SANDBOX`,
-and `NOTEDIFF_WRITABLE_DIR` (when applicable).
+alongside `BASED_CURRENT_FILE`, `BASED_CURRENT_DIR`, `BASED_SANDBOX`,
+and `BASED_WRITABLE_DIR` (when applicable).
 
 ### Sandboxing
 
@@ -926,9 +949,9 @@ Only run scripts you trust.
   title (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
   a non-empty output window without saving prompts **Save changes?** like any
   other unsaved document. If `stdout` contains tab characters, the window opens
-  read-only under notediff's no-tab policy. The first non-empty `stderr` line
+  read-only under Based's no-tab policy. The first non-empty `stderr` line
   is shown as a summary toast unless a large-output or tab warning takes precedence.
-- Output must be valid UTF-8, contain no NUL bytes, and stay within notediff's
+- Output must be valid UTF-8, contain no NUL bytes, and stay within Based's
   16 MiB document limit (output over 1 MiB shows a warning toast).
 - On a non-zero exit status or output validation error, the Run Script dialog
   stays open. A non-zero exit includes its status and captured `stderr`;

@@ -1,6 +1,6 @@
-# Releasing notediff
+# Releasing Based
 
-This is the release SOP for notediff. It is written for maintainers and AI
+This is the release SOP for Based. It is written for maintainers and AI
 agents publishing a release. Remote operations — pushing, tagging and creating
 a GitHub release — require explicit user approval.
 
@@ -37,9 +37,9 @@ git ls-remote --tags origin 'v*'
 Update all of these together:
 
 - `Cargo.toml`: `version`.
-- `Cargo.lock`: the root `notediff` package version. Running `cargo check`
+- `Cargo.lock`: the root `based` package version. Running `cargo check`
   without `--locked` once after editing `Cargo.toml` updates it; commit the
-  result. Confirm the root `name = "notediff"` entry shows the new version.
+  result. Confirm the root `name = "Based"` entry shows the new version.
 - `CHANGELOG.md`:
   - keep `## [Unreleased]` at the top, empty for the next cycle;
   - copy its entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading beneath it;
@@ -58,7 +58,7 @@ the new changelog section. The section must group its entries under
 groups). Keep the release title in the form:
 
 ```text
-notediff X.Y.Z
+Based X.Y.Z
 ```
 
 Do not invent features that are not in the changelog. The synopsis must match
@@ -97,7 +97,7 @@ Commit the release preparation with a message such as:
 
 ```sh
 git add Cargo.toml Cargo.lock CHANGELOG.md src/ui/about_dialog.rs docs
-git commit -m "Release notediff X.Y.Z"
+git commit -m "Release Based X.Y.Z"
 ```
 
 Before pushing, confirm the release commit is `HEAD`, the tree is clean, and
@@ -136,7 +136,7 @@ Once CI is green, create and push an annotated tag pointing at the release
 commit:
 
 ```sh
-git tag -a vX.Y.Z -m "notediff X.Y.Z"
+git tag -a vX.Y.Z -m "Based X.Y.Z"
 git push origin vX.Y.Z
 ```
 
@@ -179,15 +179,15 @@ synopsis='One sentence summarizing this release.'
 {
   printf '%s\n\n' "$synopsis"
   awk '/^## \[X\.Y\.Z\]/{flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md
-} > /tmp/notediff-X.Y.Z-release.md
+} > /tmp/based-X.Y.Z-release.md
 ```
 
 Create the release after the tag is pushed:
 
 ```sh
 gh release create vX.Y.Z \
-  --title "notediff X.Y.Z" \
-  --notes-file /tmp/notediff-X.Y.Z-release.md \
+  --title "Based X.Y.Z" \
+  --notes-file /tmp/based-X.Y.Z-release.md \
   --latest
 ```
 
@@ -199,8 +199,8 @@ Verify the result:
 
 ```sh
 gh release view vX.Y.Z --json tagName,name,isDraft,isPrerelease,url,assets
-gh release view vX.Y.Z --json body -q .body > /tmp/notediff-X.Y.Z-body.md
-diff -u /tmp/notediff-X.Y.Z-release.md /tmp/notediff-X.Y.Z-body.md
+gh release view vX.Y.Z --json body -q .body > /tmp/based-X.Y.Z-body.md
+diff -u /tmp/based-X.Y.Z-release.md /tmp/based-X.Y.Z-body.md
 git ls-remote origin refs/heads/main refs/tags/vX.Y.Z 'refs/tags/vX.Y.Z^{}'
 gh release list --limit 3
 ```
