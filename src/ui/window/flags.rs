@@ -10,7 +10,6 @@ pub(super) struct DocumentFlags {
     pub(super) dirty: Cell<bool>,
     pub(super) dirty_check_pending: Cell<bool>,
     pub(super) read_only: Cell<bool>,
-    pub(super) allow_close: Cell<bool>,
     pub(super) external_dialog_open: Cell<bool>,
     /// Disk mtime for which the user cancelled the reload's tab prompt.
     pub(super) declined_reload_mtime: Cell<Option<SystemTime>>,

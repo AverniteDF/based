@@ -8,37 +8,28 @@
 //! role for the external-change check and for an aborted open: they name what
 //! happens next instead of carrying a closure.
 
-use std::path::PathBuf;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingAction {
     /// Write the first baseline for the saved document.
     CreateBaseline,
     /// Commit accepted hunks, leaving Diff Mode only if none remain pending.
     ConfirmBaseline,
-    /// Open the selected path after the current document is saved or discarded.
-    OpenPath(PathBuf),
-    /// Replace the current document with an empty, untitled one.
-    NewFile,
-    /// Close the window.
+    /// Close a specific tab after its save prompt is resolved.
+    CloseTab(u64),
+    /// Continue closing the window (iterating remaining dirty/reviewing tabs).
     CloseWindow,
-    /// Continue quitting after this dirty window's save prompt is resolved.
-    QuitApplication,
 }
 
 impl PendingAction {
     /// For actions that write a baseline: the phrase that names the action in
     /// the save prompt. These actions need the document saved, so the prompt
-    /// offers only Cancel and Save. `None` for actions that merely leave the
-    /// document, which may also discard the unsaved changes.
+    /// offers only Cancel and Save. `None` for actions that merely close a tab
+    /// or window, which may also discard the unsaved changes.
     pub fn baseline_label(&self) -> Option<&'static str> {
         match self {
             PendingAction::CreateBaseline => Some("Creating a baseline"),
             PendingAction::ConfirmBaseline => Some("Confirming the baseline"),
-            PendingAction::OpenPath(_)
-            | PendingAction::NewFile
-            | PendingAction::CloseWindow
-            | PendingAction::QuitApplication => None,
+            PendingAction::CloseTab(_) | PendingAction::CloseWindow => None,
         }
     }
 
@@ -54,7 +45,7 @@ impl PendingAction {
 /// Cancelling the check's dialogs drops the follow-up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalCheck {
-    /// Nothing follows. The check ran because the window regained focus.
+    /// Nothing follows. The check ran because the window or tab regained focus.
     Focus,
     /// Start a Diff Mode session.
     EnterDiff,
@@ -64,11 +55,11 @@ pub enum ExternalCheck {
 /// Nothing is loaded in either case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterOpen {
-    /// Leave the window as it is.
+    /// Leave the tab as it is.
     Stay,
-    /// Close the window. Used for a window created only for that file
-    /// (command-line launch).
-    CloseWindowOnCancel,
+    /// Close the newly spawned tab. Used when a tab was created solely to open
+    /// a file and the user cancelled Convert Tabs.
+    CloseTabOnCancel(u64),
 }
 
 #[cfg(test)]
@@ -88,12 +79,7 @@ mod tests {
 
     #[test]
     fn leaving_actions_may_discard() {
-        for action in [
-            PendingAction::OpenPath(PathBuf::from("/tmp/example.md")),
-            PendingAction::NewFile,
-            PendingAction::CloseWindow,
-            PendingAction::QuitApplication,
-        ] {
+        for action in [PendingAction::CloseTab(1), PendingAction::CloseWindow] {
             assert!(action.baseline_label().is_none());
             assert!(action.can_discard());
         }

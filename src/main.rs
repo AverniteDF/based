@@ -1,6 +1,8 @@
 mod core;
 mod ui;
 
+use std::path::PathBuf;
+
 use adw::prelude::*;
 use gtk::glib;
 
@@ -15,21 +17,16 @@ fn main() -> glib::ExitCode {
     app.connect_startup(ui::initialize);
 
     app.connect_activate(|app| {
-        ui::window::open_empty_window(app);
+        ui::window::activate_window(app);
     });
 
     app.connect_open(|app, files, _hint| {
-        if files.is_empty() {
-            ui::window::open_empty_window(app);
+        let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
+        if paths.is_empty() {
+            ui::window::activate_window(app);
             return;
         }
-
-        for file in files {
-            let Some(path) = file.path() else {
-                continue;
-            };
-            ui::window::open_window_for_path(app, &path);
-        }
+        ui::window::open_paths(app, &paths);
     });
 
     // Pass argv through so GTK can parse its own options.

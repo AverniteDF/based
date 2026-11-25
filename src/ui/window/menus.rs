@@ -8,10 +8,8 @@ use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
 use gtk::{gio, glib};
 
-use crate::core::pending::PendingAction;
 use crate::ui::{about_dialog, app_dialog, display_path, find_in_files_dialog, run_script_dialog};
 
-use super::diff_actions::AfterDiscardReview;
 use super::{AppWindow, add_action};
 
 pub(super) fn build_main_menu_button() -> gtk::MenuButton {
@@ -34,14 +32,14 @@ impl AppWindow {
                 this.persist_settings,
                 move || {
                     if let Some(this) = weak.upgrade() {
-                        this.invalidate_baseline_cache();
+                        this.invalidate_all_baseline_caches();
                         this.update_diff_button();
                     }
                 },
             );
         });
         add_action(window, this, "find-in-files", |this| {
-            let folder = find_in_files_dialog::default_folder_for(this.doc.borrow().path());
+            let folder = this.default_search_folder();
             let query = this.short_editor_selection();
             let weak = Rc::downgrade(this);
             find_in_files_dialog::present(
@@ -56,7 +54,7 @@ impl AppWindow {
             );
         });
         add_action(window, this, "run-script", |this| {
-            let current_file = this.doc.borrow().path().map(Path::to_path_buf);
+            let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
             let weak_docs = Rc::downgrade(this);
             let weak_out = Rc::downgrade(this);
             run_script_dialog::present(
@@ -64,7 +62,7 @@ impl AppWindow {
                 current_file,
                 move || {
                     if let Some(this) = weak_docs.upgrade() {
-                        this.open_reference_window(
+                        this.open_reference_tab(
                             "scripts.md",
                             include_str!("../../../docs/scripts.md"),
                         );
@@ -72,7 +70,7 @@ impl AppWindow {
                 },
                 move |title, output| {
                     if let Some(this) = weak_out.upgrade() {
-                        this.open_script_output_window(title, output);
+                        this.open_script_output_tab(title, output);
                     }
                 },
             );
@@ -82,55 +80,15 @@ impl AppWindow {
         });
         add_action(window, this, "copy-file-name", |this| this.copy_file_name());
         add_action(window, this, "copy-full-path", |this| this.copy_full_path());
-        add_action(window, this, "close", |this| this.window.close());
-        add_action(window, this, "quit", |this| this.quit_application());
+        add_action(window, this, "close-tab", |this| {
+            this.request_close_active_tab()
+        });
+        add_action(window, this, "next-tab", |this| this.select_relative_tab(1));
+        add_action(window, this, "previous-tab", |this| {
+            this.select_relative_tab(-1)
+        });
+        add_action(window, this, "quit", |this| this.request_close_window());
     }
-
-    /// Quit by handling every window at once through the normal close path:
-    /// clean windows close immediately, while each dirty window and each
-    /// window with accepted review changes shows its own prompt.
-    fn quit_application(self: &Rc<Self>) {
-        let Some(app) = self
-            .window
-            .application()
-            .and_then(|app| app.downcast::<adw::Application>().ok())
-        else {
-            return;
-        };
-        finish_quit(&app);
-    }
-}
-
-/// Start a quit pass over all open windows. Windows that are clean and have no
-/// accepted review changes close immediately; the others show their prompts
-/// without waiting for each other. Cancelling a prompt leaves that window open,
-/// so the quit only completes once every window has closed.
-pub(super) fn finish_quit(app: &adw::Application) {
-    for window in super::WINDOWS.with_borrow(Clone::clone) {
-        if window.flags.allow_close.get() || window.window.visible_dialog().is_some() {
-            continue;
-        }
-        if window.flags.dirty.get() {
-            window.require_saved(PendingAction::QuitApplication);
-        } else if window.has_accepted_diff() {
-            window.confirm_discard_review(AfterDiscardReview::Quit);
-        } else {
-            window.window.close();
-        }
-    }
-    schedule_quit(app.clone());
-}
-
-/// Finish the quit once every window has been removed from the registry.
-/// Prompted windows keep the application alive until they are resolved, so a
-/// cancelled prompt leaves the remaining windows open. Waiting for idle lets
-/// GTK remove closed windows from the registry first.
-pub(super) fn schedule_quit(app: adw::Application) {
-    glib::idle_add_local_once(move || {
-        if super::WINDOWS.with_borrow(Vec::is_empty) {
-            app.quit();
-        }
-    });
 }
 
 fn build_main_menu() -> gio::Menu {
@@ -138,7 +96,6 @@ fn build_main_menu() -> gio::Menu {
 
     let file = gio::Menu::new();
     file.append(Some("New File"), Some("win.new"));
-    file.append(Some("New Window"), Some("win.new-window"));
     file.append(Some("Open…"), Some("win.open"));
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
@@ -163,7 +120,7 @@ fn build_main_menu() -> gio::Menu {
 
     let app = gio::Menu::new();
     app.append(Some("About Based"), Some("win.about"));
-    app.append(Some("Close Window"), Some("win.close"));
+    app.append(Some("Close Tab"), Some("win.close-tab"));
     app.append(Some("Quit"), Some("win.quit"));
     menu.append_section(None, &app);
 
@@ -313,13 +270,12 @@ pub(super) fn build_open_location_row() -> OpenLocationRow {
     }
 }
 
-/// The widgets of one custom recent entry: the clickable two-line open area,
-/// its Shift-preview new-window icon, and its trailing hide/remove button.
+/// The widgets of one custom recent entry: the clickable two-line open area
+/// and its trailing hide/remove button.
 #[derive(Clone)]
 pub(super) struct RecentRow {
     pub root: gtk::Box,
     pub open: gtk::Button,
-    pub new_window_icon: gtk::Image,
     pub trash: gtk::Button,
 }
 
@@ -348,9 +304,6 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     content.set_hexpand(true);
 
-    let name_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    name_row.set_hexpand(true);
-
     let name_label = gtk::Label::new(Some(&name));
     name_label.set_xalign(0.0);
     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -359,14 +312,6 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
     attributes.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
     name_label.set_attributes(Some(&attributes));
 
-    let new_window_icon = gtk::Image::from_icon_name("adw-external-link-symbolic");
-    new_window_icon.add_css_class("open-new-window-icon");
-    new_window_icon.set_valign(gtk::Align::Center);
-    new_window_icon.set_visible(false);
-
-    name_row.append(&name_label);
-    name_row.append(&new_window_icon);
-
     let directory_label = gtk::Label::new(Some(&directory));
     directory_label.set_xalign(0.0);
     directory_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -374,7 +319,7 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
     directory_label.add_css_class("caption");
     directory_label.add_css_class("dim-label");
 
-    content.append(&name_row);
+    content.append(&name_label);
     content.append(&directory_label);
     open.set_child(Some(&content));
 
@@ -385,12 +330,7 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
 
     root.append(&open);
     root.append(&trash);
-    RecentRow {
-        root,
-        open,
-        new_window_icon,
-        trash,
-    }
+    RecentRow { root, open, trash }
 }
 
 /// A directory label always ends with `/`, without doubling the root separator.
@@ -456,7 +396,6 @@ pub(super) fn build_context_menu() -> gio::Menu {
 
 pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.new", &["<Ctrl>n"]);
-    app.set_accels_for_action("win.new-window", &["<Ctrl><Shift>n"]);
     app.set_accels_for_action("win.open", &["<Ctrl>o"]);
     app.set_accels_for_action("win.save", &["<Ctrl>s"]);
     app.set_accels_for_action("win.save-as", &["<Ctrl><Shift>s"]);
@@ -487,7 +426,16 @@ pub(super) fn install_accels(app: &adw::Application) {
         &["<Control><Shift>bracketleft", "<Control><Shift>braceleft"],
     );
     app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
-    app.set_accels_for_action("win.close", &["<Ctrl>w"]);
+    app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
+    app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);
+    app.set_accels_for_action(
+        "win.previous-tab",
+        &[
+            "<Ctrl>Page_Up",
+            "<Ctrl><Shift>Tab",
+            "<Ctrl><Shift>ISO_Left_Tab",
+        ],
+    );
     app.set_accels_for_action("win.quit", &["<Ctrl>q"]);
 }
 
@@ -650,11 +598,15 @@ mod tests {
 
         let app = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
         assert!(app.n_items() >= 3);
+        assert_eq!(
+            action(&app, app.n_items() - 2).as_deref(),
+            Some("win.close-tab")
+        );
         assert_eq!(action(&app, app.n_items() - 1).as_deref(), Some("win.quit"));
     }
 
     #[test]
-    fn file_menu_offers_new_file_and_new_window() {
+    fn file_menu_offers_new_file_and_open() {
         let attribute = |menu: &gio::MenuModel, index: i32, name: &str| {
             menu.item_attribute_value(index, name, None)
                 .and_then(|value| value.get::<String>())
@@ -671,11 +623,11 @@ mod tests {
         );
         assert_eq!(
             attribute(&file, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("New Window")
+            Some("Open…")
         );
         assert_eq!(
             attribute(&file, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.new-window")
+            Some("win.open")
         );
     }
 

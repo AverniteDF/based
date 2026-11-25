@@ -17,10 +17,6 @@ entry.based-open-location-error:focus-within {
     outline-color: #e01b24;
 }
 
-.open-new-window-icon {
-    -gtk-icon-size: 1em;
-}
-
 .search-match-count {
     font-size: 0.9em;
     font-variant-numeric: tabular-nums;

@@ -14,6 +14,7 @@ use crate::ui::dialogs::{self, Response};
 use crate::ui::theme;
 use crate::ui::toast::ToastKind;
 
+use super::tab::DocumentTab;
 use super::{AppWindow, add_action};
 
 /// Maximum length of a single-line selection that automatically pre-populates
@@ -121,11 +122,6 @@ pub(super) fn build_search_bar(
 
     let search_bar = gtk::SearchBar::new();
     search_bar.set_child(Some(&content));
-    // Do not call `search_bar.connect_entry(&search_entry)`: GTK clears a
-    // connected entry when the bar closes, which would wipe the last query
-    // needed by F3 / Shift+F3 and by reopening Find without a selection.
-    // Find is opened explicitly, never by typing while a toolbar button or
-    // another non-editable widget has focus (for example after a file dialog).
     search_bar.set_search_mode(false);
     search_bar.set_show_close_button(true);
 
@@ -148,109 +144,8 @@ pub(super) fn build_search_bar(
 }
 
 impl AppWindow {
+    /// Connect window-level Find, Replace, Go to Line actions and Escape key.
     pub(super) fn connect_search(this: &Rc<Self>) {
-        {
-            let weak = Rc::downgrade(this);
-            this.search_entry.connect_changed(move |entry| {
-                if let Some(this) = weak.upgrade() {
-                    let text = entry.text();
-                    let query = (!text.is_empty()).then_some(text.as_str());
-                    this.search_controls.settings.set_search_text(query);
-                    this.update_match_count();
-                    this.update_search_actions();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.search_entry.connect_search_changed(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.update_search_actions();
-                    if this
-                        .search_controls
-                        .skip_next_incremental_select
-                        .replace(false)
-                    {
-                        this.update_match_count();
-                        return;
-                    }
-                    this.find_incremental();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.search_entry.connect_activate(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.find_next();
-                }
-            });
-        }
-        {
-            let entry_keys = gtk::EventControllerKey::new();
-            entry_keys.set_name(Some("based-search-entry-keys"));
-            entry_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let weak = Rc::downgrade(this);
-            entry_keys.connect_key_pressed(move |_, key, _, modifiers| {
-                let active_mods = modifiers & gtk::accelerator_get_default_mod_mask();
-                if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
-                    && active_mods == gdk::ModifierType::SHIFT_MASK
-                    && let Some(this) = weak.upgrade()
-                {
-                    this.find_previous();
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            });
-            this.search_entry.add_controller(entry_keys);
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.search_entry.connect_stop_search(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.search_bar.set_search_mode(false);
-                    this.editor_view.grab_focus();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.search_bar
-                .connect_search_mode_enabled_notify(move |bar| {
-                    if let Some(this) = weak.upgrade() {
-                        let active = bar.is_search_mode();
-                        this.search_controls.context.set_highlight(active);
-                        if active {
-                            this.update_match_count();
-                        } else {
-                            this.search_entry.remove_css_class(NO_MATCH_CLASS);
-                        }
-                    }
-                });
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.search_controls
-                .context
-                .connect_occurrences_count_notify(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update_match_count();
-                        this.update_search_actions();
-                    }
-                });
-        }
-        {
-            let weak = Rc::downgrade(this);
-            this.editor_buffer.connect_mark_set(move |_, _, mark| {
-                if matches!(mark.name().as_deref(), Some("insert" | "selection_bound"))
-                    && let Some(this) = weak.upgrade()
-                    && this.search_bar.is_search_mode()
-                {
-                    this.update_match_count();
-                }
-            });
-        }
-
         let window = &this.window;
         add_action(window, this, "find", |this| this.open_search_bar(false));
         add_action(window, this, "find-next", |this| this.find_next());
@@ -258,60 +153,208 @@ impl AppWindow {
         add_action(window, this, "replace", |this| this.open_search_bar(true));
         add_action(window, this, "replace-one", |this| this.replace_one());
         add_action(window, this, "replace-all", |this| this.replace_all());
+        add_action(window, this, "goto-line", |this| this.show_goto_line());
 
+        // Escape closes the active tab's search bar from any focus target.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-search-keys"));
+        keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
         {
             let weak = Rc::downgrade(this);
-            this.search_controls
+            keys.connect_key_pressed(move |_, key, _, _| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let Some(tab) = this.try_active_tab() else {
+                    return glib::Propagation::Proceed;
+                };
+                if key != gdk::Key::Escape
+                    || !tab.search_bar.is_search_mode()
+                    || this.window.visible_dialog().is_some()
+                    || gtk::prelude::GtkWindowExt::focus(&this.window)
+                        .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_some())
+                {
+                    return glib::Propagation::Proceed;
+                }
+                tab.search_bar.set_search_mode(false);
+                tab.editor_view.grab_focus();
+                glib::Propagation::Stop
+            });
+        }
+        this.window.add_controller(keys);
+    }
+
+    /// Connect per-tab search bar widgets and signals.
+    pub(super) fn connect_tab_search(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_entry.connect_changed(move |entry| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    let text = entry.text();
+                    let query = (!text.is_empty()).then_some(text.as_str());
+                    tab.search_controls.settings.set_search_text(query);
+                    update_match_count_for(&tab);
+                    if this.is_active_tab(&tab) {
+                        this.update_search_actions();
+                    }
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_entry.connect_search_changed(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    if this.is_active_tab(&tab) {
+                        this.update_search_actions();
+                    }
+                    if tab
+                        .search_controls
+                        .skip_next_incremental_select
+                        .replace(false)
+                    {
+                        update_match_count_for(&tab);
+                        return;
+                    }
+                    find_incremental_for(&tab);
+                }
+            });
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_entry.connect_activate(move |_| {
+                if let Some(tab) = weak_tab.upgrade() {
+                    find_next_for(&tab);
+                }
+            });
+        }
+        {
+            let entry_keys = gtk::EventControllerKey::new();
+            entry_keys.set_name(Some("based-search-entry-keys"));
+            entry_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak_tab = Rc::downgrade(tab);
+            entry_keys.connect_key_pressed(move |_, key, _, modifiers| {
+                let active_mods = modifiers & gtk::accelerator_get_default_mod_mask();
+                if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+                    && active_mods == gdk::ModifierType::SHIFT_MASK
+                    && let Some(tab) = weak_tab.upgrade()
+                {
+                    find_previous_for(&tab);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            tab.search_entry.add_controller(entry_keys);
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_entry.connect_stop_search(move |_| {
+                if let Some(tab) = weak_tab.upgrade() {
+                    tab.search_bar.set_search_mode(false);
+                    tab.editor_view.grab_focus();
+                }
+            });
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_bar
+                .connect_search_mode_enabled_notify(move |bar| {
+                    if let Some(tab) = weak_tab.upgrade() {
+                        let active = bar.is_search_mode();
+                        tab.search_controls.context.set_highlight(active);
+                        if active {
+                            update_match_count_for(&tab);
+                        } else {
+                            tab.search_entry.remove_css_class(NO_MATCH_CLASS);
+                        }
+                    }
+                });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_controls
+                .context
+                .connect_occurrences_count_notify(move |_| {
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                        update_match_count_for(&tab);
+                        if this.is_active_tab(&tab) {
+                            this.update_search_actions();
+                        }
+                    }
+                });
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_mark_set(move |_, _, mark| {
+                if matches!(mark.name().as_deref(), Some("insert" | "selection_bound"))
+                    && let Some(tab) = weak_tab.upgrade()
+                    && tab.search_bar.is_search_mode()
+                {
+                    update_match_count_for(&tab);
+                }
+            });
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_controls
                 .replace_toggle
                 .connect_toggled(move |toggle| {
-                    let Some(this) = weak.upgrade() else {
+                    let Some(tab) = weak_tab.upgrade() else {
                         return;
                     };
-                    let show = toggle.is_active() && !this.flags.read_only.get();
-                    this.search_controls.replace_row.set_visible(show);
+                    let show = toggle.is_active() && !tab.flags.read_only.get();
+                    tab.search_controls.replace_row.set_visible(show);
                     toggle.set_icon_name(if show {
                         "pan-down-symbolic"
                     } else {
                         "pan-end-symbolic"
                     });
-                    if !show && this.search_bar.is_search_mode() {
-                        this.search_entry.grab_focus();
+                    if !show && tab.search_bar.is_search_mode() {
+                        tab.search_entry.grab_focus();
                     }
                 });
         }
         {
             let weak = Rc::downgrade(this);
-            this.search_controls
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_controls
                 .match_case
                 .connect_toggled(move |toggle| {
-                    if let Some(this) = weak.upgrade() {
-                        this.search_controls
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                        tab.search_controls
                             .settings
                             .set_case_sensitive(toggle.is_active());
-                        this.update_match_count();
-                        this.update_search_actions();
-                        this.find_incremental();
+                        update_match_count_for(&tab);
+                        if this.is_active_tab(&tab) {
+                            this.update_search_actions();
+                        }
+                        find_incremental_for(&tab);
                     }
                 });
         }
         {
             let weak = Rc::downgrade(this);
-            this.search_controls
+            let weak_tab = Rc::downgrade(tab);
+            tab.search_controls
                 .whole_word
                 .connect_toggled(move |toggle| {
-                    if let Some(this) = weak.upgrade() {
-                        this.search_controls
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                        tab.search_controls
                             .settings
                             .set_at_word_boundaries(toggle.is_active());
-                        this.update_match_count();
-                        this.update_search_actions();
-                        this.find_incremental();
+                        update_match_count_for(&tab);
+                        if this.is_active_tab(&tab) {
+                            this.update_search_actions();
+                        }
+                        find_incremental_for(&tab);
                     }
                 });
         }
         {
             let weak = Rc::downgrade(this);
-            this.search_controls.replacement.connect_activate(move |_| {
+            tab.search_controls.replacement.connect_activate(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.replace_one();
                 }
@@ -333,121 +376,72 @@ impl AppWindow {
                 }
                 glib::Propagation::Proceed
             });
-            this.search_controls
-                .replacement
-                .add_controller(replace_keys);
+            tab.search_controls.replacement.add_controller(replace_keys);
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.stack.connect_visible_child_name_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    if tab.diff_active() {
+                        tab.search_bar.set_search_mode(false);
+                        tab.search_controls.context.set_highlight(false);
+                    }
+                    if this.is_active_tab(&tab) {
+                        this.sync_editing_actions_for(&tab);
+                        this.update_search_actions();
+                    }
+                }
+            });
         }
 
-        // Escape closes the bar from any focus target in the window. Bubble
-        // phase lets the focused widget handle it first (for example the
-        // search entry's own stop-search) and only closes when nothing else
-        // did. Dialogs and popover menus keep their own Escape handling.
-        let keys = gtk::EventControllerKey::new();
-        keys.set_name(Some("based-search-keys"));
-        keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        sync_search_match_style(&tab.search_controls.context);
         {
-            let weak = Rc::downgrade(this);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                let Some(this) = weak.upgrade() else {
-                    return glib::Propagation::Proceed;
-                };
-                if key != gdk::Key::Escape
-                    || !this.search_bar.is_search_mode()
-                    || this.window.visible_dialog().is_some()
-                    || gtk::prelude::GtkWindowExt::focus(&this.window)
-                        .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_some())
-                {
-                    return glib::Propagation::Proceed;
-                }
-                this.search_bar.set_search_mode(false);
-                this.editor_view.grab_focus();
-                glib::Propagation::Stop
-            });
-        }
-        this.window.add_controller(keys);
-        {
-            let weak = Rc::downgrade(this);
-            this.stack.connect_visible_child_name_notify(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    if this.diff_active() {
-                        this.search_bar.set_search_mode(false);
-                        this.search_controls.context.set_highlight(false);
-                    }
-                    this.update_search_actions();
-                }
-            });
-        }
-        add_action(window, this, "goto-line", |this| this.show_goto_line());
-        sync_search_match_style(&this.search_controls.context);
-        {
-            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
             theme::on_change(move || {
-                let Some(this) = weak.upgrade() else {
+                let Some(tab) = weak_tab.upgrade() else {
                     return false;
                 };
-                sync_search_match_style(&this.search_controls.context);
+                sync_search_match_style(&tab.search_controls.context);
                 true
             });
         }
-        this.update_search_actions();
     }
 
     fn open_search_bar(&self, show_replace: bool) {
-        if self.diff_active() || (show_replace && self.flags.read_only.get()) {
+        let tab = self.active_tab();
+        if tab.diff_active() || (show_replace && tab.flags.read_only.get()) {
             return;
         }
-        let was_open = self.search_bar.is_search_mode();
-        let prepopulated = self.prepopulate_from_selection();
+        let was_open = tab.search_bar.is_search_mode();
+        let prepopulated = prepopulate_from_selection_for(&tab);
         let focus_replace =
-            show_replace && was_open && !prepopulated && !self.search_entry.text().is_empty();
+            show_replace && was_open && !prepopulated && !tab.search_entry.text().is_empty();
 
-        self.search_controls.replace_toggle.set_active(show_replace);
-        self.search_controls.replace_row.set_visible(show_replace);
-        self.search_bar.set_search_mode(true);
-        self.search_controls.context.set_highlight(true);
+        tab.search_controls.replace_toggle.set_active(show_replace);
+        tab.search_controls.replace_row.set_visible(show_replace);
+        tab.search_bar.set_search_mode(true);
+        tab.search_controls.context.set_highlight(true);
 
         if focus_replace {
-            self.search_controls.replacement.grab_focus();
-            self.search_controls.replacement.select_region(0, -1);
+            tab.search_controls.replacement.grab_focus();
+            tab.search_controls.replacement.select_region(0, -1);
         } else {
-            self.search_entry.grab_focus();
-            self.search_entry.select_region(0, -1);
+            tab.search_entry.grab_focus();
+            tab.search_entry.select_region(0, -1);
         }
-        self.update_match_count();
+        update_match_count_for(&tab);
         self.update_search_actions();
     }
 
-    /// If the editor has a short single-line selection, copy it into the Find
-    /// entry and record its start as the search anchor. Multi-line selections
-    /// leave the existing query untouched.
-    fn prepopulate_from_selection(&self) -> bool {
-        let buffer = &self.editor_buffer;
-        if let Some((start, end)) = buffer.selection_bounds() {
-            let selected = buffer.text(&start, &end, false);
-            if is_prepopulatable_selection(&selected) {
-                self.search_controls.anchor_offset.set(start.offset());
-                if self.search_entry.text().as_str() != selected.as_str() {
-                    self.search_controls.skip_next_incremental_select.set(true);
-                    self.search_entry.set_text(&selected);
-                }
-                return true;
-            }
-            self.search_controls.anchor_offset.set(start.offset());
-            return false;
-        }
-        self.search_controls
-            .anchor_offset
-            .set(buffer.cursor_position());
-        false
-    }
-
     pub(super) fn update_search_actions(&self) {
-        let in_editor = !self.diff_active();
-        let editable = in_editor && !self.flags.read_only.get();
-        let has_query = !self.search_entry.text().is_empty();
-        // `occurrences_count()` is `-1` while scanning asynchronously; only
-        // disable match actions once the scan confirms zero matches.
-        let has_matches = has_query && self.search_controls.context.occurrences_count() != 0;
+        let Some(tab) = self.try_active_tab() else {
+            return;
+        };
+        let in_editor = !tab.diff_active();
+        let editable = in_editor && !tab.flags.read_only.get();
+        let has_query = !tab.search_entry.text().is_empty();
+        let has_matches = has_query && tab.search_controls.context.occurrences_count() != 0;
 
         for (name, enabled) in [
             ("find", in_editor),
@@ -460,56 +454,21 @@ impl AppWindow {
         ] {
             self.set_action_enabled(name, enabled);
         }
-        self.search_controls.replace_toggle.set_sensitive(editable);
-        if !editable && self.search_controls.replace_toggle.is_active() {
-            self.search_controls.replace_toggle.set_active(false);
+        tab.search_controls.replace_toggle.set_sensitive(editable);
+        if !editable && tab.search_controls.replace_toggle.is_active() {
+            tab.search_controls.replace_toggle.set_active(false);
         }
-        self.search_controls.replacement.set_sensitive(editable);
+        tab.search_controls.replacement.set_sensitive(editable);
     }
 
-    fn update_match_count(&self) {
-        let has_query = !self.search_entry.text().is_empty();
-        if !has_query || !self.search_bar.is_search_mode() {
-            self.search_controls.match_count.set_visible(false);
-            self.search_entry.remove_css_class(NO_MATCH_CLASS);
-            return;
-        }
-        let total = self.search_controls.context.occurrences_count();
-        if total < 0 {
-            // Asynchronous scan still in progress.
-            self.search_entry.remove_css_class(NO_MATCH_CLASS);
-            return;
-        }
-        if total == 0 {
-            self.search_controls.match_count.set_text("No matches");
-            self.search_controls.match_count.set_visible(true);
-            self.search_entry.add_css_class(NO_MATCH_CLASS);
-            return;
-        }
-        self.search_entry.remove_css_class(NO_MATCH_CLASS);
-        let position = self
-            .editor_buffer
-            .selection_bounds()
-            .map(|(start, end)| {
-                self.search_controls
-                    .context
-                    .occurrence_position(&start, &end)
-            })
-            .filter(|&pos| pos > 0);
-        let label = format_match_count(position, total);
-        self.search_controls.match_count.set_text(&label);
-        self.search_controls.match_count.set_visible(true);
-    }
-
-    /// Replace only a selection that is exactly a match under the current
-    /// search options. Otherwise select the next match without changing text.
     fn replace_one(&self) {
-        if self.diff_active() || self.flags.read_only.get() || self.search_entry.text().is_empty() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() || tab.search_entry.text().is_empty() {
             return;
         }
-        let buffer = &self.editor_buffer;
+        let buffer = &tab.editor_buffer;
         let matched = buffer.selection_bounds().filter(|(start, end)| {
-            self.search_controls
+            tab.search_controls
                 .context
                 .forward(start)
                 .is_some_and(|(a, b, wrapped)| {
@@ -517,28 +476,25 @@ impl AppWindow {
                 })
         });
         if matched.is_some() {
-            let replacement = tabs::convert_tabs(&self.search_controls.replacement.text());
+            let replacement = tabs::convert_tabs(&tab.search_controls.replacement.text());
             buffer.begin_user_action();
             buffer.delete_selection(true, true);
             buffer.insert_at_cursor(&replacement);
             buffer.end_user_action();
         }
-        self.find_next();
+        find_next_for(&tab);
     }
 
-    /// Snapshot non-overlapping matches before editing, so replacement text is
-    /// never searched again. Reverse edits keep the original character offsets.
     fn replace_all(&self) {
-        if self.diff_active() || self.flags.read_only.get() || self.search_entry.text().is_empty() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() || tab.search_entry.text().is_empty() {
             return;
         }
-        let buffer = &self.editor_buffer;
-        // Convert before inserting so the buffer filter does not fire one
-        // "Tabs were converted" toast per match.
-        let replacement = tabs::convert_tabs(&self.search_controls.replacement.text());
+        let buffer = &tab.editor_buffer;
+        let replacement = tabs::convert_tabs(&tab.search_controls.replacement.text());
         let mut matches = Vec::new();
         let mut iter = buffer.start_iter();
-        while let Some((start, end, wrapped)) = self.search_controls.context.forward(&iter) {
+        while let Some((start, end, wrapped)) = tab.search_controls.context.forward(&iter) {
             if wrapped || start.offset() < iter.offset() {
                 break;
             }
@@ -558,7 +514,7 @@ impl AppWindow {
                 buffer.insert_at_cursor(&replacement);
             }
             buffer.end_user_action();
-            self.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+            tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
         }
         let count = matches.len();
         self.toast(
@@ -572,14 +528,15 @@ impl AppWindow {
     }
 
     fn show_goto_line(self: &Rc<Self>) {
-        if self.diff_active() {
+        let tab = self.active_tab();
+        if tab.diff_active() {
             return;
         }
 
-        let line_count = self.editor_buffer.line_count().max(1);
-        let current_line = self
+        let line_count = tab.editor_buffer.line_count().max(1);
+        let current_line = tab
             .editor_buffer
-            .iter_at_offset(self.editor_buffer.cursor_position())
+            .iter_at_offset(tab.editor_buffer.cursor_position())
             .line()
             + 1;
 
@@ -607,7 +564,7 @@ impl AppWindow {
                 return;
             }
             match parse_goto_line(&entry.text(), line_count) {
-                Some(line) => this.go_to_line(line),
+                Some(line) => go_to_line_for(&tab, line),
                 None => {
                     this.toast(
                         ToastKind::Error,
@@ -618,75 +575,136 @@ impl AppWindow {
         });
     }
 
-    /// Move the cursor to the start of a 1-based line, clamped to the buffer.
-    fn go_to_line(&self, line: i32) {
-        let line_count = self.editor_buffer.line_count().max(1);
-        let index = line.clamp(1, line_count) - 1;
-        if let Some(mut iter) = self.editor_buffer.iter_at_line(index) {
-            self.editor_buffer.place_cursor(&iter);
-            self.editor_view
-                .scroll_to_iter(&mut iter, 0.1, true, 0.0, 0.5);
-        }
-        self.editor_view.grab_focus();
-    }
-
-    /// Incremental search while typing or toggling options: start from the
-    /// recorded search anchor rather than jumping to line 1.
-    fn find_incremental(&self) {
-        if self.diff_active() || self.search_entry.text().is_empty() {
-            return;
-        }
-        let buffer = &self.editor_buffer;
-        let clamped = self
-            .search_controls
-            .anchor_offset
-            .get()
-            .clamp(0, buffer.char_count());
-        let start = buffer.iter_at_offset(clamped);
-        if let Some((match_start, match_end, _)) = self.search_controls.context.forward(&start) {
-            self.select_match(match_start, match_end);
-        }
-        self.update_match_count();
-    }
-
     pub(super) fn find_next(&self) {
-        if self.diff_active() || self.search_entry.text().is_empty() {
-            return;
-        }
-        let buffer = &self.editor_buffer;
-        let start = buffer
-            .selection_bounds()
-            .map(|(_, end)| end)
-            .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
-        if let Some((match_start, match_end, _)) = self.search_controls.context.forward(&start) {
-            self.search_controls.anchor_offset.set(match_start.offset());
-            self.select_match(match_start, match_end);
-        }
-        self.update_match_count();
+        let tab = self.active_tab();
+        find_next_for(&tab);
     }
 
     pub(super) fn find_previous(&self) {
-        if self.diff_active() || self.search_entry.text().is_empty() {
-            return;
-        }
-        let buffer = &self.editor_buffer;
-        let start = buffer
-            .selection_bounds()
-            .map(|(start, _)| start)
-            .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
-        if let Some((match_start, match_end, _)) = self.search_controls.context.backward(&start) {
-            self.search_controls.anchor_offset.set(match_start.offset());
-            self.select_match(match_start, match_end);
-        }
-        self.update_match_count();
+        let tab = self.active_tab();
+        find_previous_for(&tab);
     }
+}
 
-    fn select_match(&self, match_start: gtk::TextIter, match_end: gtk::TextIter) {
-        self.editor_buffer.select_range(&match_start, &match_end);
-        let mut iter = match_start;
-        self.editor_view
-            .scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.3);
+fn prepopulate_from_selection_for(tab: &DocumentTab) -> bool {
+    let buffer = &tab.editor_buffer;
+    if let Some((start, end)) = buffer.selection_bounds() {
+        let selected = buffer.text(&start, &end, false);
+        if is_prepopulatable_selection(&selected) {
+            tab.search_controls.anchor_offset.set(start.offset());
+            if tab.search_entry.text().as_str() != selected.as_str() {
+                tab.search_controls.skip_next_incremental_select.set(true);
+                tab.search_entry.set_text(&selected);
+            }
+            return true;
+        }
+        tab.search_controls.anchor_offset.set(start.offset());
+        return false;
     }
+    tab.search_controls
+        .anchor_offset
+        .set(buffer.cursor_position());
+    false
+}
+
+fn update_match_count_for(tab: &DocumentTab) {
+    let has_query = !tab.search_entry.text().is_empty();
+    if !has_query || !tab.search_bar.is_search_mode() {
+        tab.search_controls.match_count.set_visible(false);
+        tab.search_entry.remove_css_class(NO_MATCH_CLASS);
+        return;
+    }
+    let total = tab.search_controls.context.occurrences_count();
+    if total < 0 {
+        tab.search_entry.remove_css_class(NO_MATCH_CLASS);
+        return;
+    }
+    if total == 0 {
+        tab.search_controls.match_count.set_text("No matches");
+        tab.search_controls.match_count.set_visible(true);
+        tab.search_entry.add_css_class(NO_MATCH_CLASS);
+        return;
+    }
+    tab.search_entry.remove_css_class(NO_MATCH_CLASS);
+    let position = tab
+        .editor_buffer
+        .selection_bounds()
+        .map(|(start, end)| {
+            tab.search_controls
+                .context
+                .occurrence_position(&start, &end)
+        })
+        .filter(|&pos| pos > 0);
+    let label = format_match_count(position, total);
+    tab.search_controls.match_count.set_text(&label);
+    tab.search_controls.match_count.set_visible(true);
+}
+
+fn go_to_line_for(tab: &DocumentTab, line: i32) {
+    let line_count = tab.editor_buffer.line_count().max(1);
+    let index = line.clamp(1, line_count) - 1;
+    if let Some(mut iter) = tab.editor_buffer.iter_at_line(index) {
+        tab.editor_buffer.place_cursor(&iter);
+        tab.editor_view
+            .scroll_to_iter(&mut iter, 0.1, true, 0.0, 0.5);
+    }
+    tab.editor_view.grab_focus();
+}
+
+fn find_incremental_for(tab: &DocumentTab) {
+    if tab.diff_active() || tab.search_entry.text().is_empty() {
+        return;
+    }
+    let buffer = &tab.editor_buffer;
+    let clamped = tab
+        .search_controls
+        .anchor_offset
+        .get()
+        .clamp(0, buffer.char_count());
+    let start = buffer.iter_at_offset(clamped);
+    if let Some((match_start, match_end, _)) = tab.search_controls.context.forward(&start) {
+        select_match_for(tab, match_start, match_end);
+    }
+    update_match_count_for(tab);
+}
+
+fn find_next_for(tab: &DocumentTab) {
+    if tab.diff_active() || tab.search_entry.text().is_empty() {
+        return;
+    }
+    let buffer = &tab.editor_buffer;
+    let start = buffer
+        .selection_bounds()
+        .map(|(_, end)| end)
+        .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
+    if let Some((match_start, match_end, _)) = tab.search_controls.context.forward(&start) {
+        tab.search_controls.anchor_offset.set(match_start.offset());
+        select_match_for(tab, match_start, match_end);
+    }
+    update_match_count_for(tab);
+}
+
+fn find_previous_for(tab: &DocumentTab) {
+    if tab.diff_active() || tab.search_entry.text().is_empty() {
+        return;
+    }
+    let buffer = &tab.editor_buffer;
+    let start = buffer
+        .selection_bounds()
+        .map(|(start, _)| start)
+        .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
+    if let Some((match_start, match_end, _)) = tab.search_controls.context.backward(&start) {
+        tab.search_controls.anchor_offset.set(match_start.offset());
+        select_match_for(tab, match_start, match_end);
+    }
+    update_match_count_for(tab);
+}
+
+fn select_match_for(tab: &DocumentTab, match_start: gtk::TextIter, match_end: gtk::TextIter) {
+    tab.editor_buffer.select_range(&match_start, &match_end);
+    let mut iter = match_start;
+    tab.editor_view
+        .scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.3);
 }
 
 /// Ensure `SearchContext` always has a valid match style, even when a user
@@ -725,8 +743,6 @@ fn format_match_count(position: Option<i32>, total: i32) -> String {
     }
 }
 
-/// Parse the Go to Line entry. Non-digits and zero are rejected; values beyond
-/// the document, including numbers too large for `u64`, clamp to the last line.
 fn parse_goto_line(text: &str, line_count: i32) -> Option<i32> {
     let text = text.trim();
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {

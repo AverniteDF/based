@@ -7,8 +7,10 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::core::textstats::copied_text_summary;
+use crate::ui::diff_page::DiffPage;
 use crate::ui::toast::ToastKind;
 
+use super::tab::DocumentTab;
 use super::{AppWindow, connect_button};
 
 /// The header copy button's normal icon.
@@ -20,30 +22,51 @@ const COPY_FLASH: Duration = Duration::from_secs(1);
 
 impl AppWindow {
     pub(super) fn connect_copy_button(this: &Rc<Self>, button: &gtk::Button) {
-        this.last_copy_view.set(Some(&this.editor_view));
+        connect_button(button, this, |this| this.copy_selected_text());
+    }
+
+    /// Connect copy-clipboard and focus tracking on a tab's editor view.
+    pub(super) fn connect_tab_copy_signals(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         // Native editor copies (Ctrl+C and the context menu) emit this signal.
         // The header button copies directly and flashes itself.
         let weak = Rc::downgrade(this);
-        this.editor_view.connect_copy_clipboard(move |view| {
+        tab.editor_view.connect_copy_clipboard(move |view| {
             if view.buffer().has_selection()
                 && let Some(this) = weak.upgrade()
             {
                 this.flash_copy_button();
             }
         });
-        for view in std::iter::once(&this.editor_view).chain(this.diff.copy_views()) {
+
+        let focus = gtk::EventControllerFocus::new();
+        let weak_tab = Rc::downgrade(tab);
+        let source = tab.editor_view.downgrade();
+        focus.connect_enter(move |_| {
+            if let (Some(tab), Some(source)) = (weak_tab.upgrade(), source.upgrade()) {
+                tab.last_copy_view.set(Some(&source));
+            }
+        });
+        tab.editor_view.add_controller(focus);
+    }
+
+    /// Connect copy-clipboard and focus tracking on a tab's lazily created DiffPage.
+    pub(super) fn connect_diff_copy_signals(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        diff: &DiffPage,
+    ) {
+        for view in diff.copy_views() {
             let focus = gtk::EventControllerFocus::new();
-            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
             let source = view.downgrade();
             focus.connect_enter(move |_| {
-                if let (Some(this), Some(source)) = (weak.upgrade(), source.upgrade()) {
-                    this.last_copy_view.set(Some(&source));
+                if let (Some(tab), Some(source)) = (weak_tab.upgrade(), source.upgrade()) {
+                    tab.last_copy_view.set(Some(&source));
                 }
             });
             view.add_controller(focus);
-        }
-        // Diff panes copy their selection without the display-only markers.
-        for view in this.diff.copy_views() {
+
+            // Diff panes copy their selection without the display-only markers.
             let weak = Rc::downgrade(this);
             view.connect_copy_clipboard(move |view| {
                 view.stop_signal_emission_by_name("copy-clipboard");
@@ -58,7 +81,6 @@ impl AppWindow {
                 }
             });
         }
-        connect_button(button, this, |this| this.copy_selected_text());
     }
 
     /// Briefly show a checkmark on the header copy button after content reaches
@@ -79,7 +101,8 @@ impl AppWindow {
     }
 
     pub(super) fn copy_file_name(self: &Rc<Self>) {
-        let name = self
+        let tab = self.active_tab();
+        let name = tab
             .doc
             .borrow()
             .path()
@@ -93,7 +116,8 @@ impl AppWindow {
     }
 
     pub(super) fn copy_full_path(self: &Rc<Self>) {
-        let path = self
+        let tab = self.active_tab();
+        let path = tab
             .doc
             .borrow()
             .path()
@@ -106,22 +130,25 @@ impl AppWindow {
     }
 
     fn copy_selected_text(self: &Rc<Self>) {
-        let source = if self.diff_active() {
-            self.last_copy_view
+        let tab = self.active_tab();
+        let diff_active = tab.diff_active();
+        let source = if diff_active {
+            let Some(diff) = tab.diff_page() else {
+                return;
+            };
+            tab.last_copy_view
                 .upgrade()
-                .filter(|view| {
-                    view == self.diff.active_left_view() || view == self.diff.active_right_view()
-                })
-                .unwrap_or_else(|| self.diff.active_left_view().clone())
+                .filter(|view| view == diff.active_left_view() || view == diff.active_right_view())
+                .unwrap_or_else(|| diff.active_left_view().clone())
         } else {
-            self.editor_view.clone()
+            tab.editor_view.clone()
         };
         let buffer = source.buffer();
         let selected = crate::ui::diff_page::selected_text(buffer.upcast_ref()).or_else(|| {
             // Outside Diff Mode an empty selection copies the whole document.
             // Selecting it first makes the copied range visible. An empty
             // buffer selects nothing and keeps the warning below.
-            if self.diff_active() {
+            if diff_active {
                 return None;
             }
             buffer.select_range(&buffer.start_iter(), &buffer.end_iter());

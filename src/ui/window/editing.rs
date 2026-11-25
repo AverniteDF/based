@@ -20,6 +20,7 @@ use crate::core::whitespace;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
+use super::tab::DocumentTab;
 use super::{AppWindow, add_action};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,117 +67,11 @@ fn read_only_edit_key(
 }
 
 impl AppWindow {
-    /// Connect the editing signals and actions. Called once from
-    /// `connect_signals`; every handler holds the window weakly.
+    /// Connect window-level editing actions. Called once from `connect_signals`.
     pub(super) fn connect_editing(this: &Rc<Self>) {
-        Self::connect_read_only_feedback(this);
-        // No-tab policy and line-ending consistency. Tabs in pasted, dropped
-        // or otherwise inserted text become spaces. New line breaks match the
-        // document's uniform ending, so Enter in a CRLF file inserts CRLF and
-        // a pasted LF does not silently make the document mixed. The handler
-        // replaces the insertion with a converted one; the nested insert has
-        // nothing left to convert and passes straight through. The
-        // programmatic-load guard bypasses both rules.
-        {
-            let weak = Rc::downgrade(this);
-            this.editor_buffer
-                .connect_insert_text(move |buffer, iter, text| {
-                    let Some(this) = weak.upgrade() else {
-                        return;
-                    };
-                    if this.flags.is_loading() || this.flags.in_undo_redo.get() {
-                        return;
-                    }
-                    let target = this.doc.borrow().line_ending();
-                    let convert_breaks = target != LineEnding::Mixed
-                        && !this.flags.keep_inserted_line_endings.get()
-                        && textlines::has_break(text);
-                    let convert_tabs = tabs::contains_tab(text);
-                    if !convert_breaks && !convert_tabs {
-                        return;
-                    }
-
-                    let mut converted = text.to_string();
-                    if convert_tabs {
-                        converted = tabs::convert_tabs(&converted);
-                    }
-                    if convert_breaks {
-                        converted = eol::convert_line_endings(&converted, target);
-                    }
-                    if converted == text {
-                        return;
-                    }
-                    buffer.stop_signal_emission_by_name("insert-text");
-                    buffer.insert(iter, &converted);
-                    if convert_tabs {
-                        this.toast(ToastKind::Info, "Tabs were converted to spaces");
-                    }
-                });
-        }
-
-        // Bypass the insert filter while GtkTextBuffer replays an undo or redo
-        // step, then re-sync the document's preferred line ending so undoing an
-        // EOL conversion restores both the buffer text and future Enter breaks.
-        for signal in ["undo", "redo"] {
-            let weak = Rc::downgrade(this);
-            this.editor_buffer.connect_closure(
-                signal,
-                false,
-                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
-                    if let Some(this) = weak.upgrade() {
-                        this.flags.in_undo_redo.set(true);
-                    }
-                }),
-            );
-            let weak = Rc::downgrade(this);
-            this.editor_buffer.connect_closure(
-                signal,
-                true,
-                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
-                    if let Some(this) = weak.upgrade() {
-                        this.flags.in_undo_redo.set(false);
-                        let ending = textstats::detect_line_ending(&this.current_text());
-                        this.doc.borrow_mut().set_line_ending(ending);
-                    }
-                }),
-            );
-        }
-
-        // No-tab policy: the editor's Tab key never inserts a tab character.
-        // The controller runs in the capture phase so GtkSourceView's own Tab
-        // handling never sees the key.
-        let tab_keys = gtk::EventControllerKey::new();
-        tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        {
-            let weak = Rc::downgrade(this);
-            tab_keys.connect_key_pressed(move |_, keyval, _, state| {
-                let Some(this) = weak.upgrade() else {
-                    return glib::Propagation::Proceed;
-                };
-                let other_modifiers = gdk::ModifierType::CONTROL_MASK
-                    | gdk::ModifierType::ALT_MASK
-                    | gdk::ModifierType::SUPER_MASK
-                    | gdk::ModifierType::META_MASK;
-                if state.intersects(other_modifiers) || !this.editor_view.is_editable() {
-                    return glib::Propagation::Proceed;
-                }
-                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
-                match keyval {
-                    gdk::Key::Tab => this.press_tab(shift),
-                    gdk::Key::ISO_Left_Tab => this.press_tab(true),
-                    _ => return glib::Propagation::Proceed,
-                }
-                glib::Propagation::Stop
-            });
-        }
-        this.editor_view.add_controller(tab_keys);
-
         let window = &this.window;
-        let wrap_enabled = this.editor_view.wrap_mode() != gtk::WrapMode::None;
-        let word_wrap =
-            gio::SimpleAction::new_stateful("word-wrap", None, &wrap_enabled.to_variant());
+        let word_wrap = gio::SimpleAction::new_stateful("word-wrap", None, &true.to_variant());
         let weak = Rc::downgrade(this);
-        // GIO toggles boolean actions by requesting a state change on activation.
         word_wrap.connect_change_state(move |action, state| {
             let (Some(this), Some(state)) = (weak.upgrade(), state) else {
                 return;
@@ -184,7 +79,9 @@ impl AppWindow {
             let Some(enabled) = state.get::<bool>() else {
                 return;
             };
-            this.editor_view.set_wrap_mode(if enabled {
+            let tab = this.active_tab();
+            tab.word_wrap.set(enabled);
+            tab.editor_view.set_wrap_mode(if enabled {
                 gtk::WrapMode::WordChar
             } else {
                 gtk::WrapMode::None
@@ -192,11 +89,8 @@ impl AppWindow {
             action.set_state(state);
         });
         window.add_action(&word_wrap);
-        this.stack.connect_visible_child_name_notify(move |stack| {
-            word_wrap.set_enabled(stack.visible_child_name().as_deref() == Some("editor"));
-        });
 
-        // Only set_read_only changes the state, including after a refused unlock.
+        // Only set_read_only_for changes the state, including after a refused unlock.
         let read_only_action =
             gio::SimpleAction::new_stateful("read-only", None, &false.to_variant());
         let weak = Rc::downgrade(this);
@@ -206,12 +100,10 @@ impl AppWindow {
             else {
                 return;
             };
-            this.request_read_only(wanted);
+            let tab = this.active_tab();
+            this.request_read_only_for(&tab, wanted);
         });
         window.add_action(&read_only_action);
-        this.stack.connect_visible_child_name_notify(move |stack| {
-            read_only_action.set_enabled(stack.visible_child_name().as_deref() == Some("editor"));
-        });
 
         add_action(window, this, "convert-eol-crlf", |this| {
             this.convert_line_endings(LineEnding::CrLf)
@@ -263,9 +155,107 @@ impl AppWindow {
         });
     }
 
-    fn connect_read_only_feedback(this: &Rc<Self>) {
-        // GTK emits these edit action signals even when the underlying edit is
-        // blocked. Observe the attempted operation, not a buffer mutation.
+    /// Connect per-tab editing signals (insert filter, undo/redo, Tab key,
+    /// read-only feedback). Called when each `DocumentTab` is created.
+    pub(super) fn connect_tab_editing(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        Self::connect_read_only_feedback(this, tab);
+
+        // No-tab policy and line-ending consistency.
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer
+                .connect_insert_text(move |buffer, iter, text| {
+                    let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                        return;
+                    };
+                    if tab.flags.is_loading() || tab.flags.in_undo_redo.get() {
+                        return;
+                    }
+                    let target = tab.doc.borrow().line_ending();
+                    let convert_breaks = target != LineEnding::Mixed
+                        && !tab.flags.keep_inserted_line_endings.get()
+                        && textlines::has_break(text);
+                    let convert_tabs = tabs::contains_tab(text);
+                    if !convert_breaks && !convert_tabs {
+                        return;
+                    }
+
+                    let mut converted = text.to_string();
+                    if convert_tabs {
+                        converted = tabs::convert_tabs(&converted);
+                    }
+                    if convert_breaks {
+                        converted = eol::convert_line_endings(&converted, target);
+                    }
+                    if converted == text {
+                        return;
+                    }
+                    buffer.stop_signal_emission_by_name("insert-text");
+                    buffer.insert(iter, &converted);
+                    if convert_tabs {
+                        this.toast(ToastKind::Info, "Tabs were converted to spaces");
+                    }
+                });
+        }
+
+        // Bypass the insert filter while GtkTextBuffer replays an undo or redo
+        // step, then re-sync the document's preferred line ending.
+        for signal in ["undo", "redo"] {
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_closure(
+                signal,
+                false,
+                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
+                    if let Some(tab) = weak_tab.upgrade() {
+                        tab.flags.in_undo_redo.set(true);
+                    }
+                }),
+            );
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_closure(
+                signal,
+                true,
+                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
+                    if let Some(tab) = weak_tab.upgrade() {
+                        tab.flags.in_undo_redo.set(false);
+                        let ending = textstats::detect_line_ending(&tab.current_text());
+                        tab.doc.borrow_mut().set_line_ending(ending);
+                    }
+                }),
+            );
+        }
+
+        // No-tab policy: the editor's Tab key never inserts a tab character.
+        let tab_keys = gtk::EventControllerKey::new();
+        tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab_keys.connect_key_pressed(move |_, keyval, _, state| {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return glib::Propagation::Proceed;
+                };
+                let other_modifiers = gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::ALT_MASK
+                    | gdk::ModifierType::SUPER_MASK
+                    | gdk::ModifierType::META_MASK;
+                if state.intersects(other_modifiers) || !tab.editor_view.is_editable() {
+                    return glib::Propagation::Proceed;
+                }
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                match keyval {
+                    gdk::Key::Tab => this.press_tab_for(&tab, shift),
+                    gdk::Key::ISO_Left_Tab => this.press_tab_for(&tab, true),
+                    _ => return glib::Propagation::Proceed,
+                }
+                glib::Propagation::Stop
+            });
+        }
+        tab.editor_view.add_controller(tab_keys);
+    }
+
+    fn connect_read_only_feedback(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         for signal in [
             "insert-at-cursor",
             "backspace",
@@ -274,85 +264,98 @@ impl AppWindow {
             "paste-clipboard",
         ] {
             let weak = Rc::downgrade(this);
-            this.editor_view.connect_local(signal, false, move |_| {
-                if let Some(this) = weak.upgrade()
-                    && this.reject_read_only_edit()
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_view.connect_local(signal, false, move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                    && this.reject_read_only_edit_for(&tab)
                 {
-                    this.editor_view.stop_signal_emission_by_name(signal);
+                    tab.editor_view.stop_signal_emission_by_name(signal);
                 }
                 None
             });
         }
 
-        // GtkTextView detaches its input method while read-only, so ordinary
-        // typing (including Enter) does not emit an edit action signal.
         let keys = gtk::EventControllerKey::new();
         keys.set_name(Some("based-read-only-keys"));
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
         keys.connect_key_pressed(move |controller, key, _, state| {
-            let Some(this) = weak.upgrade() else {
+            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return glib::Propagation::Proceed;
             };
             if key == gdk::Key::Escape {
-                this.status.dismiss_read_only_warning();
+                tab.status.dismiss_read_only_warning();
             }
-            if !this.flags.read_only.get() {
+            if !tab.flags.read_only.get() {
                 return glib::Propagation::Proceed;
             }
             let consumed = controller
                 .current_event()
                 .and_then(|event| event.downcast::<gdk::KeyEvent>().ok())
                 .map_or_else(gdk::ModifierType::empty, |event| event.consumed_modifiers());
-            if read_only_edit_key(key, state, consumed) && this.reject_read_only_edit() {
+            if read_only_edit_key(key, state, consumed) && this.reject_read_only_edit_for(&tab) {
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
             }
         });
-        this.editor_view.add_controller(keys);
+        tab.editor_view.add_controller(keys);
 
-        // GTK's middle-click primary paste bypasses the regular paste signal.
         let primary_paste = gtk::GestureClick::new();
         primary_paste.set_button(gdk::BUTTON_MIDDLE);
         primary_paste.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
         primary_paste.connect_pressed(move |gesture, _, _, _| {
-            if let Some(this) = weak.upgrade()
-                && this.editor_view.settings().is_gtk_enable_primary_paste()
-                && this.reject_read_only_edit()
+            if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                && tab.editor_view.settings().is_gtk_enable_primary_paste()
+                && this.reject_read_only_edit_for(&tab)
             {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
         });
-        this.editor_view.add_controller(primary_paste);
+        tab.editor_view.add_controller(primary_paste);
     }
 
-    fn reject_read_only_edit(&self) -> bool {
-        if !self.flags.read_only.get() || self.diff_active() {
+    fn reject_read_only_edit_for(&self, tab: &DocumentTab) -> bool {
+        if !tab.flags.read_only.get() || tab.diff_active() {
             return false;
         }
         if self.window.visible_dialog().is_none() {
-            self.status.warn_read_only();
+            tab.status.warn_read_only();
         }
         true
     }
 
-    /// Lock or unlock the editor for the current document.
-    pub(super) fn set_read_only(&self, read_only: bool) {
-        self.flags.read_only.set(read_only);
-        self.editor_view.set_editable(!read_only);
+    /// Sync window-level word-wrap, read-only and edit actions to `tab`.
+    pub(super) fn sync_editing_actions_for(&self, tab: &DocumentTab) {
+        let in_editor = !tab.diff_active();
+        let read_only = tab.flags.read_only.get();
+        if let Some(action) = self.lookup_simple_action("word-wrap") {
+            action.set_state(&tab.word_wrap.get().to_variant());
+            action.set_enabled(in_editor);
+        }
         if let Some(action) = self.lookup_simple_action("read-only") {
             action.set_state(&read_only.to_variant());
+            action.set_enabled(in_editor);
         }
-        self.set_edit_actions_enabled(!read_only);
-        self.update_search_actions();
-        self.update_status();
-        self.update_title();
+        self.set_edit_actions_enabled(in_editor && !read_only);
     }
 
-    /// Enable or disable the context-menu actions that edit the text
-    /// (the indentation operations, Insert Path and Add Text from File).
+    /// Lock or unlock the editor for `tab`.
+    pub(super) fn set_read_only_for(&self, tab: &DocumentTab, read_only: bool) {
+        tab.flags.read_only.set(read_only);
+        tab.editor_view.set_editable(!read_only);
+        if self.is_active_tab(tab) {
+            self.sync_editing_actions_for(tab);
+            self.update_search_actions();
+        }
+        self.update_status_for(tab);
+        self.update_title_for(tab);
+    }
+
+    /// Enable or disable the context-menu actions that edit the text.
     fn set_edit_actions_enabled(&self, enabled: bool) {
         for name in [
             "indent-increase-include-empty",
@@ -372,13 +375,10 @@ impl AppWindow {
         }
     }
 
-    /// Insert one space at the cursor. In overwrite mode the space replaces
-    /// the next character on the line, as typed text would, unless the cursor
-    /// is at the end of the line. One undo step.
-    fn insert_space_at_cursor(&self) {
-        let buffer = &self.editor_buffer;
+    fn insert_space_at_cursor_for(&self, tab: &DocumentTab) {
+        let buffer = &tab.editor_buffer;
         buffer.begin_user_action();
-        if self.editor_view.overwrites() {
+        if tab.editor_view.overwrites() {
             let mut start = buffer.iter_at_mark(&buffer.get_insert());
             if !start.ends_line() {
                 let mut end = start;
@@ -390,20 +390,20 @@ impl AppWindow {
         buffer.end_user_action();
     }
 
-    /// The editor's Tab key under the no-tab policy. Tab never inserts a tab
-    /// character. With no selection it inserts one space (overwriting the next
-    /// character in overwrite mode). With a selection it indents every touched
-    /// line by one space. Shift+Tab removes one leading space from the touched
-    /// lines, or from the cursor's line when nothing is selected. Line edits
-    /// form one undo step.
+    #[cfg(test)]
     pub(super) fn press_tab(&self, outdent: bool) {
-        let buffer = &self.editor_buffer;
-        let selection = self.selection_offsets();
+        let tab = self.active_tab();
+        self.press_tab_for(&tab, outdent);
+    }
+
+    fn press_tab_for(&self, tab: &DocumentTab, outdent: bool) {
+        let buffer = &tab.editor_buffer;
+        let selection = tab.selection_offsets();
 
         if selection.is_none() && !outdent {
-            self.insert_space_at_cursor();
+            self.insert_space_at_cursor_for(tab);
         } else {
-            let text = self.current_text();
+            let text = tab.current_text();
             let lines = selection
                 .and_then(|(start, end)| textstats::selection_stats(&text, start, end))
                 .map(|selection| selection.line_range())
@@ -417,18 +417,16 @@ impl AppWindow {
 
             buffer.begin_user_action();
             for line in lines {
-                self.shift_line(line, outdent);
+                self.shift_line_for(tab, line, outdent);
             }
             buffer.end_user_action();
         }
 
-        self.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+        tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
     }
 
-    /// Add or remove one leading space on a 0-based line. Blank lines are not
-    /// indented, so no trailing-whitespace-only lines appear.
-    fn shift_line(&self, line: usize, outdent: bool) {
-        let buffer = &self.editor_buffer;
+    fn shift_line_for(&self, tab: &DocumentTab, line: usize, outdent: bool) {
+        let buffer = &tab.editor_buffer;
         let Some(mut start) = buffer.iter_at_line(line as i32) else {
             return;
         };
@@ -443,23 +441,15 @@ impl AppWindow {
         }
     }
 
-    /// Convert every line ending in the editor to `target`. It is one undo
-    /// step and leaves the document dirty. The cursor keeps its line and
-    /// column. Does nothing in Diff Mode and is refused for read-only
-    /// documents.
     pub(super) fn convert_line_endings(&self, target: LineEnding) {
-        if self.diff_active() {
+        let tab = self.active_tab();
+        if tab.diff_active() {
             return;
         }
 
-        // The status-bar EOL popover is anchored to a label, which cannot take
-        // focus. When it closes, GTK would otherwise fall back to focusing the
-        // new toast's close button, and AdwToast deliberately suspends its
-        // timeout while it has keyboard focus. Return focus to the editor
-        // before showing any toast, so the toast can expire normally.
-        self.editor_view.grab_focus();
+        tab.editor_view.grab_focus();
 
-        if self.flags.read_only.get() {
+        if tab.flags.read_only.get() {
             self.toast(
                 ToastKind::Warning,
                 "This document is read-only, so its line endings cannot be converted",
@@ -467,7 +457,7 @@ impl AppWindow {
             return;
         }
 
-        let text = self.current_text();
+        let text = tab.current_text();
         let converted = eol::convert_line_endings(&text, target);
         if converted == text {
             if textlines::has_break(&text) {
@@ -484,13 +474,11 @@ impl AppWindow {
             return;
         }
 
-        let buffer = &self.editor_buffer;
+        let buffer = &tab.editor_buffer;
         let cursor = buffer.iter_at_offset(buffer.cursor_position());
         let (line, column) = (cursor.line(), cursor.line_offset());
 
-        // Update the preferred ending before touching the buffer: the insert
-        // filter sees the converted text and must not normalize it back.
-        self.doc.borrow_mut().set_line_ending(target);
+        tab.doc.borrow_mut().set_line_ending(target);
         buffer.begin_user_action();
         let mut start = buffer.start_iter();
         let mut end = buffer.end_iter();
@@ -502,27 +490,21 @@ impl AppWindow {
             .iter_at_line_offset(line, column)
             .unwrap_or_else(|| buffer.end_iter());
         buffer.place_cursor(&restored);
-        self.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+        tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
         self.toast(
             ToastKind::Success,
             &format!("Converted line endings to {}", target.label()),
         );
     }
 
-    /// Run one indentation operation on the lines the selection touches, or
-    /// on the whole document when nothing is selected.
-    ///
-    /// Double and Halve abort with a toast (changing nothing) when the
-    /// operation is not possible; the Increase and Decrease variants never
-    /// report success or failure. The edits are one undo step and do nothing
-    /// in Diff Mode or for read-only documents.
     pub(super) fn edit_indentation(&self, operation: IndentOperation) {
-        if self.diff_active() || self.flags.read_only.get() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() {
             return;
         }
 
-        let text = self.current_text();
-        let changes = match indent::plan(&text, operation, self.target_lines(&text)) {
+        let text = tab.current_text();
+        let changes = match indent::plan(&text, operation, target_lines_for(&tab, &text)) {
             Ok(changes) => changes,
             Err(err @ (IndentError::NothingToScale | IndentError::OddIndent { .. })) => {
                 self.toast(ToastKind::Warning, &err.message(operation));
@@ -533,10 +515,9 @@ impl AppWindow {
             return;
         }
 
-        let buffer = &self.editor_buffer;
+        let buffer = &tab.editor_buffer;
         buffer.begin_user_action();
         for change in &changes {
-            // Line numbers do not shift: only spaces are added or removed.
             let Some(mut start) = buffer.iter_at_line(change.line as i32) else {
                 continue;
             };
@@ -551,35 +532,22 @@ impl AppWindow {
         buffer.end_user_action();
     }
 
-    /// 0-based inclusive lines the selection touches, or `None` for the whole
-    /// document.
-    fn target_lines(&self, text: &str) -> Option<RangeInclusive<usize>> {
-        self.selection_offsets()
-            .and_then(|(start, end)| textstats::selection_stats(text, start, end))
-            .map(|selection| selection.line_range())
-    }
-
-    /// Remove leading ASCII spaces and tabs from the target lines. The edit is
-    /// one undo step and reports the number of removed characters. Does
-    /// nothing in Diff Mode or for read-only documents.
     pub(super) fn trim_leading_whitespace(&self) {
         self.trim_whitespace(TrimSide::Leading);
     }
 
-    /// Remove trailing ASCII spaces and tabs from the target lines. The edit is
-    /// one undo step and reports the number of removed characters. Does
-    /// nothing in Diff Mode or for read-only documents.
     pub(super) fn trim_trailing_whitespace(&self) {
         self.trim_whitespace(TrimSide::Trailing);
     }
 
     fn trim_whitespace(&self, side: TrimSide) {
-        if self.diff_active() || self.flags.read_only.get() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() {
             return;
         }
 
-        let text = self.current_text();
-        let lines = self.target_lines(&text);
+        let text = tab.current_text();
+        let lines = target_lines_for(&tab, &text);
         let changes = match side {
             TrimSide::Leading => whitespace::trim_leading_plan(&text, lines),
             TrimSide::Trailing => whitespace::trim_trailing_plan(&text, lines),
@@ -593,7 +561,7 @@ impl AppWindow {
             return;
         }
         let removed: usize = changes.iter().map(|change| change.len).sum();
-        self.apply_trim_changes(&changes);
+        apply_trim_changes_for(&tab, &changes);
 
         let side_name = match side {
             TrimSide::Leading => "leading",
@@ -610,22 +578,21 @@ impl AppWindow {
         self.toast(ToastKind::Success, &message);
     }
 
-    /// Remove every blank target line. The edit is one undo step and does
-    /// nothing in Diff Mode or for read-only documents.
     pub(super) fn trim_blank_lines_remove(&self) {
-        if self.diff_active() || self.flags.read_only.get() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() {
             return;
         }
 
-        let text = self.current_text();
-        let lines = whitespace::blank_line_remove_plan(&text, self.target_lines(&text));
+        let text = tab.current_text();
+        let lines = whitespace::blank_line_remove_plan(&text, target_lines_for(&tab, &text));
         if lines.is_empty() {
             self.toast(ToastKind::Info, "No blank lines to remove");
             return;
         }
         let count = lines.len();
 
-        let buffer = &self.editor_buffer;
+        let buffer = &tab.editor_buffer;
         buffer.begin_user_action();
         for line in lines.iter().rev() {
             let Some(mut start) = buffer.iter_at_line(*line as i32) else {
@@ -649,23 +616,21 @@ impl AppWindow {
         self.toast(ToastKind::Success, &message);
     }
 
-    /// Remove all spaces and tabs from blank target lines while keeping the
-    /// lines. The edit is one undo step and does nothing in Diff Mode or for
-    /// read-only documents.
     pub(super) fn trim_blank_lines_strip(&self) {
-        if self.diff_active() || self.flags.read_only.get() {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.flags.read_only.get() {
             return;
         }
 
-        let text = self.current_text();
-        let changes = whitespace::blank_line_strip_plan(&text, self.target_lines(&text));
+        let text = tab.current_text();
+        let changes = whitespace::blank_line_strip_plan(&text, target_lines_for(&tab, &text));
         if changes.is_empty() {
             self.toast(ToastKind::Info, "No blank lines to strip");
             return;
         }
         let lines = changes.len();
         let characters: usize = changes.iter().map(|change| change.len).sum();
-        self.apply_trim_changes(&changes);
+        apply_trim_changes_for(&tab, &changes);
 
         let character_text = if characters == 1 {
             "whitespace character"
@@ -687,29 +652,12 @@ impl AppWindow {
         self.toast(ToastKind::Success, &message);
     }
 
-    fn apply_trim_changes(&self, changes: &[whitespace::TrimChange]) {
-        let buffer = &self.editor_buffer;
-        buffer.begin_user_action();
-        for change in changes.iter().rev() {
-            let Some(mut start) =
-                buffer.iter_at_line_offset(change.line as i32, change.start as i32)
-            else {
-                continue;
-            };
-            let mut end = start;
-            end.forward_chars(change.len as i32);
-            buffer.delete(&mut start, &mut end);
-        }
-        buffer.end_user_action();
-    }
-
-    /// Refresh context-menu actions whose availability depends on the current
-    /// selection. Called when the editor context menu is about to open.
     pub(super) fn update_context_menu_actions(&self) {
-        let selected = self.selection_offsets();
+        let tab = self.active_tab();
+        let selected = tab.selection_offsets();
         let (has_leading, has_trailing, has_blank_remove, has_blank_strip) =
-            self.status_state.measure(
-                || self.buffer_text(),
+            tab.status_state.measure(
+                || tab.buffer_text(),
                 |text, stats| match selected {
                     Some((start, end)) => textstats::selection_stats(text, start, end).map_or(
                         (false, false, false, false),
@@ -731,7 +679,7 @@ impl AppWindow {
                     ),
                 },
             );
-        let editable = !self.diff_active() && !self.flags.read_only.get();
+        let editable = !tab.diff_active() && !tab.flags.read_only.get();
         let leading = has_leading && editable;
         let trailing = has_trailing && editable;
         let blank_remove = has_blank_remove && editable;
@@ -750,52 +698,42 @@ impl AppWindow {
         }
     }
 
-    /// Select the next run of trailing spaces or tabs and scroll it onscreen.
-    /// The search starts at the selection end, or at the cursor when there is
-    /// no selection, and wraps at the end of the document. The insert mark is
-    /// left at the end of the run, so repeated finds advance. Works for
-    /// read-only documents and does nothing in Diff Mode.
     pub(super) fn find_next_trailing_whitespace(&self) {
         self.select_next_whitespace(whitespace::next_trailing);
     }
 
-    /// Select the next non-empty blank line's whitespace, scroll it onscreen
-    /// and wrap at the end. Works for read-only documents and does nothing in
-    /// Diff Mode.
     pub(super) fn find_next_non_empty_blank_line(&self) {
         self.select_next_whitespace(whitespace::next_non_empty_blank);
     }
 
     fn select_next_whitespace(&self, find: fn(&str, usize) -> Option<std::ops::Range<usize>>) {
-        if self.diff_active() {
+        let tab = self.active_tab();
+        if tab.diff_active() {
             return;
         }
 
-        let text = self.current_text();
-        let from = self.selection_offsets().map_or_else(
-            || self.editor_buffer.cursor_position().max(0) as usize,
+        let text = tab.current_text();
+        let from = tab.selection_offsets().map_or_else(
+            || tab.editor_buffer.cursor_position().max(0) as usize,
             |(_, end)| end,
         );
         let Some(range) = find(&text, from) else {
             return;
         };
 
-        let buffer = &self.editor_buffer;
+        let buffer = &tab.editor_buffer;
         let start = buffer.iter_at_offset(range.start as i32);
         let end = buffer.iter_at_offset(range.end as i32);
-        // The insert mark goes at the end so repeated finds advance.
         buffer.select_range(&end, &start);
-        self.editor_view.scroll_mark_onscreen(&buffer.get_insert());
-        self.editor_view.grab_focus();
+        tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+        tab.editor_view.grab_focus();
     }
 
-    /// True when text may be inserted now. Does nothing (silently) in Diff
-    /// Mode and refuses, with a toast, for a read-only document.
-    fn can_insert_text(&self) -> bool {
-        if self.diff_active() {
+    fn can_insert_text_for(&self, tab: &DocumentTab) -> bool {
+        if tab.diff_active() {
             return false;
         }
-        if self.flags.read_only.get() {
+        if tab.flags.read_only.get() {
             self.toast(
                 ToastKind::Warning,
                 "This document is read-only, so text cannot be inserted",
@@ -805,12 +743,12 @@ impl AppWindow {
         true
     }
 
-    fn build_insert_dialog(&self, title: &str) -> Option<gtk::FileDialog> {
-        if !self.can_insert_text() {
+    fn build_insert_dialog(&self, tab: &DocumentTab, title: &str) -> Option<gtk::FileDialog> {
+        if !self.can_insert_text_for(tab) {
             return None;
         }
         let dialog = gtk::FileDialog::builder().title(title).modal(true).build();
-        if let Some(folder) = self
+        if let Some(folder) = tab
             .path_for_snapshot()
             .and_then(|path| path.parent().map(Path::to_path_buf))
         {
@@ -821,50 +759,22 @@ impl AppWindow {
 
     fn finish_insert_dialog(
         this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
         result: Result<gio::File, glib::Error>,
-        apply: impl FnOnce(&Rc<Self>, &Path),
+        apply: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>, &Path),
     ) {
         if let Ok(file) = result
             && let Some(path) = file.path()
         {
-            apply(this, &path);
-        } else {
-            this.editor_view.grab_focus();
+            apply(this, tab, &path);
+        } else if this.is_active_tab(tab) {
+            tab.editor_view.grab_focus();
         }
     }
 
-    /// File Path: let the user pick a file, then insert its absolute path at
-    /// the cursor (see `insert_path`).
     pub(super) fn request_insert_path(self: &Rc<Self>) {
-        let Some(dialog) = self.build_insert_dialog("Insert File Path") else {
-            return;
-        };
-        let this = self.clone();
-        dialog.open(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| Self::finish_insert_dialog(&this, result, |this, p| this.insert_path(p)),
-        );
-    }
-
-    /// Directory Path: let the user pick a folder, then insert its absolute
-    /// path at the cursor (see `insert_path`).
-    pub(super) fn request_insert_folder_path(self: &Rc<Self>) {
-        let Some(dialog) = self.build_insert_dialog("Insert Directory Path") else {
-            return;
-        };
-        let this = self.clone();
-        dialog.select_folder(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| Self::finish_insert_dialog(&this, result, |this, p| this.insert_path(p)),
-        );
-    }
-
-    /// Add Text from File: let the user pick a file, then insert its whole
-    /// contents at the cursor (see `insert_file`).
-    pub(super) fn request_insert_file(self: &Rc<Self>) {
-        let Some(dialog) = self.build_insert_dialog("Add Text from File") else {
+        let tab = self.active_tab();
+        let Some(dialog) = self.build_insert_dialog(&tab, "Insert File Path") else {
             return;
         };
         let this = self.clone();
@@ -872,15 +782,49 @@ impl AppWindow {
             Some(&self.window),
             None::<&gio::Cancellable>,
             move |result| {
-                Self::finish_insert_dialog(&this, result, |this, p| this.insert_file_checked(p))
+                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                    this.insert_path_for(tab, p)
+                })
             },
         );
     }
 
-    /// Validate the chosen file and, for a large one, ask before inserting.
-    fn insert_file_checked(self: &Rc<Self>, path: &Path) {
-        // The state may have changed while the chooser was open.
-        if !self.can_insert_text() {
+    pub(super) fn request_insert_folder_path(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        let Some(dialog) = self.build_insert_dialog(&tab, "Insert Directory Path") else {
+            return;
+        };
+        let this = self.clone();
+        dialog.select_folder(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |result| {
+                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                    this.insert_path_for(tab, p)
+                })
+            },
+        );
+    }
+
+    pub(super) fn request_insert_file(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        let Some(dialog) = self.build_insert_dialog(&tab, "Add Text from File") else {
+            return;
+        };
+        let this = self.clone();
+        dialog.open(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |result| {
+                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                    this.insert_file_checked_for(tab, p)
+                })
+            },
+        );
+    }
+
+    fn insert_file_checked_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, path: &Path) {
+        if !self.can_insert_text_for(tab) {
             return;
         }
         let bytes = match insert::inspect(path) {
@@ -891,7 +835,7 @@ impl AppWindow {
             }
         };
         if !insert::needs_confirmation(bytes) {
-            self.insert_file(path);
+            self.insert_file_for(tab, path);
             return;
         }
 
@@ -901,6 +845,7 @@ impl AppWindow {
             .unwrap_or("The file")
             .to_string();
         let this = self.clone();
+        let tab = tab.clone();
         let path = path.to_path_buf();
         dialogs::ask(
             &self.window,
@@ -917,19 +862,20 @@ impl AppWindow {
             "cancel",
             move |response| {
                 if response == "insert" {
-                    this.insert_file(&path);
+                    this.insert_file_for(&tab, &path);
                 }
             },
         );
     }
 
-    /// Insert the whole contents of `path` at the cursor, like a paste: a
-    /// selection is replaced, the inserted text is selected and the edit is
-    /// one undo step. A leading BOM is dropped, line endings are matched to
-    /// the document, and tabs are converted by the insert filter. Failures
-    /// are reported and change nothing.
+    #[cfg(test)]
     pub(super) fn insert_file(&self, path: &Path) {
-        if !self.can_insert_text() {
+        let tab = self.active_tab();
+        self.insert_file_for(&tab, path);
+    }
+
+    fn insert_file_for(&self, tab: &DocumentTab, path: &Path) {
+        if !self.can_insert_text_for(tab) {
             return;
         }
 
@@ -947,7 +893,7 @@ impl AppWindow {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".to_string());
         if loaded.is_empty() {
-            self.editor_view.grab_focus();
+            tab.editor_view.grab_focus();
             self.toast(
                 ToastKind::Info,
                 &format!("{name} is empty, so nothing was inserted"),
@@ -955,42 +901,63 @@ impl AppWindow {
             return;
         }
 
-        let text = insert::match_line_endings(&loaded, &self.current_text());
-        self.flags
-            .with_inserted_line_endings(|| self.insert_text_like_paste(&text));
+        let text = insert::match_line_endings(&loaded, &tab.current_text());
+        tab.flags
+            .with_inserted_line_endings(|| insert_text_like_paste_for(tab, &text));
         self.toast(ToastKind::Success, &format!("Inserted {name}"));
     }
 
-    /// Insert the selected file's absolute path at the cursor. The path is
-    /// plain text: no quoting, canonicalization or file-content checks.
+    #[cfg(test)]
     pub(super) fn insert_path(&self, path: &Path) {
-        if !self.can_insert_text() {
+        let tab = self.active_tab();
+        self.insert_path_for(&tab, path);
+    }
+
+    fn insert_path_for(&self, tab: &DocumentTab, path: &Path) {
+        if !self.can_insert_text_for(tab) {
             return;
         }
-        self.insert_text_like_paste(&path.display().to_string());
+        insert_text_like_paste_for(tab, &path.display().to_string());
     }
+}
 
-    /// Insert `text` like a paste as one undo step: replace the selection,
-    /// select the inserted text, scroll it onscreen and focus the editor.
-    fn insert_text_like_paste(&self, text: &str) {
-        let buffer = &self.editor_buffer;
-        let insert_mark = {
-            buffer.begin_user_action();
-            buffer.delete_selection(true, true);
-            let insert_mark = buffer.get_insert();
-            let start_offset = buffer.iter_at_mark(&insert_mark).offset();
-            buffer.insert_at_cursor(text);
+fn target_lines_for(tab: &DocumentTab, text: &str) -> Option<RangeInclusive<usize>> {
+    tab.selection_offsets()
+        .and_then(|(start, end)| textstats::selection_stats(text, start, end))
+        .map(|selection| selection.line_range())
+}
 
-            // Resolve both ends after the edit. The insert mark follows the
-            // actual insertion even when the tab filter rewrites the text.
-            let start = buffer.iter_at_offset(start_offset);
-            let end = buffer.iter_at_mark(&insert_mark);
-            buffer.select_range(&end, &start);
-            buffer.end_user_action();
-            insert_mark
+fn apply_trim_changes_for(tab: &DocumentTab, changes: &[whitespace::TrimChange]) {
+    let buffer = &tab.editor_buffer;
+    buffer.begin_user_action();
+    for change in changes.iter().rev() {
+        let Some(mut start) = buffer.iter_at_line_offset(change.line as i32, change.start as i32)
+        else {
+            continue;
         };
-
-        self.editor_view.scroll_mark_onscreen(&insert_mark);
-        self.editor_view.grab_focus();
+        let mut end = start;
+        end.forward_chars(change.len as i32);
+        buffer.delete(&mut start, &mut end);
     }
+    buffer.end_user_action();
+}
+
+fn insert_text_like_paste_for(tab: &DocumentTab, text: &str) {
+    let buffer = &tab.editor_buffer;
+    let insert_mark = {
+        buffer.begin_user_action();
+        buffer.delete_selection(true, true);
+        let insert_mark = buffer.get_insert();
+        let start_offset = buffer.iter_at_mark(&insert_mark).offset();
+        buffer.insert_at_cursor(text);
+
+        let start = buffer.iter_at_offset(start_offset);
+        let end = buffer.iter_at_mark(&insert_mark);
+        buffer.select_range(&end, &start);
+        buffer.end_user_action();
+        insert_mark
+    };
+
+    tab.editor_view.scroll_mark_onscreen(&insert_mark);
+    tab.editor_view.grab_focus();
 }

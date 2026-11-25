@@ -11,6 +11,7 @@ use gtk::glib;
 use crate::ui::status_bar::READ_ONLY_WARNING_CLASS;
 
 use super::AppWindow;
+use super::tab::DocumentTab;
 
 impl AppWindow {
     pub(super) fn connect_transient_focus(
@@ -21,7 +22,7 @@ impl AppWindow {
         // action's focus (a new dialog, a file chooser, etc.). Find/Replace
         // are restored explicitly if GTK hands focus back to the menu button.
         // Check on idle because closure can precede action activation.
-        let action_chosen = Rc::new(Cell::new(false));
+        let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The Trim Whitespace submenu action only controls the heading's
         // sensitivity.
@@ -59,9 +60,8 @@ impl AppWindow {
         for popover in popovers {
             Self::connect_popover_focus(this, &popover, action_chosen.clone());
         }
-        Self::watch_editor_context_menu(this, action_chosen.clone());
 
-        // Covers Cancel/Escape on save prompts, Manage Snapshots, About and
+        // Covers Cancel/Escape on save prompts, Manage App, About and
         // other Adwaita dialogs, after their own close handlers have run.
         let weak = Rc::downgrade(this);
         this.window.connect_visible_dialog_notify(move |window| {
@@ -79,27 +79,33 @@ impl AppWindow {
     /// The text view creates its context-menu popover lazily as a child.
     /// Watch for that child and hook it into the same focus restoration as
     /// the window-owned popovers.
-    fn watch_editor_context_menu(this: &Rc<Self>, action_chosen: Rc<Cell<bool>>) {
+    pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let action_chosen = this.focus_action_chosen.clone();
         let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
         let chosen = action_chosen.clone();
-        this.editor_children
+        tab.editor_children
             .connect_items_changed(move |_, _, _, _| {
-                if let Some(this) = weak.upgrade() {
-                    Self::hook_editor_context_menu(&this, &chosen);
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    Self::hook_editor_context_menu(&this, &tab, &chosen);
                 }
             });
-        Self::hook_editor_context_menu(this, &action_chosen);
+        Self::hook_editor_context_menu(this, tab, &action_chosen);
     }
 
-    fn hook_editor_context_menu(this: &Rc<Self>, action_chosen: &Rc<Cell<bool>>) {
-        if this.context_menu_hooked.get() {
+    fn hook_editor_context_menu(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        action_chosen: &Rc<Cell<bool>>,
+    ) {
+        if tab.context_menu_hooked.get() {
             return;
         }
-        let mut child = this.editor_view.first_child();
+        let mut child = tab.editor_view.first_child();
         while let Some(widget) = child {
             let next = widget.next_sibling();
             if let Ok(popover) = widget.downcast::<gtk::PopoverMenu>() {
-                this.context_menu_hooked.set(true);
+                tab.context_menu_hooked.set(true);
                 let weak = Rc::downgrade(this);
                 popover.connect_show(move |_| {
                     if let Some(this) = weak.upgrade() {
@@ -129,7 +135,7 @@ impl AppWindow {
             let chosen = chosen.clone();
             glib::idle_add_local_once(move || {
                 if let Some(this) = weak.upgrade()
-                    && (!chosen.get() || this.search_bar.is_search_mode())
+                    && (!chosen.get() || this.active_tab().search_bar.is_search_mode())
                 {
                     this.restore_content_focus();
                 }
@@ -173,26 +179,31 @@ impl AppWindow {
         true
     }
 
-    fn restore_content_focus(&self) {
+    pub(super) fn restore_content_focus(&self) {
         if !self.focus_restore_allowed() {
             return;
         }
+        let Some(tab) = self.try_active_tab() else {
+            return;
+        };
         let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
         let within = |widget: &gtk::Widget| {
             focus
                 .as_ref()
                 .is_some_and(|focus| focus == widget || focus.is_ancestor(widget))
         };
-        if self.diff_active() {
-            if !within(self.diff.root.upcast_ref()) {
-                self.diff.active_left_view().grab_focus();
+        if tab.diff_active() {
+            if let Some(diff) = tab.diff_page()
+                && !within(diff.root.upcast_ref())
+            {
+                diff.active_left_view().grab_focus();
             }
-        } else if self.search_bar.is_search_mode() {
-            if !within(self.search_bar.upcast_ref()) {
-                self.search_entry.grab_focus();
+        } else if tab.search_bar.is_search_mode() {
+            if !within(tab.search_bar.upcast_ref()) {
+                tab.search_entry.grab_focus();
             }
         } else {
-            self.editor_view.grab_focus();
+            tab.editor_view.grab_focus();
         }
     }
 }

@@ -1,9 +1,9 @@
-//! File handling of the main window: new file and new window, open (chooser
-//! first, save prompt afterward), save with an external-change overwrite guard,
+//! File handling of the main window: new tab, open in tab (with duplicate-tab
+//! focusing and same-tab reload), save with an external-change overwrite guard,
 //! save as (with baseline carry-over), rename or move, the Convert Tabs prompt,
-//! external-change handling and the save-then-continue flow.
+//! external-change handling, save-then-continue flow and sequential tab/window
+//! close confirmation.
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -22,7 +22,8 @@ use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
 use super::diff_actions::AfterDiscardReview;
-use super::{AppWindow, add_action, add_string_action};
+use super::tab::DocumentTab;
+use super::{AppWindow, add_action, add_string_action, connect_button};
 
 /// How a freshly opened file is presented under the no-tab policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,30 +59,19 @@ pub(super) fn save_action_label(has_path: bool) -> &'static str {
 }
 
 impl AppWindow {
-    /// File actions that would replace or re-key the document are unavailable
-    /// in Diff Mode. New Window remains available, and the disabled header
-    /// buttons lose their shortcut tooltips.
+    /// Save As and Rename or Move are unavailable while the active tab is in
+    /// Diff Mode. New File and Open File remain enabled because they open tabs.
     pub(super) fn update_file_actions(&self) {
-        let enabled = !self.diff_active();
-        for name in ["new", "open", "open-recent", "save-as", "rename"] {
+        let enabled = !self.try_active_tab().is_some_and(|tab| tab.diff_active());
+        for name in ["save-as", "rename"] {
             self.set_action_enabled(name, enabled);
         }
-        self.new_button
-            .set_tooltip_text(enabled.then_some("New File (Ctrl+N)"));
-        self.new_button.set_sensitive(enabled);
-        self.open_button.set_sensitive(enabled);
         self.update_open_tooltip();
-        if !enabled {
-            self.open_popover.popdown();
-        }
     }
 
-    /// The Open button keeps its shortcut tooltip only while it is actionable
-    /// and its menu is not showing. A tooltip over the open menu would obscure
-    /// the recent entries.
+    /// The Open button keeps its shortcut tooltip while its menu is not showing.
     pub(super) fn update_open_tooltip(&self) {
-        let tooltip = (!self.diff_active() && !self.open_popover.is_visible())
-            .then_some("Open File (Ctrl+O)");
+        let tooltip = (!self.open_popover.is_visible()).then_some("Open File (Ctrl+O)");
         self.open_button.set_tooltip_text(tooltip);
     }
 
@@ -89,41 +79,28 @@ impl AppWindow {
     /// `connect_signals`; every handler holds the window weakly.
     pub(super) fn connect_file_actions(this: &Rc<Self>) {
         let window = &this.window;
-        add_action(window, this, "new", |this| this.request_new_file());
-        add_action(window, this, "new-window", |this| this.new_window());
+        add_action(window, this, "new", |this| {
+            this.new_tab_and_select();
+        });
         add_action(window, this, "open", |this| this.request_open_dialog());
         add_string_action(window, this, "open-recent", |this, path| {
-            this.request_open_path(PathBuf::from(path));
+            this.open_path_in_tab(&PathBuf::from(path), true);
         });
-        add_action(window, this, "save", |this| this.save_then(None));
-        add_action(window, this, "save-as", |this| this.save_as_then(None));
-        add_action(window, this, "rename", |this| this.show_rename());
+        add_action(window, this, "save", |this| {
+            let tab = this.active_tab();
+            this.save_then_for(&tab, None);
+        });
+        add_action(window, this, "save-as", |this| {
+            let tab = this.active_tab();
+            this.save_as_then_for(&tab, None);
+        });
+        add_action(window, this, "rename", |this| {
+            let tab = this.active_tab();
+            this.show_rename_for(&tab);
+        });
 
-        // A pointer Shift-click on the New button opens a new window. The
-        // shortcut is intentionally hidden from the tooltip and menus.
-        let shift = Rc::new(Cell::new(false));
-        let gesture = gtk::GestureClick::new();
-        gesture.set_button(1);
-        gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let pressed_shift = shift.clone();
-        gesture.connect_pressed(move |gesture, _, _, _| {
-            pressed_shift.set(
-                gesture
-                    .current_event_state()
-                    .contains(gtk::gdk::ModifierType::SHIFT_MASK),
-            );
-        });
-        this.new_button.add_controller(gesture);
-        let weak = Rc::downgrade(this);
-        this.new_button.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if shift.replace(false) {
-                this.new_window();
-            } else {
-                this.request_new_file();
-            }
+        connect_button(&this.new_button, this, |this| {
+            this.new_tab_and_select();
         });
 
         {
@@ -132,21 +109,17 @@ impl AppWindow {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
-                if this.flags.allow_close.get() {
+                if this.allow_close.get() {
                     return glib::Propagation::Proceed;
                 }
                 if this.window.visible_dialog().is_some() {
                     return glib::Propagation::Stop;
                 }
-                if this.flags.dirty.get() {
-                    this.require_saved(PendingAction::CloseWindow);
-                    return glib::Propagation::Stop;
+                if this.request_close_window_inner() {
+                    glib::Propagation::Proceed
+                } else {
+                    glib::Propagation::Stop
                 }
-                if this.has_accepted_diff() {
-                    this.confirm_discard_review(AfterDiscardReview::CloseWindow);
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
             });
         }
 
@@ -160,36 +133,19 @@ impl AppWindow {
                     return;
                 };
                 this.update_diff_button();
-                if this.flags.external_dialog_open.get() {
-                    return;
+                if let Some(tab) = this.try_active_tab()
+                    && !tab.flags.external_dialog_open.get()
+                {
+                    this.check_external_for(&tab, ExternalCheck::Focus);
                 }
-                this.check_external(ExternalCheck::Focus);
             });
         }
     }
 
-    /// Replace the whole buffer without marking the document dirty. This is
-    /// the programmatic path (open, reload): callers have already applied the
-    /// no-tab policy, so the paste filter is bypassed. Read-only documents
-    /// rely on that to keep their tabs.
-    pub(super) fn set_editor_text(&self, text: &str) {
-        self.flags.with_programmatic_load(|| {
-            self.editor_buffer.set_enable_undo(false);
-            self.editor_buffer.set_text(text);
-            self.editor_buffer.set_enable_undo(true);
-        });
-    }
-
-    /// Put the current document's text into the editor under `mode`: as is,
-    /// with tabs converted (which leaves the document dirty, because the text
-    /// now differs from the file), or as is and locked read-only. Shared by
-    /// open and reload.
-    fn show_document_text(&self, mode: OpenMode) {
-        self.status.dismiss_read_only_warning();
-        let mut text = self.doc.borrow().text().to_string();
-        // Defensive re-check: a reload peeks at the disk text, then reads the
-        // file again. If tabs appeared in between, never let them into an
-        // editable buffer; lock the document instead.
+    /// Put `tab`'s document text into its editor under `mode`.
+    fn show_document_text_for(&self, tab: &DocumentTab, mode: OpenMode) {
+        tab.status.dismiss_read_only_warning();
+        let mut text = tab.doc.borrow().text().to_string();
         let mut mode = mode;
         if mode == OpenMode::Normal && tabs::contains_tab(&text) {
             mode = OpenMode::ReadOnly;
@@ -201,65 +157,85 @@ impl AppWindow {
         if mode == OpenMode::ConvertedTabs {
             text = tabs::convert_tabs(&text);
         }
-        // A loaded document has no in-memory edit yet.
-        self.clear_edit();
-        self.set_editor_text(&text);
-        self.flags.dirty.set(mode == OpenMode::ConvertedTabs);
-        self.set_read_only(mode == OpenMode::ReadOnly);
+        self.clear_edit_for(tab);
+        tab.set_editor_text(&text);
+        tab.flags.dirty.set(mode == OpenMode::ConvertedTabs);
+        self.set_read_only_for(tab, mode == OpenMode::ReadOnly);
     }
 
-    /// Place the cursor and scroll position at the start of a freshly loaded
-    /// document.
-    pub(super) fn reset_cursor_to_top(&self) {
-        let mut start = self.editor_buffer.start_iter();
-        self.editor_buffer.place_cursor(&start);
-        self.editor_view
-            .scroll_to_iter(&mut start, 0.0, true, 0.0, 0.0);
-    }
-
-    fn load_document(&self, document: Document, mode: OpenMode) {
+    fn load_document_into(&self, tab: &DocumentTab, document: Document, mode: OpenMode) {
         let recent_path = document.path().map(Path::to_path_buf);
-        *self.doc.borrow_mut() = document;
-        *self.untitled_name.borrow_mut() = None;
+        *tab.doc.borrow_mut() = document;
+        *tab.untitled_name.borrow_mut() = None;
         if let Some(path) = recent_path {
             self.recent.record(&path);
         }
-        // The declined-reload marker belongs to the previous file.
-        self.flags.declined_reload_mtime.set(None);
-        self.show_document_text(mode);
-        self.reset_cursor_to_top();
-        self.stack.set_visible_child_name("editor");
-        *self.diff_state.borrow_mut() = None;
-        self.search_bar.set_search_mode(false);
-        self.update_title();
-        self.update_diff_button();
-        self.editor_view.grab_focus();
+        tab.flags.declined_reload_mtime.set(None);
+        self.show_document_text_for(tab, mode);
+        tab.reset_cursor_to_top();
+        tab.stack.set_visible_child_name("editor");
+        *tab.diff_state.borrow_mut() = None;
+        tab.search_bar.set_search_mode(false);
+        self.update_title_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+            tab.editor_view.grab_focus();
+        }
     }
 
-    /// Open `path` in this window, leaving the window alone if the user
-    /// cancels the Convert Tabs prompt.
-    pub(super) fn open_path(this: &Rc<Self>, path: &Path) {
-        Self::open_path_after(this, path, AfterOpen::Stay);
+    /// Open `path` in a tab: focus its existing tab if already open (reloading
+    /// if `reload_if_active` and it is already the active tab), otherwise reuse
+    /// an untouched empty untitled active tab or spawn a new tab.
+    pub(super) fn open_path_in_tab(self: &Rc<Self>, path: &Path, reload_if_active: bool) {
+        self.open_path_in_tab_then(path, reload_if_active, |_, _| {});
     }
 
-    /// Open `path` in this window. If the file contains tabs, ask what to do
-    /// first; `after` says what happens when the user cancels that prompt, in
-    /// which case nothing is loaded.
-    pub(super) fn open_path_after(this: &Rc<Self>, path: &Path, after: AfterOpen) {
-        Self::open_path_then(this, path, after, |_| {});
+    /// Open `path` in a tab and invoke `on_loaded` once the buffer is ready.
+    pub(super) fn open_path_in_tab_then(
+        self: &Rc<Self>,
+        path: &Path,
+        reload_if_active: bool,
+        on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
+    ) {
+        if let Some(existing) = self.tab_for_open_path(path) {
+            if reload_if_active && self.is_active_tab(&existing) {
+                self.request_reload_for(&existing);
+            } else {
+                self.tab_view.set_selected_page(existing.page());
+                if existing.doc.borrow().path().is_some() {
+                    on_loaded(self, &existing);
+                }
+            }
+            return;
+        }
+
+        let active = self.try_active_tab();
+        let (tab, after) = match active {
+            Some(tab) if tab.is_empty_untitled() => (tab, AfterOpen::Stay),
+            _ => {
+                let tab = self.create_tab();
+                self.tab_view.set_selected_page(tab.page());
+                let id = tab.id;
+                (tab, AfterOpen::CloseTabOnCancel(id))
+            }
+        };
+        Self::open_path_into_tab(self, &tab, path, after, on_loaded);
     }
 
-    /// Run a follow-up only after the freshly loaded editor is ready, including
-    /// after the user answers any Convert Tabs prompt.
-    pub(super) fn open_path_then(
+    /// Load `path` into `tab`, prompting for Convert Tabs when needed.
+    pub(super) fn open_path_into_tab(
         this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
         path: &Path,
         after: AfterOpen,
-        on_loaded: impl FnOnce(&Self) + 'static,
+        on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
     ) {
         let document = match Document::open(path) {
             Ok(document) => document,
             Err(err) => {
+                if let AfterOpen::CloseTabOnCancel(id) = after {
+                    this.close_tab_by_id_immediately(id);
+                }
                 this.show_error("Could not open file", &err.open_message());
                 return;
             }
@@ -269,41 +245,36 @@ impl AppWindow {
             .unwrap_or(false);
 
         if !tabs::contains_tab(document.text()) {
-            this.finish_open(document, OpenMode::Normal, large);
-            on_loaded(this);
+            this.finish_open_for(tab, document, OpenMode::Normal, large);
+            on_loaded(this, tab);
             return;
         }
 
-        // Reserve the path while the prompt is open. Another open request must
-        // raise this window instead of loading the same file twice.
         if let Some(canonical) = document.path() {
-            this.pending_open.replace(Some(canonical.to_path_buf()));
+            tab.pending_open.replace(Some(canonical.to_path_buf()));
         }
         let opener = this.clone();
+        let target_tab = tab.clone();
         this.prompt_convert_tabs(move |mode| match mode {
             Some(mode) => {
-                opener.finish_open(document, mode, large);
-                on_loaded(&opener);
+                opener.finish_open_for(&target_tab, document, mode, large);
+                on_loaded(&opener, &target_tab);
             }
-            None => opener.abort_open(after),
+            None => opener.abort_open_for(&target_tab, after),
         });
     }
 
-    /// The user cancelled the Convert Tabs prompt of an open.
-    fn abort_open(&self, after: AfterOpen) {
-        self.pending_open.replace(None);
+    fn abort_open_for(&self, tab: &DocumentTab, after: AfterOpen) {
+        tab.pending_open.replace(None);
         match after {
             AfterOpen::Stay => {}
-            AfterOpen::CloseWindowOnCancel => {
-                self.flags.allow_close.set(true);
-                self.window.close();
+            AfterOpen::CloseTabOnCancel(id) => {
+                self.close_tab_by_id_immediately(id);
             }
         }
     }
 
-    /// Ask what to do with a file that contains tab characters. `on_choice`
-    /// gets `Some(ConvertedTabs)` for Yes, `Some(ReadOnly)` for No (Read
-    /// Only) and `None` for Cancel or dismissal. Used for open, reload and unlock.
+    /// Ask what to do with a file that contains tab characters.
     fn prompt_convert_tabs(&self, on_choice: impl FnOnce(Option<OpenMode>) + 'static) {
         dialogs::choose(&convert_tabs_dialog(), &self.window, move |response| {
             on_choice(match response {
@@ -315,45 +286,41 @@ impl AppWindow {
     }
 
     /// Lock immediately; unlocking tabs requires conversion under the no-tab policy.
-    pub(super) fn request_read_only(self: &Rc<Self>, read_only: bool) {
-        self.editor_view.grab_focus();
-        if self.diff_active() || read_only == self.flags.read_only.get() {
+    pub(super) fn request_read_only_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, read_only: bool) {
+        tab.editor_view.grab_focus();
+        if tab.diff_active() || read_only == tab.flags.read_only.get() {
             return;
         }
         if read_only {
-            self.set_read_only(true);
+            self.set_read_only_for(tab, true);
             return;
         }
-        if !tabs::contains_tab(&self.current_text()) {
-            self.set_read_only(false);
+        if !tabs::contains_tab(&tab.current_text()) {
+            self.set_read_only_for(tab, false);
             return;
         }
         let this = self.clone();
+        let tab = tab.clone();
         self.prompt_convert_tabs(move |mode| {
             if mode == Some(OpenMode::ConvertedTabs) {
-                this.convert_buffer_tabs();
-                this.set_read_only(false);
+                this.convert_buffer_tabs_for(&tab);
+                this.set_read_only_for(&tab, false);
             }
         });
     }
 
-    /// Convert tabs without an undo step or the paste filters, preserving the
-    /// cursor. This matches opening a tabbed file with **Yes**: the editable
-    /// document starts with spaces and Ctrl+Z cannot bring the tabs back.
-    fn convert_buffer_tabs(self: &Rc<Self>) {
-        let buffer = &self.editor_buffer;
+    fn convert_buffer_tabs_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let buffer = &tab.editor_buffer;
         let offset = buffer.cursor_position();
-        let converted = tabs::convert_tabs(&self.current_text());
-        self.set_editor_text(&converted);
+        let converted = tabs::convert_tabs(&tab.current_text());
+        tab.set_editor_text(&converted);
         buffer.place_cursor(&buffer.iter_at_offset(offset));
-        // `set_editor_text` treats the replacement as a load and suppresses
-        // the normal edit bookkeeping; the unlock was requested by the user.
-        self.record_user_edit();
+        self.record_user_edit_for(tab);
     }
 
-    fn finish_open(&self, document: Document, mode: OpenMode, large: bool) {
-        self.pending_open.replace(None);
-        self.load_document(document, mode);
+    fn finish_open_for(&self, tab: &DocumentTab, document: Document, mode: OpenMode, large: bool) {
+        tab.pending_open.replace(None);
+        self.load_document_into(tab, document, mode);
         if large {
             self.toast(
                 ToastKind::Warning,
@@ -363,57 +330,14 @@ impl AppWindow {
     }
 
     pub(super) fn request_open_dialog(self: &Rc<Self>) {
-        self.request_open_dialog_in(false);
-    }
-
-    pub(super) fn request_open_dialog_in(self: &Rc<Self>, new_window: bool) {
-        if self.diff_active() {
-            return;
-        }
-        self.show_open_dialog_with(None, None, new_window);
-    }
-
-    /// Open a recent entry in this window or, when Shift was held, in a new
-    /// window without disturbing the current draft.
-    pub(super) fn request_open_recent(self: &Rc<Self>, path: PathBuf, new_window: bool) {
-        if self.diff_active() {
-            return;
-        }
-        if new_window {
-            self.open_path_in_new_window(&path);
-        } else {
-            self.request_open_path(path);
-        }
-    }
-
-    /// Open a path chosen from the chooser or the recent list. The path is
-    /// committed first, so the usual save prompt runs before the document is
-    /// replaced.
-    fn request_open_path(self: &Rc<Self>, path: PathBuf) {
-        if self.diff_active() {
-            return;
-        }
-        // Check before the save prompt: an already-open file must not discard
-        // or replace this document. The current window's own path becomes a
-        // reload rather than a duplicate-open request.
-        if self.handle_existing_open(&path) {
-            return;
-        }
-        self.require_saved(PendingAction::OpenPath(path));
+        self.show_open_dialog_with(None, None);
     }
 
     /// Open a path typed into the Open menu's path field. Relative paths
-    /// resolve from the current document's folder, or from home when the
-    /// document is untitled.
+    /// resolve from the active tab's folder, or from home when untitled.
     pub(super) fn request_open_location(self: &Rc<Self>, text: &str) {
-        self.request_open_location_in(text, false);
-    }
-
-    pub(super) fn request_open_location_in(self: &Rc<Self>, text: &str, new_window: bool) {
-        if self.diff_active() {
-            return;
-        }
-        let Some(path) = resolve_open_location(text, self.doc.borrow().path()) else {
+        let current = self.try_active_tab().and_then(|t| t.path_for_snapshot());
+        let Some(path) = resolve_open_location(text, current.as_deref()) else {
             return;
         };
 
@@ -427,12 +351,12 @@ impl AppWindow {
         match location_kind(&metadata) {
             LocationKind::Folder => {
                 self.open_popover.popdown();
-                self.show_open_dialog_with(Some(&path), None, new_window);
+                self.show_open_dialog_with(Some(&path), None);
                 return;
             }
             LocationKind::Device => {
                 self.open_popover.popdown();
-                self.show_open_dialog_with(None, Some(&path), new_window);
+                self.show_open_dialog_with(None, Some(&path));
                 return;
             }
             LocationKind::Other => {
@@ -442,9 +366,6 @@ impl AppWindow {
             LocationKind::Regular => {}
         }
 
-        // Validate contents before a dirty document's save prompt. The path is
-        // opened again after saving; a manually typed path is worth the second
-        // read to keep the pending-action state simple.
         if let Err(err) = Document::open(&path) {
             match err {
                 fsutil::ReadError::TooLarge { .. }
@@ -457,46 +378,24 @@ impl AppWindow {
             return;
         }
         self.open_popover.popdown();
-        if new_window {
-            self.open_path_in_new_window(&path);
-        } else {
-            self.request_open_path(path);
-        }
+        self.open_path_in_tab(&path, true);
     }
 
-    /// Leave the Open menu showing and flash the path field so the user can try
-    /// another path without reopening the menu.
     fn reject_open_location(&self) {
         if let Some(row) = self.open_location_row.borrow().as_ref() {
             row.flash_error();
         }
     }
 
-    /// Handle an open request for a path that a window already owns. A
-    /// same-window request reloads; another window gets the duplicate toasts.
-    /// Returns false when no window owns the path.
-    fn handle_existing_open(self: &Rc<Self>, path: &Path) -> bool {
-        let Some(owner) = super::window_for_open_path(path) else {
-            return false;
-        };
-        if Rc::ptr_eq(&owner, self) {
-            self.request_reload();
-        } else {
-            super::present_duplicate_open(&owner, Some(self));
-        }
-        true
-    }
-
-    /// The user re-opened the document already loaded in this window. Treat
-    /// that as an explicit reload from disk: confirm before discarding unsaved
-    /// edits, but leave an identical clean document completely untouched so
-    /// its cursor, scroll position and undo history survive.
-    fn request_reload(self: &Rc<Self>) {
-        if self.diff_active() {
+    /// The user re-opened the document already loaded in the active tab. Treat
+    /// that as an explicit reload from disk.
+    fn request_reload_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.diff_active() {
             return;
         }
-        if self.flags.dirty.get() {
+        if tab.flags.dirty.get() {
             let this = self.clone();
+            let tab = tab.clone();
             dialogs::ask(
                 &self.window,
                 "Reload from Disk?",
@@ -509,18 +408,18 @@ impl AppWindow {
                 "cancel",
                 move |response| {
                     if response == "reload" {
-                        this.flags.external_dialog_open.set(true);
-                        this.reload_from_disk(ExternalCheck::Focus);
+                        tab.flags.external_dialog_open.set(true);
+                        this.reload_from_disk_for(&tab, ExternalCheck::Focus);
                     }
                 },
             );
             return;
         }
 
-        let disk = self.doc.borrow().read_disk();
+        let disk = tab.doc.borrow().read_disk();
         match disk {
-            Ok(text) if text == self.current_text() => {
-                if let Err(err) = self.doc.borrow_mut().adopt_disk_mtime() {
+            Ok(text) if text == tab.current_text() => {
+                if let Err(err) = tab.doc.borrow_mut().adopt_disk_mtime() {
                     self.show_error("Could not reload file", &err.to_string());
                     return;
                 }
@@ -530,19 +429,13 @@ impl AppWindow {
                 );
             }
             _ => {
-                self.flags.external_dialog_open.set(true);
-                self.reload_from_disk(ExternalCheck::Focus);
+                tab.flags.external_dialog_open.set(true);
+                self.reload_from_disk_for(tab, ExternalCheck::Focus);
             }
         }
     }
 
-    /// Open the chooser, optionally starting at a typed folder or file.
-    fn show_open_dialog_with(
-        self: &Rc<Self>,
-        folder: Option<&Path>,
-        file: Option<&Path>,
-        new_window: bool,
-    ) {
+    fn show_open_dialog_with(self: &Rc<Self>, folder: Option<&Path>, file: Option<&Path>) {
         let dialog = gtk::FileDialog::builder()
             .title("Open File")
             .modal(true)
@@ -557,60 +450,23 @@ impl AppWindow {
         dialog.open(
             Some(&self.window),
             None::<&gio::Cancellable>,
-            move |result| Self::finish_open_dialog_in(&this, result, new_window),
+            move |result| Self::finish_open_dialog(&this, result),
         );
     }
 
-    /// A cancelled chooser must return keyboard input to the editor, not the
-    /// Open button or another non-editable widget. Successful loads restore
-    /// focus themselves, after any Convert Tabs prompt has been answered.
-    #[cfg(test)]
     pub(super) fn finish_open_dialog(this: &Rc<Self>, result: Result<gio::File, glib::Error>) {
-        Self::finish_open_dialog_in(this, result, false);
-    }
-
-    pub(super) fn finish_open_dialog_in(
-        this: &Rc<Self>,
-        result: Result<gio::File, glib::Error>,
-        new_window: bool,
-    ) {
-        // File-replacing actions are disabled in Diff Mode; ignore a chooser
-        // result that arrives after a review has started.
-        if this.diff_active() {
-            return;
-        }
         if let Ok(file) = result
             && let Some(path) = file.path()
         {
-            if new_window {
-                this.open_path_in_new_window(&path);
-            } else {
-                // The chooser already committed to a path; the save prompt, if
-                // any, comes now so cancelling the chooser costs nothing.
-                this.request_open_path(path);
-            }
+            this.open_path_in_tab(&path, true);
         } else {
-            this.editor_view.grab_focus();
+            this.restore_content_focus();
         }
     }
 
-    /// New File replaces the document in this window. A dirty document gets
-    /// the usual save prompt first.
-    fn request_new_file(self: &Rc<Self>) {
-        if self.diff_active() {
-            return;
-        }
-        self.require_saved(PendingAction::NewFile);
-    }
-
-    /// Reset this window to an empty, untitled, editable document.
-    fn new_document(&self) {
-        self.load_document(Document::new(), OpenMode::Normal);
-    }
-
-    pub(super) fn persist(&self, path: Option<&Path>) -> Result<(), String> {
-        let text = self.current_text();
-        let mut doc = self.doc.borrow_mut();
+    pub(super) fn persist_for(&self, tab: &DocumentTab, path: Option<&Path>) -> Result<(), String> {
+        let text = tab.current_text();
+        let mut doc = tab.doc.borrow_mut();
         let result = match path {
             Some(path) => doc.save_as(path, text),
             None => doc.save_live(text),
@@ -619,57 +475,70 @@ impl AppWindow {
             Ok(()) => {
                 drop(doc);
                 if path.is_some()
-                    && let Some(saved) = self.path_for_snapshot()
+                    && let Some(saved) = tab.path_for_snapshot()
                 {
                     self.recent.record(&saved);
                 }
-                self.flags.dirty.set(false);
-                self.update_title();
-                self.update_diff_button();
+                tab.flags.dirty.set(false);
+                self.update_title_for(tab);
+                if self.is_active_tab(tab) {
+                    self.update_diff_button();
+                }
                 Ok(())
             }
             Err(err) => Err(err.to_string()),
         }
     }
 
-    /// Save to the current path (or ask for one), then run `then` if given.
-    /// A file that changed on disk since it was opened or last saved gets an
-    /// explicit overwrite confirmation first; focus checks alone are not
-    /// enough because a sync client can write while the window is focused.
-    pub(super) fn save_then(self: &Rc<Self>, then: Option<PendingAction>) {
-        if self.doc.borrow().path().is_none() {
-            self.save_as_then(then);
+    pub(super) fn save_then_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        then: Option<PendingAction>,
+    ) {
+        if tab.doc.borrow().path().is_none() {
+            self.save_as_then_for(tab, then);
             return;
         }
 
-        let change = self.doc.borrow().disk_change();
+        let change = tab.doc.borrow().disk_change();
         match change {
-            DiskChange::Unchanged => self.save_now(then),
-            DiskChange::Modified(time) => self.confirm_overwrite_save(time, then),
-            DiskChange::Unavailable(err) => self.show_error(
-                "Could not save",
-                &format!("The current file is unavailable: {err}\n\nUse Save As to save to a different path."),
-            ),
+            DiskChange::Unchanged => self.save_now_for(tab, then),
+            DiskChange::Modified(time) => self.confirm_overwrite_save_for(tab, time, then),
+            DiskChange::Unavailable(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error(
+                    "Could not save",
+                    &format!("The current file is unavailable: {err}\n\nUse Save As to save to a different path."),
+                );
+            }
         }
     }
 
-    fn save_now(self: &Rc<Self>, then: Option<PendingAction>) {
-        match self.persist(None) {
+    fn save_now_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, then: Option<PendingAction>) {
+        match self.persist_for(tab, None) {
             Ok(()) => {
                 self.toast(ToastKind::Success, "Saved");
-                if self.diff_active() {
-                    self.update_diff_timestamps();
+                if tab.diff_active() {
+                    self.update_diff_timestamps_for(tab);
                 }
                 if let Some(action) = then {
-                    self.run_pending(action);
+                    self.run_pending_for(tab, action);
                 }
             }
-            Err(err) => self.show_error("Could not save", &err),
+            Err(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error("Could not save", &err);
+            }
         }
     }
 
-    fn confirm_overwrite_save(self: &Rc<Self>, observed: SystemTime, then: Option<PendingAction>) {
-        if self.flags.external_dialog_open.replace(true) {
+    fn confirm_overwrite_save_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        observed: SystemTime,
+        then: Option<PendingAction>,
+    ) {
+        if tab.flags.external_dialog_open.replace(true) {
             return;
         }
         let dialog = dialogs::build(
@@ -684,34 +553,41 @@ impl AppWindow {
             "cancel",
         );
         let this = self.clone();
+        let tab = tab.clone();
         dialogs::choose(&dialog, &self.window, move |response| {
-            this.flags.external_dialog_open.set(false);
+            tab.flags.external_dialog_open.set(false);
             if response == "overwrite" {
-                let current = this.doc.borrow().disk_change();
+                let current = tab.doc.borrow().disk_change();
                 if matches!(current, DiskChange::Modified(time) if time == observed)
                     || matches!(current, DiskChange::Unchanged)
                 {
-                    this.save_now(then);
+                    this.save_now_for(&tab, then);
                 } else {
-                    glib::idle_add_local_once(move || this.save_then(then));
+                    glib::idle_add_local_once(move || this.save_then_for(&tab, then));
                 }
+            } else {
+                this.cancel_pending_close(then.as_ref());
             }
         });
     }
 
-    pub(super) fn save_as_then(self: &Rc<Self>, then: Option<PendingAction>) {
-        if self.diff_active() {
+    pub(super) fn save_as_then_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        then: Option<PendingAction>,
+    ) {
+        if tab.diff_active() {
             return;
         }
 
-        let initial_name = self
+        let initial_name = tab
             .doc
             .borrow()
             .path()
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
             .map(ToOwned::to_owned)
-            .or_else(|| self.untitled_name.borrow().clone())
+            .or_else(|| tab.untitled_name.borrow().clone())
             .unwrap_or_else(|| "untitled.md".to_string());
 
         let dialog = gtk::FileDialog::builder()
@@ -721,6 +597,7 @@ impl AppWindow {
             .build();
 
         let this = self.clone();
+        let tab = tab.clone();
         dialog.save(
             Some(&self.window),
             None::<&gio::Cancellable>,
@@ -728,67 +605,75 @@ impl AppWindow {
                 let file = match result {
                     Ok(file) => file,
                     Err(_) => {
-                        this.editor_view.grab_focus();
+                        this.cancel_pending_close(then.as_ref());
+                        tab.editor_view.grab_focus();
                         return;
                     }
                 };
                 let Some(path) = file.path() else {
-                    this.editor_view.grab_focus();
+                    this.cancel_pending_close(then.as_ref());
+                    tab.editor_view.grab_focus();
                     return;
                 };
-                this.save_as_path(&path, then);
+                this.save_as_path_for(&tab, &path, then);
             },
         );
     }
 
-    /// Write the draft to `path` after checking that no other window owns the
-    /// canonical target. The chooser callback and the smoke test both use this
-    /// entry point.
-    pub(super) fn save_as_path(self: &Rc<Self>, path: &Path, then: Option<PendingAction>) {
-        if self.diff_active() {
+    pub(super) fn save_as_path_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        path: &Path,
+        then: Option<PendingAction>,
+    ) {
+        if tab.diff_active() {
             return;
         }
 
-        // Compare the path `Document::save_as` will record. `canonical_target`
-        // also resolves a path that is missing on disk, so a file deleted but
-        // still open in another window cannot become a second owner.
         let canonical = match fsutil::canonical_target(path) {
             Ok(canonical) => canonical,
             Err(err) => {
+                self.cancel_pending_close(then.as_ref());
                 self.show_error("Could not save", &err.to_string());
                 return;
             }
         };
-        if let Some(owner) = super::window_for_canonical_path(&canonical)
-            && !Rc::ptr_eq(&owner, self)
+        if let Some(owner) = self.tab_for_canonical_path(&canonical)
+            && !Rc::ptr_eq(&owner, tab)
         {
+            self.cancel_pending_close(then.as_ref());
             self.show_error(
                 "Could not save",
-                "That file is already open in another window.",
+                "That file is already open in another tab.",
             );
             return;
         }
 
-        let previous = self.path_for_snapshot();
+        let previous = tab.path_for_snapshot();
         if previous.as_deref() == Some(canonical.as_path()) {
-            self.save_then(then);
+            self.save_then_for(tab, then);
             return;
         }
-        match self.persist(Some(path)) {
+        match self.persist_for(tab, Some(path)) {
             Ok(()) => {
-                *self.untitled_name.borrow_mut() = None;
+                *tab.untitled_name.borrow_mut() = None;
                 self.toast(ToastKind::Success, "Saved");
-                self.finish_save_as(previous, then);
+                self.finish_save_as_for(tab, previous, then);
             }
-            Err(err) => self.show_error("Could not save", &err),
+            Err(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error("Could not save", &err);
+            }
         }
     }
 
-    /// After a successful Save As: when the document moved to a new path whose
-    /// old path has a baseline and whose new path has none, offer to copy the
-    /// baseline. A pending action runs once the offer is settled.
-    fn finish_save_as(self: &Rc<Self>, previous: Option<PathBuf>, then: Option<PendingAction>) {
-        let current = self.path_for_snapshot();
+    fn finish_save_as_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        previous: Option<PathBuf>,
+        then: Option<PendingAction>,
+    ) {
+        let current = tab.path_for_snapshot();
         let offer = match (previous, current) {
             (Some(previous), Some(current))
                 if previous != current
@@ -802,7 +687,7 @@ impl AppWindow {
 
         let Some(previous) = offer else {
             if let Some(action) = then {
-                self.run_pending(action);
+                self.run_pending_for(tab, action);
             }
             return;
         };
@@ -813,6 +698,7 @@ impl AppWindow {
             .unwrap_or_default()
             .to_string();
         let this = self.clone();
+        let tab = tab.clone();
         dialogs::ask(
             &self.window,
             "Copy the baseline too?",
@@ -828,20 +714,17 @@ impl AppWindow {
             "no",
             move |response| {
                 if response == "copy" {
-                    this.copy_baseline_from(&previous);
+                    this.copy_baseline_from_for(&tab, &previous);
                 }
                 if let Some(action) = then {
-                    this.run_pending(action);
+                    this.run_pending_for(&tab, action);
                 }
             },
         );
     }
 
-    /// Give the open document a copy of the baseline of `previous` (a
-    /// canonical live path). The original baseline is left in place, and an
-    /// existing baseline is never replaced.
-    pub(super) fn copy_baseline_from(&self, previous: &Path) {
-        let Some(target) = self.path_for_snapshot() else {
+    pub(super) fn copy_baseline_from_for(&self, tab: &DocumentTab, previous: &Path) {
+        let Some(target) = tab.path_for_snapshot() else {
             return;
         };
         let source = self.store.snapshot_path_for_canonical(previous);
@@ -849,69 +732,54 @@ impl AppWindow {
             Ok(()) => self.toast(ToastKind::Success, "Baseline copied to the new file"),
             Err(err) => self.show_error("Could not copy baseline", &err.to_string()),
         }
-        self.invalidate_baseline_cache();
-        self.update_diff_button();
+        tab.invalidate_baseline_cache();
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
     }
 
-    /// Carry out an action that was waiting for the document to be saved (or
-    /// for its unsaved changes to be discarded).
-    fn run_pending(self: &Rc<Self>, action: PendingAction) {
+    /// Carry out an action that was waiting for `tab` to be saved (or discarded).
+    fn run_pending_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, action: PendingAction) {
         match action {
-            PendingAction::CreateBaseline => self.write_baseline(),
-            PendingAction::ConfirmBaseline => self.confirm_diff(),
-            PendingAction::OpenPath(path) => {
-                // The file may have been opened elsewhere while the save
-                // prompt was showing.
-                if !self.handle_existing_open(&path) {
-                    Self::open_path(self, &path);
+            PendingAction::CreateBaseline => self.write_baseline_for(tab),
+            PendingAction::ConfirmBaseline => self.confirm_diff_for(tab),
+            PendingAction::CloseTab(id) => {
+                if tab.has_accepted_diff() {
+                    self.confirm_discard_review_for(tab, AfterDiscardReview::CloseTab(id));
+                } else {
+                    self.finish_close_tab(id, true);
                 }
             }
-            PendingAction::NewFile => self.new_document(),
             PendingAction::CloseWindow => {
-                self.confirm_discard_review(AfterDiscardReview::CloseWindow);
-            }
-            PendingAction::QuitApplication => {
-                self.confirm_discard_review(AfterDiscardReview::Quit);
+                if tab.has_accepted_diff() {
+                    self.confirm_discard_review_for(tab, AfterDiscardReview::CloseWindow);
+                } else {
+                    self.close_tab_immediately(tab);
+                    self.continue_window_close();
+                }
             }
         }
     }
 
-    /// Run `action` once the live document is saved. A clean document runs it
-    /// at once. A dirty one triggers a prompt:
-    ///
-    /// - Baseline actions get Cancel / Save. Cancelling or dismissing drops
-    ///   the action and leaves the baseline untouched.
-    /// - Actions that may leave the document (OpenPath, New File) get a
-    ///   neutral button that keeps the draft and resolves the request in a new
-    ///   window, plus Discard Changes and Save. There is no Cancel button;
-    ///   Esc and dismissal still abort the pending action.
-    /// - Closing the window or quitting gets Cancel / Discard Changes / Save.
-    ///
-    /// For an untitled document the save button reads "Save As", because the
-    /// document can only be saved through the file chooser.
-    pub(super) fn require_saved(self: &Rc<Self>, action: PendingAction) {
-        if !self.flags.dirty.get() {
-            self.run_pending(action);
-            return;
+    fn cancel_pending_close(&self, action: Option<&PendingAction>) {
+        match action {
+            Some(PendingAction::CloseTab(id)) => self.cancel_close_tab(*id),
+            Some(PendingAction::CloseWindow) => self.cancel_close_window(),
+            _ => {}
         }
+    }
 
-        if let PendingAction::OpenPath(path) = &action {
-            let path = path.clone();
-            self.prompt_leave_document(action, "new-window", "Open New Window", move |this| {
-                this.open_path_in_new_window(&path);
-            });
-            return;
-        }
-
-        if let PendingAction::NewFile = action {
-            self.prompt_leave_document(action, "new-window", "Open New Window", |this| {
-                this.new_window();
-            });
+    /// Run `action` once `tab` is saved. A clean tab runs it at once; a dirty
+    /// tab shows the appropriate save prompt.
+    pub(super) fn require_saved_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, action: PendingAction) {
+        if !tab.flags.dirty.get() {
+            self.run_pending_for(tab, action);
             return;
         }
 
         let this = self.clone();
-        let save_label = save_action_label(self.doc.borrow().path().is_some());
+        let target_tab = tab.clone();
+        let save_label = save_action_label(tab.doc.borrow().path().is_some());
         match action.baseline_label() {
             Some(label) => dialogs::ask(
                 &self.window,
@@ -928,7 +796,7 @@ impl AppWindow {
                 "cancel",
                 move |response| {
                     if response == "save" {
-                        this.save_then(Some(action));
+                        this.save_then_for(&target_tab, Some(action));
                     }
                 },
             ),
@@ -944,76 +812,93 @@ impl AppWindow {
                 "save",
                 "cancel",
                 move |response| match response {
-                    "save" => this.save_then(Some(action)),
-                    "discard" if action.can_discard() => this.run_pending(action),
-                    _ => {}
+                    "save" => this.save_then_for(&target_tab, Some(action)),
+                    "discard" if action.can_discard() => this.run_pending_for(&target_tab, action),
+                    _ => this.cancel_pending_close(Some(&action)),
                 },
             ),
         }
     }
 
-    /// The shared "Save changes?" prompt for an action that may leave the
-    /// document. The neutral button, whose id is `neutral_id` and whose label
-    /// is `neutral_label`, keeps this document and lets `on_neutral` resolve
-    /// the request elsewhere; Discard Changes and Save act on this window.
-    /// Esc and dismissal abort the pending action.
-    fn prompt_leave_document(
-        self: &Rc<Self>,
-        action: PendingAction,
-        neutral_id: &'static str,
-        neutral_label: &'static str,
-        on_neutral: impl FnOnce(&Rc<Self>) + 'static,
-    ) {
-        let this = self.clone();
-        let save_label = save_action_label(self.doc.borrow().path().is_some());
-        dialogs::ask(
-            &self.window,
-            "Save changes?",
-            "The document has unsaved changes.",
-            &[
-                Response::new(neutral_id, neutral_label),
-                Response::destructive("discard", "Discard Changes"),
-                Response::suggested("save", save_label),
-            ],
-            "save",
-            "cancel",
-            move |response| match response {
-                "save" => this.save_then(Some(action)),
-                "discard" => this.run_pending(action),
-                id if id == neutral_id => on_neutral(&this),
-                _ => {}
-            },
-        );
+    /// Request closing the active tab via `adw::TabView`.
+    pub(super) fn request_close_active_tab(&self) {
+        if let Some(page) = self.tab_view.selected_page() {
+            self.tab_view.close_page(&page);
+        }
     }
 
-    /// Open the selected path in a new window, leaving this document and its
-    /// dirty state untouched.
-    fn open_path_in_new_window(self: &Rc<Self>, path: &Path) {
-        let Some(app) = self
-            .window
-            .application()
-            .and_then(|app| app.downcast::<adw::Application>().ok())
-        else {
-            return;
-        };
-        super::open_window_for_path_with(
-            &app,
-            path,
-            self.store.clone(),
-            self.persist_settings,
-            self.recent.clone(),
-            Some(self),
-        );
+    /// Start or continue sequential window close across all tabs.
+    pub(super) fn request_close_window(self: &Rc<Self>) {
+        if self.request_close_window_inner() {
+            self.window.close();
+        }
     }
 
-    /// Ask for a new name or path for the open file. Does nothing in Diff
-    /// Mode. An untitled document opens Save As instead.
-    fn show_rename(self: &Rc<Self>) {
-        if self.diff_active() {
+    /// Returns true if the window can close immediately with no prompts.
+    fn request_close_window_inner(self: &Rc<Self>) -> bool {
+        self.closing_window.set(true);
+        self.continue_window_close_inner()
+    }
+
+    pub(super) fn continue_window_close(self: &Rc<Self>) {
+        if !self.closing_window.get() {
             return;
         }
-        let Some(path) = self.path_for_snapshot() else {
-            self.save_as_then(None);
+        if self.continue_window_close_inner() {
+            self.window.close();
+        }
+    }
+
+    fn continue_window_close_inner(self: &Rc<Self>) -> bool {
+        for tab in self.ordered_tabs() {
+            if tab.flags.dirty.get() {
+                self.tab_view.set_selected_page(tab.page());
+                self.require_saved_for(&tab, PendingAction::CloseWindow);
+                return false;
+            }
+            if tab.has_accepted_diff() {
+                self.tab_view.set_selected_page(tab.page());
+                self.confirm_discard_review_for(&tab, AfterDiscardReview::CloseWindow);
+                return false;
+            }
+        }
+        self.allow_close.set(true);
+        true
+    }
+
+    pub(super) fn cancel_close_window(&self) {
+        self.closing_window.set(false);
+    }
+
+    pub(super) fn finish_close_tab(&self, id: u64, confirm: bool) {
+        if let Some(tab) = self.tab_by_id(id) {
+            self.tab_view.close_page_finish(tab.page(), confirm);
+        }
+    }
+
+    pub(super) fn cancel_close_tab(&self, id: u64) {
+        self.finish_close_tab(id, false);
+    }
+
+    pub(super) fn close_tab_immediately(&self, tab: &DocumentTab) {
+        let prev = self.closing_tab_force.replace(true);
+        self.tab_view.close_page(tab.page());
+        self.closing_tab_force.set(prev);
+    }
+
+    pub(super) fn close_tab_by_id_immediately(&self, id: u64) {
+        if let Some(tab) = self.tab_by_id(id) {
+            self.close_tab_immediately(&tab);
+        }
+    }
+
+    /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
+    fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.diff_active() {
+            return;
+        }
+        let Some(path) = tab.path_for_snapshot() else {
+            self.save_as_then_for(tab, None);
             return;
         };
         let current = path
@@ -1030,10 +915,11 @@ impl AppWindow {
         let browse = gtk::Button::with_label("...");
         {
             let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
             let entry = entry.clone();
             browse.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.browse_rename_target(&entry);
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.browse_rename_target_for(&tab, &entry);
                 }
             });
         }
@@ -1055,20 +941,16 @@ impl AppWindow {
         dialog.set_focus(Some(&entry));
 
         let this = self.clone();
+        let tab = tab.clone();
         dialogs::choose(&dialog, &self.window, move |response| {
             if response == "rename" {
-                this.rename_file(&entry.text());
+                this.rename_file_for(&tab, &entry.text());
             }
         });
     }
 
-    /// Let the user pick the new location in a file browser and write the
-    /// chosen absolute path into the rename dialog's `entry`. The chooser
-    /// starts in the file's folder with its current name. Nothing is renamed
-    /// until the user confirms the dialog, and the usual rename rules apply
-    /// (a name already in use is refused there).
-    fn browse_rename_target(&self, entry: &gtk::Entry) {
-        let Some(current) = self.path_for_snapshot() else {
+    fn browse_rename_target_for(&self, tab: &DocumentTab, entry: &gtk::Entry) {
+        let Some(current) = tab.path_for_snapshot() else {
             return;
         };
         let dialog = gtk::FileDialog::builder()
@@ -1099,33 +981,33 @@ impl AppWindow {
         );
     }
 
-    /// Rename the open file and move its baseline along. Only the path
-    /// changes: the editor text, dirty state and undo history are untouched.
-    pub(super) fn rename_file(&self, input: &str) {
-        let old_path = self.path_for_snapshot();
+    pub(super) fn rename_file_for(&self, tab: &DocumentTab, input: &str) {
+        let old_path = tab.path_for_snapshot();
         let old_folder = old_path
             .as_deref()
             .and_then(|path| path.parent().map(Path::to_path_buf));
         if let Some(old) = old_path.as_deref()
             && let Ok(planned) = rename::plan(old, input)
-            && let Some(owner) = super::window_for_canonical_path(&planned)
-            && !std::ptr::eq(self, owner.as_ref())
+            && let Some(owner) = self.tab_for_canonical_path(&planned)
+            && !std::ptr::eq(tab, owner.as_ref())
         {
             self.show_error(
                 "Could not rename or move file",
-                "That file is already open in another window.",
+                "That file is already open in another tab.",
             );
             return;
         }
         let result = {
-            let mut doc = self.doc.borrow_mut();
+            let mut doc = tab.doc.borrow_mut();
             rename::rename_document(&mut doc, &self.store, input)
         };
         match result {
             Ok(baseline) => {
-                self.update_title();
-                self.update_diff_button();
-                let new_path = self.path_for_snapshot().unwrap_or_default();
+                self.update_title_for(tab);
+                if self.is_active_tab(tab) {
+                    self.update_diff_button();
+                }
+                let new_path = tab.path_for_snapshot().unwrap_or_default();
                 if !new_path.as_os_str().is_empty() {
                     self.recent.record(&new_path);
                 }
@@ -1167,47 +1049,41 @@ impl AppWindow {
         }
     }
 
-    /// Compare the on-disk modification time with the last read. This is the
-    /// only reliable change-detection mechanism on shared ChromeOS folders.
-    /// `after` says what follows once the check has settled with the document
-    /// up to date; cancelling the dialogs drops it.
-    pub(super) fn check_external(self: &Rc<Self>, after: ExternalCheck) {
-        if self.flags.external_dialog_open.get() {
+    pub(super) fn check_external_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
+        if tab.flags.external_dialog_open.get() {
             return;
         }
 
-        let change = self.doc.borrow().disk_change();
+        let change = tab.doc.borrow().disk_change();
         let disk_mtime = match change {
             DiskChange::Modified(time) => time,
             DiskChange::Unchanged => {
-                self.run_after_check(after);
+                self.run_after_check_for(tab, after);
                 return;
             }
             DiskChange::Unavailable(_) => {
                 self.toast(ToastKind::Warning, "The current file is unavailable");
-                self.run_after_check(after);
+                self.run_after_check_for(tab, after);
                 return;
             }
         };
-        // After Cancel on a reload's Convert Tabs prompt, stay quiet until the
-        // file changes again.
-        if Some(disk_mtime) == self.flags.declined_reload_mtime.get() {
-            self.run_after_check(after);
+        if Some(disk_mtime) == tab.flags.declined_reload_mtime.get() {
+            self.run_after_check_for(tab, after);
             return;
         }
 
-        let dirty = self.flags.dirty.get();
+        let dirty = tab.flags.dirty.get();
         let mut body = if dirty {
-            "The file changed on disk since it was opened, and this window has unsaved edits. \
+            "The file changed on disk since it was opened, and this tab has unsaved edits. \
              Reloading discards those edits. Keeping them does not touch the disk until you save."
         } else {
             "The file changed on disk since it was opened. Reload it now, or keep the version in memory."
         }.to_string();
-        if self.diff_active() {
+        if tab.diff_active() {
             body.push_str(" Reloading leaves Diff Mode and discards any unconfirmed review changes. The saved baseline will not be changed.");
         }
 
-        self.flags.external_dialog_open.set(true);
+        tab.flags.external_dialog_open.set(true);
         let dialog = dialogs::build(
             "File changed on disk",
             &body,
@@ -1221,92 +1097,87 @@ impl AppWindow {
         dialog.set_can_close(false);
         let weak_dialog = dialog.downgrade();
         let this = self.clone();
+        let tab = tab.clone();
         dialogs::choose(&dialog, &self.window, move |response| {
-            // can-close also blocks AlertDialog's response buttons from closing
-            // the dialog. Close explicitly only after a real choice, once the
-            // choose handler has disconnected, avoiding a second close response.
             if matches!(response, "keep" | "reload")
                 && let Some(dialog) = weak_dialog.upgrade()
             {
                 dialog.force_close();
             }
             match response {
-                // A reload may still ask about tabs, so the flag stays set
-                // until `reload_from_disk` has settled.
-                "reload" => this.reload_from_disk(after),
+                "reload" => this.reload_from_disk_for(&tab, after),
                 "keep" => {
-                    this.flags.external_dialog_open.set(false);
-                    // Keep is temporary: do not acknowledge the disk change.
-                    this.run_after_check(after);
+                    tab.flags.external_dialog_open.set(false);
+                    this.run_after_check_for(&tab, after);
                 }
-                _ => this.flags.external_dialog_open.set(false),
+                _ => tab.flags.external_dialog_open.set(false),
             }
         });
     }
 
-    /// Carry out what was waiting for the external-change check.
-    fn run_after_check(self: &Rc<Self>, after: ExternalCheck) {
+    fn run_after_check_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
         match after {
             ExternalCheck::Focus => {}
-            ExternalCheck::EnterDiff => self.start_diff_session(),
+            ExternalCheck::EnterDiff => self.start_diff_session_for(tab),
         }
     }
 
-    /// Reload the file from disk under the no-tab policy. The disk text is
-    /// inspected first and the document is only touched once the user has
-    /// chosen, so cancelling the Convert Tabs prompt leaves everything as it
-    /// was (and the external-change prompt stays quiet until the file changes
-    /// again).
-    fn reload_from_disk(self: &Rc<Self>, after: ExternalCheck) {
-        let disk = self.doc.borrow().read_disk();
+    fn reload_from_disk_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
+        let disk = tab.doc.borrow().read_disk();
         match disk {
             Err(err) => {
-                self.flags.external_dialog_open.set(false);
+                tab.flags.external_dialog_open.set(false);
                 self.show_error("Could not reload file", &err.to_string());
             }
             Ok(text) if !tabs::contains_tab(&text) => {
-                self.finish_reload(OpenMode::Normal, after);
+                self.finish_reload_for(tab, OpenMode::Normal, after);
             }
             Ok(_) => {
                 let this = self.clone();
-                let declined_mtime = self.doc.borrow().disk_mtime();
+                let target_tab = tab.clone();
+                let declined_mtime = tab.doc.borrow().disk_mtime();
                 self.prompt_convert_tabs(move |mode| match mode {
-                    Some(mode) => this.finish_reload(mode, after),
+                    Some(mode) => this.finish_reload_for(&target_tab, mode, after),
                     None => {
-                        this.flags.declined_reload_mtime.set(declined_mtime);
-                        this.flags.external_dialog_open.set(false);
+                        target_tab.flags.declined_reload_mtime.set(declined_mtime);
+                        target_tab.flags.external_dialog_open.set(false);
                     }
                 });
             }
         }
     }
 
-    fn finish_reload(self: &Rc<Self>, mode: OpenMode, after: ExternalCheck) {
-        self.flags.external_dialog_open.set(false);
-        let reloaded = self.doc.borrow_mut().reload();
+    fn finish_reload_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        mode: OpenMode,
+        after: ExternalCheck,
+    ) {
+        tab.flags.external_dialog_open.set(false);
+        let reloaded = tab.doc.borrow_mut().reload();
         if let Err(err) = reloaded {
             self.show_error("Could not reload file", &err.to_string());
             return;
         }
-        // Only leave review after a successful read. Failed or cancelled reloads
-        // must preserve the session, including unconfirmed accepts and undo.
-        if self.diff_active() {
-            *self.diff_state.borrow_mut() = None;
-            self.stack.set_visible_child_name("editor");
+        if tab.diff_active() {
+            *tab.diff_state.borrow_mut() = None;
+            tab.stack.set_visible_child_name("editor");
         }
-        self.show_document_text(mode);
-        self.reset_cursor_to_top();
-        if self.doc.borrow().text().len() as u64 > LARGE_FILE_WARNING_BYTES {
+        self.show_document_text_for(tab, mode);
+        tab.reset_cursor_to_top();
+        if tab.doc.borrow().text().len() as u64 > LARGE_FILE_WARNING_BYTES {
             self.toast(
                 ToastKind::Warning,
                 "Large file: diffing runs in-process and may be slow",
             );
         }
-        self.update_title();
-        self.update_diff_button();
-        self.run_after_check(after);
-        if !self.diff_active() {
-            self.editor_view.grab_focus();
+        self.update_title_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
+        self.run_after_check_for(tab, after);
+        if self.is_active_tab(tab) && !tab.diff_active() {
+            tab.editor_view.grab_focus();
         }
     }
 }

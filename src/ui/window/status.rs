@@ -18,6 +18,7 @@ use crate::core::elapsed;
 use crate::core::textstats::{self, TextStats};
 
 use super::AppWindow;
+use super::tab::DocumentTab;
 
 /// The buffer text last measured, with its whole-text stats.
 struct Measured {
@@ -129,7 +130,7 @@ impl StatusState {
         self.last_edit_timer.take();
     }
 
-    fn cancel_timer(&self) {
+    pub(super) fn cancel_timer(&self) {
         if let Some(id) = self.last_edit_timer.take() {
             id.remove();
         }
@@ -147,8 +148,9 @@ impl AppWindow {
         keys.connect_key_pressed(move |_, key, _, _| {
             if matches!(key, gdk::Key::Alt_L | gdk::Key::Alt_R)
                 && let Some(this) = weak.upgrade()
+                && let Some(tab) = this.try_active_tab()
             {
-                this.status.set_alt_held(true);
+                tab.status.set_alt_held(true);
             }
             glib::Propagation::Proceed
         });
@@ -156,8 +158,9 @@ impl AppWindow {
         keys.connect_key_released(move |_, key, _, _| {
             if matches!(key, gdk::Key::Alt_L | gdk::Key::Alt_R)
                 && let Some(this) = weak.upgrade()
+                && let Some(tab) = this.try_active_tab()
             {
-                this.status.set_alt_held(false);
+                tab.status.set_alt_held(false);
             }
         });
         // A release can be delivered to another window after Alt+Tab.
@@ -166,7 +169,9 @@ impl AppWindow {
             if !window.is_active()
                 && let Some(this) = weak.upgrade()
             {
-                this.status.set_alt_held(false);
+                for tab in this.tabs.borrow().iter() {
+                    tab.status.set_alt_held(false);
+                }
             }
         });
         this.window.add_controller(keys);
@@ -179,45 +184,46 @@ impl AppWindow {
             let Some(this) = weak.upgrade() else {
                 return;
             };
-            if window.is_active() {
-                this.resume_last_edit();
-            } else {
-                this.status_state.cancel_timer();
+            if let Some(tab) = this.try_active_tab() {
+                if window.is_active() {
+                    this.resume_last_edit_for(&tab);
+                } else {
+                    tab.status_state.cancel_timer();
+                }
             }
         });
     }
 
-    fn resume_last_edit(self: &Rc<Self>) {
-        self.update_last_edit();
-        if let Some(next) = self.status_state.next_tick_secs(Instant::now()) {
-            self.schedule_last_edit_tick(next);
+    pub(super) fn resume_last_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        self.update_last_edit_for(tab);
+        if let Some(next) = tab.status_state.next_tick_secs(Instant::now()) {
+            self.schedule_last_edit_tick_for(tab, next);
         }
     }
 
-    /// Refresh the editor status bar once, on idle, however many signals
+    /// Refresh a tab's editor status bar once, on idle, however many signals
     /// asked for it since the last refresh.
-    pub(super) fn schedule_status_update(self: &Rc<Self>) {
-        if !self.status_state.begin_refresh() {
+    pub(super) fn schedule_status_update_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if !tab.status_state.begin_refresh() {
             return;
         }
         let weak = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
         glib::idle_add_local_once(move || {
-            let Some(this) = weak.upgrade() else {
+            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return;
             };
-            this.status_state.end_refresh();
-            this.update_status();
+            tab.status_state.end_refresh();
+            this.update_status_for(&tab);
         });
     }
 
-    /// Refresh the editor status bar from the buffer. The buffer text and its
-    /// whole-text stats are measured only when the buffer has changed since
-    /// the last refresh; cursor and selection moves reuse the cached text.
-    pub(super) fn update_status(&self) {
-        let offset = self.editor_buffer.cursor_position().max(0) as usize;
-        let selected = self.selection_offsets();
-        let (stats, cursor, selection) = self.status_state.measure(
-            || self.buffer_text(),
+    /// Refresh a tab's editor status bar from its buffer.
+    pub(super) fn update_status_for(&self, tab: &DocumentTab) {
+        let offset = tab.editor_buffer.cursor_position().max(0) as usize;
+        let selected = tab.selection_offsets();
+        let (stats, cursor, selection) = tab.status_state.measure(
+            || tab.buffer_text(),
             |text, stats| {
                 (
                     *stats,
@@ -226,59 +232,63 @@ impl AppWindow {
                 )
             },
         );
-        self.status.set_stats(&stats);
-        self.status.set_cursor(&cursor, selection.as_ref());
-        self.status.set_mode(self.edit_mode());
-        self.set_action_enabled(
-            "find-next-trailing-whitespace",
-            stats.has_trailing_whitespace,
-        );
-        self.set_action_enabled(
-            "find-next-non-empty-blank-line",
-            stats.has_non_empty_blank_line,
-        );
-        self.update_last_edit();
+        tab.status.set_stats(&stats);
+        tab.status.set_cursor(&cursor, selection.as_ref());
+        tab.status.set_mode(tab.edit_mode());
+        if self.is_active_tab(tab) {
+            self.set_action_enabled(
+                "find-next-trailing-whitespace",
+                stats.has_trailing_whitespace,
+            );
+            self.set_action_enabled(
+                "find-next-non-empty-blank-line",
+                stats.has_non_empty_blank_line,
+            );
+        }
+        self.update_last_edit_for(tab);
     }
 
     /// Refresh the "Last edit" field from the monotonic elapsed time.
-    pub(super) fn update_last_edit(&self) {
-        let text = self.status_state.last_edit_text(Instant::now());
-        self.status.set_last_edit(text.as_deref());
+    pub(super) fn update_last_edit_for(&self, tab: &DocumentTab) {
+        let text = tab.status_state.last_edit_text(Instant::now());
+        tab.status.set_last_edit(text.as_deref());
     }
 
     /// The user edited the buffer: restart the elapsed time and its timer.
-    pub(super) fn note_edit(self: &Rc<Self>) {
-        self.status_state
+    pub(super) fn note_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        tab.status_state
             .note_edit(Instant::now(), SystemTime::now());
-        // A background window has no timer; it refreshes on focus.
-        if self.window.is_active() {
-            self.schedule_last_edit_tick(1);
+        // Only the active tab in an active window runs a periodic timer.
+        if self.window.is_active() && self.is_active_tab(tab) {
+            self.schedule_last_edit_tick_for(tab, 1);
         }
     }
 
     /// A document was loaded, which is not an edit: hide the field.
-    pub(super) fn clear_edit(&self) {
-        self.status_state.clear_edit();
-        self.update_last_edit();
+    pub(super) fn clear_edit_for(&self, tab: &DocumentTab) {
+        tab.status_state.clear_edit();
+        self.update_last_edit_for(tab);
     }
 
     /// Refresh the "Last edit" field after `secs` seconds, then schedule the
-    /// next refresh for the moment its text can change again (every second at
-    /// first, then once a minute, then once an hour). The timer holds the
-    /// window weakly, so it does nothing once the window has been freed.
-    fn schedule_last_edit_tick(self: &Rc<Self>, secs: u32) {
+    /// next refresh for the moment its text can change again.
+    fn schedule_last_edit_tick_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, secs: u32) {
         let weak = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
         let id = glib::timeout_add_seconds_local_once(secs, move || {
-            let Some(this) = weak.upgrade() else {
+            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return;
             };
-            this.status_state.timer_fired();
-            this.update_last_edit();
-            if let Some(next) = this.status_state.next_tick_secs(Instant::now()) {
-                this.schedule_last_edit_tick(next);
+            tab.status_state.timer_fired();
+            this.update_last_edit_for(&tab);
+            if this.window.is_active()
+                && this.is_active_tab(&tab)
+                && let Some(next) = tab.status_state.next_tick_secs(Instant::now())
+            {
+                this.schedule_last_edit_tick_for(&tab, next);
             }
         });
-        self.status_state.set_timer(id);
+        tab.status_state.set_timer(id);
     }
 }
 
