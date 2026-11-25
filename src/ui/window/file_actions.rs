@@ -657,6 +657,10 @@ impl AppWindow {
         match self.persist_for(tab, Some(path)) {
             Ok(()) => {
                 *tab.untitled_name.borrow_mut() = None;
+                self.refresh_explorer_if_affected(
+                    previous.as_deref(),
+                    tab.path_for_snapshot().as_deref(),
+                );
                 self.toast(ToastKind::Success, "Saved");
                 self.finish_save_as_for(tab, previous, then);
             }
@@ -1011,6 +1015,10 @@ impl AppWindow {
                 if !new_path.as_os_str().is_empty() {
                     self.recent.record(&new_path);
                 }
+                self.refresh_explorer_if_affected(
+                    old_path.as_deref(),
+                    (!new_path.as_os_str().is_empty()).then_some(new_path.as_path()),
+                );
                 let name = new_path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())

@@ -1,0 +1,191 @@
+//! GTK-free directory listing logic for the optional folder-scoped Explorer panel.
+
+use std::cmp::Ordering;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Cap entries per directory so pathological directories cannot stall the UI.
+pub const MAX_ENTRIES_PER_DIR: usize = 5_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExplorerEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectoryListing {
+    pub entries: Vec<ExplorerEntry>,
+    pub truncated: bool,
+}
+
+/// List direct children of `dir` (non-recursive).
+///
+/// - Dot-prefixed entries are skipped unless `show_hidden` is true.
+/// - Symlinks are classified by their target via `fs::metadata`; broken
+///   symlinks are treated as files without failing the directory read.
+/// - Results are sorted directories first, then files, case-insensitively with
+///   exact-name tie-breaking.
+/// - Results are capped at [`MAX_ENTRIES_PER_DIR`].
+pub fn list_directory(dir: &Path, show_hidden: bool) -> Result<DirectoryListing, String> {
+    list_directory_with_limit(dir, show_hidden, MAX_ENTRIES_PER_DIR)
+}
+
+fn list_directory_with_limit(
+    dir: &Path,
+    show_hidden: bool,
+    limit: usize,
+) -> Result<DirectoryListing, String> {
+    let read_dir = fs::read_dir(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let mut entries = Vec::new();
+    let mut truncated = false;
+
+    for item in read_dir {
+        let Ok(entry) = item else {
+            continue;
+        };
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy().into_owned();
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+        entries.push(ExplorerEntry { name, path, is_dir });
+        if entries.len() > limit {
+            truncated = true;
+            break;
+        }
+    }
+
+    entries.sort_by(compare_entries);
+    if entries.len() > limit {
+        entries.truncate(limit);
+        truncated = true;
+    }
+
+    Ok(DirectoryListing { entries, truncated })
+}
+
+fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
+    b.is_dir
+        .cmp(&a.is_dir)
+        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        .then_with(|| a.name.cmp(&b.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "based-explorer-{name}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, AtomicOrdering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn sorts_directories_first_then_case_insensitive_with_exact_tie_breaker() {
+        let dir = temp_dir("sort");
+        fs::create_dir(dir.join("beta")).unwrap();
+        fs::create_dir(dir.join("Alpha")).unwrap();
+        fs::write(dir.join("zebra.txt"), "").unwrap();
+        fs::write(dir.join("apple.txt"), "").unwrap();
+        fs::write(dir.join("Apple.txt"), "").unwrap();
+
+        let listing = list_directory(&dir, false).unwrap();
+        assert!(!listing.truncated);
+        let names: Vec<(&str, bool)> = listing
+            .entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.is_dir))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("Alpha", true),
+                ("beta", true),
+                ("Apple.txt", false),
+                ("apple.txt", false),
+                ("zebra.txt", false),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hides_dotfiles_unless_show_hidden_is_true() {
+        let dir = temp_dir("hidden");
+        fs::create_dir(dir.join(".git")).unwrap();
+        fs::write(dir.join(".env"), "").unwrap();
+        fs::write(dir.join("visible.md"), "").unwrap();
+
+        let hidden_off = list_directory(&dir, false).unwrap();
+        assert_eq!(hidden_off.entries.len(), 1);
+        assert_eq!(hidden_off.entries[0].name, "visible.md");
+
+        let hidden_on = list_directory(&dir, true).unwrap();
+        assert_eq!(hidden_on.entries.len(), 3);
+        let names: Vec<&str> = hidden_on.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec![".git", ".env", "visible.md"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn classifies_symlinks_by_target_and_handles_broken_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_dir("symlinks");
+        let real_dir = dir.join("real_dir");
+        let real_file = dir.join("real_file.txt");
+        fs::create_dir(&real_dir).unwrap();
+        fs::write(&real_file, "hi").unwrap();
+        symlink(&real_dir, dir.join("link_dir")).unwrap();
+        symlink(&real_file, dir.join("link_file")).unwrap();
+        symlink(dir.join("does_not_exist"), dir.join("broken_link")).unwrap();
+
+        let listing = list_directory(&dir, false).unwrap();
+        let by_name = |name: &str| {
+            listing
+                .entries
+                .iter()
+                .find(|e| e.name == name)
+                .expect("entry present")
+                .is_dir
+        };
+        assert!(by_name("real_dir"));
+        assert!(by_name("link_dir"));
+        assert!(!by_name("real_file.txt"));
+        assert!(!by_name("link_file"));
+        assert!(!by_name("broken_link"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caps_entries_at_limit_and_reports_truncation() {
+        let dir = temp_dir("cap");
+        for i in 0..10 {
+            fs::write(dir.join(format!("file-{i:02}.txt")), "").unwrap();
+        }
+        let listing = list_directory_with_limit(&dir, false, 5).unwrap();
+        assert_eq!(listing.entries.len(), 5);
+        assert!(listing.truncated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_directory_returns_error() {
+        let missing = PathBuf::from("/tmp/based-explorer-definitely-missing-dir");
+        assert!(list_directory(&missing, false).is_err());
+    }
+}

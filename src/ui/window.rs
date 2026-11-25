@@ -35,9 +35,10 @@ mod theme_keys;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
+use gtk::glib::variant::ToVariant;
 use gtk::{gio, glib};
 
 use crate::core::LARGE_FILE_WARNING_BYTES;
@@ -50,6 +51,7 @@ use crate::core::tabs;
 use crate::core::textstats::detect_line_ending;
 use crate::ui::app_dialog::snapshots_tab::LinkTarget;
 use crate::ui::dialogs::{self, Response};
+use crate::ui::explorer::ExplorerPanel;
 use crate::ui::find_in_files_dialog::{self, SearchJump};
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
@@ -119,6 +121,7 @@ pub(super) fn initialize(app: &adw::Application) {
 pub struct AppWindow {
     window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
+    explorer: Rc<ExplorerPanel>,
     #[cfg(test)]
     tab_bar: adw::TabBar,
     tab_view: adw::TabView,
@@ -182,6 +185,14 @@ impl AppWindow {
             });
         }
 
+        let explorer_button = gtk::ToggleButton::new();
+        explorer_button.set_icon_name("sidebar-show-symbolic");
+        explorer_button.set_tooltip_text(Some("Toggle Explorer (Ctrl+B)"));
+        explorer_button.add_css_class("flat");
+        explorer_button.set_focus_on_click(false);
+        explorer_button.set_action_name(Some("win.toggle-explorer"));
+        header.pack_start(&explorer_button);
+
         let new_button = gtk::Button::from_icon_name("document-new-symbolic");
         new_button.set_tooltip_text(Some("New File (Ctrl+N)"));
         new_button.add_css_class("flat");
@@ -228,8 +239,29 @@ impl AppWindow {
         tab_area.set_hexpand(true);
         tab_area.set_vexpand(true);
 
+        let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
+        let explorer = {
+            let owner = explorer_owner.clone();
+            ExplorerPanel::new(move |path| {
+                if let Some(this) = owner.borrow().as_ref().and_then(Weak::upgrade) {
+                    this.open_from_explorer(path);
+                }
+            })
+        };
+
+        let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        paned.set_start_child(Some(&explorer.root));
+        paned.set_end_child(Some(&tab_area));
+        paned.set_resize_start_child(false);
+        paned.set_shrink_start_child(false);
+        paned.set_resize_end_child(true);
+        paned.set_shrink_end_child(false);
+        paned.set_position(240);
+        paned.set_hexpand(true);
+        paned.set_vexpand(true);
+
         let toast_overlay = adw::ToastOverlay::new();
-        toast_overlay.set_child(Some(&tab_area));
+        toast_overlay.set_child(Some(&paned));
         toast_overlay.set_hexpand(true);
         toast_overlay.set_vexpand(true);
 
@@ -241,6 +273,7 @@ impl AppWindow {
         let this = Rc::new(Self {
             window: window.clone(),
             toast_overlay,
+            explorer,
             #[cfg(test)]
             tab_bar,
             tab_view,
@@ -268,7 +301,10 @@ impl AppWindow {
             last_toast: RefCell::new(None),
         });
 
+        *explorer_owner.borrow_mut() = Some(Rc::downgrade(&this));
+
         Self::connect_signals(&this, &diff_button);
+        Self::connect_explorer_actions(&this);
         Self::connect_copy_button(&this, &copy_button);
         Self::connect_open_menu(&this);
         Self::connect_title_menu(&this);
@@ -457,6 +493,11 @@ impl AppWindow {
                 self.check_external_for(&tab, ExternalCheck::Focus);
             }
         }
+        if self.explorer.root.is_visible()
+            && let Some(path) = tab.path_for_snapshot()
+        {
+            self.explorer.highlight_path(&path);
+        }
         self.restore_content_focus();
     }
 
@@ -544,8 +585,103 @@ impl AppWindow {
     }
 
     pub(super) fn default_search_folder(&self) -> PathBuf {
+        if let Some(root) = self.explorer.root_folder() {
+            return root;
+        }
         let current = self.try_active_tab().and_then(|t| t.path_for_snapshot());
         find_in_files_dialog::default_folder_for(current.as_deref())
+    }
+
+    fn connect_explorer_actions(this: &Rc<Self>) {
+        let toggle = gio::SimpleAction::new_stateful("toggle-explorer", None, &false.to_variant());
+        let weak = Rc::downgrade(this);
+        toggle.connect_change_state(move |_, state| {
+            let (Some(this), Some(visible)) = (weak.upgrade(), state.and_then(|s| s.get::<bool>()))
+            else {
+                return;
+            };
+            this.set_explorer_visible(visible);
+        });
+        this.window.add_action(&toggle);
+
+        add_action(&this.window, this, "open-folder", |this| {
+            this.open_folder_dialog();
+        });
+        add_action(&this.window, this, "refresh-explorer", |this| {
+            this.explorer.refresh();
+        });
+    }
+
+    pub(super) fn set_explorer_visible(&self, visible: bool) {
+        self.explorer.root.set_visible(visible);
+        if let Some(action) = self.lookup_simple_action("toggle-explorer") {
+            action.set_state(&visible.to_variant());
+        }
+        if visible {
+            if let Some(path) = self.try_active_tab().and_then(|t| t.path_for_snapshot()) {
+                self.explorer.highlight_path(&path);
+            }
+        } else {
+            self.restore_content_focus();
+        }
+    }
+
+    fn open_folder_dialog(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Open Folder")
+            .modal(true)
+            .build();
+        if let Some(root) = self.explorer.root_folder() {
+            dialog.set_initial_folder(Some(&gio::File::for_path(root)));
+        } else if let Some(folder) = self
+            .try_active_tab()
+            .and_then(|t| t.path_for_snapshot())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+        }
+        let this = self.clone();
+        dialog.select_folder(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |result| {
+                if let Ok(file) = result
+                    && let Some(path) = file.path()
+                {
+                    this.set_explorer_folder(&path);
+                } else {
+                    this.restore_content_focus();
+                }
+            },
+        );
+    }
+
+    pub(super) fn set_explorer_folder(&self, dir: &Path) {
+        match self.explorer.set_folder(dir) {
+            Ok(()) => self.set_explorer_visible(true),
+            Err(err) => self.show_error("Could not open folder", &err),
+        }
+    }
+
+    fn open_from_explorer(self: &Rc<Self>, path: &Path) {
+        self.open_path_in_tab(path, false);
+    }
+
+    pub(super) fn refresh_explorer_if_affected(
+        &self,
+        old_path: Option<&Path>,
+        new_path: Option<&Path>,
+    ) {
+        let affected = old_path.is_some_and(|p| self.explorer.contains_path(p))
+            || new_path.is_some_and(|p| self.explorer.contains_path(p));
+        if affected {
+            self.explorer.refresh();
+            if self.explorer.root.is_visible()
+                && let Some(path) = self.try_active_tab().and_then(|t| t.path_for_snapshot())
+            {
+                self.explorer.highlight_path(&path);
+            }
+        }
     }
 
     fn connect_open_menu(this: &Rc<Self>) {
@@ -1128,16 +1264,17 @@ pub fn activate_window(app: &adw::Application) {
     window.restore_content_focus();
 }
 
-/// Ensure the single window exists, present it, and open each command-line path
-/// in a tab (directories will open in the Explorer panel in Phase 3).
+/// Ensure the single window exists, present it, and open each command-line path:
+/// directories open in the Explorer panel, and files open in tabs.
 pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
     let window = ensure_window(app);
     window.window.present();
     for path in paths {
         if path.is_dir() {
-            continue;
+            window.set_explorer_folder(path);
+        } else {
+            window.open_path_in_tab(path, false);
         }
-        window.open_path_in_tab(path, false);
     }
 }
 

@@ -118,3 +118,11 @@ window.{{dirty_class}} headerbar.{{main_header_class}} {
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }
+
+.explorer-panel {
+    border-right: 1px solid alpha(currentColor, 0.12);
+}
+
+.explorer-header {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+}

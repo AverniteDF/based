@@ -97,6 +97,7 @@ fn build_main_menu() -> gio::Menu {
     let file = gio::Menu::new();
     file.append(Some("New File"), Some("win.new"));
     file.append(Some("Open…"), Some("win.open"));
+    file.append(Some("Open Folder…"), Some("win.open-folder"));
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
     file.append(Some("Rename or Move…"), Some("win.rename"));
@@ -112,6 +113,7 @@ fn build_main_menu() -> gio::Menu {
     tools.append(Some("Replace…"), Some("win.replace"));
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
+    tools.append(Some("Explorer"), Some("win.toggle-explorer"));
     menu.append_section(None, &tools);
 
     let scripts = gio::Menu::new();
@@ -397,6 +399,8 @@ pub(super) fn build_context_menu() -> gio::Menu {
 pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.new", &["<Ctrl>n"]);
     app.set_accels_for_action("win.open", &["<Ctrl>o"]);
+    app.set_accels_for_action("win.open-folder", &["<Ctrl><Shift>o"]);
+    app.set_accels_for_action("win.toggle-explorer", &["<Ctrl>b"]);
     app.set_accels_for_action("win.save", &["<Ctrl>s"]);
     app.set_accels_for_action("win.save-as", &["<Ctrl><Shift>s"]);
     app.set_accels_for_action("win.rename", &["F2"]);
