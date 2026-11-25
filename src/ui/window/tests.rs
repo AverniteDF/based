@@ -2636,17 +2636,16 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(!window.explorer.root.is_visible());
 
     // Opening a folder expands the panel, shows the folder name button and
-    // bottom path status bar, and loads direct children lazily.
+    // status bar eye toggle, and loads direct children lazily.
     window.set_explorer_folder(&root);
     let canonical_root = root.canonicalize().unwrap();
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.default_search_folder(), canonical_root);
-    assert_eq!(
-        window.explorer.path_tooltip().as_deref(),
-        Some(canonical_root.display().to_string().as_str())
-    );
-    assert!(!window.explorer.displayed_path().is_empty());
     assert_eq!(window.explorer.folder_button_text(), "explorer-root");
+    assert_eq!(
+        window.explorer.hidden_toggle_button.icon_name().as_deref(),
+        Some("view-conceal-symbolic")
+    );
     assert_eq!(
         window.explorer.collapse_button.icon_name().as_deref(),
         Some("go-previous-symbolic")
@@ -2700,21 +2699,16 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.current_text(), "nested file\n");
 
-    // Toggling Hidden Files inside the folder popover updates the eye icon in
-    // place (keeping the popover open) and reveals `.secret` while keeping
-    // `alpha` expanded (`alpha`, `nested.md`, `.secret`, `top.md`).
-    window.explorer.folder_button.emit_clicked();
-    assert!(window.explorer.folder_popover.is_visible());
-    let popover_child = window.explorer.folder_popover.child().unwrap();
-    let hidden_btn = find_widget_with_class(&popover_child, "explorer-hidden-button")
-        .unwrap()
-        .downcast::<gtk::Button>()
-        .unwrap();
-    hidden_btn.emit_clicked();
-    assert!(window.explorer.folder_popover.is_visible());
+    // Toggling Hidden Files via the status bar eye button updates the eye icon
+    // and reveals `.secret` while keeping `alpha` expanded
+    // (`alpha`, `nested.md`, `.secret`, `top.md`).
+    window.explorer.hidden_toggle_button.emit_clicked();
+    assert_eq!(
+        window.explorer.hidden_toggle_button.icon_name().as_deref(),
+        Some("view-reveal-symbolic")
+    );
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 4);
-    window.explorer.folder_popover.popdown();
 
     // Auto-refresh picks up newly added files while preserving expanded folders.
     std::fs::write(root.join("added.md"), "added\n").unwrap();

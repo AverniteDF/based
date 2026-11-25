@@ -21,12 +21,10 @@
   set, it toggles the sidebar open and closed directly. The sidebar has a top
   bar aligned with the tab bar containing the current folder name button
   (clicking it opens a popover with clickable horizontal path breadcrumbs,
-  clickable child subdirectories, **Browse…**, and a right-aligned **Hidden
-  Files** eye toggle) and a collapse (`<`) button, the lazy-loading file tree
-  in the middle (automatically checking for folder changes every few seconds
-  while open), and a bottom status bar showing the folder path (shortened with
-  `~/...` and middle-ellipsized, with the full path in its tooltip). Clicking a
-  directory expands/collapses it; clicking a file opens it in a tab (or focuses
+  clickable child subdirectories, and **Browse…**) and a collapse (`<`) button,
+  the lazy-loading file tree in the middle (automatically checking for folder
+  changes every few seconds while open), and a bottom status bar with a
+  right-aligned **Hidden Files** eye toggle. Clicking a directory expands/collapses it; clicking a file opens it in a tab (or focuses
   its existing tab). When a folder is open in the Explorer, **Find in Files…**
   defaults to that folder.
 

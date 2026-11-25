@@ -65,6 +65,12 @@ searchentry.based-search-no-match:focus-within {
     margin: 2px 0;
 }
 
+.status-bar button.status-bar-button {
+    min-height: 0;
+    min-width: 0;
+    padding: 1px 4px;
+}
+
 /* Outline the only item (Read Only), without moving keyboard focus to it. */
 popover.based-read-only-warning modelbutton {
     outline: 2px solid #f5c211;
@@ -149,8 +155,7 @@ listview.navigation-sidebar.explorer-tree {
 
 .explorer-breadcrumb-button,
 .explorer-subdir-button,
-.explorer-other-folder-button,
-.explorer-hidden-button {
+.explorer-other-folder-button {
     font-weight: normal;
     min-height: 24px;
     min-width: 0;

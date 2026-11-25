@@ -12,7 +12,6 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
-use crate::ui::display_path;
 
 const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
 const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
@@ -30,7 +29,7 @@ pub(crate) struct ExplorerPanel {
     #[cfg(test)]
     pub(crate) collapse_button: gtk::Button,
     folder_label: gtk::Label,
-    path_label: gtk::Label,
+    pub(crate) hidden_toggle_button: gtk::Button,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
     show_hidden: Cell<bool>,
@@ -105,12 +104,18 @@ impl ExplorerPanel {
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_bar.add_css_class("status-bar");
 
-        let path_label = gtk::Label::new(None);
-        path_label.set_xalign(0.0);
-        path_label.set_hexpand(true);
-        path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        path_label.add_css_class("caption");
-        status_bar.append(&path_label);
+        let status_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_spacer.set_hexpand(true);
+        status_bar.append(&status_spacer);
+
+        let hidden_toggle_button = gtk::Button::from_icon_name(HIDDEN_CONCEALED_ICON);
+        hidden_toggle_button.add_css_class("flat");
+        hidden_toggle_button.add_css_class("status-bar-button");
+        hidden_toggle_button.set_focus_on_click(false);
+        hidden_toggle_button.set_valign(gtk::Align::Center);
+        hidden_toggle_button.set_tooltip_text(Some("Show Hidden Files"));
+        hidden_toggle_button.set_action_name(Some("win.explorer-show-hidden"));
+        status_bar.append(&hidden_toggle_button);
 
         root.append(&top_bar);
         root.append(&scroller);
@@ -125,7 +130,7 @@ impl ExplorerPanel {
             #[cfg(test)]
             collapse_button,
             folder_label,
-            path_label,
+            hidden_toggle_button,
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
             show_hidden: Cell::new(false),
@@ -184,6 +189,16 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn set_show_hidden(&self, show: bool) {
+        self.hidden_toggle_button.set_icon_name(if show {
+            HIDDEN_SHOWN_ICON
+        } else {
+            HIDDEN_CONCEALED_ICON
+        });
+        self.hidden_toggle_button.set_tooltip_text(Some(if show {
+            "Hide Hidden Files"
+        } else {
+            "Show Hidden Files"
+        }));
         if self.show_hidden.replace(show) != show {
             self.refresh();
         }
@@ -193,13 +208,8 @@ impl ExplorerPanel {
         let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
 
-        let home = glib::home_dir();
-        let shown = display_path(&canonical, &home);
         self.folder_label
             .set_text(&explorer::folder_display_name(&canonical));
-        self.path_label.set_text(&shown);
-        self.path_label
-            .set_tooltip_text(Some(&canonical.display().to_string()));
         *self.root_folder.borrow_mut() = Some(canonical.clone());
 
         self.install_tree_model(listing.entries.clone());
@@ -334,14 +344,12 @@ impl ExplorerPanel {
         }
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 
         let browse_button = gtk::Button::with_label("Browse…");
         browse_button.add_css_class("flat");
         browse_button.add_css_class("explorer-other-folder-button");
         browse_button.set_focus_on_click(false);
         browse_button.set_halign(gtk::Align::Start);
-        browse_button.set_hexpand(true);
         {
             let popover = self.folder_popover.clone();
             browse_button.connect_clicked(move |button| {
@@ -349,34 +357,7 @@ impl ExplorerPanel {
                 let _ = button.activate_action("win.open-folder", None);
             });
         }
-        footer.append(&browse_button);
-
-        let hidden_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        hidden_row.append(&gtk::Label::new(Some("Hidden Files")));
-        let hidden_icon = gtk::Image::from_icon_name(if self.show_hidden.get() {
-            HIDDEN_SHOWN_ICON
-        } else {
-            HIDDEN_CONCEALED_ICON
-        });
-        hidden_row.append(&hidden_icon);
-        let hidden_button = gtk::Button::new();
-        hidden_button.set_child(Some(&hidden_row));
-        hidden_button.add_css_class("flat");
-        hidden_button.add_css_class("explorer-hidden-button");
-        hidden_button.set_focus_on_click(false);
-        hidden_button.set_halign(gtk::Align::End);
-        {
-            let weak = Rc::downgrade(self);
-            hidden_button.connect_clicked(move |button| {
-                let _ = button.activate_action("win.explorer-show-hidden", None);
-                if let Some(this) = weak.upgrade() {
-                    this.rebuild_folder_popover();
-                }
-            });
-        }
-        footer.append(&hidden_button);
-
-        content.append(&footer);
+        content.append(&browse_button);
 
         let clamp = adw::Clamp::new();
         clamp.set_maximum_size(POPOVER_MAX_WIDTH);
@@ -590,16 +571,6 @@ impl ExplorerPanel {
     #[cfg(test)]
     pub(crate) fn folder_button_text(&self) -> String {
         self.folder_label.text().to_string()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn displayed_path(&self) -> String {
-        self.path_label.text().to_string()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn path_tooltip(&self) -> Option<String> {
-        self.path_label.tooltip_text().map(|s| s.to_string())
     }
 }
 
