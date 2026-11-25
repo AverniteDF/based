@@ -24,7 +24,8 @@
   clickable child subdirectories, and **Browse…**) and a collapse (`<`) button,
   the lazy-loading file tree in the middle (automatically checking for folder
   changes every few seconds while open), and a bottom status bar with a
-  recursive `N diffs` indicator on the left (counting all files under the
+  recursive baseline-diff indicator on the left (a green `▲` when all
+  baselines are synced, or an amber `▲ × N` counting all files under the
   folder, including hidden files, whose live content differs from their
   baseline; clicking it opens a popover listing those files so you can open
   them directly) and a right-aligned **Hidden Files** eye toggle. Clicking a

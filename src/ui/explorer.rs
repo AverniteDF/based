@@ -33,7 +33,8 @@ pub(crate) struct ExplorerPanel {
     #[cfg(test)]
     pub(crate) collapse_button: gtk::Button,
     pub(crate) diffs_button: gtk::Button,
-    diffs_label: gtk::Label,
+    diffs_symbol: gtk::Label,
+    diffs_count_label: gtk::Label,
     folder_label: gtk::Label,
     pub(crate) hidden_toggle_button: gtk::Button,
     list_view: gtk::ListView,
@@ -113,17 +114,27 @@ impl ExplorerPanel {
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_bar.add_css_class("status-bar");
 
-        let diffs_label = gtk::Label::new(Some("0 diffs"));
-        diffs_label.set_xalign(0.0);
-        diffs_label.add_css_class("caption");
+        let diffs_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let diffs_symbol = gtk::Label::new(Some("▲"));
+        diffs_symbol.add_css_class("caption");
+        diffs_symbol.add_css_class("diffs-delta");
+        diffs_symbol.add_css_class("diffs-clean");
+        diffs_box.append(&diffs_symbol);
+
+        let diffs_count_label = gtk::Label::new(None);
+        diffs_count_label.set_xalign(0.0);
+        diffs_count_label.add_css_class("caption");
+        diffs_count_label.set_visible(false);
+        diffs_box.append(&diffs_count_label);
 
         let diffs_button = gtk::Button::new();
-        diffs_button.set_child(Some(&diffs_label));
+        diffs_button.set_child(Some(&diffs_box));
         diffs_button.add_css_class("flat");
         diffs_button.add_css_class("status-bar-button");
+        diffs_button.add_css_class("diffs-clean-button");
         diffs_button.set_focus_on_click(false);
         diffs_button.set_valign(gtk::Align::Center);
-        diffs_button.set_sensitive(false);
+        diffs_button.set_tooltip_text(Some("Baselines synced"));
         status_bar.append(&diffs_button);
 
         let diffs_popover = gtk::Popover::new();
@@ -165,7 +176,8 @@ impl ExplorerPanel {
             #[cfg(test)]
             collapse_button,
             diffs_button: diffs_button.clone(),
-            diffs_label,
+            diffs_symbol,
+            diffs_count_label,
             folder_label,
             hidden_toggle_button,
             list_view: list_view.clone(),
@@ -273,8 +285,25 @@ impl ExplorerPanel {
             .as_deref()
             .map(|root| (self.on_list_diffs)(root))
             .unwrap_or_default();
-        self.diffs_label.set_text(&format_diff_count(files.len()));
-        self.diffs_button.set_sensitive(!files.is_empty());
+        let count = files.len();
+        if count == 0 {
+            self.diffs_symbol.add_css_class("diffs-clean");
+            self.diffs_symbol.remove_css_class("diffs-dirty");
+            self.diffs_button.add_css_class("diffs-clean-button");
+            self.diffs_button.set_cursor_from_name(None);
+            self.diffs_count_label.set_visible(false);
+            self.diffs_count_label.set_text("");
+            self.diffs_button.set_tooltip_text(Some("Baselines synced"));
+        } else {
+            self.diffs_symbol.remove_css_class("diffs-clean");
+            self.diffs_symbol.add_css_class("diffs-dirty");
+            self.diffs_button.remove_css_class("diffs-clean-button");
+            self.diffs_button.set_cursor_from_name(Some("pointer"));
+            self.diffs_count_label.set_text(&format!("× {count}"));
+            self.diffs_count_label.set_visible(true);
+            self.diffs_button
+                .set_tooltip_text(Some("Unsynced baselines"));
+        }
         *self.diffed_files.borrow_mut() = files;
     }
 
@@ -695,20 +724,25 @@ impl ExplorerPanel {
 
     #[cfg(test)]
     pub(crate) fn diffs_text(&self) -> String {
-        self.diffs_label.text().to_string()
+        if self.diffs_count_label.is_visible() {
+            format!(
+                "{} {}",
+                self.diffs_symbol.text(),
+                self.diffs_count_label.text()
+            )
+        } else {
+            self.diffs_symbol.text().to_string()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn diffs_is_dirty(&self) -> bool {
+        self.diffs_symbol.has_css_class("diffs-dirty")
     }
 
     #[cfg(test)]
     pub(crate) fn folder_button_text(&self) -> String {
         self.folder_label.text().to_string()
-    }
-}
-
-fn format_diff_count(count: usize) -> String {
-    if count == 1 {
-        "1 diff".to_string()
-    } else {
-        format!("{count} diffs")
     }
 }
 

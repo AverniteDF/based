@@ -2672,8 +2672,8 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.default_search_folder(), canonical_root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root");
-    assert_eq!(window.explorer.diffs_text(), "0 diffs");
-    assert!(!window.explorer.diffs_button.is_sensitive());
+    assert_eq!(window.explorer.diffs_text(), "▲");
+    assert!(!window.explorer.diffs_is_dirty());
     assert_eq!(
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
@@ -2761,8 +2761,8 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .write_for_canonical(&canon_hidden, "hidden original\n")
         .unwrap();
     window.explorer.poll_changes_for_test();
-    assert_eq!(window.explorer.diffs_text(), "2 diffs");
-    assert!(window.explorer.diffs_button.is_sensitive());
+    assert_eq!(window.explorer.diffs_text(), "▲ × 2");
+    assert!(window.explorer.diffs_is_dirty());
 
     window.explorer.diffs_popover.set_autohide(false);
     window.explorer.diffs_button.emit_clicked();

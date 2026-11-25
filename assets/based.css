@@ -71,6 +71,19 @@ searchentry.based-search-no-match:focus-within {
     padding: 1px 4px;
 }
 
+.status-bar button.diffs-clean-button:hover,
+.status-bar button.diffs-clean-button:active {
+    background: transparent;
+}
+
+.status-bar .diffs-delta.diffs-clean {
+    color: #2ec27e;
+}
+
+.status-bar .diffs-delta.diffs-dirty {
+    color: #f5c211;
+}
+
 /* Outline the only item (Read Only), without moving keyboard focus to it. */
 popover.based-read-only-warning modelbutton {
     outline: 2px solid #f5c211;
