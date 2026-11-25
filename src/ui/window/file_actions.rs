@@ -881,7 +881,12 @@ impl AppWindow {
 
     pub(super) fn finish_close_tab(&self, id: u64, confirm: bool) {
         if let Some(tab) = self.tab_by_id(id) {
-            self.tab_view.close_page_finish(tab.page(), confirm);
+            if confirm && self.is_sole_untitled_tab(&tab) {
+                self.reset_untitled_tab_in_place(&tab);
+                self.tab_view.close_page_finish(tab.page(), false);
+            } else {
+                self.tab_view.close_page_finish(tab.page(), confirm);
+            }
         }
     }
 

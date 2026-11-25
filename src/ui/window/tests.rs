@@ -2623,6 +2623,26 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.tab_view.close_page(tab1.page());
     assert_eq!(window.tab_view.n_pages(), 1);
     assert_eq!(window.diff_button.label().as_deref(), Some(SAVE_AS_LABEL));
+
+    // Closing the sole untitled tab keeps the same tab in place: a no-op when
+    // already empty, and clears content in place when confirmed after edits.
+    let sole_id = window.active_tab().id;
+    window.tab_view.close_page(window.active_tab().page());
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.active_tab().id, sole_id);
+
+    window
+        .active_tab()
+        .editor_buffer
+        .insert_at_cursor("scratch");
+    assert!(window.active_tab().flags.dirty.get());
+    window.tab_view.close_page(window.active_tab().page());
+    window.finish_close_tab(sole_id, true);
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.active_tab().id, sole_id);
+    assert_eq!(window.current_text(), "");
+    assert!(!window.active_tab().flags.dirty.get());
+    assert!(!window.active_tab().editor_buffer.can_undo());
     window.window.destroy();
 }
 

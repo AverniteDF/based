@@ -435,7 +435,12 @@ impl AppWindow {
                     return glib::Propagation::Stop;
                 };
                 if !tab.flags.dirty.get() && !tab.has_accepted_diff() {
-                    tab_view.close_page_finish(page, true);
+                    if this.is_sole_untitled_tab(&tab) {
+                        this.reset_untitled_tab_in_place(&tab);
+                        tab_view.close_page_finish(page, false);
+                    } else {
+                        tab_view.close_page_finish(page, true);
+                    }
                     return glib::Propagation::Stop;
                 }
                 tab_view.set_selected_page(page);
@@ -527,6 +532,33 @@ impl AppWindow {
         self.sync_editing_actions_for(&tab);
         self.update_search_actions();
         self.update_status_for(&tab);
+    }
+
+    fn is_sole_untitled_tab(&self, tab: &DocumentTab) -> bool {
+        self.tab_view.n_pages() == 1
+            && !self.closing_window.get()
+            && !self.allow_close.get()
+            && tab.doc.borrow().path().is_none()
+    }
+
+    /// Clear the sole untitled tab in place instead of destroying and
+    /// recreating its widgets when the user closes it.
+    fn reset_untitled_tab_in_place(&self, tab: &DocumentTab) {
+        if tab.is_empty_untitled() {
+            return;
+        }
+        *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        tab.set_editor_text("");
+        tab.reset_cursor_to_top();
+        tab.flags.dirty.set(false);
+        tab.flags.read_only.set(false);
+        tab.editor_view.set_editable(true);
+        tab.status_state.clear_edit();
+        tab.status_state.invalidate_text();
+        tab.invalidate_baseline_cache();
+        tab.update_tab_page();
+        self.sync_active_tab_chrome();
+        tab.editor_view.grab_focus();
     }
 
     pub(super) fn select_relative_tab(&self, delta: i32) {
