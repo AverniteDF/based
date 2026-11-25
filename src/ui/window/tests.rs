@@ -2690,7 +2690,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.explorer.folder_button.emit_clicked();
     assert!(window.explorer.folder_popover.is_visible());
     let popover_child = window.explorer.folder_popover.child().unwrap();
-    assert!(find_response_button(&popover_child, "Browse…").is_some());
+    assert!(find_widget_with_class(&popover_child, "explorer-other-folder-button").is_some());
     let alpha_btn = find_widget_with_class(&popover_child, "explorer-subdir-button")
         .unwrap()
         .downcast::<gtk::Button>()

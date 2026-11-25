@@ -97,7 +97,6 @@ fn build_main_menu() -> gio::Menu {
     let file = gio::Menu::new();
     file.append(Some("New File"), Some("win.new"));
     file.append(Some("Open…"), Some("win.open"));
-    file.append(Some("Open Folder…"), Some("win.open-folder"));
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
     file.append(Some("Rename or Move…"), Some("win.rename"));
@@ -113,7 +112,7 @@ fn build_main_menu() -> gio::Menu {
     tools.append(Some("Replace…"), Some("win.replace"));
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
-    tools.append(Some("Explorer"), Some("win.toggle-explorer"));
+    tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
     menu.append_section(None, &tools);
 
     let scripts = gio::Menu::new();

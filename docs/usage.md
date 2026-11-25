@@ -1,6 +1,6 @@
 # Using Based
 
-## Tabs and File Explorer
+## Tabs and Folder Sidebar
 
 - **Single-window tabbed editing:** Based runs as a single window with a tab
   bar (`adw::TabBar` + `adw::TabView`). **Ctrl+N** opens a new empty untitled
@@ -14,24 +14,24 @@
   a fresh empty untitled tab. **Ctrl+Q** or closing the window steps
   sequentially through each dirty tab or tab with uncommitted accepted review
   changes.
-- **File Explorer (`Ctrl+B` / `Ctrl+Shift+O`):** A collapsible folder-scoped
+- **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
-  **Main Menu → Explorer** before a folder has been chosen opens the folder
-  chooser directly (cancelling leaves the sidebar closed); once a folder is
-  set, it toggles the sidebar open and closed directly. The sidebar has a top
+  **Main Menu → Folder Sidebar** before a folder has been chosen opens the
+  folder chooser directly (cancelling leaves the sidebar closed); once a folder
+  is set, it toggles the sidebar open and closed directly. The sidebar has a top
   bar aligned with the tab bar containing the current folder name button
   (clicking it opens a popover with clickable horizontal path breadcrumbs,
-  clickable child subdirectories, and **Browse…**) and a collapse (`<`) button,
-  the lazy-loading file tree in the middle (automatically checking for folder
-  changes every few seconds while open), and a bottom status bar with a
-  recursive baseline-diff indicator on the left (a green `▲` when all
-  baselines are synced, or an amber `▲ × N` counting all files under the
-  folder, including hidden files, whose live content differs from their
-  baseline; clicking it opens a popover listing those files so you can open
-  them directly) and a right-aligned **Hidden Files** eye toggle. Clicking a
-  directory expands/collapses it; clicking a file opens it in a tab (or focuses
-  its existing tab). When a folder is open in the Explorer, **Find in Files…**
-  defaults to that folder.
+  clickable child subdirectories, and **Browse…** (`Shift+Ctrl+O`)) and a
+  collapse (`<`) button, the lazy-loading file tree in the middle
+  (automatically checking for folder changes every few seconds while open), and
+  a bottom status bar with a recursive baseline-diff indicator on the left (a
+  green `▲` when all baselines are synced, or an amber `▲ × N` counting all
+  files under the folder, including hidden files, whose live content differs
+  from their baseline; clicking it opens a popover listing those files so you
+  can open them directly) and a right-aligned **Hidden Files** eye toggle.
+  Clicking a directory expands/collapses it; clicking a file opens it in a tab
+  (or focuses its existing tab). When a folder is open in the Folder Sidebar,
+  **Find in Files…** defaults to that folder.
 
 ## Using the editor
 

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
 
@@ -83,6 +83,27 @@ impl ExplorerPanel {
         folder_popover.set_parent(&folder_button);
         {
             let popover = folder_popover.clone();
+            let key_controller = gtk::EventControllerKey::new();
+            key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+            key_controller.connect_key_pressed(move |_, key, _, state| {
+                let mods = state
+                    & (gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::SHIFT_MASK
+                        | gdk::ModifierType::ALT_MASK
+                        | gdk::ModifierType::SUPER_MASK);
+                if mods == (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK)
+                    && matches!(key, gdk::Key::o | gdk::Key::O)
+                {
+                    popover.popdown();
+                    let _ = popover.activate_action("win.open-folder", None);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            folder_popover.add_controller(key_controller);
+        }
+        {
+            let popover = folder_popover.clone();
             folder_button.connect_destroy(move |_| {
                 if popover.parent().is_some() {
                     popover.unparent();
@@ -94,7 +115,7 @@ impl ExplorerPanel {
         collapse_button.add_css_class("flat");
         collapse_button.set_focus_on_click(false);
         collapse_button.set_valign(gtk::Align::Center);
-        collapse_button.set_tooltip_text(Some("Hide Explorer"));
+        collapse_button.set_tooltip_text(Some("Hide Folder Sidebar"));
         collapse_button.set_action_name(Some("win.close-explorer"));
         top_bar.append(&collapse_button);
 
@@ -158,6 +179,7 @@ impl ExplorerPanel {
         hidden_toggle_button.add_css_class("status-bar-button");
         hidden_toggle_button.set_focus_on_click(false);
         hidden_toggle_button.set_valign(gtk::Align::Center);
+        hidden_toggle_button.set_cursor_from_name(Some("pointer"));
         hidden_toggle_button.set_tooltip_text(Some("Show Hidden Files"));
         hidden_toggle_button.set_action_name(Some("win.explorer-show-hidden"));
         status_bar.append(&hidden_toggle_button);
@@ -499,11 +521,24 @@ impl ExplorerPanel {
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        let browse_button = gtk::Button::with_label("Browse…");
+        let browse_row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+        let browse_label = gtk::Label::new(Some("Browse…"));
+        browse_label.set_xalign(0.0);
+        browse_label.set_hexpand(true);
+        browse_row.append(&browse_label);
+        let browse_accel = gtk::Label::new(Some("Shift+Ctrl+O"));
+        browse_accel.add_css_class("dim-label");
+        browse_accel.add_css_class("caption");
+        browse_accel.set_halign(gtk::Align::End);
+        browse_row.append(&browse_accel);
+
+        let browse_button = gtk::Button::new();
+        browse_button.set_child(Some(&browse_row));
         browse_button.add_css_class("flat");
         browse_button.add_css_class("explorer-other-folder-button");
         browse_button.set_focus_on_click(false);
-        browse_button.set_halign(gtk::Align::Start);
+        browse_button.set_halign(gtk::Align::Fill);
+        browse_button.set_hexpand(true);
         {
             let popover = self.folder_popover.clone();
             browse_button.connect_clicked(move |button| {
