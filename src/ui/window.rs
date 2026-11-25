@@ -473,6 +473,7 @@ impl AppWindow {
                     {
                         let fresh = this.create_tab();
                         tab_view.set_selected_page(fresh.page());
+                        this.on_selected_page_changed();
                         fresh.editor_view.grab_focus();
                     }
                 });
