@@ -2688,12 +2688,16 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.current_text(), "nested file\n");
 
-    // Toggling Show Hidden Files via the action reveals `.secret`.
-    window
-        .window
-        .lookup_action("explorer-show-hidden")
-        .unwrap()
-        .activate(None);
+    // Toggling Hidden Files updates the eye icon and reveals `.secret`.
+    assert_eq!(
+        window.explorer_hidden_row.icon.icon_name().as_deref(),
+        Some("view-conceal-symbolic")
+    );
+    window.explorer_hidden_row.button.emit_clicked();
+    assert_eq!(
+        window.explorer_hidden_row.icon.icon_name().as_deref(),
+        Some("view-reveal-symbolic")
+    );
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 3);
 

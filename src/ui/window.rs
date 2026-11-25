@@ -124,6 +124,7 @@ pub struct AppWindow {
     explorer: Rc<ExplorerPanel>,
     explorer_button: gtk::Button,
     explorer_popover: gtk::PopoverMenu,
+    explorer_hidden_row: menus::ExplorerHiddenRow,
     tab_view: adw::TabView,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     active_tab_id: Cell<u64>,
@@ -190,6 +191,8 @@ impl AppWindow {
         explorer_button.add_css_class("flat");
         explorer_button.set_focus_on_click(false);
         let explorer_popover = gtk::PopoverMenu::from_model(Some(&menus::build_explorer_menu()));
+        let explorer_hidden_row = menus::build_explorer_hidden_row();
+        let _ = explorer_popover.add_child(&explorer_hidden_row.button, menus::EXPLORER_HIDDEN_ID);
         explorer_popover.set_parent(&explorer_button);
         {
             let popover = explorer_popover.clone();
@@ -284,6 +287,7 @@ impl AppWindow {
             explorer,
             explorer_button: explorer_button.clone(),
             explorer_popover: explorer_popover.clone(),
+            explorer_hidden_row,
             tab_view,
             tabs: RefCell::new(Vec::new()),
             active_tab_id: Cell::new(0),
@@ -641,9 +645,17 @@ impl AppWindow {
                 return;
             };
             action.set_state(&show.to_variant());
+            this.explorer_hidden_row.set_shown(show);
             this.explorer.set_show_hidden(show);
         });
         this.window.add_action(&show_hidden);
+
+        connect_button(&this.explorer_hidden_row.button, this, |this| {
+            this.explorer_popover.popdown();
+            if let Some(action) = this.window.lookup_action("explorer-show-hidden") {
+                action.activate(None);
+            }
+        });
 
         {
             let weak = Rc::downgrade(this);

@@ -126,3 +126,9 @@ list.boxed-list > row.find-result-row:hover {
 .explorer-header {
     border-bottom: 1px solid alpha(currentColor, 0.12);
 }
+
+button.based-explorer-menu-item {
+    font-weight: normal;
+    min-height: 28px;
+    padding: 4px 12px;
+}

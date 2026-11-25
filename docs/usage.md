@@ -21,8 +21,9 @@
   is set, **Ctrl+B** and **Main Menu → Explorer** toggle the sidebar open and
   closed directly, while clicking the header **Explorer** button (`Explorer
   (Ctrl+B)`) re-opens the sidebar when closed or opens a popover menu with
-  **Open Folder…**, **Refresh**, **Show Hidden Files**, and **Close** when
-  the sidebar is already open. The sidebar shows the folder path (shortened
+  **Open Folder…**, **Refresh**, **Hidden Files** (with a right-aligned eye
+  icon showing whether hidden files are revealed or concealed), and **Close**
+  when the sidebar is already open. The sidebar shows the folder path (shortened
   with `~/...` and middle-ellipsized, with the full path in its tooltip) above
   the lazy-loading file tree. Clicking a directory expands/collapses it;
   clicking a file opens it in a tab (or focuses its existing tab). When a

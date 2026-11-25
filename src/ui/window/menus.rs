@@ -137,15 +137,69 @@ pub(super) fn build_title_menu() -> gio::Menu {
     menu
 }
 
+/// The id used for the Explorer menu's custom Hidden Files toggle row.
+pub(super) const EXPLORER_HIDDEN_ID: &str = "explorer-hidden-files";
+
+/// Icon shown when hidden files are visible in the Explorer.
+pub(super) const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
+/// Icon shown when hidden files are concealed in the Explorer.
+pub(super) const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
+
 /// Popover menu shown when clicking the header Explorer button while the
-/// Explorer panel is already open.
+/// Explorer panel is already open. Uses a custom child for Hidden Files so
+/// GTK does not reserve a left checkmark column and indent every item.
 pub(super) fn build_explorer_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Open Folder…"), Some("win.open-folder"));
     menu.append(Some("Refresh"), Some("win.refresh-explorer"));
-    menu.append(Some("Show Hidden Files"), Some("win.explorer-show-hidden"));
+    let hidden = gio::MenuItem::new(Some("Hidden Files"), None);
+    hidden.set_attribute_value("custom", Some(&EXPLORER_HIDDEN_ID.to_variant()));
+    menu.append_item(&hidden);
     menu.append(Some("Close"), Some("win.close-explorer"));
     menu
+}
+
+/// Custom menu row for the Explorer's Hidden Files toggle: left-aligned label
+/// and a right-aligned eye icon reflecting the current state.
+#[derive(Clone)]
+pub(super) struct ExplorerHiddenRow {
+    pub button: gtk::Button,
+    pub icon: gtk::Image,
+}
+
+impl ExplorerHiddenRow {
+    pub(super) fn set_shown(&self, shown: bool) {
+        self.icon.set_icon_name(Some(if shown {
+            HIDDEN_SHOWN_ICON
+        } else {
+            HIDDEN_CONCEALED_ICON
+        }));
+    }
+}
+
+pub(super) fn build_explorer_hidden_row() -> ExplorerHiddenRow {
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("based-explorer-menu-item");
+    button.set_halign(gtk::Align::Fill);
+    button.set_hexpand(true);
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.set_hexpand(true);
+
+    let label = gtk::Label::new(Some("Hidden Files"));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+
+    let icon = gtk::Image::from_icon_name(HIDDEN_CONCEALED_ICON);
+    icon.set_halign(gtk::Align::End);
+    icon.set_valign(gtk::Align::Center);
+
+    row.append(&label);
+    row.append(&icon);
+    button.set_child(Some(&row));
+
+    ExplorerHiddenRow { button, icon }
 }
 
 /// The id used for the Open menu's path-entry row.
