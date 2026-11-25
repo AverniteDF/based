@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Based
+GenericName=Text Editor
+Comment=Edit text and compare against a saved baseline
+Exec=based %F
+Icon=io.github.AverniteDF.Based
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=text;editor;notes;markdown;diff;
+MimeType=text/plain;text/markdown;
+StartupNotify=true

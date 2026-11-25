@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="based-light" name="Based Light" version="1.0">
+  <color name="bg"            value="#fafaf8"/>
+  <color name="bg-line"       value="#f0efe9"/>
+  <color name="bg-selection"  value="#cfe0f5"/>
+  <color name="fg"            value="#2f3640"/>
+  <color name="fg-strong"     value="#11151a"/>
+  <color name="fg-dim"        value="#9aa3ad"/>
+  <color name="amber"         value="#b26a00"/>
+  <color name="red"           value="#c0392b"/>
+
+  <style name="text"                 foreground="fg" background="bg"/>
+  <style name="selection"            foreground="fg-strong" background="bg-selection"/>
+  <style name="search-match"         foreground="fg-strong" background="#f5e6b3"/>
+  <style name="cursor"               foreground="amber"/>
+  <style name="current-line"         background="bg-line"/>
+  <style name="line-numbers"         foreground="fg-dim" background="bg-line"/>
+  <style name="current-line-number"  foreground="fg" background="bg-line" bold="true"/>
+  <style name="bracket-match"        foreground="fg-strong" background="bg-selection" bold="true"/>
+  <style name="bracket-mismatch"     foreground="red" underline="single"/>
+
+  <!-- Standard mode accent for the dirty-header tint; user themes may omit it. -->
+  <style name="based:accent"      foreground="#b36605"/>
+  <!-- Standard opaque light review palette; no editor-background blending.
+       User themes may omit these styles to use the mode standard. -->
+  <style name="based:hunk"         foreground="#000000" background="#fff0c2"/>
+  <style name="based:word"         foreground="#000000" background="#ffd477"/>
+  <style name="based:focused-hunk" foreground="#000000" background="#fad6d6"/>
+  <style name="based:focused-word" foreground="#000000" background="#f39a9a"/>
+</style-scheme>

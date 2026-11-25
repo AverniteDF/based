@@ -1,0 +1,25 @@
+[package]
+name = "based"
+version = "1.0.0"
+authors = ["Robert Hewitt (Avernite)"]
+# The Rust language edition (2015, 2018, 2021, 2024), not a Based edition.
+# The app's own version is the `version` field above.
+edition = "2024"
+rust-version = "1.92"
+description = "A tabbed plain-text editor with document baseline comparison"
+license = "MIT"
+repository = "https://github.com/AverniteDF/based"
+readme = "README.md"
+keywords = ["editor", "gtk", "markdown", "diff", "plaintext"]
+categories = ["gui", "text-editors"]
+publish = false
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+libc = "0.2"
+sourceview5 = { version = "0.11", features = ["v5_16"] }
+similar = { version = "3.2", features = ["unicode"] }
+
+[profile.release]
+lto = "thin"

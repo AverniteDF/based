@@ -1,0 +1,124 @@
+/* based application stylesheet, installed by theme::install_css.
+   Words in double braces are placeholders filled in by theme::stylesheet. */
+
+textview.{{content_class}},
+.{{preview_font_class}} {
+    font-family: {{font_family}};
+    font-size: {{font_size}}pt;
+}
+
+textview.{{content_class}} border gutter {
+    {{gutter_fallback}}
+}
+
+/* A path typed into the Open menu that cannot be read. Adwaita's entry
+   transition fades the ring back when the class is removed. */
+entry.based-open-location-error:focus-within {
+    outline-color: #e01b24;
+}
+
+.open-new-window-icon {
+    -gtk-icon-size: 1em;
+}
+
+.search-match-count {
+    font-size: 0.9em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Add to the theme's indicator spacing without changing unlabeled checks. */
+checkbutton.based-labeled-check:dir(ltr) > label {
+    margin-left: 2px;
+}
+
+checkbutton.based-labeled-check:dir(rtl) > label {
+    margin-right: 2px;
+}
+
+searchentry.based-search-no-match:focus-within {
+    outline-color: #e01b24;
+}
+
+/* The custom diff renderer supplies its own opaque markup colours. An opaque
+   inherited colour stops the gutter's translucent fallback colour from dimming
+   those colours a second time. */
+.based-diff-line-number {
+    color: #ffffff;
+}
+
+.diff-toolbar {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+}
+
+.diff-toolbar button {
+    min-height: 28px;
+}
+
+.status-bar {
+    padding: 3px 10px;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+}
+
+.status-bar label {
+    font-size: 0.95em;
+}
+
+.status-bar separator {
+    margin: 2px 0;
+}
+
+/* Outline the only item (Read Only), without moving keyboard focus to it. */
+popover.based-read-only-warning modelbutton {
+    outline: 2px solid #f5c211;
+    outline-offset: -2px;
+}
+
+.status-bar .trailing-dot {
+    font-size: 0.8em;
+    padding: 0 1px;
+}
+
+.status-bar .trailing-dot.trailing-clean {
+    color: #2ec27e;
+}
+
+.status-bar .trailing-dot.trailing-dirty {
+    color: #f5c211;
+}
+
+.status-bar .trailing-dot.trailing-blank {
+    color: #e01b24;
+}
+
+.diff-pane-divider {
+    border-left: 1px solid alpha(currentColor, 0.2);
+}
+
+window.{{dirty_class}} headerbar.{{main_header_class}} {
+    background: {{dirty_header_bg}};
+}
+
+.version-pill {
+    padding: 2px 10px;
+    min-height: 0;
+}
+
+.script-footer {
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+}
+
+.script-text-frame {
+    border: 1px solid alpha(currentColor, 0.18);
+    border-radius: 6px;
+}
+
+.script-slider-value {
+    font-variant-numeric: tabular-nums;
+}
+
+list.boxed-list > row.find-result-row:hover {
+    background-color: alpha(currentColor, 0.05);
+}
