@@ -122,9 +122,6 @@ pub struct AppWindow {
     window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
-    explorer_button: gtk::Button,
-    explorer_popover: gtk::PopoverMenu,
-    explorer_hidden_row: menus::ExplorerHiddenRow,
     tab_view: adw::TabView,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     active_tab_id: Cell<u64>,
@@ -186,24 +183,6 @@ impl AppWindow {
             });
         }
 
-        let explorer_button = gtk::Button::from_icon_name("sidebar-show-symbolic");
-        explorer_button.set_tooltip_text(Some("Explorer (Ctrl+B)"));
-        explorer_button.add_css_class("flat");
-        explorer_button.set_focus_on_click(false);
-        let explorer_popover = gtk::PopoverMenu::from_model(Some(&menus::build_explorer_menu()));
-        let explorer_hidden_row = menus::build_explorer_hidden_row();
-        let _ = explorer_popover.add_child(&explorer_hidden_row.button, menus::EXPLORER_HIDDEN_ID);
-        explorer_popover.set_parent(&explorer_button);
-        {
-            let popover = explorer_popover.clone();
-            explorer_button.connect_destroy(move |_| {
-                if popover.parent().is_some() {
-                    popover.unparent();
-                }
-            });
-        }
-        header.pack_start(&explorer_button);
-
         let new_button = gtk::Button::from_icon_name("document-new-symbolic");
         new_button.set_tooltip_text(Some("New File (Ctrl+N)"));
         new_button.add_css_class("flat");
@@ -252,12 +231,20 @@ impl AppWindow {
 
         let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
         let explorer = {
-            let owner = explorer_owner.clone();
-            ExplorerPanel::new(move |path| {
-                if let Some(this) = owner.borrow().as_ref().and_then(Weak::upgrade) {
-                    this.open_from_explorer(path);
-                }
-            })
+            let open_owner = explorer_owner.clone();
+            let folder_owner = explorer_owner.clone();
+            ExplorerPanel::new(
+                move |path| {
+                    if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.open_from_explorer(path);
+                    }
+                },
+                move |path| {
+                    if let Some(this) = folder_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.set_explorer_folder(path);
+                    }
+                },
+            )
         };
 
         let bar_height_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
@@ -289,9 +276,6 @@ impl AppWindow {
             window: window.clone(),
             toast_overlay,
             explorer,
-            explorer_button: explorer_button.clone(),
-            explorer_popover: explorer_popover.clone(),
-            explorer_hidden_row,
             tab_view,
             tabs: RefCell::new(Vec::new()),
             active_tab_id: Cell::new(0),
@@ -328,7 +312,7 @@ impl AppWindow {
         if let Some(popover) = main_menu.popover() {
             popovers.push(popover);
         }
-        popovers.push(this.explorer_popover.clone().upcast::<gtk::Popover>());
+        popovers.push(this.explorer.folder_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
         Self::connect_transient_focus(&this, popovers);
@@ -633,9 +617,6 @@ impl AppWindow {
         add_action(&this.window, this, "open-folder", |this| {
             this.open_folder_dialog();
         });
-        add_action(&this.window, this, "refresh-explorer", |this| {
-            this.explorer.refresh();
-        });
         add_action(&this.window, this, "close-explorer", |this| {
             this.set_explorer_visible(false);
         });
@@ -649,42 +630,9 @@ impl AppWindow {
                 return;
             };
             action.set_state(&show.to_variant());
-            this.explorer_hidden_row.set_shown(show);
             this.explorer.set_show_hidden(show);
         });
         this.window.add_action(&show_hidden);
-
-        connect_button(&this.explorer_hidden_row.button, this, |this| {
-            this.explorer_popover.popdown();
-            if let Some(action) = this.window.lookup_action("explorer-show-hidden") {
-                action.activate(None);
-            }
-        });
-
-        {
-            let weak = Rc::downgrade(this);
-            this.explorer_popover.connect_visible_notify(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.update_explorer_tooltip();
-                }
-            });
-        }
-        connect_button(&this.explorer_button, this, |this| {
-            if !this.explorer.has_folder() {
-                this.open_folder_dialog();
-            } else if !this.explorer.root.is_visible() {
-                this.set_explorer_visible(true);
-            } else if this.explorer_popover.is_visible() {
-                this.explorer_popover.popdown();
-            } else {
-                this.explorer_popover.popup();
-            }
-        });
-    }
-
-    fn update_explorer_tooltip(&self) {
-        let tooltip = (!self.explorer_popover.is_visible()).then_some("Explorer (Ctrl+B)");
-        self.explorer_button.set_tooltip_text(tooltip);
     }
 
     pub(super) fn set_explorer_visible(&self, visible: bool) {
@@ -692,9 +640,10 @@ impl AppWindow {
             return;
         }
         if !visible {
-            self.explorer_popover.popdown();
+            self.explorer.folder_popover.popdown();
         }
         self.explorer.root.set_visible(visible);
+        self.explorer.set_auto_refresh(visible);
         if let Some(action) = self.lookup_simple_action("toggle-explorer") {
             action.set_state(&visible.to_variant());
         }

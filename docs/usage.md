@@ -15,21 +15,20 @@
   sequentially through each dirty tab or tab with uncommitted accepted review
   changes.
 - **File Explorer (`Ctrl+B` / `Ctrl+Shift+O`):** A collapsible folder-scoped
-  sidebar, hidden until a folder is opened. Activating **Explorer** (header
-  button, **Ctrl+B**, or main menu) before a folder has been chosen opens the
-  folder chooser directly (cancelling leaves the sidebar closed). Once a folder
-  is set, **Ctrl+B** and **Main Menu → Explorer** toggle the sidebar open and
-  closed directly, while clicking the header **Explorer** button (`Explorer
-  (Ctrl+B)`) re-opens the sidebar when closed or opens a popover menu with
-  **Open Folder…**, **Refresh**, **Hidden Files** (with a right-aligned eye
-  icon showing whether hidden files are revealed or concealed), and **Close**
-  when the sidebar is already open. The sidebar has a top bar aligned with the
-  tab bar containing **Open Folder…** and a collapse (`<`) button, the
-  lazy-loading file tree in the middle, and a bottom status bar showing the
-  folder path (shortened with `~/...` and middle-ellipsized, with the full
-  path in its tooltip). Clicking a directory expands/collapses it; clicking a
-  file opens it in a tab (or focuses its existing tab). When a folder is open
-  in the Explorer, **Find in Files…** defaults to that folder.
+  sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
+  **Main Menu → Explorer** before a folder has been chosen opens the folder
+  chooser directly (cancelling leaves the sidebar closed); once a folder is
+  set, it toggles the sidebar open and closed directly. The sidebar has a top
+  bar aligned with the tab bar containing the current folder name button
+  (clicking it opens a popover with clickable horizontal path breadcrumbs,
+  clickable child subdirectories, **Browse…**, and a right-aligned **Hidden
+  Files** eye toggle) and a collapse (`<`) button, the lazy-loading file tree
+  in the middle (automatically checking for folder changes every few seconds
+  while open), and a bottom status bar showing the folder path (shortened with
+  `~/...` and middle-ellipsized, with the full path in its tooltip). Clicking a
+  directory expands/collapses it; clicking a file opens it in a tab (or focuses
+  its existing tab). When a folder is open in the Explorer, **Find in Files…**
+  defaults to that folder.
 
 ## Using the editor
 

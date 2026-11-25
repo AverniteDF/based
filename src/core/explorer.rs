@@ -20,6 +20,32 @@ pub struct DirectoryListing {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathSegment {
+    pub label: String,
+    pub path: PathBuf,
+}
+
+/// Short display name for a folder: its basename, or the full path for root (`/`).
+pub fn folder_display_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string())
+}
+
+/// Ordered path segments from filesystem root down to `dir`.
+pub fn path_breadcrumbs(dir: &Path) -> Vec<PathSegment> {
+    let mut segments: Vec<PathSegment> = dir
+        .ancestors()
+        .map(|ancestor| PathSegment {
+            label: folder_display_name(ancestor),
+            path: ancestor.to_path_buf(),
+        })
+        .collect();
+    segments.reverse();
+    segments
+}
+
 /// List direct children of `dir` (non-recursive).
 ///
 /// - Dot-prefixed entries are skipped unless `show_hidden` is true.
@@ -187,5 +213,33 @@ mod tests {
     fn missing_directory_returns_error() {
         let missing = PathBuf::from("/tmp/based-explorer-definitely-missing-dir");
         assert!(list_directory(&missing, false).is_err());
+    }
+
+    #[test]
+    fn path_breadcrumbs_walks_from_root_to_target() {
+        let crumbs = path_breadcrumbs(Path::new("/home/user/projects/based"));
+        let pairs: Vec<(&str, &Path)> = crumbs
+            .iter()
+            .map(|s| (s.label.as_str(), s.path.as_path()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("/", Path::new("/")),
+                ("home", Path::new("/home")),
+                ("user", Path::new("/home/user")),
+                ("projects", Path::new("/home/user/projects")),
+                ("based", Path::new("/home/user/projects/based")),
+            ]
+        );
+
+        let root_crumbs = path_breadcrumbs(Path::new("/"));
+        assert_eq!(
+            root_crumbs,
+            vec![PathSegment {
+                label: "/".into(),
+                path: PathBuf::from("/"),
+            }]
+        );
     }
 }

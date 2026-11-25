@@ -4,6 +4,7 @@
 //! loading subdirectories lazily only when a folder row is expanded.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -13,24 +14,38 @@ use gtk::{gio, glib};
 use crate::core::explorer::{self, ExplorerEntry};
 use crate::ui::display_path;
 
+const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
+const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
+const AUTO_REFRESH_INTERVAL_SECS: u32 = 3;
+const POPOVER_WRAP_WIDTH: i32 = 560;
+
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
     pub(crate) top_bar: gtk::Box,
+    pub(crate) folder_popover: gtk::Popover,
     #[cfg(test)]
-    pub(crate) open_folder_button: gtk::Button,
+    pub(crate) folder_button: gtk::Button,
     #[cfg(test)]
     pub(crate) collapse_button: gtk::Button,
+    folder_label: gtk::Label,
     path_label: gtk::Label,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
     show_hidden: Cell<bool>,
     selection: RefCell<Option<gtk::SingleSelection>>,
     tree_model: RefCell<Option<gtk::TreeListModel>>,
+    last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
+    last_highlighted_path: RefCell<Option<PathBuf>>,
+    auto_refresh_timer: RefCell<Option<glib::SourceId>>,
     on_open_file: Rc<dyn Fn(&Path)>,
+    on_select_folder: Rc<dyn Fn(&Path)>,
 }
 
 impl ExplorerPanel {
-    pub(crate) fn new(on_open_file: impl Fn(&Path) + 'static) -> Rc<Self> {
+    pub(crate) fn new(
+        on_open_file: impl Fn(&Path) + 'static,
+        on_select_folder: impl Fn(&Path) + 'static,
+    ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-panel");
         root.set_size_request(180, -1);
@@ -39,14 +54,30 @@ impl ExplorerPanel {
         let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         top_bar.add_css_class("explorer-top-bar");
 
-        let open_folder_button = gtk::Button::with_label("Open Folder…");
-        open_folder_button.add_css_class("flat");
-        open_folder_button.set_focus_on_click(false);
-        open_folder_button.set_valign(gtk::Align::Center);
-        open_folder_button.set_hexpand(true);
-        open_folder_button.set_halign(gtk::Align::Start);
-        open_folder_button.set_action_name(Some("win.open-folder"));
-        top_bar.append(&open_folder_button);
+        let folder_label = gtk::Label::new(None);
+        folder_label.set_xalign(0.0);
+        folder_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let folder_button = gtk::Button::new();
+        folder_button.set_child(Some(&folder_label));
+        folder_button.add_css_class("flat");
+        folder_button.set_focus_on_click(false);
+        folder_button.set_valign(gtk::Align::Center);
+        folder_button.set_hexpand(true);
+        folder_button.set_halign(gtk::Align::Start);
+        top_bar.append(&folder_button);
+
+        let folder_popover = gtk::Popover::new();
+        folder_popover.add_css_class("explorer-folder-popover");
+        folder_popover.set_parent(&folder_button);
+        {
+            let popover = folder_popover.clone();
+            folder_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
 
         let collapse_button = gtk::Button::from_icon_name("go-previous-symbolic");
         collapse_button.add_css_class("flat");
@@ -84,20 +115,44 @@ impl ExplorerPanel {
         root.append(&status_bar);
 
         let this = Rc::new(Self {
-            root,
+            root: root.clone(),
             top_bar,
+            folder_popover,
             #[cfg(test)]
-            open_folder_button,
+            folder_button: folder_button.clone(),
             #[cfg(test)]
             collapse_button,
+            folder_label,
             path_label,
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
             show_hidden: Cell::new(false),
             selection: RefCell::new(None),
             tree_model: RefCell::new(None),
+            last_snapshot: RefCell::new(Vec::new()),
+            last_highlighted_path: RefCell::new(None),
+            auto_refresh_timer: RefCell::new(None),
             on_open_file: Rc::new(on_open_file),
+            on_select_folder: Rc::new(on_select_folder),
         });
+
+        {
+            let weak = Rc::downgrade(&this);
+            root.connect_destroy(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.stop_auto_refresh();
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(&this);
+            folder_button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_folder_popover();
+                }
+            });
+        }
 
         {
             let weak = Rc::downgrade(&this);
@@ -138,22 +193,295 @@ impl ExplorerPanel {
 
         let home = glib::home_dir();
         let shown = display_path(&canonical, &home);
+        self.folder_label
+            .set_text(&explorer::folder_display_name(&canonical));
         self.path_label.set_text(&shown);
         self.path_label
             .set_tooltip_text(Some(&canonical.display().to_string()));
-        *self.root_folder.borrow_mut() = Some(canonical);
+        *self.root_folder.borrow_mut() = Some(canonical.clone());
 
-        self.install_tree_model(listing.entries);
+        self.install_tree_model(listing.entries.clone());
+        *self.last_snapshot.borrow_mut() = vec![(canonical, listing.entries)];
         Ok(())
+    }
+
+    /// Start or stop the periodic background check for folder changes.
+    /// Runs only while the Explorer panel is visible.
+    pub(crate) fn set_auto_refresh(self: &Rc<Self>, enabled: bool) {
+        if !enabled {
+            self.stop_auto_refresh();
+            return;
+        }
+        if self.auto_refresh_timer.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source_id = glib::timeout_add_seconds_local(AUTO_REFRESH_INTERVAL_SECS, move || {
+            let Some(this) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !this.root.is_visible() {
+                let _ = this.auto_refresh_timer.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            this.poll_changes();
+            glib::ControlFlow::Continue
+        });
+        *self.auto_refresh_timer.borrow_mut() = Some(source_id);
+    }
+
+    fn stop_auto_refresh(&self) {
+        if let Some(source_id) = self.auto_refresh_timer.borrow_mut().take() {
+            source_id.remove();
+        }
+    }
+
+    fn open_folder_popover(self: &Rc<Self>) {
+        if self.rebuild_folder_popover() {
+            self.folder_popover.popup();
+        }
+    }
+
+    fn rebuild_folder_popover(self: &Rc<Self>) -> bool {
+        let Some(root) = self.root_folder.borrow().clone() else {
+            return false;
+        };
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+
+        let breadcrumbs_box = adw::WrapBox::new();
+        breadcrumbs_box.set_child_spacing(2);
+        breadcrumbs_box.set_line_spacing(2);
+        breadcrumbs_box.set_natural_line_length(POPOVER_WRAP_WIDTH);
+
+        let segments = explorer::path_breadcrumbs(&root);
+        let last_index = segments.len().saturating_sub(1);
+        for (index, segment) in segments.iter().enumerate() {
+            if index > 0 && segments[index - 1].label != "/" {
+                let sep = gtk::Label::new(Some("/"));
+                sep.add_css_class("dim-label");
+                sep.add_css_class("explorer-breadcrumb-sep");
+                breadcrumbs_box.append(&sep);
+            }
+            if index < last_index {
+                let button = gtk::Button::with_label(&segment.label);
+                button.add_css_class("flat");
+                button.add_css_class("explorer-breadcrumb-button");
+                button.set_focus_on_click(false);
+                let popover = self.folder_popover.clone();
+                let on_select = self.on_select_folder.clone();
+                let target = segment.path.clone();
+                button.connect_clicked(move |_| {
+                    popover.popdown();
+                    on_select(&target);
+                });
+                breadcrumbs_box.append(&button);
+            } else {
+                let current = gtk::Label::new(Some(&segment.label));
+                current.add_css_class("explorer-breadcrumb-current");
+                breadcrumbs_box.append(&current);
+            }
+        }
+        content.append(&breadcrumbs_box);
+
+        let subdirs: Vec<ExplorerEntry> = explorer::list_directory(&root, self.show_hidden.get())
+            .map(|listing| listing.entries.into_iter().filter(|e| e.is_dir).collect())
+            .unwrap_or_default();
+        if !subdirs.is_empty() {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+            let subdirs_box = adw::WrapBox::new();
+            subdirs_box.set_child_spacing(4);
+            subdirs_box.set_line_spacing(4);
+            subdirs_box.set_natural_line_length(POPOVER_WRAP_WIDTH);
+
+            for entry in subdirs {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                row.append(&gtk::Image::from_icon_name("folder-symbolic"));
+                row.append(&gtk::Label::new(Some(&entry.name)));
+                let button = gtk::Button::new();
+                button.set_child(Some(&row));
+                button.add_css_class("flat");
+                button.add_css_class("explorer-subdir-button");
+                button.set_focus_on_click(false);
+                let popover = self.folder_popover.clone();
+                let on_select = self.on_select_folder.clone();
+                let target = entry.path;
+                button.connect_clicked(move |_| {
+                    popover.popdown();
+                    on_select(&target);
+                });
+                subdirs_box.append(&button);
+            }
+
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_child(Some(&subdirs_box));
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(180);
+            content.append(&scroller);
+        }
+
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+
+        let browse_button = gtk::Button::with_label("Browse…");
+        browse_button.add_css_class("flat");
+        browse_button.add_css_class("explorer-other-folder-button");
+        browse_button.set_focus_on_click(false);
+        browse_button.set_halign(gtk::Align::Start);
+        browse_button.set_hexpand(true);
+        {
+            let popover = self.folder_popover.clone();
+            browse_button.connect_clicked(move |button| {
+                popover.popdown();
+                let _ = button.activate_action("win.open-folder", None);
+            });
+        }
+        footer.append(&browse_button);
+
+        let hidden_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        hidden_row.append(&gtk::Label::new(Some("Hidden Files")));
+        let hidden_icon = gtk::Image::from_icon_name(if self.show_hidden.get() {
+            HIDDEN_SHOWN_ICON
+        } else {
+            HIDDEN_CONCEALED_ICON
+        });
+        hidden_row.append(&hidden_icon);
+        let hidden_button = gtk::Button::new();
+        hidden_button.set_child(Some(&hidden_row));
+        hidden_button.add_css_class("flat");
+        hidden_button.add_css_class("explorer-hidden-button");
+        hidden_button.set_focus_on_click(false);
+        hidden_button.set_halign(gtk::Align::End);
+        {
+            let weak = Rc::downgrade(self);
+            hidden_button.connect_clicked(move |button| {
+                let _ = button.activate_action("win.explorer-show-hidden", None);
+                if let Some(this) = weak.upgrade() {
+                    this.rebuild_folder_popover();
+                }
+            });
+        }
+        footer.append(&hidden_button);
+
+        content.append(&footer);
+
+        self.folder_popover.set_child(Some(&content));
+        true
     }
 
     pub(crate) fn refresh(&self) {
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
         };
-        if let Ok(listing) = explorer::list_directory(&root, self.show_hidden.get()) {
+        let expanded = self.expanded_directories();
+        let show_hidden = self.show_hidden.get();
+        if let Ok(listing) = explorer::list_directory(&root, show_hidden) {
             self.install_tree_model(listing.entries);
+            self.restore_expanded_directories(&expanded);
+            let snapshot = self.capture_snapshot(&root, &self.expanded_directories());
+            *self.last_snapshot.borrow_mut() = snapshot;
+            let highlighted = self.last_highlighted_path.borrow().clone();
+            if let Some(path) = highlighted {
+                self.highlight_path(&path);
+            }
         }
+    }
+
+    fn poll_changes(&self) {
+        let Some(root) = self.root_folder.borrow().clone() else {
+            return;
+        };
+        let expanded = self.expanded_directories();
+        let current = self.capture_snapshot(&root, &expanded);
+        if current == *self.last_snapshot.borrow() {
+            return;
+        }
+        let Some((_, root_entries)) = current.first() else {
+            return;
+        };
+        self.install_tree_model(root_entries.clone());
+        self.restore_expanded_directories(&expanded);
+        let updated = self.capture_snapshot(&root, &self.expanded_directories());
+        *self.last_snapshot.borrow_mut() = updated;
+        let highlighted = self.last_highlighted_path.borrow().clone();
+        if let Some(path) = highlighted {
+            self.highlight_path(&path);
+        }
+    }
+
+    fn expanded_directories(&self) -> Vec<PathBuf> {
+        let Some(tree_model) = self.tree_model.borrow().clone() else {
+            return Vec::new();
+        };
+        let mut expanded = Vec::new();
+        for pos in 0..tree_model.n_items() {
+            let Some(row) = tree_model.row(pos) else {
+                continue;
+            };
+            if !row.is_expanded() {
+                continue;
+            }
+            let Some(item) = row.item() else {
+                continue;
+            };
+            let Ok(boxed) = item.downcast::<glib::BoxedAnyObject>() else {
+                continue;
+            };
+            let entry = boxed.borrow::<ExplorerEntry>();
+            if entry.is_dir {
+                expanded.push(entry.path.clone());
+            }
+        }
+        expanded
+    }
+
+    fn restore_expanded_directories(&self, expanded: &[PathBuf]) {
+        if expanded.is_empty() {
+            return;
+        }
+        let Some(tree_model) = self.tree_model.borrow().clone() else {
+            return;
+        };
+        let targets: HashSet<&Path> = expanded.iter().map(PathBuf::as_path).collect();
+        let mut pos = 0;
+        while pos < tree_model.n_items() {
+            if let Some(row) = tree_model.row(pos)
+                && let Some(item) = row.item()
+                && let Ok(boxed) = item.downcast::<glib::BoxedAnyObject>()
+            {
+                let should_expand = {
+                    let entry = boxed.borrow::<ExplorerEntry>();
+                    entry.is_dir && targets.contains(entry.path.as_path())
+                };
+                if should_expand && !row.is_expanded() {
+                    row.set_expanded(true);
+                }
+            }
+            pos += 1;
+        }
+    }
+
+    fn capture_snapshot(
+        &self,
+        root: &Path,
+        expanded: &[PathBuf],
+    ) -> Vec<(PathBuf, Vec<ExplorerEntry>)> {
+        let show_hidden = self.show_hidden.get();
+        let mut snapshot = Vec::with_capacity(1 + expanded.len());
+        if let Ok(listing) = explorer::list_directory(root, show_hidden) {
+            snapshot.push((root.to_path_buf(), listing.entries));
+        }
+        for dir in expanded {
+            if let Ok(listing) = explorer::list_directory(dir, show_hidden) {
+                snapshot.push((dir.clone(), listing.entries));
+            }
+        }
+        snapshot
     }
 
     fn install_tree_model(&self, entries: Vec<ExplorerEntry>) {
@@ -204,6 +532,7 @@ impl ExplorerPanel {
     /// Highlight the row matching `path` if it is already visible in the tree
     /// (without expanding collapsed folders or stealing keyboard focus).
     pub(crate) fn highlight_path(&self, path: &Path) {
+        *self.last_highlighted_path.borrow_mut() = Some(path.to_path_buf());
         let (Some(tree_model), Some(selection)) = (
             self.tree_model.borrow().clone(),
             self.selection.borrow().clone(),
@@ -239,6 +568,16 @@ impl ExplorerPanel {
     #[cfg(test)]
     pub(crate) fn activate_for_test(&self, pos: u32) {
         self.activate_row(pos);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poll_changes_for_test(&self) {
+        self.poll_changes();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn folder_button_text(&self) -> String {
+        self.folder_label.text().to_string()
     }
 
     #[cfg(test)]
