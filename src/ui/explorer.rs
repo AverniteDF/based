@@ -11,13 +11,11 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
+use crate::ui::display_path;
 
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
-    folder_label: gtk::Label,
-    #[cfg(test)]
-    hidden_toggle: gtk::ToggleButton,
-    content_stack: gtk::Stack,
+    path_label: gtk::Label,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
     show_hidden: Cell<bool>,
@@ -33,58 +31,20 @@ impl ExplorerPanel {
         root.set_size_request(180, -1);
         root.set_visible(false);
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         header.add_css_class("explorer-header");
-        header.set_margin_start(8);
-        header.set_margin_end(4);
-        header.set_margin_top(4);
-        header.set_margin_bottom(4);
+        header.set_margin_start(10);
+        header.set_margin_end(10);
+        header.set_margin_top(6);
+        header.set_margin_bottom(6);
 
-        let folder_label = gtk::Label::new(Some("Explorer"));
-        folder_label.set_xalign(0.0);
-        folder_label.set_hexpand(true);
-        folder_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        folder_label.add_css_class("heading");
-
-        let open_btn = gtk::Button::from_icon_name("folder-open-symbolic");
-        open_btn.add_css_class("flat");
-        open_btn.set_tooltip_text(Some("Open Folder… (Ctrl+Shift+O)"));
-        open_btn.set_action_name(Some("win.open-folder"));
-
-        let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh_btn.add_css_class("flat");
-        refresh_btn.set_tooltip_text(Some("Refresh"));
-        refresh_btn.set_action_name(Some("win.refresh-explorer"));
-
-        let hidden_toggle = gtk::ToggleButton::new();
-        hidden_toggle.set_icon_name("view-reveal-symbolic");
-        hidden_toggle.add_css_class("flat");
-        hidden_toggle.set_tooltip_text(Some("Show Hidden Files"));
-
-        let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
-        close_btn.add_css_class("flat");
-        close_btn.set_tooltip_text(Some("Hide Explorer (Ctrl+B)"));
-        close_btn.set_action_name(Some("win.toggle-explorer"));
-
-        header.append(&folder_label);
-        header.append(&open_btn);
-        header.append(&refresh_btn);
-        header.append(&hidden_toggle);
-        header.append(&close_btn);
-
-        let empty_btn = gtk::Button::with_label("Open Folder…");
-        empty_btn.add_css_class("pill");
-        empty_btn.add_css_class("suggested-action");
-        empty_btn.set_halign(gtk::Align::Center);
-        empty_btn.set_action_name(Some("win.open-folder"));
-
-        let empty_page = adw::StatusPage::builder()
-            .icon_name("folder-symbolic")
-            .title("No Folder Open")
-            .description("Open a folder to browse files.")
-            .child(&empty_btn)
-            .build();
-        empty_page.add_css_class("compact");
+        let path_label = gtk::Label::new(None);
+        path_label.set_xalign(0.0);
+        path_label.set_hexpand(true);
+        path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        path_label.add_css_class("caption");
+        path_label.add_css_class("dim-label");
+        header.append(&path_label);
 
         let factory = build_row_factory();
         let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
@@ -97,22 +57,12 @@ impl ExplorerPanel {
         scroller.set_hexpand(true);
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
-        let content_stack = gtk::Stack::new();
-        content_stack.add_named(&empty_page, Some("empty"));
-        content_stack.add_named(&scroller, Some("tree"));
-        content_stack.set_visible_child_name("empty");
-        content_stack.set_vexpand(true);
-        content_stack.set_hexpand(true);
-
         root.append(&header);
-        root.append(&content_stack);
+        root.append(&scroller);
 
         let this = Rc::new(Self {
             root,
-            folder_label,
-            #[cfg(test)]
-            hidden_toggle: hidden_toggle.clone(),
-            content_stack,
+            path_label,
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
             show_hidden: Cell::new(false),
@@ -120,16 +70,6 @@ impl ExplorerPanel {
             tree_model: RefCell::new(None),
             on_open_file: Rc::new(on_open_file),
         });
-
-        {
-            let weak = Rc::downgrade(&this);
-            hidden_toggle.connect_toggled(move |toggle| {
-                if let Some(this) = weak.upgrade() {
-                    this.show_hidden.set(toggle.is_active());
-                    this.refresh();
-                }
-            });
-        }
 
         {
             let weak = Rc::downgrade(&this);
@@ -147,6 +87,10 @@ impl ExplorerPanel {
         self.root_folder.borrow().clone()
     }
 
+    pub(crate) fn has_folder(&self) -> bool {
+        self.root_folder.borrow().is_some()
+    }
+
     pub(crate) fn contains_path(&self, path: &Path) -> bool {
         self.root_folder
             .borrow()
@@ -154,21 +98,24 @@ impl ExplorerPanel {
             .is_some_and(|root| path.starts_with(root))
     }
 
+    pub(crate) fn set_show_hidden(&self, show: bool) {
+        if self.show_hidden.replace(show) != show {
+            self.refresh();
+        }
+    }
+
     pub(crate) fn set_folder(&self, dir: &Path) -> Result<(), String> {
         let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
 
-        let name = canonical
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| canonical.display().to_string());
-        self.folder_label.set_text(&name);
-        self.folder_label
+        let home = glib::home_dir();
+        let shown = display_path(&canonical, &home);
+        self.path_label.set_text(&shown);
+        self.path_label
             .set_tooltip_text(Some(&canonical.display().to_string()));
         *self.root_folder.borrow_mut() = Some(canonical);
 
         self.install_tree_model(listing.entries);
-        self.content_stack.set_visible_child_name("tree");
         Ok(())
     }
 
@@ -267,15 +214,13 @@ impl ExplorerPanel {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_show_hidden_for_test(&self, show: bool) {
-        self.hidden_toggle.set_active(show);
+    pub(crate) fn displayed_path(&self) -> String {
+        self.path_label.text().to_string()
     }
 
     #[cfg(test)]
-    pub(crate) fn visible_page_name(&self) -> Option<String> {
-        self.content_stack
-            .visible_child_name()
-            .map(|s| s.to_string())
+    pub(crate) fn path_tooltip(&self) -> Option<String> {
+        self.path_label.tooltip_text().map(|s| s.to_string())
     }
 }
 

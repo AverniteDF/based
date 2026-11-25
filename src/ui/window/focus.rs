@@ -26,7 +26,7 @@ impl AppWindow {
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The Trim Whitespace submenu action only controls the heading's
         // sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 12] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 14] = [
             "copy-file-name",
             "copy-full-path",
             "trim-whitespace-menu",
@@ -39,6 +39,8 @@ impl AppWindow {
             "trim-blank-lines-strip",
             "trim-blank-lines-remove",
             "save",
+            "refresh-explorer",
+            "close-explorer",
         ];
         for name in this.window.list_actions() {
             if FOCUS_NEUTRAL_ACTIONS.contains(&name.as_str()) {

@@ -15,13 +15,18 @@
   sequentially through each dirty tab or tab with uncommitted accepted review
   changes.
 - **File Explorer (`Ctrl+B` / `Ctrl+Shift+O`):** A collapsible folder-scoped
-  sidebar, hidden by default until toggled with **Ctrl+B** (or the header
-  sidebar button) or opened via **Ctrl+Shift+O** / **Open Folder…** / a
-  command-line directory argument. Directories expand lazily on click/Enter;
-  clicking a file opens it in a tab (or focuses its existing tab). The sidebar
-  header provides **Open Folder…**, **Refresh**, **Show Hidden Files**, and
-  **Hide Explorer**. When a folder is open in the Explorer, **Find in Files…**
-  defaults to that folder.
+  sidebar, hidden until a folder is opened. Activating **Explorer** (header
+  button, **Ctrl+B**, or main menu) before a folder has been chosen opens the
+  folder chooser directly (cancelling leaves the sidebar closed). Once a folder
+  is set, **Ctrl+B** and **Main Menu → Explorer** toggle the sidebar open and
+  closed directly, while clicking the header **Explorer** button (`Explorer
+  (Ctrl+B)`) re-opens the sidebar when closed or opens a popover menu with
+  **Open Folder…**, **Refresh**, **Show Hidden Files**, and **Close** when
+  the sidebar is already open. The sidebar shows the folder path (shortened
+  with `~/...` and middle-ellipsized, with the full path in its tooltip) above
+  the lazy-loading file tree. Clicking a directory expands/collapses it;
+  clicking a file opens it in a tab (or focuses its existing tab). When a
+  folder is open in the Explorer, **Find in Files…** defaults to that folder.
 
 ## Using the editor
 

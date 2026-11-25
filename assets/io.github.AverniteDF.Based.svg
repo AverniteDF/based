@@ -1,24 +1,56 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <title>Based</title>
   <defs>
-    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#498ee0"/>
-      <stop offset="1" stop-color="#245398"/>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#224448"/>
+      <stop offset="1" stop-color="#13262a"/>
     </linearGradient>
-    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#fffdf5"/>
-      <stop offset="1" stop-color="#dce6f2"/>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#f5b041"/>
+      <stop offset="1" stop-color="#d67f15"/>
     </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#faf7f0"/>
+      <stop offset="1" stop-color="#e7e1d3"/>
+    </linearGradient>
+    <clipPath id="body-clip">
+      <rect x="18" y="42" width="92" height="68" rx="12"/>
+    </clipPath>
   </defs>
-  <rect x="15" y="13" width="76" height="99" rx="12" fill="#14283f" opacity=".2"/>
-  <rect x="12" y="9" width="76" height="99" rx="12" fill="url(#back)"/>
-  <path d="M47 22h44l25 25v61a11 11 0 0 1-11 11H47a11 11 0 0 1-11-11V33a11 11 0 0 1 11-11Z" fill="#14283f" opacity=".2"/>
-  <path d="M44 18h44l25 25v61a11 11 0 0 1-11 11H44a11 11 0 0 1-11-11V29a11 11 0 0 1 11-11Z" fill="url(#paper)"/>
-  <path d="M88 18v17a8 8 0 0 0 8 8h17Z" fill="#a8bfdc"/>
-  <g stroke-linecap="round" stroke-width="5">
-    <path d="M48 40h24M48 53h47M63 70h32M63 89h32" stroke="#657b96"/>
-    <path d="M45 70h9" stroke="#d99021"/>
-    <path d="M45 89h9m-4.5-4.5v9" stroke="#287bd0"/>
+
+  <!-- Soft elevation shadow -->
+  <rect x="10" y="18" width="108" height="104" rx="22" fill="#091316" opacity="0.28"/>
+
+  <!-- Main rounded app tile -->
+  <rect x="10" y="12" width="108" height="104" rx="22" fill="url(#shell)"/>
+  <rect x="10.75" y="12.75" width="106.5" height="102.5" rx="21.25" fill="none" stroke="#48757a" stroke-opacity="0.35" stroke-width="1.5"/>
+
+  <!-- Tab bar strip -->
+  <rect x="20" y="21" width="34" height="13" rx="6.5" fill="url(#amber)"/>
+  <rect x="60" y="22.5" width="22" height="10" rx="5" fill="#355e63"/>
+  <rect x="87" y="22.5" width="19" height="10" rx="5" fill="#2a4d52"/>
+
+  <!-- Editor & Explorer surface -->
+  <g clip-path="url(#body-clip)">
+    <rect x="18" y="42" width="92" height="68" fill="url(#page)"/>
+    <!-- Explorer sidebar strip -->
+    <rect x="18" y="42" width="23" height="68" fill="#dfd8c8"/>
+    <line x1="41" y1="42" x2="41" y2="110" stroke="#c8bfb0" stroke-width="1.5"/>
+
+    <!-- Minimal explorer tree bars -->
+    <g stroke-linecap="round" stroke-width="4.5">
+      <path d="M24 56h11" stroke="#6d7e80"/>
+      <path d="M26 70h9" stroke="#26a269"/>
+      <path d="M26 84h8" stroke="#859496"/>
+      <path d="M24 96h10" stroke="#859496"/>
+    </g>
+
+    <!-- Document & baseline comparison lines -->
+    <g stroke-linecap="round" stroke-width="6">
+      <path d="M51 58h47" stroke="#3d4f54"/>
+      <path d="M51 75h29" stroke="#e08919"/>
+      <path d="M89 75h9" stroke="#26a269"/>
+      <path d="M51 92h43" stroke="#26a269"/>
+    </g>
   </g>
-  <path d="M22 32v52" stroke="#a9cffa" stroke-linecap="round" stroke-width="4"/>
 </svg>

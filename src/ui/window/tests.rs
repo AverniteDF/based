@@ -2630,25 +2630,40 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let window = AppWindow::with_store(app, store.clone());
     window.window.present();
 
-    // Explorer starts collapsed.
+    // Explorer starts collapsed and has tooltip "Explorer (Ctrl+B)".
     assert!(!window.explorer.root.is_visible());
     assert_eq!(
-        window.explorer.visible_page_name().as_deref(),
-        Some("empty")
+        window.explorer_button.tooltip_text().as_deref(),
+        Some("Explorer (Ctrl+B)")
     );
+    // Setting visibility true without a folder does not expand the panel.
+    window.set_explorer_visible(true);
+    assert!(!window.explorer.root.is_visible());
 
-    // Toggling Explorer reveals the empty state.
-    window
-        .window
-        .lookup_action("toggle-explorer")
-        .unwrap()
-        .activate(None);
-    assert!(window.explorer.root.is_visible());
-
-    // Opening a folder switches to the tree and loads direct children lazily.
+    // Opening a folder expands the panel, shows the folder path line above the
+    // tree, and loads direct children lazily.
     window.set_explorer_folder(&root);
-    assert_eq!(window.explorer.visible_page_name().as_deref(), Some("tree"));
-    assert_eq!(window.default_search_folder(), root.canonicalize().unwrap());
+    let canonical_root = root.canonicalize().unwrap();
+    assert!(window.explorer.root.is_visible());
+    assert_eq!(window.default_search_folder(), canonical_root);
+    assert_eq!(
+        window.explorer.path_tooltip().as_deref(),
+        Some(canonical_root.display().to_string().as_str())
+    );
+    assert!(!window.explorer.displayed_path().is_empty());
+
+    // Clicking the header Explorer button while the panel is already open shows
+    // the popover menu and suppresses its tooltip.
+    window.explorer_popover.set_autohide(false);
+    window.explorer_button.emit_clicked();
+    assert!(window.explorer_popover.is_visible());
+    assert!(window.explorer_button.tooltip_text().is_none());
+    window.explorer_popover.popdown();
+    assert!(!window.explorer_popover.is_visible());
+    assert_eq!(
+        window.explorer_button.tooltip_text().as_deref(),
+        Some("Explorer (Ctrl+B)")
+    );
 
     let model = window.explorer.tree_model().unwrap();
     // Directory `alpha` first, then `top.md` (`.secret` hidden).
@@ -2673,8 +2688,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.current_text(), "nested file\n");
 
-    // Toggling Show Hidden Files reveals `.secret`.
-    window.explorer.set_show_hidden_for_test(true);
+    // Toggling Show Hidden Files via the action reveals `.secret`.
+    window
+        .window
+        .lookup_action("explorer-show-hidden")
+        .unwrap()
+        .activate(None);
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 3);
 
@@ -2688,13 +2707,26 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let model = window.explorer.tree_model().unwrap();
     assert_eq!(model.n_items(), 4);
 
-    // Toggling Explorer off hides it again.
+    // Closing via `win.close-explorer` hides the panel; clicking the Explorer
+    // button while hidden re-opens it directly without popping up the menu.
+    window
+        .window
+        .lookup_action("close-explorer")
+        .unwrap()
+        .activate(None);
+    assert!(!window.explorer.root.is_visible());
+    window.explorer_button.emit_clicked();
+    assert!(window.explorer.root.is_visible());
+    assert!(!window.explorer_popover.is_visible());
+
+    // Toggling Explorer off via `win.toggle-explorer` (Ctrl+B) hides it directly.
     window
         .window
         .lookup_action("toggle-explorer")
         .unwrap()
         .activate(None);
     assert!(!window.explorer.root.is_visible());
+    assert!(!window.explorer_popover.is_visible());
 
     window.window.destroy();
 }

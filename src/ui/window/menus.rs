@@ -137,6 +137,17 @@ pub(super) fn build_title_menu() -> gio::Menu {
     menu
 }
 
+/// Popover menu shown when clicking the header Explorer button while the
+/// Explorer panel is already open.
+pub(super) fn build_explorer_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    menu.append(Some("Open Folder…"), Some("win.open-folder"));
+    menu.append(Some("Refresh"), Some("win.refresh-explorer"));
+    menu.append(Some("Show Hidden Files"), Some("win.explorer-show-hidden"));
+    menu.append(Some("Close"), Some("win.close-explorer"));
+    menu
+}
+
 /// The id used for the Open menu's path-entry row.
 pub(super) const OPEN_LOCATION_ID: &str = "open-location";
 
