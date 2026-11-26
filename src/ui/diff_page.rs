@@ -185,19 +185,15 @@ impl DiffPage {
             }
         }
 
-        // A blank line replacing text in inspection highlights its pilcrow as
-        // selected instead of drawing an overlay caret on top of a weak-red pilcrow.
+        // Deleting all text on a line (leaving a blank line) draws an overlay
+        // caret on the blank side instead of showing a highlighted pilcrow.
         let mut session = DiffSession::new("a\nb\n".into(), "\nb\n".into());
         page.begin_review();
         session.focus_relative(1);
         assert!(session.toggle_inspection());
         page.render(&session);
-        assert_eq!(page.inspection_left_caret.offset.get(), None);
-        assert!(
-            marker_tags(&page.inspection_left_buffer)
-                .iter()
-                .any(|(offset, tags)| *offset == 0 && tags.iter().any(|t| t == TAG_INLINE_SELECTED))
-        );
+        assert_eq!(page.inspection_left_caret.offset.get(), Some(0));
+        assert!(marker_tags(&page.inspection_left_buffer).is_empty());
     }
 
     #[cfg(test)]
@@ -603,14 +599,26 @@ impl DiffPage {
         self.update_full_carets();
     }
 
-    /// Show a boundary caret on a full pane only when the focused hunk's side
-    /// is empty, so a pure insertion or deletion still has a visible location.
+    /// Show a boundary caret on a full pane when the focused hunk's side is
+    /// empty, or when it consists solely of blank lines paired 1-to-1 with
+    /// non-empty lines on the opposite side (pure character insertion/deletion
+    /// onto blank lines).
     fn set_full_carets(&self, hunk: Option<Hunk>) {
         let left = hunk
-            .filter(|hunk| hunk.new_len == 0)
+            .filter(|hunk| {
+                hunk.new_len == 0
+                    || (hunk.new_len == hunk.old_len
+                        && lines_are_all_blank(&self.left_buffer, hunk.new_start..hunk.new_end())
+                        && !lines_are_all_blank(&self.right_buffer, hunk.old_start..hunk.old_end()))
+            })
             .map(|hunk| line_start_offset(&self.left_buffer, hunk.new_start));
         let right = hunk
-            .filter(|hunk| hunk.old_len == 0)
+            .filter(|hunk| {
+                hunk.old_len == 0
+                    || (hunk.new_len == hunk.old_len
+                        && lines_are_all_blank(&self.right_buffer, hunk.old_start..hunk.old_end())
+                        && !lines_are_all_blank(&self.left_buffer, hunk.new_start..hunk.new_end()))
+            })
             .map(|hunk| line_start_offset(&self.right_buffer, hunk.old_start));
         self.set_caret(&self.left_view, &self.full_left_caret, left);
         self.set_caret(&self.right_view, &self.full_right_caret, right);
@@ -863,12 +871,32 @@ impl DiffPage {
                 .map(|h| h.old_start..h.old_end())
                 .filter(|range| !range.is_empty())
                 .collect();
-            let live_markers =
-                marker_lines(session.live(), live_index, &live_ranges, live_trailing);
+            let live_marker_ranges = hunk_marker_ranges(
+                &diff.hunks,
+                session.live(),
+                live_index,
+                session.baseline(),
+                baseline_index,
+                true,
+            );
+            let baseline_marker_ranges = hunk_marker_ranges(
+                &diff.hunks,
+                session.baseline(),
+                baseline_index,
+                session.live(),
+                live_index,
+                false,
+            );
+            let live_markers = marker_lines(
+                session.live(),
+                live_index,
+                &live_marker_ranges,
+                live_trailing,
+            );
             let baseline_markers = marker_lines(
                 session.baseline(),
                 baseline_index,
-                &baseline_ranges,
+                &baseline_marker_ranges,
                 baseline_trailing,
             );
             let mut left = self.left_annotations.borrow_mut();
@@ -973,14 +1001,28 @@ impl DiffPage {
             let baseline_trailing = self.right_trailing_blank.get()
                 && region.old_end() == baseline_line_count
                 && has_trailing_display_line(baseline);
-            let live_mark_ranges =
-                relative_hunk_ranges(&diff.hunks, region.new_start..region.new_end(), |h| {
-                    h.new_start..h.new_end()
-                });
-            let baseline_mark_ranges =
-                relative_hunk_ranges(&diff.hunks, region.old_start..region.old_end(), |h| {
-                    h.old_start..h.old_end()
-                });
+            let live_mark_ranges = clip_relative_ranges(
+                &hunk_marker_ranges(
+                    &diff.hunks,
+                    session.live(),
+                    live_index,
+                    session.baseline(),
+                    baseline_index,
+                    true,
+                ),
+                region.new_start..region.new_end(),
+            );
+            let baseline_mark_ranges = clip_relative_ranges(
+                &hunk_marker_ranges(
+                    &diff.hunks,
+                    session.baseline(),
+                    baseline_index,
+                    session.live(),
+                    live_index,
+                    false,
+                ),
+                region.old_start..region.old_end(),
+            );
             let (live_display, live_markers) = set_marked_text(
                 &self.inspection_left_buffer,
                 live,
@@ -1611,6 +1653,69 @@ fn marked_text(text: &str, ranges: &[Range<usize>], trailing: bool) -> (String, 
         markers.push(chars);
     }
     (out, markers)
+}
+
+/// True when `range` is non-empty and every line in `range` has no characters
+/// before its line break (including no display-only marker).
+fn lines_are_all_blank(buffer: &sourceview5::Buffer, range: Range<usize>) -> bool {
+    !range.is_empty()
+        && range.into_iter().all(|line| {
+            buffer
+                .iter_at_line(line as i32)
+                .is_some_and(|iter| iter.ends_line())
+        })
+}
+
+/// Changed line ranges on one side whose blank lines should display a pilcrow
+/// `¶`. Blank lines paired 1-to-1 with a non-empty counterpart line on the
+/// opposite side are omitted so pure insertions/deletions onto a blank line
+/// show a caret instead of implying the line break itself is replaced.
+fn hunk_marker_ranges(
+    hunks: &[Hunk],
+    this_text: &str,
+    this_index: &LineIndex,
+    other_text: &str,
+    other_index: &LineIndex,
+    is_live: bool,
+) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for hunk in hunks {
+        let (this_start, this_len, other_start, other_len) = if is_live {
+            (hunk.new_start, hunk.new_len, hunk.old_start, hunk.old_len)
+        } else {
+            (hunk.old_start, hunk.old_len, hunk.new_start, hunk.new_len)
+        };
+        if this_len == 0 {
+            continue;
+        }
+        if this_len != other_len {
+            ranges.push(this_start..this_start + this_len);
+            continue;
+        }
+        for offset in 0..this_len {
+            let this_line = this_start + offset;
+            let other_line = other_start + offset;
+            let this_blank = crate::core::diff::line_content(
+                &this_text[this_index.bytes(this_line..this_line + 1)],
+            )
+            .is_empty();
+            let other_non_empty = !crate::core::diff::line_content(
+                &other_text[other_index.bytes(other_line..other_line + 1)],
+            )
+            .is_empty();
+            if this_blank && other_non_empty {
+                continue;
+            }
+            if let Some(last) = ranges.last_mut()
+                && last.end == this_line
+            {
+                last.end = this_line + 1;
+            } else {
+                ranges.push(this_line..this_line + 1);
+            }
+        }
+    }
+    ranges
 }
 
 /// Find markers only inside changed ranges; line offsets come from the diff.
@@ -2459,9 +2564,8 @@ fn selected_word_ranges(spans: &[Range<i32>], selection: Range<i32>) -> Vec<Rang
 /// Highlight an exact byte range after translating it to GTK character
 /// offsets. Text changes use the same word-level spans as the unselected
 /// highlight so selecting a phrase does not also select its boundary
-/// whitespace. A zero-width side highlights its blank-line marker when one
-/// occupies that boundary; otherwise it returns its exact boundary for an
-/// overlay caret, leaving the neighbouring character untouched.
+/// whitespace. A zero-width side returns its exact boundary for an overlay
+/// caret, leaving neighbouring characters and blank lines untouched.
 #[allow(clippy::too_many_arguments)]
 fn select_excerpt(
     buffer: &sourceview5::Buffer,
@@ -2497,17 +2601,6 @@ fn select_excerpt(
             }
             (selected[0].start, None)
         }
-    } else if buffer
-        .tag_table()
-        .lookup(TAG_MARKER)
-        .is_some_and(|tag| buffer.iter_at_offset(start).has_tag(&tag))
-    {
-        buffer.apply_tag_by_name(
-            TAG_INLINE_SELECTED,
-            &buffer.iter_at_offset(start),
-            &buffer.iter_at_offset(start + 1),
-        );
-        (start, None)
     } else {
         (start, Some(start))
     }
@@ -2607,6 +2700,7 @@ fn place_scroll(
     geometry
 }
 
+#[cfg(test)]
 fn relative_hunk_ranges(
     hunks: &[Hunk],
     region: Range<usize>,
@@ -2616,6 +2710,17 @@ fn relative_hunk_ranges(
         .iter()
         .filter_map(|hunk| {
             let range = side(hunk);
+            let start = range.start.max(region.start);
+            let end = range.end.min(region.end);
+            (start < end).then(|| (start - region.start)..(end - region.start))
+        })
+        .collect()
+}
+
+fn clip_relative_ranges(ranges: &[Range<usize>], region: Range<usize>) -> Vec<Range<usize>> {
+    ranges
+        .iter()
+        .filter_map(|range| {
             let start = range.start.max(region.start);
             let end = range.end.min(region.end);
             (start < end).then(|| (start - region.start)..(end - region.start))

@@ -6372,8 +6372,6 @@ fn inspection_blank_marker_layer_scenario(
     dir: &Path,
     store: &SnapshotStore,
 ) {
-    let has = |tags: &[String], name: &str| tags.iter().any(|tag| tag == name);
-
     let path = dir.join("inspection-blank-layer.txt");
     std::fs::write(&path, "\nb\n").unwrap();
     let window = AppWindow::with_store(app, store.clone());
@@ -6384,6 +6382,16 @@ fn inspection_blank_marker_layer_scenario(
     window.window.present();
     window.enter_diff();
     window.focus_relative(1);
+
+    // Pure insertion onto a blank line: full-diff view shows an overlay caret
+    // on the blank baseline line rather than highlighting a pilcrow.
+    assert_eq!(
+        window.diff().full_boundary_marker(true),
+        (true, Some(0)),
+        "full-diff pure insertion onto a blank line must draw a caret"
+    );
+    assert!(window.diff().full_marker_tags(true).is_empty());
+
     window.diff().inspect_button.emit_clicked();
     assert!(
         window
@@ -6396,27 +6404,16 @@ fn inspection_blank_marker_layer_scenario(
     );
 
     // The inserted x is the selected change; its zero-width baseline
-    // counterpart lands on a blank line, so the pilcrow takes the selected
-    // highlight instead of an overlay caret.
-    let markers = window.diff().inspection_marker_tags(true);
-    assert_eq!(
-        markers.len(),
-        1,
-        "the baseline blank line needs a marker: {markers:?}"
-    );
-    let (_, tags) = &markers[0];
+    // counterpart lands on a blank line, so it draws an overlay caret rather
+    // than highlighting a pilcrow.
     assert!(
-        has(tags, "based-inline-normal"),
-        "a blank-line marker in an inspected hunk must carry the focused-hunk layer: {tags:?}"
-    );
-    assert!(
-        has(tags, "based-inline-selected"),
-        "a selected zero-width side on a blank line must highlight its pilcrow: {tags:?}"
+        window.diff().inspection_marker_tags(true).is_empty(),
+        "a pure insertion onto a blank line must not display a pilcrow"
     );
     assert_eq!(
         window.diff().inspection_caret(true),
-        (false, None),
-        "a highlighted blank-line pilcrow must not also draw an overlay caret"
+        (true, Some(0)),
+        "a zero-width counterpart on a blank line must draw an overlay caret"
     );
     assert!(window.diff().inspection_marker_tags(false).is_empty());
     window.window.destroy();
