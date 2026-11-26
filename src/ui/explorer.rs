@@ -14,13 +14,15 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
-use crate::core::trash::{self, TrashEntry, TrashStore};
+use crate::core::trash::{self, SortDirection, TrashEntry, TrashSortColumn, TrashStore};
 
 const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
 const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
 const AUTO_REFRESH_INTERVAL_SECS: u32 = 3;
 const POPOVER_MIN_WIDTH: i32 = 240;
 const POPOVER_MAX_WIDTH: i32 = 560;
+const TRASH_POPOVER_MIN_WIDTH: i32 = 620;
+const TRASH_POPOVER_MAX_WIDTH: i32 = 880;
 const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
 const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
@@ -107,6 +109,7 @@ pub(crate) struct ExplorerPanel {
     dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
+    trash_sort: Cell<(TrashSortColumn, SortDirection)>,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
     on_list_diffs: ListDiffsCallback,
@@ -328,6 +331,7 @@ impl ExplorerPanel {
             dragged_entry,
             clipboard,
             trash_store,
+            trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
             on_list_diffs: Rc::new(on_list_diffs),
@@ -646,18 +650,42 @@ impl ExplorerPanel {
         }
     }
 
+    fn toggle_trash_sort(self: &Rc<Self>, column: TrashSortColumn) {
+        let (current_col, current_dir) = self.trash_sort.get();
+        let next_dir = if current_col == column {
+            current_dir.toggle()
+        } else if column == TrashSortColumn::Deleted {
+            SortDirection::Descending
+        } else {
+            SortDirection::Ascending
+        };
+        self.trash_sort.set((column, next_dir));
+        self.rebuild_trash_popover();
+    }
+
     fn rebuild_trash_popover(self: &Rc<Self>) {
-        let entries = self.trash_store.list();
+        let mut entries = self.trash_store.list();
+        let (sort_col, sort_dir) = self.trash_sort.get();
+        trash::sort_entries(&mut entries, sort_col, sort_dir);
+
+        let is_empty = entries.is_empty();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.set_size_request(POPOVER_MIN_WIDTH, -1);
+        content.set_size_request(
+            if is_empty {
+                POPOVER_MIN_WIDTH
+            } else {
+                TRASH_POPOVER_MIN_WIDTH
+            },
+            -1,
+        );
         content.set_margin_top(6);
         content.set_margin_bottom(6);
-        content.set_margin_start(6);
-        content.set_margin_end(6);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
 
         let armed_btn: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
 
-        if entries.is_empty() {
+        if is_empty {
             let empty = gtk::Label::new(Some("Trash is empty"));
             empty.add_css_class("dim-label");
             empty.set_xalign(0.0);
@@ -667,9 +695,71 @@ impl ExplorerPanel {
             empty.set_margin_bottom(4);
             content.append(&empty);
         } else {
+            let item_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let location_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let deleted_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let actions_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let make_sort_header =
+                |title: &str, column: TrashSortColumn, hexpand: bool| -> gtk::Button {
+                    let text = if sort_col == column {
+                        let arrow = match sort_dir {
+                            SortDirection::Ascending => "▲",
+                            SortDirection::Descending => "▼",
+                        };
+                        format!("{title} {arrow}")
+                    } else {
+                        title.to_string()
+                    };
+                    let label = gtk::Label::new(Some(&text));
+                    label.set_xalign(0.0);
+                    label.add_css_class("caption");
+                    if sort_col != column {
+                        label.add_css_class("dim-label");
+                    }
+                    let btn = gtk::Button::new();
+                    btn.set_child(Some(&label));
+                    btn.add_css_class("flat");
+                    btn.add_css_class("explorer-trash-header");
+                    btn.set_focus_on_click(false);
+                    btn.set_halign(gtk::Align::Fill);
+                    btn.set_hexpand(hexpand);
+                    let weak = Rc::downgrade(self);
+                    btn.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.toggle_trash_sort(column);
+                        }
+                    });
+                    btn
+                };
+
+            let item_hdr = make_sort_header("Item", TrashSortColumn::Item, false);
+            item_group.add_widget(&item_hdr);
+            header.append(&item_hdr);
+
+            let loc_hdr = make_sort_header("Location", TrashSortColumn::Location, true);
+            location_group.add_widget(&loc_hdr);
+            header.append(&loc_hdr);
+
+            let del_hdr = make_sort_header("Deleted", TrashSortColumn::Deleted, false);
+            deleted_group.add_widget(&del_hdr);
+            header.append(&del_hdr);
+
+            let actions_hdr = gtk::Label::new(Some("Actions"));
+            actions_hdr.set_xalign(1.0);
+            actions_hdr.add_css_class("caption");
+            actions_hdr.add_css_class("dim-label");
+            actions_hdr.add_css_class("explorer-trash-header");
+            actions_group.add_widget(&actions_hdr);
+            header.append(&actions_hdr);
+
+            content.append(&header);
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
             let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
             for entry in &entries {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 
                 let icon = gtk::Image::from_icon_name(if entry.is_dir {
                     "folder-symbolic"
@@ -678,36 +768,25 @@ impl ExplorerPanel {
                 });
                 let name_label = gtk::Label::new(Some(&entry.display_name()));
                 name_label.set_xalign(0.0);
-                name_label.set_hexpand(true);
                 name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                name_label.set_max_width_chars(24);
 
                 let item_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 item_box.append(&icon);
                 item_box.append(&name_label);
 
-                let mut tooltip_parts = Vec::new();
-                if let Some(orig) = &entry.original_path {
-                    tooltip_parts.push(orig.display().to_string());
-                }
-                if let Some(date) = trash::format_deletion_date(entry.deletion_date.as_deref()) {
-                    tooltip_parts.push(format!("Deleted {date}"));
-                }
-                let tooltip = (!tooltip_parts.is_empty()).then(|| tooltip_parts.join("\n"));
-
-                if entry.is_dir {
-                    item_box.set_hexpand(true);
+                let item_cell: gtk::Widget = if entry.is_dir {
                     item_box.set_margin_start(6);
                     item_box.set_margin_end(6);
-                    item_box.set_tooltip_text(tooltip.as_deref());
-                    row.append(&item_box);
+                    item_box.set_valign(gtk::Align::Center);
+                    item_box.upcast()
                 } else {
                     let open_btn = gtk::Button::new();
                     open_btn.set_child(Some(&item_box));
                     open_btn.add_css_class("flat");
                     open_btn.add_css_class("explorer-diff-item");
                     open_btn.set_focus_on_click(false);
-                    open_btn.set_hexpand(true);
-                    open_btn.set_tooltip_text(tooltip.as_deref());
+                    open_btn.set_halign(gtk::Align::Fill);
                     let popover = self.trash_popover.clone();
                     let on_action = self.on_action.clone();
                     let path = entry.trashed_path.clone();
@@ -715,20 +794,47 @@ impl ExplorerPanel {
                         popover.popdown();
                         on_action(ExplorerAction::TrashOpenFile(path.clone()));
                     });
-                    row.append(&open_btn);
+                    open_btn.upcast()
+                };
+                item_group.add_widget(&item_cell);
+                row.append(&item_cell);
+
+                let loc_text = entry
+                    .original_path
+                    .as_deref()
+                    .map(trash::original_parent_display)
+                    .filter(|s| !s.is_empty());
+                let loc_label = gtk::Label::new(Some(loc_text.as_deref().unwrap_or("—")));
+                loc_label.set_xalign(0.0);
+                loc_label.set_hexpand(true);
+                loc_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                loc_label.add_css_class("dim-label");
+                loc_label.set_valign(gtk::Align::Center);
+                if let Some(full_dir) = loc_text.as_deref() {
+                    loc_label.set_tooltip_text(Some(full_dir));
                 }
+                location_group.add_widget(&loc_label);
+                row.append(&loc_label);
+
+                let date_text = trash::format_deletion_date(entry.deletion_date.as_deref());
+                let date_label = gtk::Label::new(Some(date_text.as_deref().unwrap_or("—")));
+                date_label.set_xalign(0.0);
+                date_label.add_css_class("dim-label");
+                date_label.add_css_class("caption");
+                date_label.add_css_class("explorer-trash-date");
+                date_label.set_valign(gtk::Align::Center);
+                deleted_group.add_widget(&date_label);
+                row.append(&date_label);
+
+                let actions_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+                actions_box.set_halign(gtk::Align::End);
+                actions_box.set_valign(gtk::Align::Center);
 
                 let restore_btn = gtk::Button::from_icon_name("edit-undo-symbolic");
                 restore_btn.add_css_class("flat");
                 restore_btn.set_valign(gtk::Align::Center);
                 restore_btn.set_focus_on_click(false);
                 restore_btn.set_sensitive(entry.original_path.is_some());
-                let restore_tip = entry
-                    .original_path
-                    .as_deref()
-                    .map(|orig| format!("Restore to {}", trash::original_parent_display(orig)))
-                    .unwrap_or_else(|| "Original path unavailable".to_string());
-                restore_btn.set_tooltip_text(Some(&restore_tip));
                 {
                     let on_action = self.on_action.clone();
                     let entry = entry.clone();
@@ -740,7 +846,7 @@ impl ExplorerPanel {
                         }
                     });
                 }
-                row.append(&restore_btn);
+                actions_box.append(&restore_btn);
 
                 let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
                 delete_btn.add_css_class("flat");
@@ -772,7 +878,10 @@ impl ExplorerPanel {
                         }
                     });
                 }
-                row.append(&delete_btn);
+                actions_box.append(&delete_btn);
+                actions_group.add_widget(&actions_box);
+                row.append(&actions_box);
+
                 list.append(&row);
             }
 
@@ -781,7 +890,7 @@ impl ExplorerPanel {
                 scroller.set_child(Some(&list));
                 scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
                 scroller.set_propagate_natural_width(true);
-                scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
+                scroller.set_max_content_width(TRASH_POPOVER_MAX_WIDTH - 16);
                 scroller.set_propagate_natural_height(true);
                 scroller.set_max_content_height(260);
                 content.append(&scroller);
@@ -804,7 +913,7 @@ impl ExplorerPanel {
         }
         footer.append(&open_folder_btn);
 
-        if !entries.is_empty() {
+        if !is_empty {
             let empty_btn = gtk::Button::with_label("Empty Trash");
             empty_btn.add_css_class("flat");
             empty_btn.add_css_class("explorer-other-folder-button");
@@ -836,9 +945,14 @@ impl ExplorerPanel {
         }
         content.append(&footer);
 
+        let max_width = if is_empty {
+            POPOVER_MAX_WIDTH
+        } else {
+            TRASH_POPOVER_MAX_WIDTH
+        };
         let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(POPOVER_MAX_WIDTH);
-        clamp.set_tightening_threshold(POPOVER_MAX_WIDTH);
+        clamp.set_maximum_size(max_width);
+        clamp.set_tightening_threshold(max_width);
         clamp.set_child(Some(&content));
         self.trash_popover.set_child(Some(&clamp));
     }

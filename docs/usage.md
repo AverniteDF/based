@@ -38,7 +38,8 @@
   from their baseline; clicking it opens a popover listing those files so you
   can open them directly) and right-aligned **Hidden Files** eye and **Trash**
   buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
-  (`~/.local/share/Trash`) with **Restore**, two-click armed **Delete
+  (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
+  **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
   Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**
   controls. Single-clicking an item selects it (keeping focus in the sidebar
   for keyboard shortcuts); double-clicking or pressing **Enter** opens a file in

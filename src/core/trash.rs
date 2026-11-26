@@ -236,6 +236,68 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrashSortColumn {
+    Item,
+    Location,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+impl SortDirection {
+    pub fn toggle(self) -> Self {
+        match self {
+            SortDirection::Ascending => SortDirection::Descending,
+            SortDirection::Descending => SortDirection::Ascending,
+        }
+    }
+}
+
+/// Sort Trash entries in place by `column` and `direction`.
+pub fn sort_entries(entries: &mut [TrashEntry], column: TrashSortColumn, direction: SortDirection) {
+    entries.sort_by(|a, b| {
+        let ord = match column {
+            TrashSortColumn::Item => a
+                .display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+                .then_with(|| a.display_name().cmp(&b.display_name())),
+            TrashSortColumn::Location => {
+                let loc_a = a
+                    .original_path
+                    .as_deref()
+                    .map(original_parent_display)
+                    .unwrap_or_default();
+                let loc_b = b
+                    .original_path
+                    .as_deref()
+                    .map(original_parent_display)
+                    .unwrap_or_default();
+                loc_a
+                    .to_lowercase()
+                    .cmp(&loc_b.to_lowercase())
+                    .then_with(|| loc_a.cmp(&loc_b))
+            }
+            TrashSortColumn::Deleted => a.deletion_date.cmp(&b.deletion_date),
+        };
+        let ord = match direction {
+            SortDirection::Ascending => ord,
+            SortDirection::Descending => ord.reverse(),
+        };
+        ord.then_with(|| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+        })
+        .then_with(|| a.trash_name.cmp(&b.trash_name))
+    });
+}
+
 /// Format an optional deletion timestamp (`YYYY-MM-DDTHH:MM:SS`) for display.
 pub fn format_deletion_date(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
@@ -392,6 +454,68 @@ mod tests {
         assert_eq!(store.list().len(), 2);
         assert_eq!(store.empty().unwrap(), 2);
         assert!(store.list().is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sort_entries_orders_by_item_location_and_deleted() {
+        let dir = temp_dir("sort");
+        let store = TrashStore::at(dir.join("Trash"));
+        seed_trashed_file(
+            &store,
+            "beta.md",
+            &dir.join("z_dir/beta.md"),
+            "2026-11-26T09:00:00",
+            "b",
+        );
+        seed_trashed_file(
+            &store,
+            "Alpha.md",
+            &dir.join("a_dir/Alpha.md"),
+            "2026-11-25T09:00:00",
+            "a",
+        );
+        seed_trashed_file(
+            &store,
+            "gamma.md",
+            &dir.join("m_dir/gamma.md"),
+            "2026-11-26T12:00:00",
+            "g",
+        );
+
+        let mut entries = store.list();
+        sort_entries(
+            &mut entries,
+            TrashSortColumn::Item,
+            SortDirection::Ascending,
+        );
+        let names: Vec<String> = entries.iter().map(TrashEntry::display_name).collect();
+        assert_eq!(names, vec!["Alpha.md", "beta.md", "gamma.md"]);
+
+        sort_entries(
+            &mut entries,
+            TrashSortColumn::Item,
+            SortDirection::Descending,
+        );
+        let names: Vec<String> = entries.iter().map(TrashEntry::display_name).collect();
+        assert_eq!(names, vec!["gamma.md", "beta.md", "Alpha.md"]);
+
+        sort_entries(
+            &mut entries,
+            TrashSortColumn::Location,
+            SortDirection::Ascending,
+        );
+        let names: Vec<String> = entries.iter().map(TrashEntry::display_name).collect();
+        assert_eq!(names, vec!["Alpha.md", "gamma.md", "beta.md"]);
+
+        sort_entries(
+            &mut entries,
+            TrashSortColumn::Deleted,
+            SortDirection::Descending,
+        );
+        let names: Vec<String> = entries.iter().map(TrashEntry::display_name).collect();
+        assert_eq!(names, vec!["gamma.md", "beta.md", "Alpha.md"]);
 
         let _ = fs::remove_dir_all(dir);
     }

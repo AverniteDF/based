@@ -28,7 +28,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Drag-and-drop moving of files and folders in the Folder Sidebar (with
   auto-expand on hover, baseline relocation, and open-tab synchronization), and
   dropping files onto the tab bar or editor area to open them in a tab.
-- **Trash** button and popover in the Folder Sidebar status bar (next to
+- **Trash** button and sortable table popover (**Item**, **Location**,
+  **Deleted**, **Actions**) in the Folder Sidebar status bar (next to
   **Hidden Files**) offering **Restore**, two-click armed **Delete
   Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**.
 

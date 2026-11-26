@@ -203,3 +203,14 @@ listview.navigation-sidebar.explorer-tree {
 .explorer-active-file label {
     font-weight: bold;
 }
+
+.explorer-trash-header {
+    font-weight: bold;
+    min-height: 22px;
+    min-width: 0;
+    padding: 2px 6px;
+}
+
+.explorer-trash-date {
+    font-variant-numeric: tabular-nums;
+}
