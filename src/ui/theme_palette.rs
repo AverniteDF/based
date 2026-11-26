@@ -124,7 +124,7 @@ fn with_alpha(c: &gdk::RGBA, alpha: f32) -> gdk::RGBA {
 /// background instead of washing out.
 fn explorer_background(bg: &gdk::RGBA, dark: bool) -> String {
     const BLEND: f32 = 0.30;
-    const MAX_DELTA: f32 = 0.02;
+    const MAX_DELTA: f32 = 0.05;
     let target = if dark {
         // Adwaita dark --window-bg-color (#222226).
         rgb(
