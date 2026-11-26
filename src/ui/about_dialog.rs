@@ -5,10 +5,11 @@ use adw::prelude::*;
 use crate::ui::toast::{self, ToastKind};
 
 // Version, author and description come from Cargo.toml so they cannot drift.
-const APP_NAME: &str = "Based";
+const APP_NAME: &str = "Based Text Editor";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
+const EASTER_EGG_DESCRIPTION_MARKUP: &str = "“It's a great text editor. The <i>best</i> text editor. A text editor like no one's ever seen.”";
 const RELEASE_DATE: &str = "November 25, 2026";
 const LICENSE_NAME: &str = "MIT License";
 const LICENSE_URL: &str = "https://opensource.org/licenses/MIT";
@@ -44,9 +45,13 @@ fn build_dialog() -> adw::Dialog {
         });
     }
 
-    let description = centered_label(&format!(
-        "{DESCRIPTION}. Review changes without needing a repository."
-    ));
+    let description = if gtk::glib::random_int_range(0, 10) == 0 {
+        centered_markup_label(EASTER_EGG_DESCRIPTION_MARKUP)
+    } else {
+        centered_label(&format!(
+            "{DESCRIPTION}. Review changes without needing a repository."
+        ))
+    };
 
     let released = centered_label(&format!("Released {RELEASE_DATE}."));
     released.add_css_class("dim-label");

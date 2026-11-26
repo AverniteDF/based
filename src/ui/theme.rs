@@ -176,7 +176,7 @@ pub fn stylesheet(appearance: &Appearance, palette: &Palette) -> String {
         .replace("{{main_header_class}}", MAIN_HEADER_CLASS)
         .replace("{{dirty_header_bg}}", &palette.dirty_header_bg)
         .replace("{{gutter_fallback}}", &gutter_fallback)
-        .replace("{{document_bg}}", &palette.preview.background)
+        .replace("{{explorer_bg}}", &palette.explorer_bg)
         .replace("{{document_fg}}", &palette.preview.text)
 }
 
@@ -315,7 +315,7 @@ mod tests {
             assert!(css.contains("color: rgba("));
             assert!(css.contains(&format!("headerbar.{MAIN_HEADER_CLASS}")));
             assert!(css.contains(&palette.dirty_header_bg));
-            assert!(css.contains(&palette.preview.background));
+            assert!(css.contains(&palette.explorer_bg));
             assert!(css.contains(&palette.preview.text));
         }
     }

@@ -28,6 +28,7 @@ pub struct Palette {
     pub focused_hunk: Highlight,
     pub focused_word: Highlight,
     pub dirty_header_bg: String,
+    pub explorer_bg: String,
     /// A CSS colour used to override the gutter when the theme derives its
     /// normal line-number colour from `current-line-number`.
     pub gutter_fallback: Option<String>,
@@ -116,6 +117,44 @@ fn css_color(c: &gdk::RGBA) -> String {
 
 fn with_alpha(c: &gdk::RGBA, alpha: f32) -> gdk::RGBA {
     gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * alpha)
+}
+
+/// Blend `bg` 70/30 toward Adwaita's default window background, capping the
+/// Euclidean RGB shift so richly tinted themes stay close to the document
+/// background instead of washing out.
+fn explorer_background(bg: &gdk::RGBA, dark: bool) -> String {
+    const BLEND: f32 = 0.30;
+    const MAX_DELTA: f32 = 0.02;
+    let target = if dark {
+        // Adwaita dark --window-bg-color (#222226).
+        rgb(
+            0x22 as f32 / 255.0,
+            0x22 as f32 / 255.0,
+            0x26 as f32 / 255.0,
+        )
+    } else {
+        // Adwaita light --window-bg-color (#fafafb).
+        rgb(
+            0xfa as f32 / 255.0,
+            0xfa as f32 / 255.0,
+            0xfb as f32 / 255.0,
+        )
+    };
+    let mut dr = (target.red() - bg.red()) * BLEND;
+    let mut dg = (target.green() - bg.green()) * BLEND;
+    let mut db = (target.blue() - bg.blue()) * BLEND;
+    let dist = (dr * dr + dg * dg + db * db).sqrt();
+    if dist > MAX_DELTA {
+        let scale = MAX_DELTA / dist;
+        dr *= scale;
+        dg *= scale;
+        db *= scale;
+    }
+    hex(&rgb(
+        (bg.red() + dr).clamp(0.0, 1.0),
+        (bg.green() + dg).clamp(0.0, 1.0),
+        (bg.blue() + db).clamp(0.0, 1.0),
+    ))
 }
 
 fn luminance(c: &gdk::RGBA) -> f32 {
@@ -284,6 +323,7 @@ pub fn resolve(
                 &mut warnings,
             ),
             dirty_header_bg: format!("mix(@headerbar_bg_color, {}, 0.35)", hex(&accent)),
+            explorer_bg: explorer_background(&bg, dark),
             gutter_fallback,
             line_number: hex(&flatten(&gutter_fg, &gutter_bg)),
             line_number_strong: hex(&flatten(&line_number_strong_color, &gutter_bg)),

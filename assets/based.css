@@ -68,7 +68,11 @@ searchentry.based-search-no-match:focus-within {
 .status-bar button.status-bar-button {
     min-height: 0;
     min-width: 0;
-    padding: 1px 4px;
+    padding: 0 4px;
+}
+
+.status-bar button.status-bar-button image {
+    -gtk-icon-size: 14px;
 }
 
 .status-bar button.diffs-clean-button:hover,
@@ -162,7 +166,7 @@ list.boxed-list > row.find-result-row:hover {
 
 .explorer-tree-scroller,
 listview.navigation-sidebar.explorer-tree {
-    background-color: {{document_bg}};
+    background-color: {{explorer_bg}};
     color: {{document_fg}};
 }
 
