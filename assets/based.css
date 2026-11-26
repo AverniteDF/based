@@ -200,6 +200,10 @@ listview.navigation-sidebar.explorer-tree {
     opacity: 0.45;
 }
 
+.explorer-trashed-row {
+    opacity: 0.8;
+}
+
 .explorer-active-file label {
     font-weight: bold;
 }

@@ -197,6 +197,7 @@ impl ExplorerPanel {
             dragged_entry.clone(),
             clipboard.clone(),
             active_file_path.clone(),
+            trash_store.clone(),
             on_action.clone(),
         );
         let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
@@ -1703,8 +1704,32 @@ impl ExplorerPanel {
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         if let Some(trash_item) = &trash_entry {
-            let btn = add_button("Restore", ExplorerAction::TrashRestore(trash_item.clone()));
+            let restore_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let restore_label = gtk::Label::new(Some("Restore"));
+            restore_label.set_xalign(0.0);
+            restore_label.set_hexpand(true);
+            let restore_icon = gtk::Image::from_icon_name("edit-undo-symbolic");
+            restore_box.append(&restore_label);
+            restore_box.append(&restore_icon);
+
+            let btn = gtk::Button::new();
+            btn.set_child(Some(&restore_box));
+            btn.add_css_class("flat");
+            btn.add_css_class("explorer-item-action");
+            btn.set_focus_on_click(false);
+            btn.set_halign(gtk::Align::Fill);
+            btn.set_hexpand(true);
             btn.set_sensitive(trash_item.original_path.is_some());
+            {
+                let popover = self.item_popover.clone();
+                let on_action = self.on_action.clone();
+                let trash_item = trash_item.clone();
+                btn.connect_clicked(move |_| {
+                    popover.popdown();
+                    on_action(ExplorerAction::TrashRestore(trash_item.clone()));
+                });
+            }
+            content.append(&btn);
         } else if !in_trash {
             add_button(
                 "Rename or Move…",
@@ -1731,15 +1756,25 @@ impl ExplorerPanel {
         if !in_trash || trash_entry.is_some() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-            let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            let delete_label = gtk::Label::new(Some("Delete"));
+            let delete_text = if trash_entry.is_some() {
+                "Delete Permanently"
+            } else {
+                "Delete"
+            };
+            let delete_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let delete_label = gtk::Label::new(Some(delete_text));
             delete_label.set_xalign(0.0);
             delete_label.set_hexpand(true);
-            delete_label.set_margin_start(8);
+            let delete_icon = gtk::Image::from_icon_name("user-trash-symbolic");
+            delete_box.append(&delete_label);
+            delete_box.append(&delete_icon);
 
-            let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+            let delete_btn = gtk::Button::new();
+            delete_btn.set_child(Some(&delete_box));
             delete_btn.add_css_class("flat");
-            delete_btn.set_valign(gtk::Align::Center);
+            delete_btn.add_css_class("explorer-item-action");
+            delete_btn.set_halign(gtk::Align::Fill);
+            delete_btn.set_hexpand(true);
 
             let armed = Rc::new(Cell::new(delete_armed));
             if delete_armed {
@@ -1770,9 +1805,7 @@ impl ExplorerPanel {
                     }
                 });
             }
-            delete_row.append(&delete_label);
-            delete_row.append(&delete_btn);
-            content.append(&delete_row);
+            content.append(&delete_btn);
 
             #[cfg(test)]
             {
@@ -2153,6 +2186,7 @@ fn build_row_factory(
     dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
+    trash_store: TrashStore,
     on_action: Rc<dyn Fn(ExplorerAction)>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
@@ -2359,6 +2393,11 @@ fn build_row_factory(
             } else {
                 expander.remove_css_class("explorer-active-file");
             }
+            if trash_store.is_inside_trash(&entry.path) {
+                row_box.add_css_class("explorer-trashed-row");
+            } else {
+                row_box.remove_css_class("explorer-trashed-row");
+            }
         }
     });
     factory.connect_unbind(|_, list_item| {
@@ -2370,6 +2409,9 @@ fn build_row_factory(
             expander.remove_css_class("explorer-drop-target");
             expander.remove_css_class("explorer-cut-row");
             expander.remove_css_class("explorer-active-file");
+            if let Some(row_box) = expander.child() {
+                row_box.remove_css_class("explorer-trashed-row");
+            }
             expander.set_list_row(None);
         }
     });
