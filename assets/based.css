@@ -195,3 +195,11 @@ listview.navigation-sidebar.explorer-tree {
     outline-offset: -1px;
     border-radius: 6px;
 }
+
+.explorer-cut-row {
+    opacity: 0.45;
+}
+
+.explorer-active-file label {
+    font-weight: bold;
+}

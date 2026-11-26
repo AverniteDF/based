@@ -19,12 +19,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   offering **Copy file name** and **Copy full path**, suppressing that tab's
   tooltip while the menu is visible.
 - Folder Sidebar context popovers for files, folders, and empty list space
-  (**Open as Root**, **New File…**, **New Folder…**, **Rename or Move…**,
-  **Copy name/path**, and a two-click armed **Delete** trashcan moving items
-  to Trash), plus keyboard **Delete** opening the popover pre-armed, with
-  automatic baseline and open-tab synchronization.
+  (**Open as Root**, **Find in Folder…**, **New File…**, **New Folder…**,
+  **Cut** / **Copy** / **Paste**, **Rename or Move…**, **Copy name/path**,
+  **Collapse All**, and a two-click armed **Delete** row), plus sidebar
+  keyboard shortcuts (**Ctrl+X** / **Ctrl+C** / **Ctrl+V**, **Esc**, **F2**,
+  and **Delete** opening the popover pre-armed), with automatic baseline and
+  open-tab synchronization.
 - Drag-and-drop moving of files and folders in the Folder Sidebar (with
-  auto-expand on hover, baseline relocation, and open-tab synchronization).
+  auto-expand on hover, baseline relocation, and open-tab synchronization), and
+  dropping files onto the tab bar or editor area to open them in a tab.
 - **Trash** button and popover in the Folder Sidebar status bar (next to
   **Hidden Files**) offering **Restore**, two-click armed **Delete
   Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**.
@@ -32,7 +35,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 
 - Renamed the sidebar to **Folder Sidebar**, removed the duplicate main-menu
-  Open Folder item, and blended its background against the document background.
+  Open Folder item, blended its background against the document background, and
+  switched its tree to deliberate single-click selection with double-click /
+  **Enter** activation and a separate bold indicator for the active tab's file.
 - Highlight the active tab with the theme's `based:accent` tint instead of
   tinting the top header bar when a document is dirty.
 - Mark tabs with unsynced baselines using a `▲` prefix in the tab bar instead

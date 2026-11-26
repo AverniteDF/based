@@ -304,8 +304,9 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let delete_btn = window
         .explorer
         .last_delete_button_for_test()
-        .expect("file popover should have a Delete button");
+        .expect("file popover should have a Send to Trash button");
     assert!(!delete_btn.has_css_class("error"));
+    assert!(delete_btn.tooltip_text().is_none());
     // First click arms it without deleting.
     delete_btn.emit_clicked();
     assert!(delete_btn.has_css_class("error"));
@@ -466,6 +467,56 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     assert_eq!(window.trash_store.list().len(), 1);
     window.empty_trash();
     assert!(window.trash_store.list().is_empty());
+
+    // Copy + Paste in the same folder duplicates with a unique name without
+    // cloning the original's baseline. Also verify active-file bolding tracks
+    // opening a file in a new tab, clears on an untitled tab, and does not
+    // overwrite deliberate sidebar selection.
+    window.explorer.refresh();
+    window.explorer.select_path_for_test(&restore_target);
+    let selected_before = window.explorer.selection_model().unwrap().selected();
+    AppWindow::open_path(&window, &restore_target);
+    assert!(window.explorer.row_has_active_file_class(&restore_target));
+    assert_eq!(
+        window.explorer.selection_model().unwrap().selected(),
+        selected_before
+    );
+    window.window.lookup_action("new").unwrap().activate(None);
+    assert!(!window.explorer.row_has_active_file_class(&restore_target));
+    assert_eq!(
+        window.explorer.selection_model().unwrap().selected(),
+        selected_before
+    );
+    assert!(window.explorer.copy_selected());
+    assert!(window.explorer.paste_into_selected());
+    let duplicated = root.join("from-trash (copy).md");
+    assert!(duplicated.is_file());
+    assert_eq!(std::fs::read_to_string(&duplicated).unwrap(), "restored\n");
+    assert!(!store.has_for_canonical(&duplicated.canonicalize().unwrap()));
+
+    // Cut + Paste moves the file into created_dir/ and carries its baseline.
+    let cut_canon = duplicated.canonicalize().unwrap();
+    store.write_for_canonical(&cut_canon, "base-dup\n").unwrap();
+    window.explorer.select_path_for_test(&duplicated);
+    assert!(window.explorer.cut_selected());
+    window
+        .explorer
+        .select_path_for_test(&root.join("created_dir"));
+    assert!(window.explorer.paste_into_selected());
+    let pasted = root
+        .join("created_dir/from-trash (copy).md")
+        .canonicalize()
+        .unwrap();
+    assert!(!duplicated.exists());
+    assert!(pasted.is_file());
+    assert!(!store.has_for_canonical(&cut_canon));
+    assert_eq!(
+        store.read_for_canonical(&pasted).unwrap().as_deref(),
+        Some("base-dup\n")
+    );
+
+    // Collapse All collapses any expanded folders.
+    window.explorer.collapse_all();
 
     window.window.destroy();
 }

@@ -131,6 +131,116 @@ pub fn create_folder(dir: &Path, input: &str) -> Result<PathBuf, String> {
     Ok(fs::canonicalize(&target).unwrap_or(target))
 }
 
+/// Choose a non-colliding destination path inside `dest_dir` for `name`.
+/// If `dest_dir/name` does not exist, returns it directly; otherwise appends
+/// ` (copy)`, ` (copy 2)`, etc. before any file extension (for non-directories).
+pub fn unique_copy_target(dest_dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    let direct = dest_dir.join(name);
+    if fs::symlink_metadata(&direct).is_err() {
+        return direct;
+    }
+    let (stem, ext) = if is_dir {
+        (name, None)
+    } else {
+        split_stem_and_ext(name)
+    };
+    for index in 1..10_000usize {
+        let suffix = if index == 1 {
+            " (copy)".to_string()
+        } else {
+            format!(" (copy {index})")
+        };
+        let candidate_name = match ext {
+            Some(ext) => format!("{stem}{suffix}.{ext}"),
+            None => format!("{stem}{suffix}"),
+        };
+        let candidate = dest_dir.join(candidate_name);
+        if fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
+    direct
+}
+
+fn split_stem_and_ext(name: &str) -> (&str, Option<&str>) {
+    // Keep dotfiles like `.gitignore` whole unless they have a later extension
+    // like `.env.local`.
+    let search_from = usize::from(name.starts_with('.'));
+    if let Some(rel_dot) = name[search_from..].rfind('.') {
+        let dot = search_from + rel_dot;
+        if dot > search_from && dot + 1 < name.len() {
+            return (&name[..dot], Some(&name[dot + 1..]));
+        }
+    }
+    (name, None)
+}
+
+/// Copy a file, symlink, or directory into `dest_dir` without overwriting any
+/// existing entry. Directories cannot be copied into themselves or a
+/// descendant. Symlinks are recreated as links rather than dereferenced.
+pub fn copy_entry(source: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    let meta =
+        fs::symlink_metadata(source).map_err(|err| format!("{}: {err}", source.display()))?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| "That is not a valid file name".to_string())?;
+    let is_symlink = meta.file_type().is_symlink();
+    let is_dir = !is_symlink && meta.file_type().is_dir();
+
+    let canon_dest =
+        fs::canonicalize(dest_dir).map_err(|err| format!("{}: {err}", dest_dir.display()))?;
+    if !canon_dest.is_dir() {
+        return Err(format!("{} is not a folder.", dest_dir.display()));
+    }
+    if is_dir {
+        let canon_src =
+            fs::canonicalize(source).map_err(|err| format!("{}: {err}", source.display()))?;
+        if canon_dest == canon_src || canon_dest.starts_with(&canon_src) {
+            return Err("A folder cannot be copied into itself.".to_string());
+        }
+    }
+
+    let target = unique_copy_target(&canon_dest, &name, is_dir);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(format!("{} already exists.", target.display()));
+    }
+
+    copy_recursive(source, &target)?;
+    Ok(target)
+}
+
+fn copy_recursive(source: &Path, target: &Path) -> Result<(), String> {
+    let meta =
+        fs::symlink_metadata(source).map_err(|err| format!("{}: {err}", source.display()))?;
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            let link_target =
+                fs::read_link(source).map_err(|err| format!("{}: {err}", source.display()))?;
+            std::os::unix::fs::symlink(&link_target, target)
+                .map_err(|err| format!("{}: {err}", target.display()))?;
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            return Err("Copying symlinks is not supported on this platform.".to_string());
+        }
+    }
+    if meta.file_type().is_dir() {
+        fs::create_dir(target).map_err(|err| format!("{}: {err}", target.display()))?;
+        let read_dir =
+            fs::read_dir(source).map_err(|err| format!("{}: {err}", source.display()))?;
+        for item in read_dir {
+            let entry = item.map_err(|err| format!("{}: {err}", source.display()))?;
+            copy_recursive(&entry.path(), &target.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    fs::copy(source, target).map_err(|err| format!("{}: {err}", target.display()))?;
+    Ok(())
+}
+
 fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
     b.is_dir
         .cmp(&a.is_dir)
@@ -297,6 +407,60 @@ mod tests {
         let created_dir = create_folder(&dir, "sub").unwrap();
         assert!(created_dir.is_dir());
         assert!(create_folder(&dir, "sub").is_err());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn copy_entry_duplicates_with_unique_names_and_handles_folders() {
+        let dir = temp_dir("copy");
+        let note = dir.join("note.md");
+        fs::write(&note, "hello").unwrap();
+
+        let copy1 = copy_entry(&note, &dir).unwrap();
+        assert_eq!(copy1.file_name().unwrap(), "note (copy).md");
+        assert_eq!(fs::read_to_string(&copy1).unwrap(), "hello");
+
+        let copy2 = copy_entry(&note, &dir).unwrap();
+        assert_eq!(copy2.file_name().unwrap(), "note (copy 2).md");
+
+        let folder = dir.join("sub");
+        fs::create_dir_all(folder.join("nested")).unwrap();
+        fs::write(folder.join("nested/a.txt"), "inside").unwrap();
+
+        // Copying a folder into itself or a descendant is refused.
+        assert!(copy_entry(&folder, &folder).is_err());
+        assert!(copy_entry(&folder, &folder.join("nested")).is_err());
+
+        let copied_dir = copy_entry(&folder, &dir).unwrap();
+        assert_eq!(copied_dir.file_name().unwrap(), "sub (copy)");
+        assert_eq!(
+            fs::read_to_string(copied_dir.join("nested/a.txt")).unwrap(),
+            "inside"
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_entry_recreates_symlinks_without_dereferencing() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_dir("copy-symlink");
+        let target_dir = dir.join("real");
+        fs::create_dir_all(&target_dir).unwrap();
+        let link = dir.join("link");
+        symlink(&target_dir, &link).unwrap();
+
+        let copied = copy_entry(&link, &dir).unwrap();
+        assert!(
+            fs::symlink_metadata(&copied)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_link(&copied).unwrap(), target_dir);
 
         let _ = fs::remove_dir_all(dir);
     }

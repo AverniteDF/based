@@ -28,8 +28,22 @@ const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
 type ListDiffsCallback = Rc<dyn Fn(&Path) -> Vec<PathBuf>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClipboardOp {
+    Cut,
+    Copy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExplorerClipboard {
+    op: ClipboardOp,
+    path: PathBuf,
+    is_dir: bool,
+}
+
 pub(crate) enum ExplorerAction {
     OpenAsRoot(PathBuf),
+    FindInFolder(PathBuf),
     NewFile {
         parent_dir: PathBuf,
     },
@@ -43,6 +57,10 @@ pub(crate) enum ExplorerAction {
     Move {
         source: PathBuf,
         is_dir: bool,
+        dest_dir: PathBuf,
+    },
+    CopyEntry {
+        source: PathBuf,
         dest_dir: PathBuf,
     },
     CopyName(PathBuf),
@@ -83,10 +101,11 @@ pub(crate) struct ExplorerPanel {
     selection: RefCell<Option<gtk::SingleSelection>>,
     tree_model: RefCell<Option<gtk::TreeListModel>>,
     last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
-    last_highlighted_path: RefCell<Option<PathBuf>>,
+    active_file_path: Rc<RefCell<Option<PathBuf>>>,
     diffed_files: RefCell<Vec<PathBuf>>,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
     dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
+    clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
@@ -167,11 +186,18 @@ impl ExplorerPanel {
         top_bar.append(&collapse_button);
 
         let dragged_entry: Rc<RefCell<Option<ExplorerEntry>>> = Rc::new(RefCell::new(None));
+        let clipboard: Rc<RefCell<Option<ExplorerClipboard>>> = Rc::new(RefCell::new(None));
+        let active_file_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let on_action: Rc<dyn Fn(ExplorerAction)> = Rc::new(on_action);
 
-        let factory = build_row_factory(dragged_entry.clone(), on_action.clone());
+        let factory = build_row_factory(
+            dragged_entry.clone(),
+            clipboard.clone(),
+            active_file_path.clone(),
+            on_action.clone(),
+        );
         let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
-        list_view.set_single_click_activate(true);
+        list_view.set_single_click_activate(false);
         list_view.add_css_class("navigation-sidebar");
         list_view.add_css_class("explorer-tree");
 
@@ -296,10 +322,11 @@ impl ExplorerPanel {
             selection: RefCell::new(None),
             tree_model: RefCell::new(None),
             last_snapshot: RefCell::new(Vec::new()),
-            last_highlighted_path: RefCell::new(None),
+            active_file_path,
             diffed_files: RefCell::new(Vec::new()),
             auto_refresh_timer: RefCell::new(None),
             dragged_entry,
+            clipboard,
             trash_store,
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
@@ -379,12 +406,29 @@ impl ExplorerPanel {
                         | gdk::ModifierType::SHIFT_MASK
                         | gdk::ModifierType::ALT_MASK
                         | gdk::ModifierType::SUPER_MASK);
-                if mods.is_empty()
-                    && key == gdk::Key::Delete
-                    && let Some(this) = weak.upgrade()
-                    && this.open_armed_delete_for_selected()
-                {
-                    return glib::Propagation::Stop;
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if mods.is_empty() {
+                    let handled = match key {
+                        gdk::Key::Delete => this.open_armed_delete_for_selected(),
+                        gdk::Key::F2 => this.rename_selected(),
+                        gdk::Key::Escape => this.clear_cut_clipboard(),
+                        _ => false,
+                    };
+                    if handled {
+                        return glib::Propagation::Stop;
+                    }
+                } else if mods == gdk::ModifierType::CONTROL_MASK {
+                    let handled = match key {
+                        gdk::Key::x | gdk::Key::X => this.cut_selected(),
+                        gdk::Key::c | gdk::Key::C => this.copy_selected(),
+                        gdk::Key::v | gdk::Key::V => this.paste_into_selected(),
+                        _ => false,
+                    };
+                    if handled {
+                        return glib::Propagation::Stop;
+                    }
                 }
                 glib::Propagation::Proceed
             });
@@ -452,6 +496,13 @@ impl ExplorerPanel {
 
     pub(crate) fn has_folder(&self) -> bool {
         self.root_folder.borrow().is_some()
+    }
+
+    pub(crate) fn is_dragging_dir(&self) -> bool {
+        self.dragged_entry
+            .borrow()
+            .as_ref()
+            .is_some_and(|entry| entry.is_dir)
     }
 
     pub(crate) fn contains_path(&self, path: &Path) -> bool {
@@ -695,7 +746,6 @@ impl ExplorerPanel {
                 delete_btn.add_css_class("flat");
                 delete_btn.set_valign(gtk::Align::Center);
                 delete_btn.set_focus_on_click(false);
-                delete_btn.set_tooltip_text(Some("Delete Permanently"));
                 {
                     let armed = armed_btn.clone();
                     let key = format!("item:{}", entry.trash_name);
@@ -1000,10 +1050,7 @@ impl ExplorerPanel {
             self.restore_expanded_directories(expanded);
             let snapshot = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = snapshot;
-            let highlighted = self.last_highlighted_path.borrow().clone();
-            if let Some(path) = highlighted {
-                self.highlight_path(&path);
-            }
+            self.sync_active_file_styles();
         }
         self.refresh_diffs();
     }
@@ -1021,10 +1068,7 @@ impl ExplorerPanel {
             self.restore_expanded_directories(&expanded);
             let updated = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = updated;
-            let highlighted = self.last_highlighted_path.borrow().clone();
-            if let Some(path) = highlighted {
-                self.highlight_path(&path);
-            }
+            self.sync_active_file_styles();
         }
         self.refresh_diffs();
     }
@@ -1144,10 +1188,68 @@ impl ExplorerPanel {
         }
     }
 
-    /// Highlight the row matching `path` if it is already visible in the tree
-    /// (without expanding collapsed folders or stealing keyboard focus).
-    pub(crate) fn highlight_path(&self, path: &Path) {
-        *self.last_highlighted_path.borrow_mut() = Some(path.to_path_buf());
+    /// Mark the row matching `path` (or clear the mark when `None`) as the
+    /// active tab's file without changing the user's deliberate sidebar
+    /// selection or stealing keyboard focus.
+    pub(crate) fn set_active_file(&self, path: Option<&Path>) {
+        let target = path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+        *self.active_file_path.borrow_mut() = target;
+        self.sync_active_file_styles();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_has_active_file_class(&self, path: &Path) -> bool {
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut stack = vec![self.list_view.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+                && let Some(row) = expander.list_row()
+                && let Some(entry) = entry_from_tree_row(&row)
+            {
+                let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+                if entry_canon == target {
+                    return expander.has_css_class("explorer-active-file");
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+        false
+    }
+
+    fn sync_active_file_styles(&self) {
+        let active = self.active_file_path.borrow().clone();
+        let mut stack = vec![self.list_view.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+                let matches = active.as_deref().is_some_and(|target| {
+                    expander
+                        .list_row()
+                        .and_then(|row| entry_from_tree_row(&row))
+                        .is_some_and(|entry| {
+                            let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+                            entry_canon == target
+                        })
+                });
+                if matches {
+                    expander.add_css_class("explorer-active-file");
+                } else {
+                    expander.remove_css_class("explorer-active-file");
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_path_for_test(&self, path: &Path) {
         let (Some(tree_model), Some(selection)) = (
             self.tree_model.borrow().clone(),
             self.selection.borrow().clone(),
@@ -1159,14 +1261,10 @@ impl ExplorerPanel {
             let Some(row) = tree_model.row(pos) else {
                 continue;
             };
-            let Some(item) = row.item() else {
+            let Some(entry) = entry_from_tree_row(&row) else {
                 continue;
             };
-            let Ok(boxed) = item.downcast::<glib::BoxedAnyObject>() else {
-                continue;
-            };
-            let entry_path = boxed.borrow::<ExplorerEntry>().path.clone();
-            let entry_canon = entry_path.canonicalize().unwrap_or(entry_path);
+            let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
             if entry_canon == target {
                 selection.set_selected(pos);
                 return;
@@ -1202,29 +1300,174 @@ impl ExplorerPanel {
         }
     }
 
-    /// Open the item popover for the currently selected row with its Delete
-    /// trashcan already armed and focused.
-    pub(crate) fn open_armed_delete_for_selected(&self) -> bool {
+    fn selected_entry(&self) -> Option<(u32, ExplorerEntry)> {
         let (Some(tree_model), Some(selection)) = (
             self.tree_model.borrow().clone(),
             self.selection.borrow().clone(),
         ) else {
-            return false;
+            return None;
         };
         let pos = selection.selected();
         if pos == gtk::INVALID_LIST_POSITION {
-            return false;
+            return None;
         }
-        let Some(tree_row) = tree_model.row(pos) else {
-            return false;
-        };
-        let Some(entry) = entry_from_tree_row(&tree_row) else {
+        let tree_row = tree_model.row(pos)?;
+        let entry = entry_from_tree_row(&tree_row)?;
+        Some((pos, entry))
+    }
+
+    /// Open the item popover for the currently selected row with its Send to
+    /// Trash button already armed and focused.
+    pub(crate) fn open_armed_delete_for_selected(&self) -> bool {
+        let Some((pos, entry)) = self.selected_entry() else {
             return false;
         };
         let rect = row_bounds_in_scroller(&self.list_view, &self.scroller, pos)
             .unwrap_or_else(|| gdk::Rectangle::new(12, 12, 1, 1));
         self.popup_item_popover(&entry, &rect, true);
         true
+    }
+
+    pub(crate) fn rename_selected(&self) -> bool {
+        let Some((_, entry)) = self.selected_entry() else {
+            return false;
+        };
+        (self.on_action)(ExplorerAction::Rename {
+            path: entry.path,
+            is_dir: entry.is_dir,
+        });
+        true
+    }
+
+    pub(crate) fn cut_selected(&self) -> bool {
+        let Some((_, entry)) = self.selected_entry() else {
+            return false;
+        };
+        self.set_clipboard(ClipboardOp::Cut, &entry);
+        true
+    }
+
+    pub(crate) fn copy_selected(&self) -> bool {
+        let Some((_, entry)) = self.selected_entry() else {
+            return false;
+        };
+        self.set_clipboard(ClipboardOp::Copy, &entry);
+        true
+    }
+
+    pub(crate) fn paste_into_selected(&self) -> bool {
+        if self.clipboard.borrow().is_none() {
+            return false;
+        }
+        let dest_dir = if let Some((_, entry)) = self.selected_entry() {
+            if entry.is_dir {
+                entry.path
+            } else {
+                entry
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .or_else(|| self.root_folder.borrow().clone())
+                    .unwrap_or_default()
+            }
+        } else {
+            self.root_folder.borrow().clone().unwrap_or_default()
+        };
+        if dest_dir.as_os_str().is_empty() {
+            return false;
+        }
+        self.paste_into_dir(&dest_dir);
+        true
+    }
+
+    fn set_clipboard(&self, op: ClipboardOp, entry: &ExplorerEntry) {
+        *self.clipboard.borrow_mut() = Some(ExplorerClipboard {
+            op,
+            path: entry.path.clone(),
+            is_dir: entry.is_dir,
+        });
+        self.sync_cut_row_styles();
+    }
+
+    fn clear_cut_clipboard(&self) -> bool {
+        let is_cut = self
+            .clipboard
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.op == ClipboardOp::Cut);
+        if !is_cut {
+            return false;
+        }
+        self.clipboard.borrow_mut().take();
+        self.sync_cut_row_styles();
+        true
+    }
+
+    fn paste_into_dir(&self, dest_dir: &Path) {
+        let item = {
+            let mut slot = self.clipboard.borrow_mut();
+            match slot.as_ref() {
+                Some(clip) if clip.op == ClipboardOp::Cut => slot.take(),
+                Some(clip) => Some(clip.clone()),
+                None => None,
+            }
+        };
+        self.sync_cut_row_styles();
+        let Some(clip) = item else {
+            return;
+        };
+        match clip.op {
+            ClipboardOp::Cut => {
+                (self.on_action)(ExplorerAction::Move {
+                    source: clip.path,
+                    is_dir: clip.is_dir,
+                    dest_dir: dest_dir.to_path_buf(),
+                });
+            }
+            ClipboardOp::Copy => {
+                (self.on_action)(ExplorerAction::CopyEntry {
+                    source: clip.path,
+                    dest_dir: dest_dir.to_path_buf(),
+                });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn collapse_all(&self) {
+        if let Some(tree_model) = self.tree_model.borrow().as_ref() {
+            collapse_all_rows(tree_model);
+        }
+    }
+
+    fn sync_cut_row_styles(&self) {
+        let cut_path = self
+            .clipboard
+            .borrow()
+            .as_ref()
+            .filter(|c| c.op == ClipboardOp::Cut)
+            .map(|c| c.path.clone());
+        let mut stack = vec![self.list_view.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+                let matches = cut_path.as_deref().is_some_and(|cut| {
+                    expander
+                        .list_row()
+                        .and_then(|row| entry_from_tree_row(&row))
+                        .is_some_and(|entry| entry.path == cut)
+                });
+                if matches {
+                    expander.add_css_class("explorer-cut-row");
+                } else {
+                    expander.remove_css_class("explorer-cut-row");
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
     }
 
     fn popup_item_popover(&self, entry: &ExplorerEntry, rect: &gdk::Rectangle, delete_armed: bool) {
@@ -1256,6 +1499,10 @@ impl ExplorerPanel {
                 ExplorerAction::OpenAsRoot(entry.path.clone()),
             );
             add_button(
+                "Find in Folder…",
+                ExplorerAction::FindInFolder(entry.path.clone()),
+            );
+            add_button(
                 "New File…",
                 ExplorerAction::NewFile {
                     parent_dir: entry.path.clone(),
@@ -1269,6 +1516,62 @@ impl ExplorerPanel {
             );
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
+
+        {
+            let cut_btn = popover_action_button("Cut");
+            let popover = self.item_popover.clone();
+            let clipboard = self.clipboard.clone();
+            let list_view = self.list_view.clone();
+            let entry = entry.clone();
+            cut_btn.connect_clicked(move |_| {
+                popover.popdown();
+                *clipboard.borrow_mut() = Some(ExplorerClipboard {
+                    op: ClipboardOp::Cut,
+                    path: entry.path.clone(),
+                    is_dir: entry.is_dir,
+                });
+                sync_cut_row_styles_for(&list_view, &clipboard);
+            });
+            content.append(&cut_btn);
+        }
+        {
+            let copy_btn = popover_action_button("Copy");
+            let popover = self.item_popover.clone();
+            let clipboard = self.clipboard.clone();
+            let list_view = self.list_view.clone();
+            let entry = entry.clone();
+            copy_btn.connect_clicked(move |_| {
+                popover.popdown();
+                *clipboard.borrow_mut() = Some(ExplorerClipboard {
+                    op: ClipboardOp::Copy,
+                    path: entry.path.clone(),
+                    is_dir: entry.is_dir,
+                });
+                sync_cut_row_styles_for(&list_view, &clipboard);
+            });
+            content.append(&copy_btn);
+        }
+        if self.clipboard.borrow().is_some() {
+            let paste_dir = if entry.is_dir {
+                Some(entry.path.clone())
+            } else {
+                entry.path.parent().map(Path::to_path_buf)
+            };
+            if let Some(dest_dir) = paste_dir {
+                let paste_btn = popover_action_button("Paste");
+                let popover = self.item_popover.clone();
+                let clipboard = self.clipboard.clone();
+                let list_view = self.list_view.clone();
+                let on_action = self.on_action.clone();
+                paste_btn.connect_clicked(move |_| {
+                    popover.popdown();
+                    perform_paste(&clipboard, &list_view, &on_action, &dest_dir);
+                });
+                content.append(&paste_btn);
+            }
+        }
+
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         add_button(
             "Rename or Move…",
@@ -1301,7 +1604,6 @@ impl ExplorerPanel {
         let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
         delete_btn.add_css_class("flat");
         delete_btn.set_valign(gtk::Align::Center);
-        delete_btn.set_tooltip_text(Some("Move to Trash"));
 
         let armed = Rc::new(Cell::new(delete_armed));
         if delete_armed {
@@ -1385,6 +1687,34 @@ impl ExplorerPanel {
                 parent_dir: root.to_path_buf(),
             },
         );
+
+        if self.clipboard.borrow().is_some() {
+            let paste_btn = popover_action_button("Paste");
+            let popover = self.item_popover.clone();
+            let clipboard = self.clipboard.clone();
+            let list_view = self.list_view.clone();
+            let on_action = self.on_action.clone();
+            let dest_dir = root.to_path_buf();
+            paste_btn.connect_clicked(move |_| {
+                popover.popdown();
+                perform_paste(&clipboard, &list_view, &on_action, &dest_dir);
+            });
+            content.append(&paste_btn);
+        }
+
+        if !self.expanded_directories().is_empty() {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let collapse_btn = popover_action_button("Collapse All");
+            let popover = self.item_popover.clone();
+            let tree_model = self.tree_model.borrow().clone();
+            collapse_btn.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(tree_model) = &tree_model {
+                    collapse_all_rows(tree_model);
+                }
+            });
+            content.append(&collapse_btn);
+        }
 
         #[cfg(test)]
         {
@@ -1583,8 +1913,85 @@ fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
     }
 }
 
+fn collapse_all_rows(tree_model: &gtk::TreeListModel) {
+    let mut pos = 0;
+    while pos < tree_model.n_items() {
+        if let Some(row) = tree_model.row(pos)
+            && row.is_expanded()
+        {
+            row.set_expanded(false);
+        }
+        pos += 1;
+    }
+}
+
+fn sync_cut_row_styles_for(
+    list_view: &gtk::ListView,
+    clipboard: &RefCell<Option<ExplorerClipboard>>,
+) {
+    let cut_path = clipboard
+        .borrow()
+        .as_ref()
+        .filter(|c| c.op == ClipboardOp::Cut)
+        .map(|c| c.path.clone());
+    let mut stack = vec![list_view.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = stack.pop() {
+        if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+            let matches = cut_path.as_deref().is_some_and(|cut| {
+                expander
+                    .list_row()
+                    .and_then(|row| entry_from_tree_row(&row))
+                    .is_some_and(|entry| entry.path == cut)
+            });
+            if matches {
+                expander.add_css_class("explorer-cut-row");
+            } else {
+                expander.remove_css_class("explorer-cut-row");
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+}
+
+fn perform_paste(
+    clipboard: &RefCell<Option<ExplorerClipboard>>,
+    list_view: &gtk::ListView,
+    on_action: &Rc<dyn Fn(ExplorerAction)>,
+    dest_dir: &Path,
+) {
+    let item = {
+        let mut slot = clipboard.borrow_mut();
+        match slot.as_ref() {
+            Some(clip) if clip.op == ClipboardOp::Cut => slot.take(),
+            Some(clip) => Some(clip.clone()),
+            None => None,
+        }
+    };
+    sync_cut_row_styles_for(list_view, clipboard);
+    let Some(clip) = item else {
+        return;
+    };
+    match clip.op {
+        ClipboardOp::Cut => on_action(ExplorerAction::Move {
+            source: clip.path,
+            is_dir: clip.is_dir,
+            dest_dir: dest_dir.to_path_buf(),
+        }),
+        ClipboardOp::Copy => on_action(ExplorerAction::CopyEntry {
+            source: clip.path,
+            dest_dir: dest_dir.to_path_buf(),
+        }),
+    }
+}
+
 fn build_row_factory(
     dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
+    clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
+    active_file_path: Rc<RefCell<Option<PathBuf>>>,
     on_action: Rc<dyn Fn(ExplorerAction)>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
@@ -1603,7 +2010,7 @@ fn build_row_factory(
         expander.set_child(Some(&row_box));
 
         let drag_source = gtk::DragSource::new();
-        drag_source.set_actions(gdk::DragAction::MOVE);
+        drag_source.set_actions(gdk::DragAction::MOVE | gdk::DragAction::COPY);
         {
             let expander_ref = expander.downgrade();
             let dragged = dragged_entry.clone();
@@ -1726,7 +2133,7 @@ fn build_row_factory(
 
         list_item.set_child(Some(&expander));
     });
-    factory.connect_bind(|_, list_item| {
+    factory.connect_bind(move |_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
@@ -1770,6 +2177,27 @@ fn build_row_factory(
                 "text-x-generic-symbolic"
             }));
             label.set_text(&entry.name);
+            let is_cut = clipboard
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.op == ClipboardOp::Cut && c.path == entry.path);
+            if is_cut {
+                expander.add_css_class("explorer-cut-row");
+            } else {
+                expander.remove_css_class("explorer-cut-row");
+            }
+            let is_active = active_file_path.borrow().as_deref().is_some_and(|target| {
+                let entry_canon = entry
+                    .path
+                    .canonicalize()
+                    .unwrap_or_else(|_| entry.path.clone());
+                entry_canon == target
+            });
+            if is_active {
+                expander.add_css_class("explorer-active-file");
+            } else {
+                expander.remove_css_class("explorer-active-file");
+            }
         }
     });
     factory.connect_unbind(|_, list_item| {
@@ -1779,6 +2207,8 @@ fn build_row_factory(
                 .and_then(|w| w.downcast::<gtk::TreeExpander>().ok())
         {
             expander.remove_css_class("explorer-drop-target");
+            expander.remove_css_class("explorer-cut-row");
+            expander.remove_css_class("explorer-active-file");
             expander.set_list_row(None);
         }
     });

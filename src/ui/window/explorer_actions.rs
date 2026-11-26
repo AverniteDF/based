@@ -13,6 +13,7 @@ use crate::core::explorer;
 use crate::core::rename::{self, BaselineMove, RenameError};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerAction;
+use crate::ui::find_in_files_dialog;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
@@ -22,6 +23,7 @@ impl AppWindow {
     pub(super) fn handle_explorer_action(self: &Rc<Self>, action: ExplorerAction) {
         match action {
             ExplorerAction::OpenAsRoot(dir) => self.set_explorer_folder(&dir),
+            ExplorerAction::FindInFolder(dir) => self.open_find_in_folder(dir),
             ExplorerAction::NewFile { parent_dir } => self.show_new_entry_dialog(parent_dir, false),
             ExplorerAction::NewFolder { parent_dir } => {
                 self.show_new_entry_dialog(parent_dir, true)
@@ -44,6 +46,9 @@ impl AppWindow {
                 } else {
                     self.rename_explorer_file(&source, &dest_input);
                 }
+            }
+            ExplorerAction::CopyEntry { source, dest_dir } => {
+                self.copy_explorer_entry(&source, &dest_dir);
             }
             ExplorerAction::CopyName(path) => self.copy_explorer_name(&path),
             ExplorerAction::CopyFullPath(path) => self.copy_explorer_full_path(&path),
@@ -108,6 +113,35 @@ impl AppWindow {
         match self.trash_store.ensure_files_dir() {
             Ok(dir) => self.set_explorer_folder(&dir),
             Err(err) => self.show_error("Could not open Trash folder", &err.to_string()),
+        }
+    }
+
+    fn open_find_in_folder(self: &Rc<Self>, folder: PathBuf) {
+        let query = self.short_editor_selection();
+        let weak = Rc::downgrade(self);
+        find_in_files_dialog::present(
+            &self.window,
+            folder,
+            query,
+            super::dirty_open_buffers,
+            move |path, jump| {
+                weak.upgrade()
+                    .is_some_and(|this| this.open_search_match(path, jump))
+            },
+        );
+    }
+
+    pub(super) fn copy_explorer_entry(&self, source: &Path, dest_dir: &Path) {
+        match explorer::copy_entry(source, dest_dir) {
+            Ok(target) => {
+                self.explorer.refresh_and_expand(dest_dir);
+                let name = target
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.toast(ToastKind::Success, &format!("Copied to {name}"));
+            }
+            Err(err) => self.show_error("Could not copy item", &err),
         }
     }
 

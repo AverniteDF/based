@@ -360,6 +360,7 @@ impl AppWindow {
         Self::connect_open_menu(&this);
         Self::connect_title_menu(&this);
         Self::connect_tab_menu(&this);
+        Self::connect_tab_area_file_drop(&this, &tab_area);
         let mut popovers = Vec::new();
         if let Some(popover) = main_menu.popover() {
             popovers.push(popover);
@@ -564,11 +565,6 @@ impl AppWindow {
                 self.check_external_for(&tab, ExternalCheck::Focus);
             }
         }
-        if self.explorer.root.is_visible()
-            && let Some(path) = tab.path_for_snapshot()
-        {
-            self.explorer.highlight_path(&path);
-        }
         self.restore_content_focus();
     }
 
@@ -754,9 +750,8 @@ impl AppWindow {
         }
         if visible {
             self.explorer.refresh_diffs();
-            if let Some(path) = self.try_active_tab().and_then(|t| t.path_for_snapshot()) {
-                self.explorer.highlight_path(&path);
-            }
+            let active_path = self.try_active_tab().and_then(|t| t.path_for_snapshot());
+            self.explorer.set_active_file(active_path.as_deref());
         } else {
             self.restore_content_focus();
         }
@@ -818,11 +813,6 @@ impl AppWindow {
             || new_path.is_some_and(|p| self.explorer.contains_path(p));
         if affected {
             self.explorer.refresh();
-            if self.explorer.root.is_visible()
-                && let Some(path) = self.try_active_tab().and_then(|t| t.path_for_snapshot())
-            {
-                self.explorer.highlight_path(&path);
-            }
         }
     }
 
@@ -926,6 +916,51 @@ impl AppWindow {
             }
         });
         this.tab_bar.add_controller(gesture);
+    }
+
+    /// Dropping a file (from the Folder Sidebar or an external file manager)
+    /// onto the tab bar or editor area opens it in a tab, matching a
+    /// double-click in the sidebar. Folders are rejected; text drags pass
+    /// through to the editor untouched.
+    fn connect_tab_area_file_drop(this: &Rc<Self>, tab_area: &gtk::Box) {
+        let drop_target = gtk::DropTarget::new(
+            gio::File::static_type(),
+            gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE,
+        );
+        drop_target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let weak = Rc::downgrade(this);
+            drop_target.connect_motion(move |_, _, _| {
+                if weak
+                    .upgrade()
+                    .is_some_and(|this| this.explorer.is_dragging_dir())
+                {
+                    gtk::gdk::DragAction::empty()
+                } else {
+                    gtk::gdk::DragAction::COPY
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            drop_target.connect_drop(move |_, value, _, _| {
+                let Some(this) = weak.upgrade() else {
+                    return false;
+                };
+                let Ok(file) = value.get::<gio::File>() else {
+                    return false;
+                };
+                let Some(path) = file.path() else {
+                    return false;
+                };
+                if path.is_dir() {
+                    return false;
+                }
+                this.open_path_in_tab(&path, false);
+                true
+            });
+        }
+        tab_area.add_controller(drop_target);
     }
 
     fn open_tab_menu_at(&self, x: f64, y: f64) -> bool {
@@ -1149,6 +1184,7 @@ impl AppWindow {
         self.update_title_tooltip();
         self.window
             .set_title(Some(&title_text(&name, is_dirty, is_ro)));
+        self.explorer.set_active_file(path.as_deref());
 
         let has_path = path.is_some();
         for name in ["copy-file-name", "copy-full-path"] {

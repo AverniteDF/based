@@ -40,19 +40,29 @@
   buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
   (`~/.local/share/Trash`) with **Restore**, two-click armed **Delete
   Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**
-  controls. Clicking a directory expands/collapses it; clicking a file opens it
-  in a tab (or focuses its existing tab). Dragging a file or folder onto another
-  folder (or onto a file to target its parent folder, or onto empty list space
-  to target the root folder) moves it there, carrying along its baseline(s) and
-  updating any open tabs (hovering a collapsed folder expands it). Right-clicking a file opens a popover with
-  **Rename or Move…**, **Copy file name**, **Copy full path**, and a
-  **Delete** row whose trashcan button requires two clicks (arming red on the
-  first click, moving to Trash on the second). Right-clicking a folder adds
-  **Open as Root**, **New File…**, and **New Folder…**; right-clicking empty
-  space in the list opens a **New File…** / **New Folder…** popover for the
-  root folder. Pressing **Delete** while a sidebar row is selected opens its
-  popover with the trashcan button already armed and focused. Renaming or
-  moving a file or folder carries along its baseline(s) and updates any open
+  controls. Single-clicking an item selects it (keeping focus in the sidebar
+  for keyboard shortcuts); double-clicking or pressing **Enter** opens a file in
+  a tab (or focuses its existing tab) or expands/collapses a folder (clicking a
+  folder's disclosure arrow expands/collapses in one click). The active tab's
+  file is shown in bold independently of sidebar selection. Dragging a file or
+  folder onto another folder (or onto a file to target its parent folder, or
+  onto empty list space to target the root folder) moves it there, carrying
+  along its baseline(s) and updating any open tabs (hovering a collapsed folder
+  expands it). Dragging a file from the sidebar (or an external file manager)
+  onto the tab bar or editor area opens it in a tab (or focuses its existing
+  tab). Right-clicking a file opens a popover with **Cut**, **Copy**, **Paste** (when
+  an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
+  **Copy full path**, and a **Delete** row whose trashcan button requires
+  two clicks (arming red on the first click, moving to Trash on the second).
+  Right-clicking a folder adds **Open as Root**, **Find in Folder…**, **New
+  File…**, and **New Folder…**; right-clicking empty space in the list opens a
+  **New File…** / **New Folder…** popover (plus **Paste** and **Collapse All**
+  when applicable) for the root folder. When the sidebar list has focus,
+  **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
+  `(copy)` on name collisions without cloning baselines), **Esc** cancels a
+  pending Cut, **F2** renames the selected item, and **Delete** opens its
+  popover with the **Delete** trashcan button already armed and focused. Renaming
+  or moving a file or folder carries along its baseline(s) and updates any open
   tabs; moving an item to Trash deletes its associated baseline(s) and closes
   clean tabs for it automatically while keeping dirty tabs open (blocked while
   an affected tab is in Diff Mode). When a folder is open in the Folder Sidebar,
