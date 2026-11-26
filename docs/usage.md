@@ -36,9 +36,15 @@
   green `▲` when all baselines are synced, or an amber `▲ × N` counting all
   files under the folder, including hidden files, whose live content differs
   from their baseline; clicking it opens a popover listing those files so you
-  can open them directly) and a right-aligned **Hidden Files** eye toggle.
-  Clicking a directory expands/collapses it; clicking a file opens it in a tab
-  (or focuses its existing tab). Right-clicking a file opens a popover with
+  can open them directly) and right-aligned **Hidden Files** eye and **Trash**
+  buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
+  (`~/.local/share/Trash`) with **Restore**, two-click armed **Delete
+  Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**
+  controls. Clicking a directory expands/collapses it; clicking a file opens it
+  in a tab (or focuses its existing tab). Dragging a file or folder onto another
+  folder (or onto a file to target its parent folder, or onto empty list space
+  to target the root folder) moves it there, carrying along its baseline(s) and
+  updating any open tabs (hovering a collapsed folder expands it). Right-clicking a file opens a popover with
   **Rename or Move…**, **Copy file name**, **Copy full path**, and a
   **Delete** row whose trashcan button requires two clicks (arming red on the
   first click, moving to Trash on the second). Right-clicking a folder adds

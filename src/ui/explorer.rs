@@ -5,13 +5,16 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
+use crate::core::trash::{self, TrashEntry, TrashStore};
 
 const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
 const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
@@ -20,17 +23,39 @@ const POPOVER_MIN_WIDTH: i32 = 240;
 const POPOVER_MAX_WIDTH: i32 = 560;
 const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
 const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
+const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
+const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
 type ListDiffsCallback = Rc<dyn Fn(&Path) -> Vec<PathBuf>>;
 
 pub(crate) enum ExplorerAction {
     OpenAsRoot(PathBuf),
-    NewFile { parent_dir: PathBuf },
-    NewFolder { parent_dir: PathBuf },
-    Rename { path: PathBuf, is_dir: bool },
+    NewFile {
+        parent_dir: PathBuf,
+    },
+    NewFolder {
+        parent_dir: PathBuf,
+    },
+    Rename {
+        path: PathBuf,
+        is_dir: bool,
+    },
+    Move {
+        source: PathBuf,
+        is_dir: bool,
+        dest_dir: PathBuf,
+    },
     CopyName(PathBuf),
     CopyFullPath(PathBuf),
-    Delete { path: PathBuf, is_dir: bool },
+    Delete {
+        path: PathBuf,
+        is_dir: bool,
+    },
+    TrashOpenFile(PathBuf),
+    TrashRestore(TrashEntry),
+    TrashDelete(TrashEntry),
+    TrashEmpty,
+    OpenTrashFolder,
 }
 
 pub(crate) struct ExplorerPanel {
@@ -39,6 +64,7 @@ pub(crate) struct ExplorerPanel {
     pub(crate) folder_popover: gtk::Popover,
     pub(crate) diffs_popover: gtk::Popover,
     pub(crate) item_popover: gtk::Popover,
+    pub(crate) trash_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
     #[cfg(test)]
@@ -48,6 +74,8 @@ pub(crate) struct ExplorerPanel {
     diffs_count_label: gtk::Label,
     folder_label: gtk::Label,
     pub(crate) hidden_toggle_button: gtk::Button,
+    #[cfg(test)]
+    pub(crate) trash_button: gtk::Button,
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
@@ -58,6 +86,8 @@ pub(crate) struct ExplorerPanel {
     last_highlighted_path: RefCell<Option<PathBuf>>,
     diffed_files: RefCell<Vec<PathBuf>>,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
+    dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
+    trash_store: TrashStore,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
     on_list_diffs: ListDiffsCallback,
@@ -68,6 +98,7 @@ pub(crate) struct ExplorerPanel {
 
 impl ExplorerPanel {
     pub(crate) fn new(
+        trash_store: TrashStore,
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
         on_list_diffs: impl Fn(&Path) -> Vec<PathBuf> + 'static,
@@ -135,7 +166,10 @@ impl ExplorerPanel {
         collapse_button.set_action_name(Some("win.close-explorer"));
         top_bar.append(&collapse_button);
 
-        let factory = build_row_factory();
+        let dragged_entry: Rc<RefCell<Option<ExplorerEntry>>> = Rc::new(RefCell::new(None));
+        let on_action: Rc<dyn Fn(ExplorerAction)> = Rc::new(on_action);
+
+        let factory = build_row_factory(dragged_entry.clone(), on_action.clone());
         let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
         list_view.set_single_click_activate(true);
         list_view.add_css_class("navigation-sidebar");
@@ -212,6 +246,27 @@ impl ExplorerPanel {
         hidden_toggle_button.set_action_name(Some("win.explorer-show-hidden"));
         status_bar.append(&hidden_toggle_button);
 
+        let trash_button = gtk::Button::from_icon_name("user-trash-symbolic");
+        trash_button.add_css_class("flat");
+        trash_button.add_css_class("status-bar-button");
+        trash_button.set_focus_on_click(false);
+        trash_button.set_valign(gtk::Align::Center);
+        trash_button.set_cursor_from_name(Some("pointer"));
+        trash_button.set_tooltip_text(Some("Trash"));
+        status_bar.append(&trash_button);
+
+        let trash_popover = gtk::Popover::new();
+        trash_popover.add_css_class("explorer-trash-popover");
+        trash_popover.set_parent(&trash_button);
+        {
+            let popover = trash_popover.clone();
+            trash_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
         root.append(&top_bar);
         root.append(&scroller);
         root.append(&status_bar);
@@ -222,6 +277,7 @@ impl ExplorerPanel {
             folder_popover,
             diffs_popover,
             item_popover,
+            trash_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
             #[cfg(test)]
@@ -231,6 +287,8 @@ impl ExplorerPanel {
             diffs_count_label,
             folder_label,
             hidden_toggle_button,
+            #[cfg(test)]
+            trash_button: trash_button.clone(),
             scroller: scroller.clone(),
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
@@ -241,10 +299,12 @@ impl ExplorerPanel {
             last_highlighted_path: RefCell::new(None),
             diffed_files: RefCell::new(Vec::new()),
             auto_refresh_timer: RefCell::new(None),
+            dragged_entry,
+            trash_store,
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
             on_list_diffs: Rc::new(on_list_diffs),
-            on_action: Rc::new(on_action),
+            on_action,
             #[cfg(test)]
             last_delete_button: RefCell::new(None),
         });
@@ -272,6 +332,15 @@ impl ExplorerPanel {
             diffs_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.open_diffs_popover();
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(&this);
+            trash_button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_trash_popover();
                 }
             });
         }
@@ -320,6 +389,58 @@ impl ExplorerPanel {
                 glib::Propagation::Proceed
             });
             list_view.add_controller(keys);
+        }
+
+        {
+            let drop_target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::MOVE);
+            let weak = Rc::downgrade(&this);
+            let scroller_motion = scroller.clone();
+            drop_target.connect_motion(move |_, _, _| {
+                let Some(this) = weak.upgrade() else {
+                    return gdk::DragAction::empty();
+                };
+                let valid = this.root_folder.borrow().as_deref().is_some_and(|root| {
+                    this.dragged_entry
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|src| can_drop_entry(src, root))
+                });
+                if valid {
+                    scroller_motion.add_css_class("explorer-drop-target");
+                    gdk::DragAction::MOVE
+                } else {
+                    scroller_motion.remove_css_class("explorer-drop-target");
+                    gdk::DragAction::empty()
+                }
+            });
+            let scroller_leave = scroller.clone();
+            drop_target.connect_leave(move |_| {
+                scroller_leave.remove_css_class("explorer-drop-target");
+            });
+            let weak = Rc::downgrade(&this);
+            let scroller_drop = scroller.clone();
+            drop_target.connect_drop(move |_, _, _, _| {
+                scroller_drop.remove_css_class("explorer-drop-target");
+                let Some(this) = weak.upgrade() else {
+                    return false;
+                };
+                let Some(root) = this.root_folder.borrow().clone() else {
+                    return false;
+                };
+                let Some(src) = this.dragged_entry.borrow().clone() else {
+                    return false;
+                };
+                if !can_drop_entry(&src, &root) {
+                    return false;
+                }
+                (this.on_action)(ExplorerAction::Move {
+                    source: src.path,
+                    is_dir: src.is_dir,
+                    dest_dir: root,
+                });
+                true
+            });
+            scroller.add_controller(drop_target);
         }
 
         this
@@ -461,6 +582,215 @@ impl ExplorerPanel {
 
         self.diffs_popover.set_child(Some(&child));
         self.diffs_popover.popup();
+    }
+
+    pub(crate) fn open_trash_popover(self: &Rc<Self>) {
+        self.rebuild_trash_popover();
+        self.trash_popover.popup();
+    }
+
+    pub(crate) fn refresh_trash_popover_if_open(self: &Rc<Self>) {
+        if self.trash_popover.is_visible() {
+            self.rebuild_trash_popover();
+        }
+    }
+
+    fn rebuild_trash_popover(self: &Rc<Self>) {
+        let entries = self.trash_store.list();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_size_request(POPOVER_MIN_WIDTH, -1);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+
+        let armed_btn: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
+
+        if entries.is_empty() {
+            let empty = gtk::Label::new(Some("Trash is empty"));
+            empty.add_css_class("dim-label");
+            empty.set_xalign(0.0);
+            empty.set_margin_start(6);
+            empty.set_margin_end(6);
+            empty.set_margin_top(4);
+            empty.set_margin_bottom(4);
+            content.append(&empty);
+        } else {
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            for entry in &entries {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+
+                let icon = gtk::Image::from_icon_name(if entry.is_dir {
+                    "folder-symbolic"
+                } else {
+                    "text-x-generic-symbolic"
+                });
+                let name_label = gtk::Label::new(Some(&entry.display_name()));
+                name_label.set_xalign(0.0);
+                name_label.set_hexpand(true);
+                name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+                let item_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                item_box.append(&icon);
+                item_box.append(&name_label);
+
+                let mut tooltip_parts = Vec::new();
+                if let Some(orig) = &entry.original_path {
+                    tooltip_parts.push(orig.display().to_string());
+                }
+                if let Some(date) = trash::format_deletion_date(entry.deletion_date.as_deref()) {
+                    tooltip_parts.push(format!("Deleted {date}"));
+                }
+                let tooltip = (!tooltip_parts.is_empty()).then(|| tooltip_parts.join("\n"));
+
+                if entry.is_dir {
+                    item_box.set_hexpand(true);
+                    item_box.set_margin_start(6);
+                    item_box.set_margin_end(6);
+                    item_box.set_tooltip_text(tooltip.as_deref());
+                    row.append(&item_box);
+                } else {
+                    let open_btn = gtk::Button::new();
+                    open_btn.set_child(Some(&item_box));
+                    open_btn.add_css_class("flat");
+                    open_btn.add_css_class("explorer-diff-item");
+                    open_btn.set_focus_on_click(false);
+                    open_btn.set_hexpand(true);
+                    open_btn.set_tooltip_text(tooltip.as_deref());
+                    let popover = self.trash_popover.clone();
+                    let on_action = self.on_action.clone();
+                    let path = entry.trashed_path.clone();
+                    open_btn.connect_clicked(move |_| {
+                        popover.popdown();
+                        on_action(ExplorerAction::TrashOpenFile(path.clone()));
+                    });
+                    row.append(&open_btn);
+                }
+
+                let restore_btn = gtk::Button::from_icon_name("edit-undo-symbolic");
+                restore_btn.add_css_class("flat");
+                restore_btn.set_valign(gtk::Align::Center);
+                restore_btn.set_focus_on_click(false);
+                restore_btn.set_sensitive(entry.original_path.is_some());
+                let restore_tip = entry
+                    .original_path
+                    .as_deref()
+                    .map(|orig| format!("Restore to {}", trash::original_parent_display(orig)))
+                    .unwrap_or_else(|| "Original path unavailable".to_string());
+                restore_btn.set_tooltip_text(Some(&restore_tip));
+                {
+                    let on_action = self.on_action.clone();
+                    let entry = entry.clone();
+                    let weak = Rc::downgrade(self);
+                    restore_btn.connect_clicked(move |_| {
+                        on_action(ExplorerAction::TrashRestore(entry.clone()));
+                        if let Some(this) = weak.upgrade() {
+                            this.refresh_trash_popover_if_open();
+                        }
+                    });
+                }
+                row.append(&restore_btn);
+
+                let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+                delete_btn.add_css_class("flat");
+                delete_btn.set_valign(gtk::Align::Center);
+                delete_btn.set_focus_on_click(false);
+                delete_btn.set_tooltip_text(Some("Delete Permanently"));
+                {
+                    let armed = armed_btn.clone();
+                    let key = format!("item:{}", entry.trash_name);
+                    let on_action = self.on_action.clone();
+                    let entry = entry.clone();
+                    let weak = Rc::downgrade(self);
+                    delete_btn.connect_clicked(move |btn| {
+                        let is_armed = armed
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(armed_key, _)| armed_key == &key);
+                        if is_armed {
+                            armed.borrow_mut().take();
+                            on_action(ExplorerAction::TrashDelete(entry.clone()));
+                            if let Some(this) = weak.upgrade() {
+                                this.refresh_trash_popover_if_open();
+                            }
+                        } else {
+                            if let Some((_, prev)) = armed.borrow_mut().take() {
+                                prev.remove_css_class("error");
+                            }
+                            btn.add_css_class("error");
+                            *armed.borrow_mut() = Some((key.clone(), btn.clone()));
+                        }
+                    });
+                }
+                row.append(&delete_btn);
+                list.append(&row);
+            }
+
+            if entries.len() > TRASH_POPOVER_SCROLL_THRESHOLD {
+                let scroller = gtk::ScrolledWindow::new();
+                scroller.set_child(Some(&list));
+                scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                scroller.set_propagate_natural_width(true);
+                scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
+                scroller.set_propagate_natural_height(true);
+                scroller.set_max_content_height(260);
+                content.append(&scroller);
+            } else {
+                content.append(&list);
+            }
+        }
+
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let open_folder_btn = popover_action_button("Open in Sidebar");
+        {
+            let popover = self.trash_popover.clone();
+            let on_action = self.on_action.clone();
+            open_folder_btn.connect_clicked(move |_| {
+                popover.popdown();
+                on_action(ExplorerAction::OpenTrashFolder);
+            });
+        }
+        footer.append(&open_folder_btn);
+
+        if !entries.is_empty() {
+            let empty_btn = gtk::Button::with_label("Empty Trash");
+            empty_btn.add_css_class("flat");
+            empty_btn.add_css_class("explorer-other-folder-button");
+            empty_btn.set_focus_on_click(false);
+            empty_btn.set_valign(gtk::Align::Center);
+            let armed = armed_btn.clone();
+            let on_action = self.on_action.clone();
+            let weak = Rc::downgrade(self);
+            empty_btn.connect_clicked(move |btn| {
+                let is_armed = armed
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(armed_key, _)| armed_key == "empty-all");
+                if is_armed {
+                    armed.borrow_mut().take();
+                    on_action(ExplorerAction::TrashEmpty);
+                    if let Some(this) = weak.upgrade() {
+                        this.refresh_trash_popover_if_open();
+                    }
+                } else {
+                    if let Some((_, prev)) = armed.borrow_mut().take() {
+                        prev.remove_css_class("error");
+                    }
+                    btn.add_css_class("error");
+                    *armed.borrow_mut() = Some(("empty-all".to_string(), btn.clone()));
+                }
+            });
+            footer.append(&empty_btn);
+        }
+        content.append(&footer);
+
+        let clamp = adw::Clamp::new();
+        clamp.set_maximum_size(POPOVER_MAX_WIDTH);
+        clamp.set_tightening_threshold(POPOVER_MAX_WIDTH);
+        clamp.set_child(Some(&content));
+        self.trash_popover.set_child(Some(&clamp));
     }
 
     /// Start or stop the periodic background check for folder changes.
@@ -1221,9 +1551,44 @@ fn store_from_entries(entries: Vec<ExplorerEntry>) -> gio::ListStore {
     store
 }
 
-fn build_row_factory() -> gtk::SignalListItemFactory {
+fn can_drop_entry(source: &ExplorerEntry, dest_dir: &Path) -> bool {
+    if source.path.parent() == Some(dest_dir) {
+        return false;
+    }
+    if source.is_dir && (dest_dir == source.path || dest_dir.starts_with(&source.path)) {
+        return false;
+    }
+    let Some(name) = source.path.file_name() else {
+        return false;
+    };
+    fs::symlink_metadata(dest_dir.join(name)).is_err()
+}
+
+fn target_dir_for_row(
+    expander: &gtk::TreeExpander,
+) -> Option<(gtk::TreeListRow, ExplorerEntry, PathBuf)> {
+    let tree_row = expander.list_row()?;
+    let entry = entry_from_tree_row(&tree_row)?;
+    let dest_dir = if entry.is_dir {
+        entry.path.clone()
+    } else {
+        entry.path.parent()?.to_path_buf()
+    };
+    Some((tree_row, entry, dest_dir))
+}
+
+fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
+    if let Some(id) = slot.borrow_mut().take() {
+        id.remove();
+    }
+}
+
+fn build_row_factory(
+    dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
+    on_action: Rc<dyn Fn(ExplorerAction)>,
+) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, list_item| {
+    factory.connect_setup(move |_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
@@ -1236,6 +1601,129 @@ fn build_row_factory() -> gtk::SignalListItemFactory {
         row_box.append(&icon);
         row_box.append(&label);
         expander.set_child(Some(&row_box));
+
+        let drag_source = gtk::DragSource::new();
+        drag_source.set_actions(gdk::DragAction::MOVE);
+        {
+            let expander_ref = expander.downgrade();
+            let dragged = dragged_entry.clone();
+            drag_source.connect_prepare(move |_, _, _| {
+                let expander = expander_ref.upgrade()?;
+                let tree_row = expander.list_row()?;
+                let entry = entry_from_tree_row(&tree_row)?;
+                *dragged.borrow_mut() = Some(entry.clone());
+                let file = gio::File::for_path(&entry.path);
+                Some(gdk::ContentProvider::for_value(&file.to_value()))
+            });
+        }
+        {
+            let row_ref = row_box.downgrade();
+            drag_source.connect_drag_begin(move |source, _| {
+                if let Some(row_box) = row_ref.upgrade() {
+                    let paintable = gtk::WidgetPaintable::new(Some(&row_box));
+                    source.set_icon(Some(&paintable), 0, 0);
+                }
+            });
+        }
+        {
+            let dragged = dragged_entry.clone();
+            drag_source.connect_drag_end(move |_, _, _| {
+                dragged.borrow_mut().take();
+            });
+        }
+        {
+            let dragged = dragged_entry.clone();
+            drag_source.connect_drag_cancel(move |_, _, _| {
+                dragged.borrow_mut().take();
+                false
+            });
+        }
+        expander.add_controller(drag_source);
+
+        let drop_target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::MOVE);
+        let expand_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        {
+            let expander_ref = expander.downgrade();
+            let dragged = dragged_entry.clone();
+            let timer = expand_timer.clone();
+            drop_target.connect_motion(move |_, _, _| {
+                let Some(expander) = expander_ref.upgrade() else {
+                    return gdk::DragAction::empty();
+                };
+                let Some(src) = dragged.borrow().clone() else {
+                    expander.remove_css_class("explorer-drop-target");
+                    cancel_timer(&timer);
+                    return gdk::DragAction::empty();
+                };
+                let Some((tree_row, target_entry, dest_dir)) = target_dir_for_row(&expander) else {
+                    expander.remove_css_class("explorer-drop-target");
+                    cancel_timer(&timer);
+                    return gdk::DragAction::empty();
+                };
+                if can_drop_entry(&src, &dest_dir) {
+                    expander.add_css_class("explorer-drop-target");
+                    if target_entry.is_dir && !tree_row.is_expanded() && timer.borrow().is_none() {
+                        let row_weak = tree_row.downgrade();
+                        let timer_slot = timer.clone();
+                        let source_id = glib::timeout_add_local_once(
+                            Duration::from_millis(DRAG_AUTO_EXPAND_MS),
+                            move || {
+                                timer_slot.borrow_mut().take();
+                                if let Some(row) = row_weak.upgrade() {
+                                    row.set_expanded(true);
+                                }
+                            },
+                        );
+                        *timer.borrow_mut() = Some(source_id);
+                    }
+                    gdk::DragAction::MOVE
+                } else {
+                    expander.remove_css_class("explorer-drop-target");
+                    cancel_timer(&timer);
+                    gdk::DragAction::empty()
+                }
+            });
+        }
+        {
+            let expander_ref = expander.downgrade();
+            let timer = expand_timer.clone();
+            drop_target.connect_leave(move |_| {
+                if let Some(expander) = expander_ref.upgrade() {
+                    expander.remove_css_class("explorer-drop-target");
+                }
+                cancel_timer(&timer);
+            });
+        }
+        {
+            let expander_ref = expander.downgrade();
+            let dragged = dragged_entry.clone();
+            let timer = expand_timer.clone();
+            let on_action = on_action.clone();
+            drop_target.connect_drop(move |_, _, _, _| {
+                cancel_timer(&timer);
+                let Some(expander) = expander_ref.upgrade() else {
+                    return false;
+                };
+                expander.remove_css_class("explorer-drop-target");
+                let Some(src) = dragged.borrow().clone() else {
+                    return false;
+                };
+                let Some((_, _, dest_dir)) = target_dir_for_row(&expander) else {
+                    return false;
+                };
+                if !can_drop_entry(&src, &dest_dir) {
+                    return false;
+                }
+                on_action(ExplorerAction::Move {
+                    source: src.path,
+                    is_dir: src.is_dir,
+                    dest_dir,
+                });
+                true
+            });
+        }
+        expander.add_controller(drop_target);
+
         list_item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, list_item| {
@@ -1290,6 +1778,7 @@ fn build_row_factory() -> gtk::SignalListItemFactory {
                 .child()
                 .and_then(|w| w.downcast::<gtk::TreeExpander>().ok())
         {
+            expander.remove_css_class("explorer-drop-target");
             expander.set_list_row(None);
         }
     });

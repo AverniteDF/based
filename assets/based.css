@@ -189,3 +189,9 @@ listview.navigation-sidebar.explorer-tree {
 .explorer-breadcrumb-sep {
     padding: 0 1px;
 }
+
+.explorer-drop-target {
+    outline: 1px solid @accent_color;
+    outline-offset: -1px;
+    border-radius: 6px;
+}

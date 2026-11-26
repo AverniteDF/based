@@ -23,6 +23,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Copy name/path**, and a two-click armed **Delete** trashcan moving items
   to Trash), plus keyboard **Delete** opening the popover pre-armed, with
   automatic baseline and open-tab synchronization.
+- Drag-and-drop moving of files and folders in the Folder Sidebar (with
+  auto-expand on hover, baseline relocation, and open-tab synchronization).
+- **Trash** button and popover in the Folder Sidebar status bar (next to
+  **Hidden Files**) offering **Restore**, two-click armed **Delete
+  Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**.
 
 ### Changed
 

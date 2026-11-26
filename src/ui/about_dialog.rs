@@ -49,7 +49,7 @@ fn build_dialog() -> adw::Dialog {
         centered_markup_label(EASTER_EGG_DESCRIPTION_MARKUP)
     } else {
         centered_label(&format!(
-            "{DESCRIPTION}. Review changes without needing a repository."
+            "{DESCRIPTION}. Review changes without a repository."
         ))
     };
 

@@ -50,6 +50,7 @@ use crate::core::scripts::{self, ScriptOutput};
 use crate::core::snapshot_store::SnapshotStore;
 use crate::core::tabs;
 use crate::core::textstats::detect_line_ending;
+use crate::core::trash::TrashStore;
 use crate::ui::app_dialog::snapshots_tab::LinkTarget;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerPanel;
@@ -146,6 +147,7 @@ pub struct AppWindow {
     closing_tab_force: Cell<bool>,
     persist_settings: bool,
     store: SnapshotStore,
+    trash_store: TrashStore,
     recent: RecentDocuments,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
@@ -154,12 +156,24 @@ pub struct AppWindow {
 impl AppWindow {
     #[cfg(test)]
     fn with_store(app: &adw::Application, store: SnapshotStore) -> Rc<Self> {
-        Self::with_parts(app, store, false, RecentDocuments::disabled())
+        let trash_root = store
+            .root()
+            .parent()
+            .unwrap_or_else(|| store.root())
+            .join("trash");
+        Self::with_parts(
+            app,
+            store,
+            TrashStore::at(trash_root),
+            false,
+            RecentDocuments::disabled(),
+        )
     }
 
     fn with_parts(
         app: &adw::Application,
         store: SnapshotStore,
+        trash_store: TrashStore,
         persist_settings: bool,
         recent: RecentDocuments,
     ) -> Rc<Self> {
@@ -249,6 +263,7 @@ impl AppWindow {
             let diffs_owner = explorer_owner.clone();
             let action_owner = explorer_owner.clone();
             ExplorerPanel::new(
+                trash_store.clone(),
                 move |path| {
                     if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
                         this.open_from_explorer(path);
@@ -331,6 +346,7 @@ impl AppWindow {
             closing_tab_force: Cell::new(false),
             persist_settings,
             store,
+            trash_store,
             recent,
             #[cfg(test)]
             last_toast: RefCell::new(None),
@@ -351,6 +367,7 @@ impl AppWindow {
         popovers.push(this.explorer.folder_popover.clone());
         popovers.push(this.explorer.diffs_popover.clone());
         popovers.push(this.explorer.item_popover.clone());
+        popovers.push(this.explorer.trash_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
@@ -728,6 +745,7 @@ impl AppWindow {
             self.explorer.folder_popover.popdown();
             self.explorer.diffs_popover.popdown();
             self.explorer.item_popover.popdown();
+            self.explorer.trash_popover.popdown();
         }
         self.explorer.root.set_visible(visible);
         self.explorer.set_auto_refresh(visible);
@@ -1630,6 +1648,7 @@ fn ensure_window(app: &adw::Application) -> Rc<AppWindow> {
     AppWindow::with_parts(
         app,
         SnapshotStore::default(),
+        TrashStore::default(),
         true,
         RecentDocuments::default(),
     )

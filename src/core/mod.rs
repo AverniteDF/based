@@ -27,6 +27,7 @@ pub mod tabs;
 pub mod textlines;
 pub mod textstats;
 pub mod themes;
+pub mod trash;
 pub mod undo;
 pub mod whitespace;
 

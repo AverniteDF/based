@@ -33,11 +33,81 @@ impl AppWindow {
                     self.show_rename_explorer_file(path);
                 }
             }
+            ExplorerAction::Move {
+                source,
+                is_dir,
+                dest_dir,
+            } => {
+                let dest_input = format!("{}/", dest_dir.display());
+                if is_dir {
+                    self.rename_explorer_folder(&source, &dest_input);
+                } else {
+                    self.rename_explorer_file(&source, &dest_input);
+                }
+            }
             ExplorerAction::CopyName(path) => self.copy_explorer_name(&path),
             ExplorerAction::CopyFullPath(path) => self.copy_explorer_full_path(&path),
             ExplorerAction::Delete { path, is_dir } => {
                 self.trash_explorer_entry(&path, is_dir);
             }
+            ExplorerAction::TrashOpenFile(path) => self.open_path_in_tab(&path, false),
+            ExplorerAction::TrashRestore(entry) => self.restore_trash_entry(&entry),
+            ExplorerAction::TrashDelete(entry) => self.delete_trash_entry(&entry),
+            ExplorerAction::TrashEmpty => self.empty_trash(),
+            ExplorerAction::OpenTrashFolder => self.open_trash_folder(),
+        }
+    }
+
+    pub(super) fn restore_trash_entry(&self, entry: &crate::core::trash::TrashEntry) {
+        let name = entry.display_name();
+        match self.trash_store.restore(entry) {
+            Ok(restored) => {
+                if self.explorer.contains_path(&restored)
+                    || self.explorer.contains_path(&entry.trashed_path)
+                {
+                    self.explorer.refresh();
+                }
+                self.toast(ToastKind::Success, &format!("Restored \"{name}\""));
+            }
+            Err(err) => self.show_error("Could not restore from Trash", &err),
+        }
+    }
+
+    pub(super) fn delete_trash_entry(&self, entry: &crate::core::trash::TrashEntry) {
+        let name = entry.display_name();
+        match self.trash_store.delete_permanently(entry) {
+            Ok(()) => {
+                if self.explorer.contains_path(&entry.trashed_path) {
+                    self.explorer.refresh();
+                }
+                self.toast(ToastKind::Info, &format!("Permanently deleted \"{name}\""));
+            }
+            Err(err) => self.show_error("Could not delete permanently", &err),
+        }
+    }
+
+    pub(super) fn empty_trash(&self) {
+        let files_dir = self.trash_store.files_dir();
+        match self.trash_store.empty() {
+            Ok(count) => {
+                if self.explorer.root_folder().as_deref() == Some(files_dir.as_path()) {
+                    self.explorer.refresh();
+                }
+                let msg = if count == 1 {
+                    "Emptied Trash (1 item)".to_string()
+                } else {
+                    format!("Emptied Trash ({count} items)")
+                };
+                self.toast(ToastKind::Info, &msg);
+            }
+            Err(err) => self.show_error("Could not empty Trash", &err),
+        }
+    }
+
+    fn open_trash_folder(&self) {
+        match self.trash_store.ensure_files_dir() {
+            Ok(dir) => self.set_explorer_folder(&dir),
+            Err(err) => self.show_error("Could not open Trash folder", &err.to_string()),
         }
     }
 

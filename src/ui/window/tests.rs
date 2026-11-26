@@ -412,6 +412,61 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         assert!(window.tab_by_id(dirty_tab.id).is_some());
     }
 
+    // Drag-and-drop move: move created.md from created_dir/ into renamed_sub/
+    // carrying its baseline and updating its open tab.
+    let created_file = root.join("created_dir/created.md").canonicalize().unwrap();
+    store
+        .write_for_canonical(&created_file, "base-created\n")
+        .unwrap();
+    window.handle_explorer_action(crate::ui::explorer::ExplorerAction::Move {
+        source: created_file.clone(),
+        is_dir: false,
+        dest_dir: renamed_sub.clone(),
+    });
+    let moved_created = renamed_sub.join("created.md").canonicalize().unwrap();
+    assert!(!created_file.exists());
+    assert!(moved_created.is_file());
+    assert!(!store.has_for_canonical(&created_file));
+    assert_eq!(
+        store.read_for_canonical(&moved_created).unwrap().as_deref(),
+        Some("base-created\n")
+    );
+
+    // Trash popover in the Folder Sidebar status bar: empty state, restore, and empty-all.
+    window.explorer.trash_popover.set_autohide(false);
+    window.explorer.trash_button.emit_clicked();
+    wait_for(|| window.explorer.trash_popover.is_visible());
+    window.explorer.trash_popover.popdown();
+    wait_for(|| !window.explorer.trash_popover.is_visible());
+
+    let trash_files = window.trash_store.files_dir();
+    let trash_info = window.trash_store.info_dir();
+    std::fs::create_dir_all(&trash_files).unwrap();
+    std::fs::create_dir_all(&trash_info).unwrap();
+    let restore_target = root.join("from-trash.md");
+    std::fs::write(trash_files.join("from-trash.md"), "restored\n").unwrap();
+    std::fs::write(
+        trash_info.join("from-trash.md.trashinfo"),
+        format!(
+            "[Trash Info]\nPath={}\nDeletionDate=2026-11-26T08:30:00\n",
+            restore_target.display()
+        ),
+    )
+    .unwrap();
+    let listed = window.trash_store.list();
+    assert_eq!(listed.len(), 1);
+    window.restore_trash_entry(&listed[0]);
+    assert_eq!(
+        std::fs::read_to_string(&restore_target).unwrap(),
+        "restored\n"
+    );
+    assert!(window.trash_store.list().is_empty());
+
+    std::fs::write(trash_files.join("temp.md"), "bye\n").unwrap();
+    assert_eq!(window.trash_store.list().len(), 1);
+    window.empty_trash();
+    assert!(window.trash_store.list().is_empty());
+
     window.window.destroy();
 }
 
@@ -2620,6 +2675,7 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     let empty = AppWindow::with_parts(
         app,
         store.clone(),
+        crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(dir.join("open-location-empty-recent")),
     );
@@ -2643,6 +2699,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     let window = AppWindow::with_parts(
         app,
         store.clone(),
+        crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(state.clone()),
     );
@@ -2851,6 +2908,7 @@ fn recent_trash_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let window = AppWindow::with_parts(
         app,
         store.clone(),
+        crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(state.clone()),
     );
