@@ -257,6 +257,11 @@ impl AppWindow {
         tab_area.set_vexpand(true);
 
         let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
+        let recent_folders = if persist_settings {
+            RecentDocuments::default_folders()
+        } else {
+            RecentDocuments::disabled()
+        };
         let explorer = {
             let open_owner = explorer_owner.clone();
             let folder_owner = explorer_owner.clone();
@@ -264,6 +269,7 @@ impl AppWindow {
             let action_owner = explorer_owner.clone();
             ExplorerPanel::new(
                 trash_store.clone(),
+                recent_folders,
                 move |path| {
                     if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
                         this.open_from_explorer(path);

@@ -14,7 +14,9 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
+use crate::core::recent::RecentDocuments;
 use crate::core::trash::{self, SortDirection, TrashEntry, TrashSortColumn, TrashStore};
+use crate::ui::display_path;
 
 const HIDDEN_SHOWN_ICON: &str = "view-reveal-symbolic";
 const HIDDEN_CONCEALED_ICON: &str = "view-conceal-symbolic";
@@ -109,6 +111,7 @@ pub(crate) struct ExplorerPanel {
     dragged_entry: Rc<RefCell<Option<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
+    recent_folders: RecentDocuments,
     trash_sort: Cell<(TrashSortColumn, SortDirection)>,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
@@ -121,6 +124,7 @@ pub(crate) struct ExplorerPanel {
 impl ExplorerPanel {
     pub(crate) fn new(
         trash_store: TrashStore,
+        recent_folders: RecentDocuments,
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
         on_list_diffs: impl Fn(&Path) -> Vec<PathBuf> + 'static,
@@ -136,6 +140,7 @@ impl ExplorerPanel {
 
         let folder_label = gtk::Label::new(None);
         folder_label.set_xalign(0.0);
+        folder_label.set_hexpand(true);
         folder_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         let folder_button = gtk::Button::new();
@@ -144,7 +149,7 @@ impl ExplorerPanel {
         folder_button.set_focus_on_click(false);
         folder_button.set_valign(gtk::Align::Center);
         folder_button.set_hexpand(true);
-        folder_button.set_halign(gtk::Align::Start);
+        folder_button.set_halign(gtk::Align::Fill);
         top_bar.append(&folder_button);
 
         let folder_popover = gtk::Popover::new();
@@ -332,6 +337,7 @@ impl ExplorerPanel {
             dragged_entry,
             clipboard,
             trash_store,
+            recent_folders,
             trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
@@ -540,6 +546,9 @@ impl ExplorerPanel {
         self.folder_label
             .set_text(&explorer::folder_display_name(&canonical));
         *self.root_folder.borrow_mut() = Some(canonical.clone());
+        if !self.trash_store.is_inside_trash(&canonical) {
+            self.recent_folders.record(&canonical);
+        }
 
         self.install_tree_model(listing.entries.clone());
         *self.last_snapshot.borrow_mut() = vec![(canonical, listing.entries)];
@@ -990,15 +999,19 @@ impl ExplorerPanel {
     }
 
     fn open_folder_popover(self: &Rc<Self>) {
-        if self.rebuild_folder_popover() {
+        if let Some(entry) = self.rebuild_folder_popover() {
             self.folder_popover.popup();
+            let entry = entry.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(entry) = entry.upgrade() {
+                    entry.grab_focus();
+                }
+            });
         }
     }
 
-    fn rebuild_folder_popover(self: &Rc<Self>) -> bool {
-        let Some(root) = self.root_folder.borrow().clone() else {
-            return false;
-        };
+    fn rebuild_folder_popover(self: &Rc<Self>) -> Option<gtk::Entry> {
+        let root = self.root_folder.borrow().clone()?;
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.set_size_request(POPOVER_MIN_WIDTH, -1);
         content.set_margin_top(6);
@@ -1086,24 +1099,44 @@ impl ExplorerPanel {
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        let browse_row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
-        let browse_label = gtk::Label::new(Some("Browse…"));
-        browse_label.set_xalign(0.0);
-        browse_label.set_hexpand(true);
-        browse_row.append(&browse_label);
-        let browse_accel = gtk::Label::new(Some("Shift+Ctrl+O"));
-        browse_accel.add_css_class("dim-label");
-        browse_accel.add_css_class("caption");
-        browse_accel.set_halign(gtk::Align::End);
-        browse_row.append(&browse_accel);
-
-        let browse_button = gtk::Button::new();
-        browse_button.set_child(Some(&browse_row));
+        let location_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let path_entry = gtk::Entry::new();
+        path_entry.set_placeholder_text(Some("Type a path"));
+        path_entry.set_width_chars(24);
+        path_entry.set_hexpand(true);
+        {
+            let popover = self.folder_popover.clone();
+            let on_select = self.on_select_folder.clone();
+            let base_dir = root.clone();
+            let flash_gen = Rc::new(Cell::new(0u64));
+            path_entry.connect_activate(move |entry| {
+                let text = entry.text();
+                let home = glib::home_dir();
+                if let Some(target) =
+                    explorer::resolve_folder_input(text.as_str(), &base_dir, &home)
+                {
+                    popover.popdown();
+                    on_select(&target);
+                } else {
+                    entry.add_css_class("based-open-location-error");
+                    let generation = flash_gen.get().wrapping_add(1);
+                    flash_gen.set(generation);
+                    let entry_weak = entry.downgrade();
+                    let flash_ref = flash_gen.clone();
+                    glib::timeout_add_local_once(Duration::from_secs(1), move || {
+                        if flash_ref.get() == generation
+                            && let Some(entry) = entry_weak.upgrade()
+                        {
+                            entry.remove_css_class("based-open-location-error");
+                        }
+                    });
+                }
+            });
+        }
+        let browse_button = gtk::Button::with_label("Browse…");
         browse_button.add_css_class("flat");
         browse_button.add_css_class("explorer-other-folder-button");
-        browse_button.set_focus_on_click(false);
-        browse_button.set_halign(gtk::Align::Fill);
-        browse_button.set_hexpand(true);
+        browse_button.set_tooltip_text(Some("Browse… (Shift+Ctrl+O)"));
         {
             let popover = self.folder_popover.clone();
             browse_button.connect_clicked(move |button| {
@@ -1111,14 +1144,96 @@ impl ExplorerPanel {
                 let _ = button.activate_action("win.open-folder", None);
             });
         }
-        content.append(&browse_button);
+        location_row.append(&path_entry);
+        location_row.append(&browse_button);
+        content.append(&location_row);
+
+        let recent_dirs: Vec<PathBuf> = self
+            .recent_folders
+            .pruned_directories()
+            .into_iter()
+            .filter(|dir| dir != &root)
+            .collect();
+        if !recent_dirs.is_empty() {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let home = glib::home_dir();
+            let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            for dir in recent_dirs {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                row.set_hexpand(true);
+
+                let open_btn = gtk::Button::new();
+                open_btn.add_css_class("flat");
+                open_btn.set_halign(gtk::Align::Fill);
+                open_btn.set_hexpand(true);
+                open_btn.set_focus_on_click(false);
+
+                let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                labels.set_hexpand(true);
+
+                let name = explorer::folder_display_name(&dir);
+                let name_label = gtk::Label::new(Some(&name));
+                name_label.set_xalign(0.0);
+                name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                name_label.set_max_width_chars(44);
+                let attrs = gtk::pango::AttrList::new();
+                attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+                name_label.set_attributes(Some(&attrs));
+                labels.append(&name_label);
+
+                if let Some(parent) = dir.parent() {
+                    let mut parent_text = display_path(parent, &home);
+                    if !parent_text.ends_with('/') {
+                        parent_text.push('/');
+                    }
+                    let parent_label = gtk::Label::new(Some(&parent_text));
+                    parent_label.set_xalign(0.0);
+                    parent_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                    parent_label.set_max_width_chars(52);
+                    parent_label.add_css_class("caption");
+                    parent_label.add_css_class("dim-label");
+                    labels.append(&parent_label);
+                }
+
+                open_btn.set_child(Some(&labels));
+                {
+                    let popover = self.folder_popover.clone();
+                    let on_select = self.on_select_folder.clone();
+                    let target = dir.clone();
+                    open_btn.connect_clicked(move |_| {
+                        popover.popdown();
+                        on_select(&target);
+                    });
+                }
+
+                let remove_btn = gtk::Button::from_icon_name("view-conceal-symbolic");
+                remove_btn.add_css_class("flat");
+                remove_btn.set_valign(gtk::Align::Center);
+                remove_btn.set_focus_on_click(false);
+                {
+                    let weak = Rc::downgrade(self);
+                    let target = dir.clone();
+                    remove_btn.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.recent_folders.remove(&target);
+                            let _ = this.rebuild_folder_popover();
+                        }
+                    });
+                }
+
+                row.append(&open_btn);
+                row.append(&remove_btn);
+                recent_list.append(&row);
+            }
+            content.append(&recent_list);
+        }
 
         let clamp = adw::Clamp::new();
         clamp.set_maximum_size(POPOVER_MAX_WIDTH);
         clamp.set_tightening_threshold(POPOVER_MAX_WIDTH);
         clamp.set_child(Some(&content));
         self.folder_popover.set_child(Some(&clamp));
-        true
+        Some(path_entry)
     }
 
     pub(crate) fn refresh(&self) {

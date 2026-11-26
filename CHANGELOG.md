@@ -10,8 +10,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Bespoke **Based** application icon (`io.github.AverniteDF.Based`).
-- **Folder Sidebar** top bar (folder button with clickable path breadcrumbs,
-  child subdirectories and **Browse…** (`Shift+Ctrl+O`), plus collapse button)
+- **Folder Sidebar** top bar (full-width folder button with clickable path
+  breadcrumbs, child subdirectories, path entry with **Browse…** (`Shift+Ctrl+O`),
+  and recent folders with per-entry remove buttons, plus collapse button)
   with automatic folder refresh, and bottom status bar with a recursive
   baseline-diff indicator (`▲` / `▲ × N` popover) and **Hidden Files** eye
   toggle.

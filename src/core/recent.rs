@@ -35,12 +35,15 @@ impl RecentDocuments {
         data_home().join("based").join("recent")
     }
 
+    pub fn default_folders() -> Self {
+        Self::at(data_home().join("based").join("recent-folders"))
+    }
+
     pub fn at(path: PathBuf) -> Self {
         Self { path: Some(path) }
     }
 
-    /// Test windows keep no recent state instead of touching the real file.
-    #[cfg(test)]
+    /// Keep no recent state instead of touching the real file.
     pub fn disabled() -> Self {
         Self { path: None }
     }
@@ -67,6 +70,16 @@ impl RecentDocuments {
     /// filesystem is checked only here, never at startup. The state file is
     /// rewritten only when pruning changed the list or normalized its text.
     pub fn pruned_entries(&self) -> Vec<PathBuf> {
+        self.pruned_matching(present_or_unavailable)
+    }
+
+    /// The remembered folder paths, newest first, with missing directories
+    /// removed.
+    pub fn pruned_directories(&self) -> Vec<PathBuf> {
+        self.pruned_matching(dir_present_or_unavailable)
+    }
+
+    fn pruned_matching(&self, predicate: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
         let Some(state) = &self.path else {
             return Vec::new();
         };
@@ -75,7 +88,7 @@ impl RecentDocuments {
         let mut seen = HashSet::new();
         let pruned: Vec<PathBuf> = remembered
             .into_iter()
-            .filter(|path| rememberable(path) && present_or_unavailable(path))
+            .filter(|path| rememberable(path) && predicate(path))
             .filter(|path| seen.insert(path.clone()))
             .take(MAX_RECENT)
             .collect();
@@ -162,6 +175,13 @@ fn render(paths: &[PathBuf]) -> String {
 fn present_or_unavailable(path: &Path) -> bool {
     match fs::metadata(path) {
         Ok(metadata) => metadata.is_file(),
+        Err(_) => live_path_state(path) == LivePathState::Unavailable,
+    }
+}
+
+fn dir_present_or_unavailable(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
         Err(_) => live_path_state(path) == LivePathState::Unavailable,
     }
 }
@@ -332,6 +352,27 @@ mod tests {
         recent.record(&invalid);
         assert!(recent.load().is_empty());
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pruned_directories_keeps_only_existing_folders() {
+        let dir = test_dir();
+        let state = dir.join("recent-folders");
+        let folder_a = dir.join("a");
+        let folder_b = dir.join("b");
+        let file = dir.join("not-a-dir.txt");
+        fs::create_dir_all(&folder_a).unwrap();
+        fs::create_dir_all(&folder_b).unwrap();
+        fs::write(&file, "x").unwrap();
+
+        let recent = RecentDocuments::at(state);
+        recent.record(&folder_a);
+        recent.record(&file);
+        recent.record(&folder_b);
+        fs::remove_dir(&folder_a).unwrap();
+
+        assert_eq!(recent.pruned_directories(), vec![folder_b]);
         let _ = fs::remove_dir_all(dir);
     }
 }

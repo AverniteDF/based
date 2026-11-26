@@ -33,6 +33,30 @@ pub fn folder_display_name(dir: &Path) -> String {
         .unwrap_or_else(|| dir.display().to_string())
 }
 
+/// Resolve a user-typed folder path relative to `base_dir`, expanding a
+/// leading `~` or `~/` to `home`. Returns `None` for blank input or when the
+/// resolved path is not an existing directory.
+pub fn resolve_folder_input(input: &str, base_dir: &Path, home: &Path) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let expanded = if trimmed == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        let path = PathBuf::from(trimmed);
+        if path.is_absolute() {
+            path
+        } else {
+            base_dir.join(path)
+        }
+    };
+    let canonical = fs::canonicalize(&expanded).ok()?;
+    canonical.is_dir().then_some(canonical)
+}
+
 /// Ordered path segments from filesystem root down to `dir`.
 pub fn path_breadcrumbs(dir: &Path) -> Vec<PathSegment> {
     let mut segments: Vec<PathSegment> = dir
@@ -461,6 +485,39 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(fs::read_link(&copied).unwrap(), target_dir);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolve_folder_input_handles_relative_absolute_and_home_paths() {
+        let dir = temp_dir("resolve-folder");
+        let sub = dir.join("sub");
+        let file = dir.join("file.md");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(&file, "hi").unwrap();
+        let canon_dir = dir.canonicalize().unwrap();
+        let canon_sub = sub.canonicalize().unwrap();
+
+        assert_eq!(
+            resolve_folder_input("sub", &canon_dir, &canon_dir),
+            Some(canon_sub.clone())
+        );
+        assert_eq!(
+            resolve_folder_input("~", &canon_sub, &canon_dir),
+            Some(canon_dir.clone())
+        );
+        assert_eq!(
+            resolve_folder_input("~/sub", &canon_dir, &canon_dir),
+            Some(canon_sub.clone())
+        );
+        assert_eq!(
+            resolve_folder_input(canon_sub.to_str().unwrap(), &canon_dir, &canon_dir),
+            Some(canon_sub)
+        );
+        assert!(resolve_folder_input("", &canon_dir, &canon_dir).is_none());
+        assert!(resolve_folder_input("file.md", &canon_dir, &canon_dir).is_none());
+        assert!(resolve_folder_input("missing", &canon_dir, &canon_dir).is_none());
 
         let _ = fs::remove_dir_all(dir);
     }

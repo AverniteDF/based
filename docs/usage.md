@@ -27,10 +27,11 @@
   **Main Menu → Folder Sidebar** before a folder has been chosen opens the
   folder chooser directly (cancelling leaves the sidebar closed); once a folder
   is set, it toggles the sidebar open and closed directly. The sidebar has a top
-  bar aligned with the tab bar containing the current folder name button
+  bar aligned with the tab bar containing a full-width current folder button
   (clicking it opens a popover with clickable horizontal path breadcrumbs,
-  clickable child subdirectories, and **Browse…** (`Shift+Ctrl+O`)) and a
-  collapse (`<`) button, the lazy-loading file tree in the middle
+  clickable child subdirectories, a path entry with **Browse…** (`Shift+Ctrl+O`),
+  and up to ten recent folders with per-entry remove buttons) and a collapse
+  (`<`) button, the lazy-loading file tree in the middle
   (automatically checking for folder changes every few seconds while open), and
   a bottom status bar with a recursive baseline-diff indicator on the left (a
   green `▲` when all baselines are synced, or an amber `▲ × N` counting all
@@ -42,7 +43,7 @@
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
   Permanently**, **Open Trash Folder in Sidebar**, and two-click armed **Empty
   Trash** controls. When browsing the Trash folder in the sidebar, trashed items
-  appear slightly faded (`0.8` opacity), and top-level trashed items replace
+  appear faded (`0.5` opacity), and top-level trashed items replace
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar

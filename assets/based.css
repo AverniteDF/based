@@ -201,7 +201,7 @@ listview.navigation-sidebar.explorer-tree {
 }
 
 .explorer-trashed-row {
-    opacity: 0.8;
+    opacity: 0.5;
 }
 
 .explorer-active-file label {
