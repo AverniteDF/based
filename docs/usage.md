@@ -40,8 +40,11 @@
   buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
   (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
-  Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**
-  controls. Single-clicking an item selects it (keeping focus in the sidebar
+  Permanently**, **Open Trash Folder in Sidebar**, and two-click armed **Empty
+  Trash** controls. When browsing the Trash folder in the sidebar, top-level
+  trashed items replace **Rename or Move…** with **Restore** and route their
+  two-click armed **Delete** row to permanent deletion (removing `.trashinfo`
+  metadata as well). Single-clicking an item selects it (keeping focus in the sidebar
   for keyboard shortcuts); double-clicking or pressing **Enter** opens a file in
   a tab (or focuses its existing tab) or expands/collapses a folder (clicking a
   folder's disclosure arrow expands/collapses in one click). The active tab's

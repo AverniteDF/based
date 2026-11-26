@@ -59,6 +59,49 @@ impl TrashStore {
         Ok(dir)
     }
 
+    fn canonical_files_dir(&self) -> PathBuf {
+        let dir = self.files_dir();
+        fs::canonicalize(&dir).unwrap_or(dir)
+    }
+
+    /// True when `path` is the Trash `files/` directory itself or lies inside it.
+    pub fn is_inside_trash(&self, path: &Path) -> bool {
+        let files_dir = self.canonical_files_dir();
+        let candidate = path
+            .parent()
+            .and_then(|parent| fs::canonicalize(parent).ok())
+            .and_then(|canon_parent| path.file_name().map(|name| canon_parent.join(name)))
+            .unwrap_or_else(|| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+        candidate == files_dir || candidate.starts_with(&files_dir)
+    }
+
+    /// If `path` is a direct child of `Trash/files/`, return its `TrashEntry`.
+    pub fn entry_for_path(&self, path: &Path) -> Option<TrashEntry> {
+        let files_dir = self.canonical_files_dir();
+        let parent = path.parent()?;
+        let canon_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        if canon_parent != files_dir {
+            return None;
+        }
+        let trash_name = path.file_name()?.to_string_lossy().into_owned();
+        let trashed_path = files_dir.join(&trash_name);
+        let meta = fs::symlink_metadata(&trashed_path).ok()?;
+        let is_dir = meta.file_type().is_dir();
+        let info_path = self.info_dir().join(format!("{trash_name}.trashinfo"));
+        let (original_path, deletion_date) = fs::read_to_string(&info_path)
+            .ok()
+            .map(|text| parse_trashinfo(&text))
+            .unwrap_or((None, None));
+        Some(TrashEntry {
+            trash_name,
+            trashed_path,
+            info_path,
+            original_path,
+            deletion_date,
+            is_dir,
+        })
+    }
+
     /// List entries currently in Trash, sorted newest deletion first.
     pub fn list(&self) -> Vec<TrashEntry> {
         let files_dir = self.files_dir();
@@ -516,6 +559,22 @@ mod tests {
         );
         let names: Vec<String> = entries.iter().map(TrashEntry::display_name).collect();
         assert_eq!(names, vec!["gamma.md", "beta.md", "Alpha.md"]);
+
+        // Top-level trashed items resolve via entry_for_path; nested items are
+        // still detected as inside Trash without returning a top-level entry.
+        let top_file = store.files_dir().join("beta.md");
+        assert!(store.is_inside_trash(&store.files_dir()));
+        assert!(store.is_inside_trash(&top_file));
+        let resolved = store.entry_for_path(&top_file).unwrap();
+        assert_eq!(resolved.display_name(), "beta.md");
+
+        let trashed_dir = store.files_dir().join("folder");
+        fs::create_dir_all(&trashed_dir).unwrap();
+        let nested = trashed_dir.join("inner.md");
+        fs::write(&nested, "in").unwrap();
+        assert!(store.is_inside_trash(&nested));
+        assert!(store.entry_for_path(&nested).is_none());
+        assert!(!store.is_inside_trash(&dir.join("outside.md")));
 
         let _ = fs::remove_dir_all(dir);
     }

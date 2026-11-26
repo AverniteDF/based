@@ -902,7 +902,7 @@ impl ExplorerPanel {
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let open_folder_btn = popover_action_button("Open in Sidebar");
+        let open_folder_btn = popover_action_button("Open Trash Folder in Sidebar");
         {
             let popover = self.trash_popover.clone();
             let on_action = self.on_action.clone();
@@ -1407,10 +1407,7 @@ impl ExplorerPanel {
                 self.popup_item_popover(&entry, &rect, false);
                 true
             }
-            RowHit::Empty => {
-                self.popup_empty_popover(&root, &rect);
-                true
-            }
+            RowHit::Empty => self.popup_empty_popover(&root, &rect),
         }
     }
 
@@ -1430,12 +1427,18 @@ impl ExplorerPanel {
         Some((pos, entry))
     }
 
-    /// Open the item popover for the currently selected row with its Send to
-    /// Trash button already armed and focused.
+    /// Open the item popover for the currently selected row with its Delete
+    /// trashcan already armed and focused. Returns false for nested items
+    /// inside a trashed folder (which cannot be individually deleted).
     pub(crate) fn open_armed_delete_for_selected(&self) -> bool {
         let Some((pos, entry)) = self.selected_entry() else {
             return false;
         };
+        if self.trash_store.is_inside_trash(&entry.path)
+            && self.trash_store.entry_for_path(&entry.path).is_none()
+        {
+            return false;
+        }
         let rect = row_bounds_in_scroller(&self.list_view, &self.scroller, pos)
             .unwrap_or_else(|| gdk::Rectangle::new(12, 12, 1, 1));
         self.popup_item_popover(&entry, &rect, true);
@@ -1446,6 +1449,9 @@ impl ExplorerPanel {
         let Some((_, entry)) = self.selected_entry() else {
             return false;
         };
+        if self.trash_store.is_inside_trash(&entry.path) {
+            return false;
+        }
         (self.on_action)(ExplorerAction::Rename {
             path: entry.path,
             is_dir: entry.is_dir,
@@ -1457,6 +1463,9 @@ impl ExplorerPanel {
         let Some((_, entry)) = self.selected_entry() else {
             return false;
         };
+        if self.trash_store.is_inside_trash(&entry.path) {
+            return false;
+        }
         self.set_clipboard(ClipboardOp::Cut, &entry);
         true
     }
@@ -1487,7 +1496,7 @@ impl ExplorerPanel {
         } else {
             self.root_folder.borrow().clone().unwrap_or_default()
         };
-        if dest_dir.as_os_str().is_empty() {
+        if dest_dir.as_os_str().is_empty() || self.trash_store.is_inside_trash(&dest_dir) {
             return false;
         }
         self.paste_into_dir(&dest_dir);
@@ -1585,6 +1594,9 @@ impl ExplorerPanel {
     }
 
     fn popup_item_popover(&self, entry: &ExplorerEntry, rect: &gdk::Rectangle, delete_armed: bool) {
+        let trash_entry = self.trash_store.entry_for_path(&entry.path);
+        let in_trash = trash_entry.is_some() || self.trash_store.is_inside_trash(&entry.path);
+
         let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
         content.set_margin_top(6);
         content.set_margin_bottom(6);
@@ -1593,7 +1605,7 @@ impl ExplorerPanel {
 
         let popover = self.item_popover.clone();
         let on_action = self.on_action.clone();
-        let add_button = |label: &str, action: ExplorerAction| {
+        let add_button = |label: &str, action: ExplorerAction| -> gtk::Button {
             let btn = popover_action_button(label);
             let popover = popover.clone();
             let on_action = on_action.clone();
@@ -1605,6 +1617,7 @@ impl ExplorerPanel {
                 }
             });
             content.append(&btn);
+            btn
         };
 
         if entry.is_dir {
@@ -1616,22 +1629,24 @@ impl ExplorerPanel {
                 "Find in Folder…",
                 ExplorerAction::FindInFolder(entry.path.clone()),
             );
-            add_button(
-                "New File…",
-                ExplorerAction::NewFile {
-                    parent_dir: entry.path.clone(),
-                },
-            );
-            add_button(
-                "New Folder…",
-                ExplorerAction::NewFolder {
-                    parent_dir: entry.path.clone(),
-                },
-            );
+            if !in_trash {
+                add_button(
+                    "New File…",
+                    ExplorerAction::NewFile {
+                        parent_dir: entry.path.clone(),
+                    },
+                );
+                add_button(
+                    "New Folder…",
+                    ExplorerAction::NewFolder {
+                        parent_dir: entry.path.clone(),
+                    },
+                );
+            }
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
 
-        {
+        if !in_trash {
             let cut_btn = popover_action_button("Cut");
             let popover = self.item_popover.clone();
             let clipboard = self.clipboard.clone();
@@ -1665,7 +1680,7 @@ impl ExplorerPanel {
             });
             content.append(&copy_btn);
         }
-        if self.clipboard.borrow().is_some() {
+        if !in_trash && self.clipboard.borrow().is_some() {
             let paste_dir = if entry.is_dir {
                 Some(entry.path.clone())
             } else {
@@ -1687,13 +1702,18 @@ impl ExplorerPanel {
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        add_button(
-            "Rename or Move…",
-            ExplorerAction::Rename {
-                path: entry.path.clone(),
-                is_dir: entry.is_dir,
-            },
-        );
+        if let Some(trash_item) = &trash_entry {
+            let btn = add_button("Restore", ExplorerAction::TrashRestore(trash_item.clone()));
+            btn.set_sensitive(trash_item.original_path.is_some());
+        } else if !in_trash {
+            add_button(
+                "Rename or Move…",
+                ExplorerAction::Rename {
+                    path: entry.path.clone(),
+                    is_dir: entry.is_dir,
+                },
+            );
+        }
         add_button(
             if entry.is_dir {
                 "Copy folder name"
@@ -1707,56 +1727,72 @@ impl ExplorerPanel {
             ExplorerAction::CopyFullPath(entry.path.clone()),
         );
 
-        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let mut focus_delete_btn = None;
+        if !in_trash || trash_entry.is_some() {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        let delete_label = gtk::Label::new(Some("Delete"));
-        delete_label.set_xalign(0.0);
-        delete_label.set_hexpand(true);
-        delete_label.set_margin_start(8);
+            let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let delete_label = gtk::Label::new(Some("Delete"));
+            delete_label.set_xalign(0.0);
+            delete_label.set_hexpand(true);
+            delete_label.set_margin_start(8);
 
-        let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
-        delete_btn.add_css_class("flat");
-        delete_btn.set_valign(gtk::Align::Center);
+            let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+            delete_btn.add_css_class("flat");
+            delete_btn.set_valign(gtk::Align::Center);
 
-        let armed = Rc::new(Cell::new(delete_armed));
-        if delete_armed {
-            delete_btn.add_css_class("error");
-        }
-        {
-            let popover = self.item_popover.clone();
-            let on_action = self.on_action.clone();
-            let path = entry.path.clone();
-            let is_dir = entry.is_dir;
-            let armed = armed.clone();
-            delete_btn.connect_clicked(move |btn| {
-                if armed.get() {
-                    armed.set(false);
-                    popover.popdown();
-                    on_action(ExplorerAction::Delete {
-                        path: path.clone(),
-                        is_dir,
-                    });
-                } else {
-                    armed.set(true);
-                    btn.add_css_class("error");
-                }
-            });
-        }
-        delete_row.append(&delete_label);
-        delete_row.append(&delete_btn);
-        content.append(&delete_row);
+            let armed = Rc::new(Cell::new(delete_armed));
+            if delete_armed {
+                delete_btn.add_css_class("error");
+            }
+            {
+                let popover = self.item_popover.clone();
+                let on_action = self.on_action.clone();
+                let path = entry.path.clone();
+                let is_dir = entry.is_dir;
+                let trash_item = trash_entry.clone();
+                let armed = armed.clone();
+                delete_btn.connect_clicked(move |btn| {
+                    if armed.get() {
+                        armed.set(false);
+                        popover.popdown();
+                        if let Some(trash_item) = trash_item.clone() {
+                            on_action(ExplorerAction::TrashDelete(trash_item));
+                        } else {
+                            on_action(ExplorerAction::Delete {
+                                path: path.clone(),
+                                is_dir,
+                            });
+                        }
+                    } else {
+                        armed.set(true);
+                        btn.add_css_class("error");
+                    }
+                });
+            }
+            delete_row.append(&delete_label);
+            delete_row.append(&delete_btn);
+            content.append(&delete_row);
 
-        #[cfg(test)]
-        {
-            *self.last_delete_button.borrow_mut() = Some(delete_btn.clone());
+            #[cfg(test)]
+            {
+                *self.last_delete_button.borrow_mut() = Some(delete_btn.clone());
+            }
+            if delete_armed {
+                focus_delete_btn = Some(delete_btn);
+            }
+        } else {
+            #[cfg(test)]
+            {
+                *self.last_delete_button.borrow_mut() = None;
+            }
         }
 
         self.item_popover.set_child(Some(&content));
         self.item_popover.set_pointing_to(Some(rect));
         self.item_popover.popup();
 
-        if delete_armed {
+        if let Some(delete_btn) = focus_delete_btn {
             let btn = delete_btn.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(btn) = btn.upgrade() {
@@ -1766,7 +1802,13 @@ impl ExplorerPanel {
         }
     }
 
-    fn popup_empty_popover(&self, root: &Path, rect: &gdk::Rectangle) {
+    fn popup_empty_popover(&self, root: &Path, rect: &gdk::Rectangle) -> bool {
+        let in_trash = self.trash_store.is_inside_trash(root);
+        let has_expanded = !self.expanded_directories().is_empty();
+        if in_trash && !has_expanded {
+            return false;
+        }
+
         let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
         content.set_margin_top(6);
         content.set_margin_bottom(6);
@@ -1789,35 +1831,39 @@ impl ExplorerPanel {
             content.append(&btn);
         };
 
-        add_button(
-            "New File…",
-            ExplorerAction::NewFile {
-                parent_dir: root.to_path_buf(),
-            },
-        );
-        add_button(
-            "New Folder…",
-            ExplorerAction::NewFolder {
-                parent_dir: root.to_path_buf(),
-            },
-        );
+        if !in_trash {
+            add_button(
+                "New File…",
+                ExplorerAction::NewFile {
+                    parent_dir: root.to_path_buf(),
+                },
+            );
+            add_button(
+                "New Folder…",
+                ExplorerAction::NewFolder {
+                    parent_dir: root.to_path_buf(),
+                },
+            );
 
-        if self.clipboard.borrow().is_some() {
-            let paste_btn = popover_action_button("Paste");
-            let popover = self.item_popover.clone();
-            let clipboard = self.clipboard.clone();
-            let list_view = self.list_view.clone();
-            let on_action = self.on_action.clone();
-            let dest_dir = root.to_path_buf();
-            paste_btn.connect_clicked(move |_| {
-                popover.popdown();
-                perform_paste(&clipboard, &list_view, &on_action, &dest_dir);
-            });
-            content.append(&paste_btn);
+            if self.clipboard.borrow().is_some() {
+                let paste_btn = popover_action_button("Paste");
+                let popover = self.item_popover.clone();
+                let clipboard = self.clipboard.clone();
+                let list_view = self.list_view.clone();
+                let on_action = self.on_action.clone();
+                let dest_dir = root.to_path_buf();
+                paste_btn.connect_clicked(move |_| {
+                    popover.popdown();
+                    perform_paste(&clipboard, &list_view, &on_action, &dest_dir);
+                });
+                content.append(&paste_btn);
+            }
         }
 
-        if !self.expanded_directories().is_empty() {
-            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        if has_expanded {
+            if !in_trash {
+                content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            }
             let collapse_btn = popover_action_button("Collapse All");
             let popover = self.item_popover.clone();
             let tree_model = self.tree_model.borrow().clone();
@@ -1838,6 +1884,7 @@ impl ExplorerPanel {
         self.item_popover.set_child(Some(&content));
         self.item_popover.set_pointing_to(Some(rect));
         self.item_popover.popup();
+        true
     }
 
     #[cfg(test)]

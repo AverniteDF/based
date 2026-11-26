@@ -31,7 +31,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Trash** button and sortable table popover (**Item**, **Location**,
   **Deleted**, **Actions**) in the Folder Sidebar status bar (next to
   **Hidden Files**) offering **Restore**, two-click armed **Delete
-  Permanently**, **Open in Sidebar**, and two-click armed **Empty Trash**.
+  Permanently**, **Open Trash Folder in Sidebar**, and two-click armed **Empty
+  Trash**, plus **Restore** and armed permanent **Delete** in the sidebar
+  context menu when browsing Trash.
 
 ### Changed
 

@@ -518,6 +518,24 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     // Collapse All collapses any expanded folders.
     window.explorer.collapse_all();
 
+    // Browsing Trash in the sidebar disables Cut/Rename and routes armed
+    // Delete on a top-level trashed item to permanent deletion.
+    let trash_item_path = trash_files.join("in-trash.md");
+    std::fs::write(&trash_item_path, "trashed\n").unwrap();
+    window.set_explorer_folder(&trash_files);
+    window.explorer.select_path_for_test(&trash_item_path);
+    assert!(!window.explorer.cut_selected());
+    assert!(!window.explorer.rename_selected());
+    assert!(window.explorer.open_armed_delete_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let trash_del_btn = window
+        .explorer
+        .last_delete_button_for_test()
+        .expect("top-level trashed item should have armed Delete button");
+    assert!(trash_del_btn.has_css_class("error"));
+    trash_del_btn.emit_clicked();
+    assert!(!trash_item_path.exists());
+
     window.window.destroy();
 }
 
