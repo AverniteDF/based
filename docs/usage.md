@@ -12,7 +12,12 @@
   **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
   highlighted with the theme's `based:accent` tint; tabs whose live content
   differs from their baseline show a `▲` prefix, and dirty tabs show a `●`
-  prefix. **Ctrl+W** closes only the active tab (prompting if dirty or
+  prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
+  a saved tab header except its close button opens a menu with **Copy file
+  name** and **Copy full path**, hiding that tab's tooltip while the menu is
+  showing, flashing the header copy button's checkmark with no toast, and
+  returning focus to the active document when closed (untitled tabs have no
+  tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
   reviewing); closing the last saved tab opens a fresh empty untitled tab, and
   closing the sole untitled tab clears it in place. **Ctrl+Q** or closing the
   window steps sequentially through each dirty tab or tab with uncommitted

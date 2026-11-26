@@ -15,6 +15,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with automatic folder refresh, and bottom status bar with a recursive
   baseline-diff indicator (`▲` / `▲ × N` popover) and **Hidden Files** eye
   toggle.
+- Right-click context menu on saved tab headers (outside the close button)
+  offering **Copy file name** and **Copy full path**, suppressing that tab's
+  tooltip while the menu is visible.
 
 ### Changed
 

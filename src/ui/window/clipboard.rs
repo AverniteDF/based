@@ -101,7 +101,34 @@ impl AppWindow {
     }
 
     pub(super) fn copy_file_name(self: &Rc<Self>) {
-        let tab = self.active_tab();
+        self.copy_file_name_for(&self.active_tab());
+    }
+
+    pub(super) fn copy_full_path(self: &Rc<Self>) {
+        self.copy_full_path_for(&self.active_tab());
+    }
+
+    pub(super) fn copy_tab_file_name(self: &Rc<Self>) {
+        if let Some(tab) = self
+            .tab_popover_tab_id
+            .get()
+            .and_then(|id| self.tab_by_id(id))
+        {
+            self.copy_file_name_for(&tab);
+        }
+    }
+
+    pub(super) fn copy_tab_full_path(self: &Rc<Self>) {
+        if let Some(tab) = self
+            .tab_popover_tab_id
+            .get()
+            .and_then(|id| self.tab_by_id(id))
+        {
+            self.copy_full_path_for(&tab);
+        }
+    }
+
+    fn copy_file_name_for(self: &Rc<Self>, tab: &DocumentTab) {
         let name = tab
             .doc
             .borrow()
@@ -115,8 +142,7 @@ impl AppWindow {
         self.flash_copy_button();
     }
 
-    pub(super) fn copy_full_path(self: &Rc<Self>) {
-        let tab = self.active_tab();
+    fn copy_full_path_for(self: &Rc<Self>, tab: &DocumentTab) {
         let path = tab
             .doc
             .borrow()

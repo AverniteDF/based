@@ -26,9 +26,11 @@ impl AppWindow {
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The Trim Whitespace submenu action only controls the heading's
         // sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 14] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 16] = [
             "copy-file-name",
             "copy-full-path",
+            "copy-tab-file-name",
+            "copy-tab-full-path",
             "trim-whitespace-menu",
             "indent-increase-include-empty",
             "indent-decrease-no-flattening",

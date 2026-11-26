@@ -206,6 +206,7 @@ fn gtk_window_smoke() {
     trailing_whitespace_scenario(&app, &dir, &store);
     clipboard_scenario(&app, &dir, &store);
     title_menu_scenario(&app, &dir, &store);
+    tab_menu_scenario(&app, &dir, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
     duplicate_open_scenario(&app, &dir, &store);
@@ -2125,6 +2126,182 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     for name in ["copy-file-name", "copy-full-path"] {
         assert!(!window.window.lookup_action(name).unwrap().is_enabled());
     }
+
+    window.window.destroy();
+}
+
+fn find_tab_close_button(root: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        if widget.is::<gtk::Button>()
+            && widget.has_css_class("tab-close-button")
+            && widget.is_visible()
+        {
+            return Some(widget);
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+    None
+}
+
+fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let path_a = dir.join("tab-menu-a.md");
+    let path_b = dir.join("tab-menu-b.md");
+    std::fs::write(&path_a, "alpha\n").unwrap();
+    std::fs::write(&path_b, "beta\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    AppWindow::open_path(&window, &path_a);
+    AppWindow::open_path(&window, &path_b);
+    window.window.lookup_action("new").unwrap().activate(None);
+
+    let tabs = window.ordered_tabs();
+    assert_eq!(tabs.len(), 3);
+    let tab_a = tabs[0].clone();
+    let tab_b = tabs[1].clone();
+    let tab_untitled = tabs[2].clone();
+    assert_eq!(window.active_tab().id, tab_untitled.id);
+
+    let canonical_a = path_a.canonicalize().unwrap().display().to_string();
+    let canonical_b = path_b.canonicalize().unwrap().display().to_string();
+    assert_eq!(
+        tab_a.page().tooltip().as_deref(),
+        Some(canonical_a.as_str())
+    );
+    assert_eq!(
+        tab_b.page().tooltip().as_deref(),
+        Some(canonical_b.as_str())
+    );
+    assert!(
+        tab_untitled
+            .page()
+            .tooltip()
+            .as_deref()
+            .unwrap_or("")
+            .is_empty()
+    );
+
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    window.tab_popover.set_autohide(false);
+
+    let tab_bar_widget = window.tab_bar.clone().upcast::<gtk::Widget>();
+    let widget_a = super::find_tab_widget(&tab_bar_widget, tab_a.page())
+        .expect("tab bar should contain a tab widget for tab_a");
+    let widget_b = super::find_tab_widget(&tab_bar_widget, tab_b.page())
+        .expect("tab bar should contain a tab widget for tab_b");
+    let widget_untitled = super::find_tab_widget(&tab_bar_widget, tab_untitled.page())
+        .expect("tab bar should contain a tab widget for untitled tab");
+    let close_a = find_tab_close_button(&widget_a)
+        .expect("tab widget should contain a visible tab-close-button");
+    assert!(widget_a.has_tooltip());
+    assert!(widget_b.has_tooltip());
+
+    // Select tab_a so its close button is visible and targetable, then verify
+    // right-clicking the close button does not open the menu.
+    window.tab_view.set_selected_page(tab_a.page());
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(close_a.can_target());
+    let bounds_close_a = close_a.compute_bounds(&window.tab_bar).unwrap();
+    let close_x = f64::from(bounds_close_a.x() + bounds_close_a.width() / 2.0);
+    let close_y = f64::from(bounds_close_a.y() + bounds_close_a.height() / 2.0);
+    assert!(!window.open_tab_menu_at(close_x, close_y));
+    assert!(!window.tab_popover.is_visible());
+    assert_eq!(
+        tab_a.page().tooltip().as_deref(),
+        Some(canonical_a.as_str())
+    );
+
+    // Switch back to the untitled tab and verify right-clicking it does not
+    // open the menu.
+    window.tab_view.set_selected_page(tab_untitled.page());
+    gtk::test_widget_wait_for_draw(&window.window);
+    let bounds_a = widget_a.compute_bounds(&window.tab_bar).unwrap();
+    let bounds_untitled = widget_untitled.compute_bounds(&window.tab_bar).unwrap();
+    let header_x = f64::from(bounds_a.x() + 12.0);
+    let header_y = f64::from(bounds_a.y() + bounds_a.height() / 2.0);
+    let untitled_x = f64::from(bounds_untitled.x() + 12.0);
+    let untitled_y = f64::from(bounds_untitled.y() + bounds_untitled.height() / 2.0);
+
+    assert!(!window.open_tab_menu_at(untitled_x, untitled_y));
+    assert!(!window.tab_popover.is_visible());
+
+    let editor_focused = || {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(tab_untitled.editor_view.clone().upcast::<gtk::Widget>())
+    };
+    tab_untitled.editor_view.grab_focus();
+    assert!(editor_focused());
+
+    // Right-clicking an inactive saved tab opens the popover without switching
+    // tabs and suppresses only that tab's widget tooltip (preventing both the
+    // full-path tooltip and AdwTab's fallback title tooltip) until dismissed.
+    assert!(window.open_tab_menu_at(header_x, header_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.active_tab().id, tab_untitled.id);
+    assert!(!widget_a.has_tooltip());
+    assert!(widget_b.has_tooltip());
+
+    // Updating the tab title while the popover is visible keeps the tooltip suppressed.
+    window.update_title_for(&tab_a);
+    assert!(!widget_a.has_tooltip());
+
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+    wait_for(editor_focused);
+    assert!(widget_a.has_tooltip());
+    assert_eq!(
+        tab_a.page().tooltip().as_deref(),
+        Some(canonical_a.as_str())
+    );
+
+    // Copy file name from the inactive saved tab while an untitled tab is active.
+    window.last_toast.take();
+    assert!(window.open_tab_menu_at(header_x, header_y));
+    wait_for(|| window.tab_popover.is_visible());
+    window
+        .window
+        .lookup_action("copy-tab-file-name")
+        .unwrap()
+        .activate(None);
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+    wait_for(editor_focused);
+    let copied = gtk::glib::MainContext::default()
+        .block_on(window.window.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert_eq!(copied, "tab-menu-a.md");
+    assert!(
+        window.last_toast.borrow().is_none(),
+        "copying the tab file name must not show a toast"
+    );
+
+    // Copy full path from the inactive saved tab.
+    window.last_toast.take();
+    assert!(window.open_tab_menu_at(header_x, header_y));
+    wait_for(|| window.tab_popover.is_visible());
+    window
+        .window
+        .lookup_action("copy-tab-full-path")
+        .unwrap()
+        .activate(None);
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+    wait_for(editor_focused);
+    let copied = gtk::glib::MainContext::default()
+        .block_on(window.window.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert_eq!(copied, canonical_a);
+    assert!(
+        window.last_toast.borrow().is_none(),
+        "copying the tab full path must not show a toast"
+    );
 
     window.window.destroy();
 }

@@ -80,6 +80,12 @@ impl AppWindow {
         });
         add_action(window, this, "copy-file-name", |this| this.copy_file_name());
         add_action(window, this, "copy-full-path", |this| this.copy_full_path());
+        add_action(window, this, "copy-tab-file-name", |this| {
+            this.copy_tab_file_name()
+        });
+        add_action(window, this, "copy-tab-full-path", |this| {
+            this.copy_tab_full_path()
+        });
         add_action(window, this, "close-tab", |this| {
             this.request_close_active_tab()
         });
@@ -128,12 +134,21 @@ fn build_main_menu() -> gio::Menu {
     menu
 }
 
+fn build_copy_path_menu(file_name_action: &str, full_path_action: &str) -> gio::Menu {
+    let menu = gio::Menu::new();
+    menu.append(Some("Copy file name"), Some(file_name_action));
+    menu.append(Some("Copy full path"), Some(full_path_action));
+    menu
+}
+
 /// Context menu for the header document title.
 pub(super) fn build_title_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    menu.append(Some("Copy file name"), Some("win.copy-file-name"));
-    menu.append(Some("Copy full path"), Some("win.copy-full-path"));
-    menu
+    build_copy_path_menu("win.copy-file-name", "win.copy-full-path")
+}
+
+/// Context menu for a tab header in the tab bar.
+pub(super) fn build_tab_menu() -> gio::Menu {
+    build_copy_path_menu("win.copy-tab-file-name", "win.copy-tab-full-path")
 }
 
 /// The id used for the Open menu's path-entry row.

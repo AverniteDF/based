@@ -122,7 +122,10 @@ pub struct AppWindow {
     window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
+    tab_bar: adw::TabBar,
     tab_view: adw::TabView,
+    tab_popover: gtk::PopoverMenu,
+    tab_popover_tab_id: Cell<Option<u64>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     active_tab_id: Cell<u64>,
     new_button: gtk::Button,
@@ -221,6 +224,16 @@ impl AppWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
+        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu()));
+        tab_popover.set_parent(&tab_bar);
+        {
+            let popover = tab_popover.clone();
+            tab_bar.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
 
         let tab_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tab_area.append(&tab_bar);
@@ -288,7 +301,10 @@ impl AppWindow {
             window: window.clone(),
             toast_overlay,
             explorer,
+            tab_bar,
             tab_view,
+            tab_popover: tab_popover.clone(),
+            tab_popover_tab_id: Cell::new(None),
             tabs: RefCell::new(Vec::new()),
             active_tab_id: Cell::new(0),
             new_button: new_button.clone(),
@@ -320,6 +336,7 @@ impl AppWindow {
         Self::connect_copy_button(&this, &copy_button);
         Self::connect_open_menu(&this);
         Self::connect_title_menu(&this);
+        Self::connect_tab_menu(&this);
         let mut popovers = Vec::new();
         if let Some(popover) = main_menu.popover() {
             popovers.push(popover);
@@ -328,6 +345,7 @@ impl AppWindow {
         popovers.push(this.explorer.diffs_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
+        popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
         Self::connect_transient_focus(&this, popovers);
 
         let initial = this.create_tab();
@@ -467,6 +485,14 @@ impl AppWindow {
                             .position(|tab| tab.page() == page)
                             .map(|index| tabs.remove(index))
                     };
+                    if let Some(removed_tab) = &removed
+                        && this.tab_popover_tab_id.get() == Some(removed_tab.id)
+                    {
+                        this.tab_popover_tab_id.set(None);
+                        if this.tab_popover.is_visible() {
+                            this.tab_popover.popdown();
+                        }
+                    }
                     // Drop outside the borrow so StatusState timers and GTK widgets
                     // clean up cleanly.
                     drop(removed);
@@ -851,6 +877,83 @@ impl AppWindow {
         this.title_label.add_controller(gesture);
     }
 
+    /// Right-clicking a tab header (outside its close button) opens the copy
+    /// menu for that tab's saved file and suppresses its tooltip while open.
+    fn connect_tab_menu(this: &Rc<Self>) {
+        let weak = Rc::downgrade(this);
+        this.tab_popover.connect_visible_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.sync_tab_popover_tooltip();
+            }
+        });
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(3);
+        gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        gesture.connect_pressed(move |gesture, _, x, y| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.open_tab_menu_at(x, y) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        this.tab_bar.add_controller(gesture);
+    }
+
+    fn open_tab_menu_at(&self, x: f64, y: f64) -> bool {
+        let Some(page) = tab_page_at(&self.tab_bar, x, y) else {
+            return false;
+        };
+        let Some(tab) = self.tab_for_page(&page) else {
+            return false;
+        };
+        self.open_tab_menu_for(&tab, x, y)
+    }
+
+    fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
+        if tab.doc.borrow().path().is_none() {
+            return false;
+        }
+        let prev_id = self.tab_popover_tab_id.get();
+        if self.tab_popover.is_visible() {
+            self.tab_popover.popdown();
+            if prev_id == Some(tab.id) {
+                return true;
+            }
+        }
+        if let Some(prev_id) = prev_id
+            && prev_id != tab.id
+            && let Some(prev) = self.tab_by_id(prev_id)
+        {
+            self.set_tab_widget_tooltip_enabled(&prev, true);
+        }
+        self.tab_popover_tab_id.set(Some(tab.id));
+        let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+        self.tab_popover.set_pointing_to(Some(&rect));
+        self.tab_popover.popup();
+        true
+    }
+
+    fn sync_tab_popover_tooltip(&self) {
+        let enabled = !self.tab_popover.is_visible();
+        if let Some(id) = self.tab_popover_tab_id.get()
+            && let Some(tab) = self.tab_by_id(id)
+        {
+            self.set_tab_widget_tooltip_enabled(&tab, enabled);
+        }
+    }
+
+    /// Toggle `has-tooltip` on the `AdwTab` widget directly instead of clearing
+    /// `AdwTabPage::tooltip`, because `AdwTab` falls back to showing the tab
+    /// title as a tooltip whenever `AdwTabPage::tooltip` is empty.
+    fn set_tab_widget_tooltip_enabled(&self, tab: &DocumentTab, enabled: bool) {
+        let root = self.tab_bar.clone().upcast::<gtk::Widget>();
+        if let Some(widget) = find_tab_widget(&root, tab.page()) {
+            widget.set_has_tooltip(enabled);
+        }
+    }
+
     fn fill_open_menu(self: &Rc<Self>, entries: &[PathBuf]) {
         let old_rows = std::mem::take(&mut *self.open_recent_rows.borrow_mut());
         for row in old_rows {
@@ -979,6 +1082,9 @@ impl AppWindow {
         if !tab.diff_active() && tab.baseline.borrow().key.is_some() {
             if !tab.baseline_differs.replace(true) {
                 tab.update_tab_page();
+                if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
+                    self.set_tab_widget_tooltip_enabled(tab, false);
+                }
             }
             if self.is_active_tab(tab) {
                 self.diff_button.set_sensitive(true);
@@ -996,6 +1102,9 @@ impl AppWindow {
 
     fn update_title_for(&self, tab: &DocumentTab) {
         tab.update_tab_page();
+        if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
+            self.set_tab_widget_tooltip_enabled(tab, false);
+        }
         if !self.is_active_tab(tab) {
             return;
         }
@@ -1418,6 +1527,48 @@ impl AppWindow {
             .diff_page()
             .expect("DiffPage is lazily created on Diff Mode entry")
     }
+}
+
+/// Find the internal `AdwTab` widget in `tab_bar` corresponding to `page`.
+fn find_tab_widget(root: &gtk::Widget, page: &adw::TabPage) -> Option<gtk::Widget> {
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        if widget.css_name() == "tab"
+            && widget.find_property("page").is_some()
+            && widget.property::<Option<adw::TabPage>>("page").as_ref() == Some(page)
+        {
+            return Some(widget);
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+    None
+}
+
+/// Resolve the `adw::TabPage` at `(x, y)` inside `tab_bar`, returning `None`
+/// when the pointer is over a button (such as a tab's close button or scroll
+/// button) or outside any tab header.
+fn tab_page_at(tab_bar: &adw::TabBar, x: f64, y: f64) -> Option<adw::TabPage> {
+    let mut current = tab_bar.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = current {
+        if widget.is::<gtk::Button>() {
+            return None;
+        }
+        if widget.css_name() == "tab" {
+            if widget.find_property("page").is_some() {
+                return widget.property::<Option<adw::TabPage>>("page");
+            }
+            return None;
+        }
+        if widget == *tab_bar {
+            break;
+        }
+        current = widget.parent();
+    }
+    None
 }
 
 fn connect_button<F>(button: &gtk::Button, this: &Rc<AppWindow>, action: F)
