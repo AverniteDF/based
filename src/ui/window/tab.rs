@@ -110,6 +110,7 @@ impl DocumentTab {
         let status = StatusBar::editor();
         status.set_ending_menu(&menus::build_eol_menu());
         status.set_mode_menu(&menus::build_mode_menu());
+        status.set_baseline_diff_action("win.enter-diff");
         status.set_dot_actions(
             "win.find-next-trailing-whitespace",
             "win.find-next-non-empty-blank-line",
@@ -221,19 +222,13 @@ impl DocumentTab {
             .unwrap_or_else(|| "Untitled".to_string())
     }
 
-    /// Sync the `adw::TabPage` title (including dirty dot and baseline-diff
-    /// triangle) and tooltip.
+    /// Sync the `adw::TabPage` title (including dirty dot) and tooltip.
     pub(super) fn update_tab_page(&self) {
         let Some(page) = self.page.get() else {
             return;
         };
         let name = self.display_name();
-        let prefix = match (self.baseline_differs.get(), self.flags.dirty.get()) {
-            (true, true) => "▲ ●  ",
-            (true, false) => "▲  ",
-            (false, true) => "●  ",
-            (false, false) => "",
-        };
+        let prefix = if self.flags.dirty.get() { "●  " } else { "" };
         let read_only = if self.flags.read_only.get() {
             " (Read-Only)"
         } else {
@@ -249,7 +244,16 @@ impl DocumentTab {
         page.set_tooltip(&tooltip);
     }
 
-    /// Recompute `baseline_differs` for this tab and sync its tab-bar icon.
+    /// Update `baseline_differs` and sync the document status bar's yellow ▲
+    /// indicator. Returns whether the state changed.
+    pub(super) fn set_baseline_differs(&self, differs: bool) -> bool {
+        let changed = self.baseline_differs.replace(differs) != differs;
+        self.status.set_baseline_diff(differs);
+        changed
+    }
+
+    /// Recompute `baseline_differs` for this tab and sync its status bar
+    /// indicator.
     pub(super) fn refresh_baseline_differs(&self, store: &SnapshotStore) -> bool {
         self.refresh_baseline_cache(store);
         let has_baseline = self.baseline_exists(store);
@@ -258,9 +262,7 @@ impl DocumentTab {
                 || self.buffer_text(),
                 |text, _| self.baseline_differs_from(text),
             );
-        if self.baseline_differs.replace(differs) != differs {
-            self.update_tab_page();
-        }
+        self.set_baseline_differs(differs);
         differs
     }
 

@@ -94,6 +94,12 @@ popover.based-read-only-warning modelbutton {
     outline-offset: -2px;
 }
 
+.status-bar .baseline-diff {
+    font-size: 0.85em;
+    padding: 0 1px;
+    color: #f5c211;
+}
+
 .status-bar .trailing-dot {
     font-size: 0.8em;
     padding: 0 1px;

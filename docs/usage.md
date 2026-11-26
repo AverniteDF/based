@@ -10,8 +10,7 @@
 - **Tab navigation and closing:** Switch tabs with the tab bar,
   **Ctrl+Tab** / **Ctrl+Page_Down** (next tab), or
   **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
-  highlighted with the theme's `based:accent` tint; tabs whose live content
-  differs from their baseline show a `▲` prefix, and dirty tabs show a `●`
+  highlighted with the theme's `based:accent` tint, and dirty tabs show a `●`
   prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
   a saved tab header except its close button opens a menu with **Copy file
   name** and **Copy full path**, hiding that tab's tooltip while the menu is
@@ -314,17 +313,20 @@ notes for details and workarounds.
   (for example `Sel: 1,234 bytes, 4 lines`); a selection that ends at the very
   start of a line does not count that line. When the whole document is
   selected, `Sel:` reads `All` instead of the counts.
-  A green `●` left of the line-ending field means the document has no trailing
+  A green `■` left of the line-ending field means the document has no trailing
   whitespace; it turns yellow when any line ends in spaces or tabs, and red when
   any line contains only spaces or tabs (a non-empty blank line). Red takes
   precedence, but a non-empty blank line is also trailing whitespace, so
-  holding Alt while the dot is red shows the yellow state. The yellow tooltip
+  holding Alt while the square is red shows the yellow state. The yellow tooltip
   is **Find trailing whitespace**; the red tooltip is **Find non-empty blank
-  line**. Clicking a yellow dot selects the next trailing-whitespace
-  run; clicking a red dot selects the whole content of the next non-empty blank
+  line**. Clicking a yellow square selects the next trailing-whitespace
+  run; clicking a red square selects the whole content of the next non-empty blank
   line. Both scroll the result onscreen, focus the editor and wrap at the end of
   the document; repeated clicks advance through the document. Clicking a green
-  dot does nothing. Both finds work in read-only documents and do nothing in
+  square does nothing. Both finds work in read-only documents and do nothing in
+  Diff Mode. When the document has a baseline that differs from its live
+  content, a yellow `▲` appears to the left of the whitespace square (separated
+  by a space) with the tooltip **Compare with baseline**; clicking it enters
   Diff Mode.
   Clicking the line-ending field
   opens the Windows (CRLF) / Unix (LF) conversion choices, clicking the mode

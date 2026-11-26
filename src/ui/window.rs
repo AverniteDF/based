@@ -1148,12 +1148,7 @@ impl AppWindow {
 
     fn enable_review_on_edit_for(&self, tab: &DocumentTab) {
         if !tab.diff_active() && tab.baseline.borrow().key.is_some() {
-            if !tab.baseline_differs.replace(true) {
-                tab.update_tab_page();
-                if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
-                    self.set_tab_widget_tooltip_enabled(tab, false);
-                }
-            }
+            tab.set_baseline_differs(true);
             if self.is_active_tab(tab) {
                 self.diff_button.set_sensitive(true);
             }
@@ -1267,7 +1262,7 @@ impl AppWindow {
         if tab.flags.dirty.replace(dirty) != dirty {
             self.update_title_for(tab);
         }
-        if tab.baseline_differs.replace(differs) != differs && self.is_active_tab(tab) {
+        if tab.set_baseline_differs(differs) && self.is_active_tab(tab) {
             self.update_diff_button();
         }
     }

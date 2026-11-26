@@ -44,8 +44,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Enter** activation and a separate bold indicator for the active tab's file.
 - Highlight the active tab with the theme's `based:accent` tint instead of
   tinting the top header bar when a document is dirty.
-- Mark tabs with unsynced baselines using a `▲` prefix in the tab bar instead
-  of a Diff Mode pencil icon.
+- Replaced the document status bar's whitespace dot with a solid square (`■`),
+  and moved the unsynced-baseline `▲` indicator out of tab titles into the
+  document status bar (colored yellow to the left of `■`, clickable to enter
+  Diff Mode, shown only when the document differs from its baseline).
 - Show a strong-red caret instead of a pilcrow (`¶`) for pure insertions or
   deletions on blank lines in Diff Mode.
 

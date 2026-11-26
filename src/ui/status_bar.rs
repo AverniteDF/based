@@ -86,6 +86,10 @@ pub struct StatusBar {
     /// Editor bar only: hidden until the first edit.
     last_edit_separator: Option<gtk::Separator>,
     last_edit: Option<gtk::Label>,
+    /// Editor bar only: yellow ▲ shown only when the document has a baseline
+    /// that differs from its live content, clickable to enter Diff Mode.
+    baseline_diff: Option<gtk::Label>,
+    baseline_diff_spacer: Option<gtk::Label>,
     /// Editor bar only: green when clean, yellow for trailing whitespace and
     /// red for non-empty blank lines.
     trailing: Option<gtk::Label>,
@@ -99,7 +103,7 @@ pub struct StatusBar {
 
 impl StatusBar {
     /// Full bar for the editor:
-    /// `bytes chars lines | Ln Col Pos | last edit ... | ● | line ending | UTF-8 | INS`.
+    /// `bytes chars lines | Ln Col Pos | last edit ... | [▲ ]■ | line ending | UTF-8 | INS`.
     pub fn editor() -> Self {
         Self::build(true)
     }
@@ -136,16 +140,31 @@ impl StatusBar {
         spacer.set_hexpand(true);
         root.append(&spacer);
 
-        let trailing = if editor {
-            let label = field("●");
+        let (baseline_diff, baseline_diff_spacer, trailing) = if editor {
+            let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+
+            let diff = field("▲");
+            diff.add_css_class("baseline-diff");
+            diff.set_tooltip_text(Some("Compare with baseline"));
+            diff.set_cursor_from_name(Some("pointer"));
+            diff.set_visible(false);
+            indicators.append(&diff);
+
+            let diff_spacer = field(" ");
+            diff_spacer.set_visible(false);
+            indicators.append(&diff_spacer);
+
+            let label = field("■");
             label.add_css_class("trailing-dot");
             label.add_css_class("trailing-clean");
             label.set_tooltip_text(Some("No trailing whitespace"));
-            root.append(&label);
+            indicators.append(&label);
+
+            root.append(&indicators);
             root.append(&separator());
-            Some(label)
+            (Some(diff), Some(diff_spacer), Some(label))
         } else {
-            None
+            (None, None, None)
         };
 
         let ending = field("");
@@ -169,6 +188,8 @@ impl StatusBar {
             cursor,
             last_edit_separator,
             last_edit,
+            baseline_diff,
+            baseline_diff_spacer,
             trailing,
             dot_state: Rc::new(Cell::new(DotState::Clean)),
             alt_held: Cell::new(false),
@@ -260,7 +281,39 @@ impl StatusBar {
         }
     }
 
-    /// The trailing-whitespace dot, for the UI smoke test.
+    /// Show or hide the yellow baseline-diff triangle to the left of the
+    /// whitespace indicator (no-op on a pane bar).
+    pub fn set_baseline_diff(&self, differs: bool) {
+        if let (Some(label), Some(spacer)) = (&self.baseline_diff, &self.baseline_diff_spacer) {
+            label.set_visible(differs);
+            spacer.set_visible(differs);
+        }
+    }
+
+    /// Make the baseline-diff triangle activate `action` on a primary click.
+    pub fn set_baseline_diff_action(&self, action: &str) {
+        let Some(label) = &self.baseline_diff else {
+            return;
+        };
+        let action = action.to_string();
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.connect_released(move |gesture, _, _, _| {
+            let Some(widget) = gesture.widget() else {
+                return;
+            };
+            let _ = widget.activate_action(&action, None);
+        });
+        label.add_controller(click);
+    }
+
+    /// The baseline-diff triangle, for the UI smoke test.
+    #[cfg(test)]
+    pub(crate) fn baseline_diff_label(&self) -> Option<&gtk::Label> {
+        self.baseline_diff.as_ref()
+    }
+
+    /// The trailing-whitespace indicator, for the UI smoke test.
     #[cfg(test)]
     pub(crate) fn trailing_label(&self) -> Option<&gtk::Label> {
         self.trailing.as_ref()

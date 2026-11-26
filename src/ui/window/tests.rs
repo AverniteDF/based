@@ -1339,17 +1339,26 @@ fn gobject_cycles_scenario() {
         "the About dialog tree must be released"
     );
 
-    // Status dot: the click gesture must not keep its host label alive.
+    // Status indicators: the click gestures must not keep their host labels alive.
     let bar = crate::ui::status_bar::StatusBar::editor();
+    bar.set_baseline_diff_action("win.enter-diff");
     bar.set_dot_actions(
         "win.find-next-trailing-whitespace",
         "win.find-next-non-empty-blank-line",
     );
+    let diff = find_widget_with_class(bar.root.upcast_ref::<gtk::Widget>(), "baseline-diff")
+        .expect("baseline diff indicator");
     let dot = find_widget_with_class(bar.root.upcast_ref::<gtk::Widget>(), "trailing-dot")
         .expect("status dot");
+    let weak_diff = diff.downgrade();
     let weak = dot.downgrade();
+    drop(diff);
     drop(dot);
     drop(bar);
+    assert!(
+        weak_diff.upgrade().is_none(),
+        "the baseline diff indicator must be released"
+    );
     assert!(weak.upgrade().is_none(), "the status dot must be released");
 
     // Diff line numbers: the query handler must not keep its renderer alive.
@@ -3023,21 +3032,36 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
 
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path1);
+    window.window.present();
     // DiffPage is lazily instantiated: not built until Diff Mode is entered.
     assert!(window.active_tab().diff_page().is_none());
+    let diff_indicator = window
+        .active_tab()
+        .status
+        .baseline_diff_label()
+        .unwrap()
+        .clone();
+    assert!(!diff_indicator.is_visible());
     window.create_baseline();
+    assert!(!diff_indicator.is_visible());
     window.set_editor_text("changed\n");
     window.persist(None).unwrap();
     assert!(
-        window.active_tab().page().title().starts_with("▲ "),
-        "a tab whose live content differs from its baseline must prefix its title with ▲"
+        !window.active_tab().page().title().starts_with("▲"),
+        "tab titles must not prefix ▲"
     );
-    window.enter_diff();
+    assert!(diff_indicator.is_visible());
+    assert_eq!(diff_indicator.text(), "▲");
+    assert_eq!(
+        diff_indicator.tooltip_text().as_deref(),
+        Some("Compare with baseline")
+    );
+    click_trailing_dot(&diff_indicator);
+    assert!(window.active_tab().diff_active());
     assert!(window.active_tab().diff_page().is_some());
     window.focus_relative(1);
     window.accept_focused();
     assert!(window.has_accepted_diff());
-    window.window.present();
 
     // Save As and Rename are disabled on the Diff Mode tab, while New and Open
     // remain enabled so the user can open additional tabs.
@@ -4388,9 +4412,10 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
         .lookup_action("find-next-non-empty-blank-line")
         .unwrap();
 
-    // A clean document has a green, inert dot and no find action.
+    // A clean document has a green, inert square and no find action.
     window.set_editor_text("a\nb\n");
     window.update_status();
+    assert_eq!(dot.text(), "■");
     assert!(dot.has_css_class("trailing-clean"));
     assert!(!dot.has_css_class("trailing-dirty"));
     assert_eq!(
