@@ -94,6 +94,43 @@ fn list_directory_with_limit(
     Ok(DirectoryListing { entries, truncated })
 }
 
+/// Validate a single-segment name for creating a new file or folder.
+pub fn validate_new_entry_name(input: &str) -> Result<&str, String> {
+    let name = input.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains('\0') || name.contains('/') {
+        return Err("That is not a valid name".to_string());
+    }
+    Ok(name)
+}
+
+/// Create a new empty file directly inside `dir`, refusing to overwrite an
+/// existing entry.
+pub fn create_file(dir: &Path, input: &str) -> Result<PathBuf, String> {
+    let name = validate_new_entry_name(input)?;
+    let target = dir.join(name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(format!("{} already exists.", target.display()));
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|err| format!("{}: {err}", target.display()))?;
+    Ok(fs::canonicalize(&target).unwrap_or(target))
+}
+
+/// Create a new subfolder directly inside `dir`, refusing to overwrite an
+/// existing entry.
+pub fn create_folder(dir: &Path, input: &str) -> Result<PathBuf, String> {
+    let name = validate_new_entry_name(input)?;
+    let target = dir.join(name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(format!("{} already exists.", target.display()));
+    }
+    fs::create_dir(&target).map_err(|err| format!("{}: {err}", target.display()))?;
+    Ok(fs::canonicalize(&target).unwrap_or(target))
+}
+
 fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
     b.is_dir
         .cmp(&a.is_dir)
@@ -241,5 +278,26 @@ mod tests {
                 path: PathBuf::from("/"),
             }]
         );
+    }
+
+    #[test]
+    fn create_file_and_folder_validate_names_and_refuse_overwrite() {
+        let dir = temp_dir("create");
+        assert!(validate_new_entry_name("").is_err());
+        assert!(validate_new_entry_name("   ").is_err());
+        assert!(validate_new_entry_name(".").is_err());
+        assert!(validate_new_entry_name("..").is_err());
+        assert!(validate_new_entry_name("a/b").is_err());
+        assert!(validate_new_entry_name("a\0b").is_err());
+
+        let created_file = create_file(&dir, " notes.md ").unwrap();
+        assert!(created_file.is_file());
+        assert!(create_file(&dir, "notes.md").is_err());
+
+        let created_dir = create_folder(&dir, "sub").unwrap();
+        assert!(created_dir.is_dir());
+        assert!(create_folder(&dir, "sub").is_err());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

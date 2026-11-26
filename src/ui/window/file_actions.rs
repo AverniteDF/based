@@ -907,7 +907,7 @@ impl AppWindow {
     }
 
     /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
-    fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+    pub(super) fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
         if tab.diff_active() {
             return;
         }

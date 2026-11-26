@@ -21,6 +21,7 @@ macro_rules! weak_handler {
 mod clipboard;
 mod diff_actions;
 mod editing;
+mod explorer_actions;
 mod file_actions;
 mod flags;
 mod flash;
@@ -246,6 +247,7 @@ impl AppWindow {
             let open_owner = explorer_owner.clone();
             let folder_owner = explorer_owner.clone();
             let diffs_owner = explorer_owner.clone();
+            let action_owner = explorer_owner.clone();
             ExplorerPanel::new(
                 move |path| {
                     if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
@@ -268,6 +270,11 @@ impl AppWindow {
                             })
                         })
                         .unwrap_or_default()
+                },
+                move |action| {
+                    if let Some(this) = action_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.handle_explorer_action(action);
+                    }
                 },
             )
         };
@@ -343,6 +350,7 @@ impl AppWindow {
         }
         popovers.push(this.explorer.folder_popover.clone());
         popovers.push(this.explorer.diffs_popover.clone());
+        popovers.push(this.explorer.item_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
@@ -719,6 +727,7 @@ impl AppWindow {
         if !visible {
             self.explorer.folder_popover.popdown();
             self.explorer.diffs_popover.popdown();
+            self.explorer.item_popover.popdown();
         }
         self.explorer.root.set_visible(visible);
         self.explorer.set_auto_refresh(visible);

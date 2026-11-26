@@ -110,7 +110,6 @@ impl SnapshotStore {
         write_private(&self.root, &path, text, true)
     }
 
-    #[cfg(test)]
     pub fn delete_for_canonical(&self, canonical: &Path) -> io::Result<()> {
         let path = self.snapshot_path_for_canonical(canonical);
         delete_file_and_prune(&path, &self.root)
@@ -189,6 +188,70 @@ impl SnapshotStore {
         }
         self.transfer(&source, &destination, true, true)?;
         Ok(true)
+    }
+
+    /// Move every baseline stored beneath `old_dir` to its corresponding
+    /// canonical path beneath `new_dir`. Returns the count of moved baselines
+    /// and any per-file errors (leaving failed snapshots in place as orphans).
+    pub fn move_baselines_under(
+        &self,
+        old_dir: &Path,
+        new_dir: &Path,
+    ) -> (usize, Vec<(PathBuf, io::Error)>) {
+        if old_dir == new_dir {
+            return (0, Vec::new());
+        }
+        let start = self.snapshot_path_for_canonical(old_dir);
+        if !start.is_dir() {
+            return (0, Vec::new());
+        }
+        let mut entries = Vec::new();
+        if let Err(err) = walk(&self.root, &start, &mut entries) {
+            return (0, vec![(old_dir.to_path_buf(), err)]);
+        }
+        let mut moved = 0;
+        let mut errors = Vec::new();
+        for entry in entries {
+            let Ok(rel) = entry.live_path.strip_prefix(old_dir) else {
+                continue;
+            };
+            let target = new_dir.join(rel);
+            match self.move_baseline(&entry.live_path, &target) {
+                Ok(true) => moved += 1,
+                Ok(false) => {}
+                Err(err) => errors.push((entry.live_path, err)),
+            }
+        }
+        (moved, errors)
+    }
+
+    /// Delete every baseline stored beneath `canonical_dir`, pruning empty
+    /// directories in the snapshot store.
+    pub fn delete_baselines_under(
+        &self,
+        canonical_dir: &Path,
+    ) -> (usize, Vec<(PathBuf, io::Error)>) {
+        let start = self.snapshot_path_for_canonical(canonical_dir);
+        if !start.is_dir() {
+            return (0, Vec::new());
+        }
+        let mut entries = Vec::new();
+        if let Err(err) = walk(&self.root, &start, &mut entries) {
+            return (0, vec![(canonical_dir.to_path_buf(), err)]);
+        }
+        let mut deleted = 0;
+        let mut errors = Vec::new();
+        for entry in entries {
+            if !entry.live_path.starts_with(canonical_dir) {
+                continue;
+            }
+            match self.delete_snapshot_path(&entry.snapshot_path) {
+                Ok(()) => deleted += 1,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => errors.push((entry.live_path, err)),
+            }
+        }
+        (deleted, errors)
     }
 
     fn transfer(
@@ -809,6 +872,99 @@ mod tests {
             (path == canonical_open).then(|| "edited in buffer\n".to_string())
         });
         assert_eq!(found, expected);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn move_baselines_under_relocates_subtree_and_prunes_empty_dirs() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let old_dir = dir.join("old");
+        let nested = old_dir.join("sub");
+        let new_dir = dir.join("new");
+        let sibling = dir.join("sibling");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+
+        let file_a = old_dir.join("a.md");
+        let file_b = nested.join("b.md");
+        let file_s = sibling.join("s.md");
+        fs::write(&file_a, "a\n").unwrap();
+        fs::write(&file_b, "b\n").unwrap();
+        fs::write(&file_s, "s\n").unwrap();
+
+        let canon_old = old_dir.canonicalize().unwrap();
+        let canon_a = file_a.canonicalize().unwrap();
+        let canon_b = file_b.canonicalize().unwrap();
+        let canon_s = file_s.canonicalize().unwrap();
+        store.write_for_canonical(&canon_a, "base-a\n").unwrap();
+        store.write_for_canonical(&canon_b, "base-b\n").unwrap();
+        store.write_for_canonical(&canon_s, "base-s\n").unwrap();
+
+        fs::rename(&old_dir, &new_dir).unwrap();
+        let canon_new = new_dir.canonicalize().unwrap();
+
+        let (moved, errors) = store.move_baselines_under(&canon_old, &canon_new);
+        assert_eq!(moved, 2);
+        assert!(errors.is_empty());
+        assert!(!store.has_for_canonical(&canon_a));
+        assert!(!store.has_for_canonical(&canon_b));
+        assert!(!store.snapshot_path_for_canonical(&canon_old).exists());
+        assert_eq!(
+            store
+                .read_for_canonical(&canon_new.join("a.md"))
+                .unwrap()
+                .as_deref(),
+            Some("base-a\n")
+        );
+        assert_eq!(
+            store
+                .read_for_canonical(&canon_new.join("sub/b.md"))
+                .unwrap()
+                .as_deref(),
+            Some("base-b\n")
+        );
+        assert_eq!(
+            store.read_for_canonical(&canon_s).unwrap().as_deref(),
+            Some("base-s\n")
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delete_baselines_under_removes_subtree_and_keeps_siblings() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let target = dir.join("target");
+        let nested = target.join("sub");
+        let sibling = dir.join("sibling");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+
+        let file_a = target.join("a.md");
+        let file_b = nested.join("b.md");
+        let file_s = sibling.join("s.md");
+        fs::write(&file_a, "a\n").unwrap();
+        fs::write(&file_b, "b\n").unwrap();
+        fs::write(&file_s, "s\n").unwrap();
+
+        let canon_target = target.canonicalize().unwrap();
+        let canon_a = file_a.canonicalize().unwrap();
+        let canon_b = file_b.canonicalize().unwrap();
+        let canon_s = file_s.canonicalize().unwrap();
+        store.write_for_canonical(&canon_a, "base-a\n").unwrap();
+        store.write_for_canonical(&canon_b, "base-b\n").unwrap();
+        store.write_for_canonical(&canon_s, "base-s\n").unwrap();
+
+        let (deleted, errors) = store.delete_baselines_under(&canon_target);
+        assert_eq!(deleted, 2);
+        assert!(errors.is_empty());
+        assert!(!store.has_for_canonical(&canon_a));
+        assert!(!store.has_for_canonical(&canon_b));
+        assert!(!store.snapshot_path_for_canonical(&canon_target).exists());
+        assert!(store.has_for_canonical(&canon_s));
 
         let _ = fs::remove_dir_all(dir);
     }

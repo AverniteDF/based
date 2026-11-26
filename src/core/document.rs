@@ -128,6 +128,12 @@ impl Document {
         Ok(())
     }
 
+    /// Update the document's canonical path after an ancestor directory was
+    /// renamed or moved on disk, without altering text, dirty state or mtime.
+    pub fn retarget_path(&mut self, new_path: PathBuf) {
+        self.path = Some(new_path);
+    }
+
     fn record_copy(&mut self, copy: super::fsutil::CopiedFile) {
         // Only acknowledge the destination if its bytes came from the version
         // we already knew. Otherwise force an external-change check.

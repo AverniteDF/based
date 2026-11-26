@@ -23,11 +23,22 @@ const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 
 type ListDiffsCallback = Rc<dyn Fn(&Path) -> Vec<PathBuf>>;
 
+pub(crate) enum ExplorerAction {
+    OpenAsRoot(PathBuf),
+    NewFile { parent_dir: PathBuf },
+    NewFolder { parent_dir: PathBuf },
+    Rename { path: PathBuf, is_dir: bool },
+    CopyName(PathBuf),
+    CopyFullPath(PathBuf),
+    Delete { path: PathBuf, is_dir: bool },
+}
+
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
     pub(crate) top_bar: gtk::Box,
     pub(crate) folder_popover: gtk::Popover,
     pub(crate) diffs_popover: gtk::Popover,
+    pub(crate) item_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
     #[cfg(test)]
@@ -37,6 +48,7 @@ pub(crate) struct ExplorerPanel {
     diffs_count_label: gtk::Label,
     folder_label: gtk::Label,
     pub(crate) hidden_toggle_button: gtk::Button,
+    scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
     show_hidden: Cell<bool>,
@@ -49,6 +61,9 @@ pub(crate) struct ExplorerPanel {
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
     on_list_diffs: ListDiffsCallback,
+    on_action: Rc<dyn Fn(ExplorerAction)>,
+    #[cfg(test)]
+    last_delete_button: RefCell<Option<gtk::Button>>,
 }
 
 impl ExplorerPanel {
@@ -56,6 +71,7 @@ impl ExplorerPanel {
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
         on_list_diffs: impl Fn(&Path) -> Vec<PathBuf> + 'static,
+        on_action: impl Fn(ExplorerAction) + 'static,
     ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-panel");
@@ -132,6 +148,18 @@ impl ExplorerPanel {
         scroller.set_hexpand(true);
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
+        let item_popover = gtk::Popover::new();
+        item_popover.add_css_class("explorer-item-popover");
+        item_popover.set_parent(&scroller);
+        {
+            let popover = item_popover.clone();
+            scroller.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_bar.add_css_class("status-bar");
 
@@ -193,6 +221,7 @@ impl ExplorerPanel {
             top_bar,
             folder_popover,
             diffs_popover,
+            item_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
             #[cfg(test)]
@@ -202,6 +231,7 @@ impl ExplorerPanel {
             diffs_count_label,
             folder_label,
             hidden_toggle_button,
+            scroller: scroller.clone(),
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
             show_hidden: Cell::new(false),
@@ -214,6 +244,9 @@ impl ExplorerPanel {
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
             on_list_diffs: Rc::new(on_list_diffs),
+            on_action: Rc::new(on_action),
+            #[cfg(test)]
+            last_delete_button: RefCell::new(None),
         });
 
         {
@@ -250,6 +283,43 @@ impl ExplorerPanel {
                     this.activate_row(pos);
                 }
             });
+        }
+
+        {
+            let gesture = gtk::GestureClick::new();
+            gesture.set_button(3);
+            gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&this);
+            gesture.connect_pressed(move |gesture, _, x, y| {
+                if let Some(this) = weak.upgrade()
+                    && this.open_context_popover_at(x, y)
+                {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+            scroller.add_controller(gesture);
+        }
+
+        {
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&this);
+            keys.connect_key_pressed(move |_, key, _, state| {
+                let mods = state
+                    & (gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::SHIFT_MASK
+                        | gdk::ModifierType::ALT_MASK
+                        | gdk::ModifierType::SUPER_MASK);
+                if mods.is_empty()
+                    && key == gdk::Key::Delete
+                    && let Some(this) = weak.upgrade()
+                    && this.open_armed_delete_for_selected()
+                {
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            list_view.add_controller(keys);
         }
 
         this
@@ -557,14 +627,47 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn refresh(&self) {
+        let expanded = self.expanded_directories();
+        self.refresh_preserving_expanded(&expanded);
+    }
+
+    /// Refresh the tree while rewriting any expanded directory paths beneath
+    /// `old_dir` to `new_dir` so expanded subtrees stay open after a folder
+    /// rename or move.
+    pub(crate) fn refresh_after_dir_rename(&self, old_dir: &Path, new_dir: &Path) {
+        let expanded: Vec<PathBuf> = self
+            .expanded_directories()
+            .into_iter()
+            .map(|dir| {
+                if let Ok(rel) = dir.strip_prefix(old_dir) {
+                    new_dir.join(rel)
+                } else {
+                    dir
+                }
+            })
+            .collect();
+        self.refresh_preserving_expanded(&expanded);
+    }
+
+    /// Refresh the tree and ensure `dir` (when inside the current root) is
+    /// expanded so a newly created child is immediately visible.
+    pub(crate) fn refresh_and_expand(&self, dir: &Path) {
+        let mut expanded = self.expanded_directories();
+        if !expanded.iter().any(|existing| existing == dir) {
+            expanded.push(dir.to_path_buf());
+        }
+        self.refresh_preserving_expanded(&expanded);
+    }
+
+    fn refresh_preserving_expanded(&self, expanded: &[PathBuf]) {
+        self.item_popover.popdown();
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
         };
-        let expanded = self.expanded_directories();
         let show_hidden = self.show_hidden.get();
         if let Ok(listing) = explorer::list_directory(&root, show_hidden) {
             self.install_tree_model(listing.entries);
-            self.restore_expanded_directories(&expanded);
+            self.restore_expanded_directories(expanded);
             let snapshot = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = snapshot;
             let highlighted = self.last_highlighted_path.borrow().clone();
@@ -742,9 +845,255 @@ impl ExplorerPanel {
         selection.set_selected(gtk::INVALID_LIST_POSITION);
     }
 
+    fn open_context_popover_at(&self, x: f64, y: f64) -> bool {
+        if self.item_popover.is_visible() {
+            self.item_popover.popdown();
+        }
+        let Some(root) = self.root_folder.borrow().clone() else {
+            return false;
+        };
+        let rect = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+        match row_at_point(&self.scroller, x, y) {
+            RowHit::Ignore => false,
+            RowHit::Row(tree_row) => {
+                if let Some(selection) = self.selection.borrow().as_ref() {
+                    selection.set_selected(tree_row.position());
+                }
+                let Some(entry) = entry_from_tree_row(&tree_row) else {
+                    return false;
+                };
+                self.popup_item_popover(&entry, &rect, false);
+                true
+            }
+            RowHit::Empty => {
+                self.popup_empty_popover(&root, &rect);
+                true
+            }
+        }
+    }
+
+    /// Open the item popover for the currently selected row with its Delete
+    /// trashcan already armed and focused.
+    pub(crate) fn open_armed_delete_for_selected(&self) -> bool {
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            return false;
+        };
+        let pos = selection.selected();
+        if pos == gtk::INVALID_LIST_POSITION {
+            return false;
+        }
+        let Some(tree_row) = tree_model.row(pos) else {
+            return false;
+        };
+        let Some(entry) = entry_from_tree_row(&tree_row) else {
+            return false;
+        };
+        let rect = row_bounds_in_scroller(&self.list_view, &self.scroller, pos)
+            .unwrap_or_else(|| gdk::Rectangle::new(12, 12, 1, 1));
+        self.popup_item_popover(&entry, &rect, true);
+        true
+    }
+
+    fn popup_item_popover(&self, entry: &ExplorerEntry, rect: &gdk::Rectangle, delete_armed: bool) {
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+
+        let popover = self.item_popover.clone();
+        let on_action = self.on_action.clone();
+        let add_button = |label: &str, action: ExplorerAction| {
+            let btn = popover_action_button(label);
+            let popover = popover.clone();
+            let on_action = on_action.clone();
+            let action = RefCell::new(Some(action));
+            btn.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(action) = action.borrow_mut().take() {
+                    on_action(action);
+                }
+            });
+            content.append(&btn);
+        };
+
+        if entry.is_dir {
+            add_button(
+                "Open as Root",
+                ExplorerAction::OpenAsRoot(entry.path.clone()),
+            );
+            add_button(
+                "New File…",
+                ExplorerAction::NewFile {
+                    parent_dir: entry.path.clone(),
+                },
+            );
+            add_button(
+                "New Folder…",
+                ExplorerAction::NewFolder {
+                    parent_dir: entry.path.clone(),
+                },
+            );
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        }
+
+        add_button(
+            "Rename or Move…",
+            ExplorerAction::Rename {
+                path: entry.path.clone(),
+                is_dir: entry.is_dir,
+            },
+        );
+        add_button(
+            if entry.is_dir {
+                "Copy folder name"
+            } else {
+                "Copy file name"
+            },
+            ExplorerAction::CopyName(entry.path.clone()),
+        );
+        add_button(
+            "Copy full path",
+            ExplorerAction::CopyFullPath(entry.path.clone()),
+        );
+
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let delete_label = gtk::Label::new(Some("Delete"));
+        delete_label.set_xalign(0.0);
+        delete_label.set_hexpand(true);
+        delete_label.set_margin_start(8);
+
+        let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+        delete_btn.add_css_class("flat");
+        delete_btn.set_valign(gtk::Align::Center);
+        delete_btn.set_tooltip_text(Some("Move to Trash"));
+
+        let armed = Rc::new(Cell::new(delete_armed));
+        if delete_armed {
+            delete_btn.add_css_class("error");
+        }
+        {
+            let popover = self.item_popover.clone();
+            let on_action = self.on_action.clone();
+            let path = entry.path.clone();
+            let is_dir = entry.is_dir;
+            let armed = armed.clone();
+            delete_btn.connect_clicked(move |btn| {
+                if armed.get() {
+                    armed.set(false);
+                    popover.popdown();
+                    on_action(ExplorerAction::Delete {
+                        path: path.clone(),
+                        is_dir,
+                    });
+                } else {
+                    armed.set(true);
+                    btn.add_css_class("error");
+                }
+            });
+        }
+        delete_row.append(&delete_label);
+        delete_row.append(&delete_btn);
+        content.append(&delete_row);
+
+        #[cfg(test)]
+        {
+            *self.last_delete_button.borrow_mut() = Some(delete_btn.clone());
+        }
+
+        self.item_popover.set_child(Some(&content));
+        self.item_popover.set_pointing_to(Some(rect));
+        self.item_popover.popup();
+
+        if delete_armed {
+            let btn = delete_btn.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(btn) = btn.upgrade() {
+                    btn.grab_focus();
+                }
+            });
+        }
+    }
+
+    fn popup_empty_popover(&self, root: &Path, rect: &gdk::Rectangle) {
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+
+        let popover = self.item_popover.clone();
+        let on_action = self.on_action.clone();
+        let add_button = |label: &str, action: ExplorerAction| {
+            let btn = popover_action_button(label);
+            let popover = popover.clone();
+            let on_action = on_action.clone();
+            let action = RefCell::new(Some(action));
+            btn.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(action) = action.borrow_mut().take() {
+                    on_action(action);
+                }
+            });
+            content.append(&btn);
+        };
+
+        add_button(
+            "New File…",
+            ExplorerAction::NewFile {
+                parent_dir: root.to_path_buf(),
+            },
+        );
+        add_button(
+            "New Folder…",
+            ExplorerAction::NewFolder {
+                parent_dir: root.to_path_buf(),
+            },
+        );
+
+        #[cfg(test)]
+        {
+            *self.last_delete_button.borrow_mut() = None;
+        }
+
+        self.item_popover.set_child(Some(&content));
+        self.item_popover.set_pointing_to(Some(rect));
+        self.item_popover.popup();
+    }
+
     #[cfg(test)]
     pub(crate) fn tree_model(&self) -> Option<gtk::TreeListModel> {
         self.tree_model.borrow().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selection_model(&self) -> Option<gtk::SingleSelection> {
+        self.selection.borrow().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_context_popover_at_for_test(&self, x: f64, y: f64) -> bool {
+        self.open_context_popover_at(x, y)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_delete_button_for_test(&self) -> Option<gtk::Button> {
+        self.last_delete_button.borrow().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_bounds_for_test(&self, pos: u32) -> Option<gdk::Rectangle> {
+        row_bounds_in_scroller(&self.list_view, &self.scroller, pos)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scroller_size_for_test(&self) -> (i32, i32) {
+        (self.scroller.width(), self.scroller.height())
     }
 
     #[cfg(test)]
@@ -779,6 +1128,89 @@ impl ExplorerPanel {
     pub(crate) fn folder_button_text(&self) -> String {
         self.folder_label.text().to_string()
     }
+}
+
+enum RowHit {
+    Row(gtk::TreeListRow),
+    Empty,
+    Ignore,
+}
+
+fn row_at_point(scroller: &gtk::ScrolledWindow, x: f64, y: f64) -> RowHit {
+    let mut current = scroller.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = current {
+        if widget.is::<gtk::Scrollbar>() {
+            return RowHit::Ignore;
+        }
+        if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+            return match expander.list_row() {
+                Some(row) => RowHit::Row(row),
+                None => RowHit::Empty,
+            };
+        }
+        if widget.css_name() == "row"
+            && let Some(expander) = widget
+                .first_child()
+                .and_then(|child| child.downcast::<gtk::TreeExpander>().ok())
+            && let Some(row) = expander.list_row()
+        {
+            return RowHit::Row(row);
+        }
+        if widget == *scroller {
+            break;
+        }
+        current = widget.parent();
+    }
+    RowHit::Empty
+}
+
+fn entry_from_tree_row(tree_row: &gtk::TreeListRow) -> Option<ExplorerEntry> {
+    let boxed = tree_row
+        .item()
+        .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())?;
+    let entry = boxed.borrow::<ExplorerEntry>().clone();
+    Some(entry)
+}
+
+fn row_bounds_in_scroller(
+    list_view: &gtk::ListView,
+    scroller: &gtk::ScrolledWindow,
+    pos: u32,
+) -> Option<gdk::Rectangle> {
+    let mut stack = vec![list_view.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = stack.pop() {
+        if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+            && expander.list_row().is_some_and(|row| row.position() == pos)
+        {
+            let bounds = widget.compute_bounds(scroller)?;
+            return Some(gdk::Rectangle::new(
+                bounds.x() as i32,
+                bounds.y() as i32,
+                bounds.width().max(1.0) as i32,
+                bounds.height().max(1.0) as i32,
+            ));
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+    None
+}
+
+fn popover_action_button(text: &str) -> gtk::Button {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    let button = gtk::Button::new();
+    button.set_child(Some(&label));
+    button.add_css_class("flat");
+    button.add_css_class("explorer-item-action");
+    button.set_focus_on_click(false);
+    button.set_halign(gtk::Align::Fill);
+    button.set_hexpand(true);
+    button
 }
 
 fn store_from_entries(entries: Vec<ExplorerEntry>) -> gio::ListStore {

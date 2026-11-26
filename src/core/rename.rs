@@ -34,6 +34,8 @@ pub enum RenameError {
     MissingFolder(PathBuf),
     /// Another file already has the destination path.
     TargetExists(PathBuf),
+    /// A folder cannot be moved into itself or one of its descendants.
+    IntoSelf,
     Io(io::Error),
 }
 
@@ -50,6 +52,7 @@ impl fmt::Display for RenameError {
             RenameError::TargetExists(path) => {
                 write!(f, "{} already exists.", path.display())
             }
+            RenameError::IntoSelf => write!(f, "A folder cannot be moved into itself."),
             RenameError::Io(err) => write!(f, "{err}"),
         }
     }
@@ -154,6 +157,90 @@ pub fn rename_document(
         Ok(false) => BaselineMove::None,
         Err(err) => BaselineMove::Failed(err),
     })
+}
+
+/// What happened to baselines under a renamed or moved folder.
+#[derive(Debug)]
+pub struct FolderBaselineMove {
+    pub failed: Vec<(PathBuf, io::Error)>,
+}
+
+/// Work out the new canonical path for directory `current` from `input`,
+/// refusing moves into `current` or any of its descendants.
+pub fn plan_directory(current: &Path, input: &str) -> Result<PathBuf, RenameError> {
+    let planned = plan(current, input)?;
+    if planned.starts_with(current) {
+        return Err(RenameError::IntoSelf);
+    }
+    Ok(planned)
+}
+
+/// Rename or move an unopened file on disk according to `input` and carry its
+/// baseline along. Symlinks are renamed in place without touching their target
+/// or its baseline.
+pub fn rename_file_path(
+    old_path: &Path,
+    store: &SnapshotStore,
+    input: &str,
+) -> Result<(PathBuf, BaselineMove), RenameError> {
+    let meta = fs::symlink_metadata(old_path).map_err(RenameError::Io)?;
+    if meta.file_type().is_symlink() {
+        let planned = plan(old_path, input)?;
+        if fs::symlink_metadata(&planned).is_ok() {
+            return Err(RenameError::TargetExists(planned));
+        }
+        fs::rename(old_path, &planned).map_err(RenameError::Io)?;
+        return Ok((planned, BaselineMove::None));
+    }
+
+    let old = fs::canonicalize(old_path).map_err(RenameError::Io)?;
+    let new = plan(&old, input)?;
+    if fs::symlink_metadata(&new).is_ok() {
+        return Err(RenameError::TargetExists(new));
+    }
+    super::fsutil::move_file(&old, &new).map_err(|err| {
+        if err.kind() == io::ErrorKind::AlreadyExists {
+            RenameError::TargetExists(new.clone())
+        } else {
+            RenameError::Io(err)
+        }
+    })?;
+    let renamed = fs::canonicalize(&new).unwrap_or(new);
+    let baseline = match store.move_baseline(&old, &renamed) {
+        Ok(true) => BaselineMove::Moved,
+        Ok(false) => BaselineMove::None,
+        Err(err) => BaselineMove::Failed(err),
+    };
+    Ok((renamed, baseline))
+}
+
+/// Rename or move a folder on disk according to `input` and move all baselines
+/// stored beneath it. Symlinks to directories are renamed as links without
+/// moving their target's baselines.
+pub fn rename_directory_path(
+    old_path: &Path,
+    store: &SnapshotStore,
+    input: &str,
+) -> Result<(PathBuf, FolderBaselineMove), RenameError> {
+    let meta = fs::symlink_metadata(old_path).map_err(RenameError::Io)?;
+    if meta.file_type().is_symlink() {
+        let planned = plan(old_path, input)?;
+        if fs::symlink_metadata(&planned).is_ok() {
+            return Err(RenameError::TargetExists(planned));
+        }
+        fs::rename(old_path, &planned).map_err(RenameError::Io)?;
+        return Ok((planned, FolderBaselineMove { failed: Vec::new() }));
+    }
+
+    let old = fs::canonicalize(old_path).map_err(RenameError::Io)?;
+    let new = plan_directory(&old, input)?;
+    if fs::symlink_metadata(&new).is_ok() {
+        return Err(RenameError::TargetExists(new));
+    }
+    fs::rename(&old, &new).map_err(RenameError::Io)?;
+    let renamed = fs::canonicalize(&new).unwrap_or(new);
+    let (_, failed) = store.move_baselines_under(&old, &renamed);
+    Ok((renamed, FolderBaselineMove { failed }))
 }
 
 #[cfg(test)]
@@ -372,6 +459,92 @@ mod tests {
         fs::write(&blocker, "b\n").unwrap();
         let err = plan(&current, "blocker.md/new.md").unwrap_err();
         assert!(matches!(err, RenameError::MissingFolder(_)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plan_directory_refuses_moving_into_self_or_descendant() {
+        let dir = test_dir();
+        let folder = dir.join("folder");
+        let child = folder.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let err = plan_directory(&folder, "folder/child/moved").unwrap_err();
+        assert!(matches!(err, RenameError::IntoSelf));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rename_directory_moves_folder_and_nested_baselines() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let folder = dir.join("alpha");
+        let sub = folder.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("note.md");
+        fs::write(&file, "live\n").unwrap();
+        let old_file = file.canonicalize().unwrap();
+        store.write_for_canonical(&old_file, "base\n").unwrap();
+
+        let (new_dir, outcome) = rename_directory_path(&folder, &store, "beta").unwrap();
+        assert_eq!(new_dir, dir.join("beta"));
+        assert!(outcome.failed.is_empty());
+        assert!(!folder.exists());
+        assert!(!store.has_for_canonical(&old_file));
+        assert_eq!(
+            store
+                .read_for_canonical(&new_dir.join("nested/note.md"))
+                .unwrap()
+                .as_deref(),
+            Some("base\n")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rename_file_path_moves_unopened_file_and_baseline() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let file = dir.join("one.md");
+        fs::write(&file, "hello\n").unwrap();
+        let old = file.canonicalize().unwrap();
+        store.write_for_canonical(&old, "base\n").unwrap();
+
+        let (new_path, outcome) = rename_file_path(&file, &store, "two.md").unwrap();
+        assert_eq!(new_path, dir.join("two.md"));
+        assert!(matches!(outcome, BaselineMove::Moved));
+        assert!(!store.has_for_canonical(&old));
+        assert_eq!(
+            store.read_for_canonical(&new_path).unwrap().as_deref(),
+            Some("base\n")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_rename_moves_link_without_touching_target_baseline() {
+        use std::os::unix::fs::symlink;
+
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let target = dir.join("real.md");
+        fs::write(&target, "real\n").unwrap();
+        let canon_target = target.canonicalize().unwrap();
+        store.write_for_canonical(&canon_target, "base\n").unwrap();
+
+        let link = dir.join("link.md");
+        symlink(&target, &link).unwrap();
+
+        let (renamed, outcome) = rename_file_path(&link, &store, "link2.md").unwrap();
+        assert_eq!(renamed, dir.join("link2.md"));
+        assert!(matches!(outcome, BaselineMove::None));
+        assert!(
+            fs::symlink_metadata(&renamed)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(store.has_for_canonical(&canon_target));
         let _ = fs::remove_dir_all(dir);
     }
 }

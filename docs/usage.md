@@ -38,7 +38,18 @@
   from their baseline; clicking it opens a popover listing those files so you
   can open them directly) and a right-aligned **Hidden Files** eye toggle.
   Clicking a directory expands/collapses it; clicking a file opens it in a tab
-  (or focuses its existing tab). When a folder is open in the Folder Sidebar,
+  (or focuses its existing tab). Right-clicking a file opens a popover with
+  **Rename or Move…**, **Copy file name**, **Copy full path**, and a
+  **Delete** row whose trashcan button requires two clicks (arming red on the
+  first click, moving to Trash on the second). Right-clicking a folder adds
+  **Open as Root**, **New File…**, and **New Folder…**; right-clicking empty
+  space in the list opens a **New File…** / **New Folder…** popover for the
+  root folder. Pressing **Delete** while a sidebar row is selected opens its
+  popover with the trashcan button already armed and focused. Renaming or
+  moving a file or folder carries along its baseline(s) and updates any open
+  tabs; moving an item to Trash deletes its associated baseline(s) and closes
+  clean tabs for it automatically while keeping dirty tabs open (blocked while
+  an affected tab is in Diff Mode). When a folder is open in the Folder Sidebar,
   **Find in Files…** defaults to that folder.
 
 ## Using the editor

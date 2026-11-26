@@ -222,6 +222,7 @@ fn gtk_window_smoke() {
     recent_trash_scenario(&app, &dir, &store);
     per_tab_diff_mode_scenario(&app, &dir, &store);
     explorer_panel_scenario(&app, &dir, &store);
+    explorer_context_actions_scenario(&app, &dir, &store);
     theme_scenario(&app, &store);
     focused_line_number_color_scenario(&app, &dir, &store);
     font_appearance_scenario(&app, &store);
@@ -253,6 +254,165 @@ fn gtk_window_smoke() {
     assert!(app.windows().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
     std::fs::remove_dir_all(theme_dir).unwrap();
+}
+
+fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let root = dir.join("explorer-context");
+    let sub = root.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let file_clean = root.join("clean.md");
+    let file_dirty = root.join("dirty.md");
+    let file_nested = sub.join("nested.md");
+    std::fs::write(&file_clean, "clean\n").unwrap();
+    std::fs::write(&file_dirty, "dirty\n").unwrap();
+    std::fs::write(&file_nested, "nested\n").unwrap();
+
+    let canon_clean = file_clean.canonicalize().unwrap();
+    let canon_dirty = file_dirty.canonicalize().unwrap();
+    let canon_nested = file_nested.canonicalize().unwrap();
+    store
+        .write_for_canonical(&canon_clean, "base-clean\n")
+        .unwrap();
+    store
+        .write_for_canonical(&canon_dirty, "base-dirty\n")
+        .unwrap();
+    store
+        .write_for_canonical(&canon_nested, "base-nested\n")
+        .unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.set_explorer_folder(&root);
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    window.explorer.item_popover.set_autohide(false);
+
+    // Entries sorted: sub (0), clean.md (1), dirty.md (2).
+    let row_clean_bounds = window
+        .explorer
+        .row_bounds_for_test(1)
+        .expect("clean.md row should have bounds");
+    let click_x = f64::from(row_clean_bounds.x() + 12);
+    let click_y = f64::from(row_clean_bounds.y() + row_clean_bounds.height() / 2);
+
+    // Right-clicking a file opens the item popover with an unarmed Delete button.
+    assert!(
+        window
+            .explorer
+            .open_context_popover_at_for_test(click_x, click_y)
+    );
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let delete_btn = window
+        .explorer
+        .last_delete_button_for_test()
+        .expect("file popover should have a Delete button");
+    assert!(!delete_btn.has_css_class("error"));
+    // First click arms it without deleting.
+    delete_btn.emit_clicked();
+    assert!(delete_btn.has_css_class("error"));
+    assert!(file_clean.exists());
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+
+    // Pressing Delete while a row is selected opens the popover already armed.
+    window.explorer.selection_model().unwrap().set_selected(1);
+    assert!(window.explorer.open_armed_delete_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let armed_btn = window
+        .explorer
+        .last_delete_button_for_test()
+        .expect("armed popover should have a Delete button");
+    assert!(armed_btn.has_css_class("error"));
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+
+    // Right-clicking empty space below the rows opens the New File / New Folder popover.
+    let (scroller_w, scroller_h) = window.explorer.scroller_size_for_test();
+    assert!(
+        window.explorer.open_context_popover_at_for_test(
+            f64::from(scroller_w / 2),
+            f64::from(scroller_h - 10)
+        )
+    );
+    wait_for(|| window.explorer.item_popover.is_visible());
+    assert!(window.explorer.last_delete_button_for_test().is_none());
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+
+    // Creating a file and folder from the sidebar.
+    window.create_explorer_folder(&root, "created_dir");
+    assert!(root.join("created_dir").is_dir());
+    window.create_explorer_file(&root.join("created_dir"), "created.md");
+    assert!(root.join("created_dir/created.md").is_file());
+    assert_eq!(
+        window.active_tab().path_for_snapshot(),
+        Some(root.join("created_dir/created.md").canonicalize().unwrap())
+    );
+
+    // Open nested.md in a tab, edit it (dirty), then rename its parent folder `sub` -> `renamed_sub`.
+    AppWindow::open_path(&window, &file_nested);
+    let nested_tab = window.active_tab();
+    nested_tab.editor_buffer.set_text("nested edited\n");
+    assert!(nested_tab.flags.dirty.get());
+
+    window.rename_explorer_folder(&sub, "renamed_sub");
+    let renamed_sub = root.join("renamed_sub");
+    let renamed_nested = renamed_sub.join("nested.md").canonicalize().unwrap();
+    assert!(!sub.exists());
+    assert!(renamed_sub.is_dir());
+    assert_eq!(nested_tab.path_for_snapshot(), Some(renamed_nested.clone()));
+    assert!(nested_tab.flags.dirty.get());
+    assert!(!store.has_for_canonical(&canon_nested));
+    assert_eq!(
+        store
+            .read_for_canonical(&renamed_nested)
+            .unwrap()
+            .as_deref(),
+        Some("base-nested\n")
+    );
+
+    // Entering Diff Mode on nested.md blocks renaming its parent folder.
+    window.enter_diff();
+    assert!(nested_tab.diff_active());
+    window.rename_explorer_folder(&renamed_sub, "blocked_sub");
+    assert!(renamed_sub.is_dir());
+    assert!(!root.join("blocked_sub").exists());
+    // Dismiss the error dialog and exit Diff Mode.
+    if let Some(dialog) = window.window.visible_dialog() {
+        dialog.force_close();
+    }
+    window.exit_diff();
+
+    // Open clean.md and dirty.md (making dirty.md dirty) to test Trash behavior.
+    AppWindow::open_path(&window, &file_clean);
+    let clean_tab = window.active_tab();
+    AppWindow::open_path(&window, &file_dirty);
+    let dirty_tab = window.active_tab();
+    dirty_tab.editor_buffer.set_text("unsaved edit\n");
+    assert!(dirty_tab.flags.dirty.get());
+
+    // Probe whether this filesystem supports gio::File::trash (e.g. /tmp on tmpfs may not).
+    let probe = root.join("trash-probe.tmp");
+    std::fs::write(&probe, "probe").unwrap();
+    let trash_supported = gtk::gio::File::for_path(&probe)
+        .trash(None::<&gtk::gio::Cancellable>)
+        .is_ok();
+    let _ = std::fs::remove_file(&probe);
+
+    if trash_supported {
+        // Trashing clean.md removes its baseline and closes its clean tab automatically.
+        window.trash_explorer_entry(&file_clean, false);
+        assert!(!file_clean.exists());
+        assert!(!store.has_for_canonical(&canon_clean));
+        assert!(window.tab_by_id(clean_tab.id).is_none());
+
+        // Trashing dirty.md removes its baseline but keeps the dirty tab open.
+        window.trash_explorer_entry(&file_dirty, false);
+        assert!(!file_dirty.exists());
+        assert!(!store.has_for_canonical(&canon_dirty));
+        assert!(window.tab_by_id(dirty_tab.id).is_some());
+    }
+
+    window.window.destroy();
 }
 
 fn async_dialog_ownership_scenario(app: &adw::Application, store: &SnapshotStore) {
