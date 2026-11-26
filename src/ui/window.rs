@@ -926,23 +926,17 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             return;
         };
-        tab.refresh_baseline_cache(&self.store);
+        let differs = tab.refresh_baseline_differs(&self.store);
 
         let has_path = tab.doc.borrow().path().is_some();
         let has_baseline = tab.baseline_exists(&self.store);
-        let differs = has_baseline
-            && tab.status_state.measure(
-                || tab.buffer_text(),
-                |text, _| tab.baseline_differs_from(text),
-            );
-        tab.baseline_differs.set(differs);
 
         let diff_active = tab.diff_active();
         let suggested = save_as_suggested(has_path);
         self.diff_button.set_sensitive(review_enabled(
             has_path,
             has_baseline,
-            tab.baseline_differs.get(),
+            differs,
             diff_active,
         ));
 
@@ -994,6 +988,7 @@ impl AppWindow {
     pub(super) fn invalidate_all_baseline_caches(&self) {
         for tab in self.tabs.borrow().iter() {
             tab.invalidate_baseline_cache();
+            tab.refresh_baseline_differs(&self.store);
         }
         self.refresh_explorer_diffs();
     }

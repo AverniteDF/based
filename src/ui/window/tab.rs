@@ -22,7 +22,7 @@ use crate::ui::gutter_selection;
 use crate::ui::status_bar::{EditMode, StatusBar};
 use crate::ui::theme;
 
-use super::{flags, menus, search, status, title_text};
+use super::{flags, menus, search, status};
 
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -221,15 +221,25 @@ impl DocumentTab {
             .unwrap_or_else(|| "Untitled".to_string())
     }
 
-    /// Sync the `adw::TabPage` title, tooltip and Diff Mode icon.
+    /// Sync the `adw::TabPage` title (including dirty dot and baseline-diff
+    /// triangle) and tooltip.
     pub(super) fn update_tab_page(&self) {
         let Some(page) = self.page.get() else {
             return;
         };
         let name = self.display_name();
-        let is_dirty = self.flags.dirty.get();
-        let is_ro = self.flags.read_only.get();
-        page.set_title(&title_text(&name, is_dirty, is_ro));
+        let prefix = match (self.baseline_differs.get(), self.flags.dirty.get()) {
+            (true, true) => "▲ ●  ",
+            (true, false) => "▲  ",
+            (false, true) => "●  ",
+            (false, false) => "",
+        };
+        let read_only = if self.flags.read_only.get() {
+            " (Read-Only)"
+        } else {
+            ""
+        };
+        page.set_title(&format!("{prefix}{name}{read_only}"));
         let tooltip = self
             .doc
             .borrow()
@@ -237,11 +247,21 @@ impl DocumentTab {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         page.set_tooltip(&tooltip);
-        if self.diff_active() {
-            page.set_icon(Some(&gio::ThemedIcon::new("document-edit-symbolic")));
-        } else {
-            page.set_icon(None::<&gio::Icon>);
+    }
+
+    /// Recompute `baseline_differs` for this tab and sync its tab-bar icon.
+    pub(super) fn refresh_baseline_differs(&self, store: &SnapshotStore) -> bool {
+        self.refresh_baseline_cache(store);
+        let has_baseline = self.baseline_exists(store);
+        let differs = has_baseline
+            && self.status_state.measure(
+                || self.buffer_text(),
+                |text, _| self.baseline_differs_from(text),
+            );
+        if self.baseline_differs.replace(differs) != differs {
+            self.update_tab_page();
         }
+        differs
     }
 
     pub(super) fn edit_mode(&self) -> EditMode {

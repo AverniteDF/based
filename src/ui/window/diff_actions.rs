@@ -491,6 +491,7 @@ impl AppWindow {
                 }
             }
             self.update_diff_timestamps_for(tab);
+            tab.refresh_baseline_differs(&self.store);
             self.refresh_explorer_diffs();
         }
     }

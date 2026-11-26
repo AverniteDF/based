@@ -2564,6 +2564,10 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.create_baseline();
     window.set_editor_text("changed\n");
     window.persist(None).unwrap();
+    assert!(
+        window.active_tab().page().title().starts_with("▲ "),
+        "a tab whose live content differs from its baseline must prefix its title with ▲"
+    );
     window.enter_diff();
     assert!(window.active_tab().diff_page().is_some());
     window.focus_relative(1);
