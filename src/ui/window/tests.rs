@@ -3140,8 +3140,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.default_search_folder(), canonical_root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root");
-    assert_eq!(window.explorer.diffs_text(), "▲");
+    assert_eq!(window.explorer.diffs_text(), "△");
     assert!(!window.explorer.diffs_is_dirty());
+    assert_eq!(
+        window.explorer.diffs_button.tooltip_text().as_deref(),
+        Some("No baselines")
+    );
     assert_eq!(
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
@@ -3222,6 +3226,17 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.explorer.hidden_toggle_button.emit_clicked();
     let canon_sub = f_sub.canonicalize().unwrap();
     let canon_hidden = f_hidden.canonicalize().unwrap();
+    store
+        .write_for_canonical(&canon_sub, "nested file\n")
+        .unwrap();
+    window.explorer.poll_changes_for_test();
+    assert_eq!(window.explorer.diffs_text(), "▲");
+    assert!(!window.explorer.diffs_is_dirty());
+    assert_eq!(
+        window.explorer.diffs_button.tooltip_text().as_deref(),
+        Some("Baselines synced")
+    );
+
     store
         .write_for_canonical(&canon_sub, "nested original\n")
         .unwrap();

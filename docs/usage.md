@@ -34,10 +34,10 @@
   (`<`) button, the lazy-loading file tree in the middle
   (automatically checking for folder changes every few seconds while open), and
   a bottom status bar with a recursive baseline-diff indicator on the left (a
-  green `▲` when all baselines are synced, or an amber `▲ × N` counting all
-  files under the folder, including hidden files, whose live content differs
-  from their baseline; clicking it opens a popover listing those files so you
-  can open them directly) and right-aligned **Hidden Files** eye and **Trash**
+  hollow `△` when no files under the folder have baselines, a green `▲` when all
+  baselines are synced, or an amber `▲ × N` counting all files under the folder,
+  including hidden files, whose live content differs from their baseline;
+  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Hidden Files** eye and **Trash**
   buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
   (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete

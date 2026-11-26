@@ -50,6 +50,12 @@ pub struct SnapshotEntry {
     pub state: LivePathState,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FolderBaselineStatus {
+    pub has_baselines: bool,
+    pub diffed: Vec<PathBuf>,
+}
+
 impl Default for SnapshotStore {
     fn default() -> Self {
         Self::at(data_home().join("based").join("snapshots"))
@@ -288,8 +294,9 @@ impl SnapshotStore {
     }
 
     /// Walk snapshots under `canonical_dir` (recursively, including hidden
-    /// files) and return sorted canonical live paths whose live content differs
-    /// from their stored baseline.
+    /// files) and report whether any present baseline exists along with sorted
+    /// canonical live paths whose live content differs from their stored
+    /// baseline.
     ///
     /// `open_text` returns the live in-memory text for an open canonical path,
     /// or `None` to compare against the file on disk.
@@ -297,19 +304,21 @@ impl SnapshotStore {
         &self,
         canonical_dir: &Path,
         mut open_text: impl FnMut(&Path) -> Option<String>,
-    ) -> Vec<PathBuf> {
+    ) -> FolderBaselineStatus {
         let start = self.snapshot_path_for_canonical(canonical_dir);
         if !start.is_dir() {
-            return Vec::new();
+            return FolderBaselineStatus::default();
         }
         let mut entries = Vec::new();
         let _ = walk(&self.root, &start, &mut entries);
+        let mut has_baselines = false;
         let mut diffed = Vec::new();
         for entry in entries {
             if entry.state != LivePathState::Present || !entry.live_path.starts_with(canonical_dir)
             {
                 continue;
             }
+            has_baselines = true;
             let Ok(baseline) = read_utf8_limited(&entry.snapshot_path, MAX_OPEN_BYTES) else {
                 continue;
             };
@@ -326,7 +335,10 @@ impl SnapshotStore {
             }
         }
         diffed.sort();
-        diffed
+        FolderBaselineStatus {
+            has_baselines,
+            diffed,
+        }
     }
 }
 
@@ -871,7 +883,14 @@ mod tests {
         let found = store.diffed_files_under(&canonical_root, |path| {
             (path == canonical_open).then(|| "edited in buffer\n".to_string())
         });
-        assert_eq!(found, expected);
+        assert!(found.has_baselines);
+        assert_eq!(found.diffed, expected);
+
+        let empty_dir = dir.join("no-baselines");
+        fs::create_dir_all(&empty_dir).unwrap();
+        let empty_status = store.diffed_files_under(&empty_dir.canonicalize().unwrap(), |_| None);
+        assert!(!empty_status.has_baselines);
+        assert!(empty_status.diffed.is_empty());
 
         let _ = fs::remove_dir_all(dir);
     }

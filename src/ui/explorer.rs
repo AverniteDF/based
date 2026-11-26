@@ -15,6 +15,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::{self, ExplorerEntry};
 use crate::core::recent::RecentDocuments;
+use crate::core::snapshot_store::FolderBaselineStatus;
 use crate::core::trash::{self, SortDirection, TrashEntry, TrashSortColumn, TrashStore};
 use crate::ui::display_path;
 
@@ -30,7 +31,7 @@ const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
 const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
-type ListDiffsCallback = Rc<dyn Fn(&Path) -> Vec<PathBuf>>;
+type ListDiffsCallback = Rc<dyn Fn(&Path) -> FolderBaselineStatus>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClipboardOp {
@@ -127,7 +128,7 @@ impl ExplorerPanel {
         recent_folders: RecentDocuments,
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
-        on_list_diffs: impl Fn(&Path) -> Vec<PathBuf> + 'static,
+        on_list_diffs: impl Fn(&Path) -> FolderBaselineStatus + 'static,
         on_action: impl Fn(ExplorerAction) + 'static,
     ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -233,10 +234,9 @@ impl ExplorerPanel {
         status_bar.add_css_class("status-bar");
 
         let diffs_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let diffs_symbol = gtk::Label::new(Some("▲"));
+        let diffs_symbol = gtk::Label::new(Some("△"));
         diffs_symbol.add_css_class("caption");
         diffs_symbol.add_css_class("diffs-delta");
-        diffs_symbol.add_css_class("diffs-clean");
         diffs_box.append(&diffs_symbol);
 
         let diffs_count_label = gtk::Label::new(None);
@@ -252,7 +252,7 @@ impl ExplorerPanel {
         diffs_button.add_css_class("diffs-clean-button");
         diffs_button.set_focus_on_click(false);
         diffs_button.set_valign(gtk::Align::Center);
-        diffs_button.set_tooltip_text(Some("Baselines synced"));
+        diffs_button.set_tooltip_text(Some("No baselines"));
         status_bar.append(&diffs_button);
 
         let diffs_popover = gtk::Popover::new();
@@ -557,14 +557,24 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn refresh_diffs(&self) {
-        let files = self
+        let status = self
             .root_folder
             .borrow()
             .as_deref()
             .map(|root| (self.on_list_diffs)(root))
             .unwrap_or_default();
-        let count = files.len();
-        if count == 0 {
+        let count = status.diffed.len();
+        if !status.has_baselines {
+            self.diffs_symbol.set_text("△");
+            self.diffs_symbol.remove_css_class("diffs-clean");
+            self.diffs_symbol.remove_css_class("diffs-dirty");
+            self.diffs_button.add_css_class("diffs-clean-button");
+            self.diffs_button.set_cursor_from_name(None);
+            self.diffs_count_label.set_visible(false);
+            self.diffs_count_label.set_text("");
+            self.diffs_button.set_tooltip_text(Some("No baselines"));
+        } else if count == 0 {
+            self.diffs_symbol.set_text("▲");
             self.diffs_symbol.add_css_class("diffs-clean");
             self.diffs_symbol.remove_css_class("diffs-dirty");
             self.diffs_button.add_css_class("diffs-clean-button");
@@ -573,6 +583,7 @@ impl ExplorerPanel {
             self.diffs_count_label.set_text("");
             self.diffs_button.set_tooltip_text(Some("Baselines synced"));
         } else {
+            self.diffs_symbol.set_text("▲");
             self.diffs_symbol.remove_css_class("diffs-clean");
             self.diffs_symbol.add_css_class("diffs-dirty");
             self.diffs_button.remove_css_class("diffs-clean-button");
@@ -582,7 +593,7 @@ impl ExplorerPanel {
             self.diffs_button
                 .set_tooltip_text(Some("Unsynced baselines"));
         }
-        *self.diffed_files.borrow_mut() = files;
+        *self.diffed_files.borrow_mut() = status.diffed;
     }
 
     fn open_diffs_popover(&self) {
