@@ -2,7 +2,7 @@
 
 A single-window, tabbed Linux desktop editor for UTF-8 plaintext and Markdown
 with a per-tab baseline-comparison **Diff Mode** and an optional, collapsible
-folder-scoped **File Explorer**. Built with Rust, GTK 4, libadwaita and
+folder-scoped **Folder Sidebar**. Built with Rust, GTK 4, libadwaita and
 GtkSourceView 5.
 
 The live file is always the source of truth. Each document has at most one
@@ -15,7 +15,7 @@ never the document.
 - **Single-window tabbed editing**: open multiple documents in tabs
   (`adw::TabBar` + `adw::TabView`), with automatic reuse of untouched empty
   untitled tabs and canonical-path deduplication.
-- **Optional File Explorer (`Ctrl+B` / `Ctrl+Shift+O`)**: collapsible
+- **Optional Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`)**: collapsible
   folder-scoped directory sidebar backed by a lazy-loading tree view, hidden
   until toggled or a folder is opened.
 - Plain-text editing with no tab characters, undo, search and replace, word
@@ -33,7 +33,7 @@ never the document.
 - Light and dark themes (**Based Dark** / **Based Light**) plus user theme
   bundles.
 - **Find in Files… (`Ctrl+Shift+F`)**: search a folder (defaulting to the open
-  Explorer folder, then the active tab's folder) with or without its subfolders,
+  Folder Sidebar folder, then the active tab's folder) with or without its subfolders,
   including unsaved edits in open tabs, and jump to results.
 - **Run Script… (`F6`)**: run local scripts with a dynamic parameter form
   defined in a `--- based-script ---` comment header, with optional bubblewrap
@@ -96,9 +96,9 @@ cargo run --release -- /path/to/folder /path/to/notes.md
   untouched empty untitled tab or creates a new tab. Opening a file that is
   already open in another tab focuses that tab; reopening the active tab's own
   file reloads it from disk.
-- **Ctrl+B** toggles the optional File Explorer sidebar; **Ctrl+Shift+O** opens
-  a folder in the Explorer. Passing a directory on the command line also opens
-  it in the Explorer.
+- **Ctrl+B** toggles the optional Folder Sidebar; **Shift+Ctrl+O** opens
+  a folder in the sidebar. Passing a directory on the command line also opens
+  it in the sidebar.
 - **Ctrl+S** saves. **Ctrl+Shift+S** saves as, except while the active tab is in
   Diff Mode.
 - Click **Review Changes (F5)** to compare the active tab against its baseline.
@@ -112,8 +112,8 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | --- | --- |
 | `Ctrl+N` | New tab |
 | `Ctrl+O` | Open file in a tab |
-| `Ctrl+Shift+O` | Open folder in Explorer |
-| `Ctrl+B` | Toggle File Explorer |
+| `Shift+Ctrl+O` | Open folder in Folder Sidebar |
+| `Ctrl+B` | Toggle Folder Sidebar |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
 | `F2` | Rename or Move |
 | `F4` | Manage App… |

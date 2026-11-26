@@ -7,6 +7,32 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Bespoke **Based** application icon (`io.github.AverniteDF.Based`).
+- **Folder Sidebar** top bar (folder button with clickable path breadcrumbs,
+  child subdirectories and **Browse…** (`Shift+Ctrl+O`), plus collapse button)
+  with automatic folder refresh, and bottom status bar with a recursive
+  baseline-diff indicator (`▲` / `▲ × N` popover) and **Hidden Files** eye
+  toggle.
+
+### Changed
+
+- Renamed the sidebar to **Folder Sidebar**, removed the duplicate main-menu
+  Open Folder item, and blended its background against the document background.
+- Highlight the active tab with the theme's `based:accent` tint instead of
+  tinting the top header bar when a document is dirty.
+- Mark tabs with unsynced baselines using a `▲` prefix in the tab bar instead
+  of a Diff Mode pencil icon.
+- Show a strong-red caret instead of a pilcrow (`¶`) for pure insertions or
+  deletions on blank lines in Diff Mode.
+
+### Fixed
+
+- Clear the sole untitled tab in place on close instead of replacing it, and
+  keep header chrome synchronized when closing the last tab creates a fresh
+  untitled tab.
+
 ## [1.0.0] - 2026-11-25
 
 ### Added

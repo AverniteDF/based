@@ -9,11 +9,14 @@
   even while the active tab is in Diff Mode.
 - **Tab navigation and closing:** Switch tabs with the tab bar,
   **Ctrl+Tab** / **Ctrl+Page_Down** (next tab), or
-  **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). **Ctrl+W** closes only
-  the active tab (prompting if dirty or reviewing); closing the last tab opens
-  a fresh empty untitled tab. **Ctrl+Q** or closing the window steps
-  sequentially through each dirty tab or tab with uncommitted accepted review
-  changes.
+  **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
+  highlighted with the theme's `based:accent` tint; tabs whose live content
+  differs from their baseline show a `▲` prefix, and dirty tabs show a `●`
+  prefix. **Ctrl+W** closes only the active tab (prompting if dirty or
+  reviewing); closing the last saved tab opens a fresh empty untitled tab, and
+  closing the sole untitled tab clears it in place. **Ctrl+Q** or closing the
+  window steps sequentially through each dirty tab or tab with uncommitted
+  accepted review changes.
 - **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
   **Main Menu → Folder Sidebar** before a folder has been chosen opens the
@@ -326,9 +329,8 @@ notes for details and workarounds.
   buffer's normal selection colours. Theme schemes supply the text, selection,
   gutter, current-line and review colours.
 - A document with unsaved changes shows a slightly raised `●` at 80% size
-  followed by two spaces before its name in the title, and only the header bar
-  gets a subtle
-  scheme-derived accent tint until it is saved or reverted.
+  followed by two spaces before its name in the title until it is saved or
+  reverted.
   A read-only document also shows **(Read-Only)** after its name. Hovering the
   title shows the full path; the tooltip is hidden while the right-click menu
   is showing. Right-clicking it offers **Copy file name** and
@@ -449,8 +451,10 @@ with brighter amber for inline differences; selected hunks use dark red, with
 brighter red for inline differences. Dark themes use white text; light themes
 use black text on lighter amber/red backgrounds. Highlights are opaque, without
 blending against the editor background. Blank lines inside a hunk show a faded,
-display-only pilcrow (`¶`) on the word-level background, so an empty change stays
-visible; the marker is never copied or accepted. A change in the final newline
+display-only pilcrow (`¶`) on the word-level background, except for pure
+insertions or deletions on blank lines, which show a strong-red caret at the
+exact boundary instead; display-only markers are never copied or accepted. A
+change in the final newline
 also marks the display-only line after it on the side that changed; a pure
 insertion or deletion at the end of the file does not mark the unchanged side.
 In inspection, blank-line pilcrows use the focused-hunk background unless the
@@ -700,7 +704,7 @@ For example, add this inside a bundle's `scheme.xml` to override a review style:
 <style name="based:hunk" foreground="#ffffff" background="#664400"/>
 ```
 
-The dirty header uses a separate `based:accent` colour. The standard accents
+The active tab uses a separate `based:accent` colour. The standard accents
 are `#e0b36b` for dark themes and `#b36605` for light themes; the built-in
 schemes show them as examples. User bundles may omit the style to use the
 mode-standard accent, or override it:
@@ -722,7 +726,7 @@ editing XML, as for other theme changes.
 
 Theme previews show the gutter and a non-selected sample line. The gutter uses
 the scheme's normal `line-numbers` colour, including its dimness; the sample text
-uses the `text` colour with a readability fallback. The dirty-header
+uses the `text` colour with a readability fallback. The active-tab
 tint mixes `based:accent` with the header background at 35%. Normal editor
 text is preserved, so an arbitrary user scheme can still contain poor colour
 combinations (low base-text contrast is diagnosed). No automatic guarantee is
