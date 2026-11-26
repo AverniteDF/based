@@ -3325,7 +3325,8 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 
     let dialog = recent_window.open_recent_folders_dialog();
     let dialog_root = dialog.child().unwrap();
-    assert!(find_widget_with_class(&dialog_root, "explorer-other-folder-button").is_some());
+    let browse_btn = find_widget_with_class(&dialog_root, "explorer-other-folder-button").unwrap();
+    assert!(browse_btn.tooltip_text().is_none());
     let recent_btn = find_widget_with_class(&dialog_root, "explorer-recent-folder-button")
         .unwrap()
         .downcast::<gtk::Button>()
