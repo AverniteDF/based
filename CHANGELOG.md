@@ -10,10 +10,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Bespoke **Based** application icon (`io.github.AverniteDF.Based`).
-- **Folder Sidebar** top bar (full-width folder button with clickable path
+- **Folder Sidebar** top bar (full-width folder button showing the folder name
+  with a trailing `/` and an ellipsis-only full-name tooltip, with clickable path
   breadcrumbs, child subdirectories, path entry with **Browse…** (`Shift+Ctrl+O`),
-  and recent folders with per-entry remove buttons, plus collapse button)
-  with automatic folder refresh, and bottom status bar with a recursive
+  and recent folders with per-entry remove buttons, plus collapse button), an
+  **Open Folder** dialog with path entry, **Browse…**, and recent folders on
+  **Ctrl+B** when no folder is open yet and remembered folders exist on disk,
+  a file tree that aligns files without extra expander-arrow indentation and
+  auto-refreshes, and bottom status bar with a recursive
   baseline-diff indicator (`△` when no baselines exist, green `▲` when synced,
   or amber `▲ × N` popover) and **Hidden Files** eye toggle.
 - Right-click context menu on saved tab headers (outside the close button)

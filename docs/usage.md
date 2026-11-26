@@ -23,11 +23,15 @@
   accepted review changes.
 - **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
-  **Main Menu → Folder Sidebar** before a folder has been chosen opens the
-  folder chooser directly (cancelling leaves the sidebar closed); once a folder
-  is set, it toggles the sidebar open and closed directly. The sidebar has a top
-  bar aligned with the tab bar containing a full-width current folder button
-  (clicking it opens a popover with clickable horizontal path breadcrumbs,
+  **Main Menu → Folder Sidebar** before a folder has been chosen opens an **Open
+  Folder** dialog with a path entry, **Browse…**, and remembered recent folders
+  when any remembered folders still exist on disk, or opens the system folder
+  chooser directly otherwise (cancelling leaves the sidebar closed); once a
+  folder is set, it toggles the sidebar open and closed directly. The sidebar
+  has a top bar aligned with the tab bar containing a full-width current folder
+  button showing the folder name with a trailing `/` (with a tooltip showing the
+  full folder name only when ellipsized; clicking it opens a popover with
+  clickable horizontal path breadcrumbs,
   clickable child subdirectories, a path entry with **Browse…** (`Shift+Ctrl+O`),
   and up to ten recent folders with per-entry remove buttons) and a collapse
   (`<`) button, the lazy-loading file tree in the middle

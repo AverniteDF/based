@@ -708,6 +708,8 @@ impl AppWindow {
             if visible {
                 if this.explorer.has_folder() {
                     this.set_explorer_visible(true);
+                } else if !this.explorer.existing_recent_folders().is_empty() {
+                    this.open_recent_folders_dialog();
                 } else {
                     // Never expand the panel without a folder; prompt to pick one.
                     this.open_folder_dialog();
@@ -767,6 +769,31 @@ impl AppWindow {
         if self.explorer.root.is_visible() {
             self.explorer.refresh_diffs();
         }
+    }
+
+    pub(super) fn open_recent_folders_dialog(self: &Rc<Self>) -> adw::Dialog {
+        let base_dir = self
+            .try_active_tab()
+            .and_then(|t| t.path_for_snapshot())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(glib::home_dir);
+        let weak = Rc::downgrade(self);
+        let dialog = self
+            .explorer
+            .open_recent_folders_dialog(&self.window, base_dir, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.open_folder_dialog();
+                }
+            });
+        let weak = Rc::downgrade(self);
+        dialog.connect_closed(move |_| {
+            if let Some(this) = weak.upgrade()
+                && !this.explorer.root.is_visible()
+            {
+                this.restore_content_focus();
+            }
+        });
+        dialog
     }
 
     fn open_folder_dialog(self: &Rc<Self>) {

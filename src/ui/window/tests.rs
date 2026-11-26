@@ -3163,7 +3163,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let canonical_root = root.canonicalize().unwrap();
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.default_search_folder(), canonical_root);
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root");
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
     assert_eq!(window.explorer.diffs_text(), "△");
     assert!(!window.explorer.diffs_is_dirty());
     assert_eq!(
@@ -3193,7 +3193,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .unwrap();
     alpha_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
-    assert_eq!(window.explorer.folder_button_text(), "alpha");
+    assert_eq!(window.explorer.folder_button_text(), "alpha/");
     assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
 
     window.explorer.folder_button.emit_clicked();
@@ -3202,7 +3202,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
     parent_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root");
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
 
     let model = window.explorer.tree_model().unwrap();
     // Directory `alpha` first, then `top.md` (`.secret` hidden).
@@ -3301,6 +3301,43 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(!window.explorer.root.is_visible());
 
     window.window.destroy();
+
+    // When no folder is open yet and remembered recent folders still exist on
+    // disk, the Open Folder dialog presents the path entry, Browse… button,
+    // and recent folders; clicking a recent folder opens it in the sidebar.
+    let recent_window = AppWindow::with_store(app, store.clone());
+    recent_window.window.present();
+    let recent_state = dir.join("explorer-recent-folders-dialog");
+    let recent_store = crate::core::recent::RecentDocuments::at(recent_state);
+    let gone = dir.join("deleted-recent-folder");
+    std::fs::create_dir(&gone).unwrap();
+    recent_store.record(&gone);
+    recent_store.record(&canonical_root);
+    std::fs::remove_dir(&gone).unwrap();
+    recent_window
+        .explorer
+        .set_recent_folders_for_test(recent_store);
+    assert_eq!(
+        recent_window.explorer.existing_recent_folders(),
+        vec![canonical_root.clone()]
+    );
+    assert!(recent_window.explorer.folder_button.has_tooltip());
+
+    let dialog = recent_window.open_recent_folders_dialog();
+    let dialog_root = dialog.child().unwrap();
+    assert!(find_widget_with_class(&dialog_root, "explorer-other-folder-button").is_some());
+    let recent_btn = find_widget_with_class(&dialog_root, "explorer-recent-folder-button")
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    recent_btn.emit_clicked();
+    assert!(recent_window.explorer.root.is_visible());
+    assert_eq!(
+        recent_window.explorer.folder_button_text(),
+        "explorer-root/"
+    );
+
+    recent_window.window.destroy();
 }
 
 fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
