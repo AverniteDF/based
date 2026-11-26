@@ -167,7 +167,6 @@ impl AppWindow {
             .build();
 
         let header = adw::HeaderBar::new();
-        header.add_css_class(theme::MAIN_HEADER_CLASS);
         header.set_show_end_title_buttons(true);
         let title_label = gtk::Label::new(None);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -978,7 +977,9 @@ impl AppWindow {
 
     fn enable_review_on_edit_for(&self, tab: &DocumentTab) {
         if !tab.diff_active() && tab.baseline.borrow().key.is_some() {
-            tab.baseline_differs.set(true);
+            if !tab.baseline_differs.replace(true) {
+                tab.update_tab_page();
+            }
             if self.is_active_tab(tab) {
                 self.diff_button.set_sensitive(true);
             }

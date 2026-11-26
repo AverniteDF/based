@@ -24,7 +24,6 @@ const MAX_STATE_BYTES: u64 = 64 * 1024;
 pub const CONTENT_CLASS: &str = "based-content";
 pub const PREVIEW_FONT_CLASS: &str = "based-preview-font";
 pub const DIRTY_CLASS: &str = "based-dirty";
-pub const MAIN_HEADER_CLASS: &str = "based-main-header";
 
 thread_local! {
     static CATALOG: RefCell<Option<Catalog>> = const { RefCell::new(None) };
@@ -172,8 +171,6 @@ pub fn stylesheet(appearance: &Appearance, palette: &Palette) -> String {
             &css_font_family(appearance.font_family()),
         )
         .replace("{{font_size}}", &appearance.font_size_pt().to_string())
-        .replace("{{dirty_class}}", DIRTY_CLASS)
-        .replace("{{main_header_class}}", MAIN_HEADER_CLASS)
         .replace("{{dirty_header_bg}}", &palette.dirty_header_bg)
         .replace("{{gutter_fallback}}", &gutter_fallback)
         .replace("{{explorer_bg}}", &palette.explorer_bg)
@@ -313,7 +310,7 @@ mod tests {
             assert!(css.contains(PREVIEW_FONT_CLASS));
             assert!(css.contains("border gutter"));
             assert!(css.contains("color: rgba("));
-            assert!(css.contains(&format!("headerbar.{MAIN_HEADER_CLASS}")));
+            assert!(css.contains("tabbar tab:selected"));
             assert!(css.contains(&palette.dirty_header_bg));
             assert!(css.contains(&palette.explorer_bg));
             assert!(css.contains(&palette.preview.text));

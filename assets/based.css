@@ -115,7 +115,8 @@ popover.based-read-only-warning modelbutton {
     border-left: 1px solid alpha(currentColor, 0.2);
 }
 
-window.{{dirty_class}} headerbar.{{main_header_class}} {
+tabbar tab:selected,
+tabbar tabbox.single-tab tab:selected {
     background: {{dirty_header_bg}};
 }
 
