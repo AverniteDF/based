@@ -571,7 +571,8 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
             .is_some()
     );
 
-    // Batch Cut + Paste moves both files into renamed_sub/.
+    // Batch Cut + Paste moves both files into renamed_sub/, and Enter
+    // (`activate_selected`) opens all selected files in tabs.
     window.explorer.select_path_for_test(&multi_a);
     window.explorer.add_path_to_selection_for_test(&multi_b);
     assert!(window.explorer.cut_selected());
@@ -579,8 +580,31 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     assert!(window.explorer.paste_into_selected());
     assert!(!multi_a.exists());
     assert!(!multi_b.exists());
-    assert!(renamed_sub.join("multi-a.md").is_file());
-    assert!(renamed_sub.join("multi-b.md").is_file());
+    let moved_multi_a = renamed_sub.join("multi-a.md");
+    let moved_multi_b = renamed_sub.join("multi-b.md");
+    assert!(moved_multi_a.is_file());
+    assert!(moved_multi_b.is_file());
+    if let Some(tab) = window.tab_for_canonical_path(&moved_multi_a.canonicalize().unwrap()) {
+        window.close_tab_immediately(&tab);
+    }
+    if let Some(tab) = window.tab_for_canonical_path(&moved_multi_b.canonicalize().unwrap()) {
+        window.close_tab_immediately(&tab);
+    }
+    window.explorer.select_path_for_test(&moved_multi_a);
+    window
+        .explorer
+        .add_path_to_selection_for_test(&moved_multi_b);
+    assert!(window.explorer.activate_selected());
+    assert!(
+        window
+            .tab_for_canonical_path(&moved_multi_a.canonicalize().unwrap())
+            .is_some()
+    );
+    assert!(
+        window
+            .tab_for_canonical_path(&moved_multi_b.canonicalize().unwrap())
+            .is_some()
+    );
 
     // Selecting a file + folder omits Open from the multi-select context menu.
     window.explorer.select_path_for_test(&restore_target);
@@ -2590,8 +2614,8 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
         Some(canonical_a.as_str())
     );
 
-    // Switch back to the untitled tab and verify right-clicking it does not
-    // open the menu.
+    // Switch back to the untitled tab: since multiple tabs are open, its
+    // context menu offers "Close other saved tabs" (without Copy path items).
     window.tab_view.set_selected_page(tab_untitled.page());
     gtk::test_widget_wait_for_draw(&window.window);
     let bounds_a = widget_a.compute_bounds(&window.tab_bar).unwrap();
@@ -2601,8 +2625,10 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     let untitled_x = f64::from(bounds_untitled.x() + 12.0);
     let untitled_y = f64::from(bounds_untitled.y() + bounds_untitled.height() / 2.0);
 
-    assert!(!window.open_tab_menu_at(untitled_x, untitled_y));
-    assert!(!window.tab_popover.is_visible());
+    assert!(window.open_tab_menu_at(untitled_x, untitled_y));
+    wait_for(|| window.tab_popover.is_visible());
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
 
     let editor_focused = || {
         gtk::prelude::GtkWindowExt::focus(&window.window)
@@ -2676,6 +2702,24 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
         window.last_toast.borrow().is_none(),
         "copying the tab full path must not show a toast"
     );
+
+    // "Close other saved tabs" on tab_a closes clean other tabs (tab_untitled)
+    // while preserving tab_a and dirty tab_b.
+    tab_b.editor_buffer.set_text("dirty b\n");
+    assert!(tab_b.flags.dirty.get());
+    assert!(window.open_tab_menu_at(header_x, header_y));
+    wait_for(|| window.tab_popover.is_visible());
+    window
+        .window
+        .lookup_action("close-other-saved-tabs")
+        .unwrap()
+        .activate(None);
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert!(window.tab_by_id(tab_a.id).is_some());
+    assert!(window.tab_by_id(tab_b.id).is_some());
+    assert!(window.tab_by_id(tab_untitled.id).is_none());
 
     window.window.destroy();
 }

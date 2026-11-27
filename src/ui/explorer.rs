@@ -433,6 +433,7 @@ impl ExplorerPanel {
                 };
                 if mods.is_empty() {
                     let handled = match key {
+                        gdk::Key::Return | gdk::Key::KP_Enter => this.activate_selected(),
                         gdk::Key::Delete => this.open_armed_delete_for_selected(),
                         gdk::Key::F2 => this.rename_selected(),
                         gdk::Key::Escape => this.clear_cut_clipboard(),
@@ -1584,6 +1585,21 @@ impl ExplorerPanel {
             return false;
         }
         self.popup_multi_item_popover(&entries, &rect, true);
+        true
+    }
+
+    /// Handle Enter when multiple rows are selected: if all selected items are
+    /// files, open every one of them in a tab. Returns `false` for 0 or 1
+    /// selected rows so GTK's default `connect_activate` runs normally.
+    pub(crate) fn activate_selected(&self) -> bool {
+        let selected = self.selected_entries();
+        if selected.len() <= 1 {
+            return false;
+        }
+        if selected.iter().all(|(_, e)| !e.is_dir) {
+            let paths: Vec<PathBuf> = selected.into_iter().map(|(_, e)| e.path).collect();
+            (self.on_action)(ExplorerAction::OpenFiles(paths));
+        }
         true
     }
 

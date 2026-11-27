@@ -239,7 +239,7 @@ impl AppWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
-        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu()));
+        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false)));
         tab_popover.set_parent(&tab_bar);
         {
             let popover = tab_popover.clone();
@@ -1017,7 +1017,9 @@ impl AppWindow {
     }
 
     fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
-        if tab.doc.borrow().path().is_none() {
+        let has_path = tab.doc.borrow().path().is_some();
+        let has_other_tabs = self.tabs.borrow().len() > 1;
+        if !has_path && !has_other_tabs {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1033,11 +1035,42 @@ impl AppWindow {
         {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
+        let has_other_saved = self.tabs.borrow().iter().any(|other| {
+            other.id != tab.id && !other.flags.dirty.get() && !other.has_accepted_diff()
+        });
+        self.set_action_enabled("close-other-saved-tabs", has_other_saved);
+        self.tab_popover
+            .set_menu_model(Some(&menus::build_tab_menu(has_path, has_other_tabs)));
         self.tab_popover_tab_id.set(Some(tab.id));
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.tab_popover.set_pointing_to(Some(&rect));
         self.tab_popover.popup();
         true
+    }
+
+    pub(super) fn close_other_saved_tabs(&self) {
+        let Some(keep_id) = self
+            .tab_popover_tab_id
+            .get()
+            .or_else(|| self.try_active_tab().map(|t| t.id))
+        else {
+            return;
+        };
+        let active_id = self.try_active_tab().map(|t| t.id);
+        let to_close: Vec<Rc<DocumentTab>> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.id != keep_id && !tab.flags.dirty.get() && !tab.has_accepted_diff())
+            .cloned()
+            .collect();
+        let active_will_close = active_id.is_some_and(|id| to_close.iter().any(|t| t.id == id));
+        for tab in to_close {
+            self.close_tab_immediately(&tab);
+        }
+        if active_will_close && let Some(keep_tab) = self.tab_by_id(keep_id) {
+            self.tab_view.set_selected_page(keep_tab.page());
+        }
     }
 
     fn sync_tab_popover_tooltip(&self) {

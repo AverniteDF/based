@@ -20,8 +20,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   auto-refreshes, and bottom status bar with a recursive
   baseline-diff indicator (`△` when no baselines exist, green `▲` when synced,
   or amber `▲ × N` popover) and **Hidden Files** eye toggle.
-- Right-click context menu on saved tab headers (outside the close button)
-  offering **Copy file name** and **Copy full path**, suppressing that tab's
+- Right-click context menu on tab headers (outside the close button)
+  offering **Copy file name** and **Copy full path** for saved tabs and **Close
+  other saved tabs** when multiple tabs are open, suppressing that tab's
   tooltip while the menu is visible.
 - Folder Sidebar multi-selection (**Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
   with batch **Open** (for file-only selections, plus single-file **Open**),

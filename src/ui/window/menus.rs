@@ -86,6 +86,9 @@ impl AppWindow {
         add_action(window, this, "copy-tab-full-path", |this| {
             this.copy_tab_full_path()
         });
+        add_action(window, this, "close-other-saved-tabs", |this| {
+            this.close_other_saved_tabs()
+        });
         add_action(window, this, "close-tab", |this| {
             this.request_close_active_tab()
         });
@@ -147,8 +150,23 @@ pub(super) fn build_title_menu() -> gio::Menu {
 }
 
 /// Context menu for a tab header in the tab bar.
-pub(super) fn build_tab_menu() -> gio::Menu {
-    build_copy_path_menu("win.copy-tab-file-name", "win.copy-tab-full-path")
+pub(super) fn build_tab_menu(has_path: bool, has_other_tabs: bool) -> gio::Menu {
+    let menu = gio::Menu::new();
+    if has_path {
+        let copy = gio::Menu::new();
+        copy.append(Some("Copy file name"), Some("win.copy-tab-file-name"));
+        copy.append(Some("Copy full path"), Some("win.copy-tab-full-path"));
+        menu.append_section(None, &copy);
+    }
+    if has_other_tabs {
+        let close = gio::Menu::new();
+        close.append(
+            Some("Close other saved tabs"),
+            Some("win.close-other-saved-tabs"),
+        );
+        menu.append_section(None, &close);
+    }
+    menu
 }
 
 /// The id used for the Open menu's path-entry row.

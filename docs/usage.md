@@ -12,11 +12,13 @@
   **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
   highlighted with the theme's `based:accent` tint, and dirty tabs show a `●`
   prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
-  a saved tab header except its close button opens a menu with **Copy file
-  name** and **Copy full path**, hiding that tab's tooltip while the menu is
-  showing, flashing the header copy button's checkmark with no toast, and
-  returning focus to the active document when closed (untitled tabs have no
-  tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
+  a tab header except its close button opens a menu with **Copy file
+  name** and **Copy full path** (for saved tabs, flashing the header copy
+  button's checkmark with no toast) and **Close other saved tabs** (when more
+  than one tab is open, closing every other tab without unsaved edits or
+  uncommitted review changes), hiding that tab's tooltip while the menu is
+  showing and returning focus to the active document when closed (a sole
+  untitled tab has no tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
   reviewing); closing the last saved tab opens a fresh empty untitled tab, and
   closing the sole untitled tab clears it in place. **Ctrl+Q** or closing the
   window steps sequentially through each dirty tab or tab with uncommitted
@@ -55,8 +57,9 @@
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
   two-click armed **Delete** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing
-  **Enter** opens a file in
-  a tab (or focuses its existing tab) or expands/collapses a folder (clicking a
+  **Enter** opens a file (or all selected files when multiple files are
+  selected) in
+  tabs (or focuses existing tabs) or expands/collapses a single folder (clicking a
   folder's disclosure arrow expands/collapses in one click). The active tab's
   file is shown in bold independently of sidebar selection. Dragging one or more
   selected files or
