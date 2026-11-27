@@ -402,9 +402,11 @@ notes for details and workarounds.
 - A document with unsaved changes shows a slightly raised `●` at 80% size
   followed by two spaces before its name in the title until it is saved or
   reverted.
-  A read-only document also shows **(Read-Only)** after its name. Hovering the
-  title shows the full path; the tooltip is hidden while the right-click menu
-  is showing. Right-clicking it offers **Copy file name** and
+  A read-only document also shows **(Read-Only)** after its name. For
+  file-backed documents, the home-shortened directory path (ending with a
+  slash) is shown as a compact subtitle below the name in the header bar.
+  Hovering the title shows the full path; the tooltip is hidden while the
+  right-click menu is showing. Right-clicking it offers **Copy file name** and
   **Copy full path**; untitled documents have no tooltip and both actions are
   disabled. Closing the menu with Esc, a click outside, or either copy action
   returns focus to the editor. Both copy actions briefly flash the copy

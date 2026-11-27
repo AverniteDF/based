@@ -384,7 +384,7 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
 }
 
 /// A directory label always ends with `/`, without doubling the root separator.
-fn display_directory(path: &Path, home: &Path) -> String {
+pub(super) fn display_directory(path: &Path, home: &Path) -> String {
     let mut text = display_path(path, home);
     if !text.ends_with('/') {
         text.push('/');

@@ -137,7 +137,9 @@ pub struct AppWindow {
     open_location_row: RefCell<Option<menus::OpenLocationRow>>,
     diff_button: gtk::Button,
     copy_button: gtk::Button,
+    title_box: gtk::Box,
     title_label: gtk::Label,
+    subtitle_label: gtk::Label,
     title_popover: gtk::PopoverMenu,
     flash: flash::FlashState,
     copy_flash: flash::FlashState,
@@ -186,14 +188,25 @@ impl AppWindow {
 
         let header = adw::HeaderBar::new();
         header.set_show_end_title_buttons(true);
+        let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        title_box.set_valign(gtk::Align::Center);
         let title_label = gtk::Label::new(None);
+        title_label.add_css_class("title");
+        title_label.set_single_line_mode(true);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        header.set_title_widget(Some(&title_label));
+        let subtitle_label = gtk::Label::new(None);
+        subtitle_label.add_css_class("subtitle");
+        subtitle_label.set_single_line_mode(true);
+        subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        subtitle_label.set_visible(false);
+        title_box.append(&title_label);
+        title_box.append(&subtitle_label);
+        header.set_title_widget(Some(&title_box));
         let title_popover = gtk::PopoverMenu::from_model(Some(&menus::build_title_menu()));
-        title_popover.set_parent(&title_label);
+        title_popover.set_parent(&title_box);
         {
             let popover = title_popover.clone();
-            title_label.connect_destroy(move |_| {
+            title_box.connect_destroy(move |_| {
                 if popover.parent().is_some() {
                     popover.unparent();
                 }
@@ -348,7 +361,9 @@ impl AppWindow {
             open_location_row: RefCell::new(None),
             diff_button: diff_button.clone(),
             copy_button: copy_button.clone(),
+            title_box: title_box.clone(),
             title_label: title_label.clone(),
+            subtitle_label: subtitle_label.clone(),
             title_popover: title_popover.clone(),
             flash: flash::FlashState::default(),
             copy_flash: flash::FlashState::default(),
@@ -956,7 +971,7 @@ impl AppWindow {
             this.title_popover.popup();
             gesture.set_state(gtk::EventSequenceState::Claimed);
         });
-        this.title_label.add_controller(gesture);
+        this.title_box.add_controller(gesture);
     }
 
     /// Right-clicking a tab header (outside its close button) opens the copy
@@ -1294,6 +1309,14 @@ impl AppWindow {
         }
         self.title_label
             .set_markup(&title_markup(&name, is_dirty, is_ro));
+        if let Some(parent) = path.as_deref().and_then(Path::parent) {
+            let dir = menus::display_directory(parent, &glib::home_dir());
+            self.subtitle_label.set_text(&dir);
+            self.subtitle_label.set_visible(true);
+        } else {
+            self.subtitle_label.set_text("");
+            self.subtitle_label.set_visible(false);
+        }
         self.update_title_tooltip();
         self.window
             .set_title(Some(&title_text(&name, is_dirty, is_ro)));
@@ -1329,6 +1352,7 @@ impl AppWindow {
             })
         };
         self.title_label.set_tooltip_text(tooltip.as_deref());
+        self.subtitle_label.set_tooltip_text(tooltip.as_deref());
     }
 
     fn dirty_after_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> bool {

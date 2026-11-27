@@ -17,6 +17,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   open, with a toast) on Open File recent documents, Folder Sidebar popover
   recent folders, and Diffs popover rows, and an ellipsis-only full-path
   tooltip on Open File recent document rows.
+- Show the active file-backed document's directory path (shortened under `~/`
+  with a trailing slash) as a compact subtitle beneath its file name in the top
+  header bar without increasing the header bar height.
 - Bespoke **Based** application icon (`io.github.AverniteDF.Based`).
 - **Folder Sidebar** top bar (full-width folder button showing the folder name
   with a trailing `/` and an ellipsis-only full-name tooltip, with clickable path
