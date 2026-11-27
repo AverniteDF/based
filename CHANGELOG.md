@@ -78,6 +78,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   synchronized.
 - Focus the existing `scripts.md` reference tab when clicking the Run Script
   info button again instead of opening a duplicate tab.
+- Disabled `adw::TabView`'s `Ctrl+Home`, `Ctrl+End`, `Ctrl+Shift+Home`, and
+  `Ctrl+Shift+End` tab shortcuts so those keys move or extend the editor cursor
+  to the start and end of the document as expected.
 
 ## [1.0.0] - 2026-11-25
 

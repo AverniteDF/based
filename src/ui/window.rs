@@ -233,6 +233,12 @@ impl AppWindow {
         header.pack_end(&main_menu);
 
         let tab_view = adw::TabView::new();
+        tab_view.remove_shortcuts(
+            adw::TabViewShortcuts::CONTROL_HOME
+                | adw::TabViewShortcuts::CONTROL_END
+                | adw::TabViewShortcuts::CONTROL_SHIFT_HOME
+                | adw::TabViewShortcuts::CONTROL_SHIFT_END,
+        );
         tab_view.set_hexpand(true);
         tab_view.set_vexpand(true);
 
