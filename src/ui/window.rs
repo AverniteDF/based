@@ -151,8 +151,22 @@ pub struct AppWindow {
     store: SnapshotStore,
     trash_store: TrashStore,
     recent: RecentDocuments,
+    running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
+    pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
+}
+
+struct PinnedScriptRun {
+    cancel: crate::core::scripts::CancelHandle,
+    cancelling: bool,
+}
+
+struct PinnedRowWidgets {
+    script_name: String,
+    run_btn: gtk::Button,
+    script_label: gtk::Label,
+    action_btn: gtk::Button,
 }
 
 impl AppWindow {
@@ -375,6 +389,8 @@ impl AppWindow {
             store,
             trash_store,
             recent,
+            running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
+            pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             #[cfg(test)]
             last_toast: RefCell::new(None),
         });
@@ -1458,23 +1474,58 @@ impl AppWindow {
     }
 
     fn refresh_pinned_scripts(&self) {
-        let visible = !self.pinned_script_presets().is_empty();
+        let running = !self.running_pinned_scripts.borrow().is_empty();
+        let visible = running || !self.pinned_script_presets().is_empty();
         for tab in self.tabs.borrow().iter() {
             tab.status.set_pinned_scripts_visible(visible);
+            tab.status.set_pinned_scripts_running(running);
         }
     }
 
     fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
-        let visible = !self.pinned_script_presets().is_empty();
+        let running = !self.running_pinned_scripts.borrow().is_empty();
+        let visible = running || !self.pinned_script_presets().is_empty();
         tab.status.set_pinned_scripts_visible(visible);
+        tab.status.set_pinned_scripts_running(running);
+    }
+
+    fn sync_pinned_row(&self, key: &(PathBuf, String)) {
+        let rows = self.pinned_popover_rows.borrow();
+        let Some(row) = rows.get(key) else {
+            return;
+        };
+        let runs = self.running_pinned_scripts.borrow();
+        if let Some(run) = runs.get(key) {
+            row.run_btn.set_sensitive(false);
+            row.action_btn.set_icon_name("process-stop-symbolic");
+            if run.cancelling {
+                row.script_label.set_text("Cancelling…");
+                row.action_btn.set_sensitive(false);
+            } else {
+                row.script_label.set_text("Running…");
+                row.action_btn.set_sensitive(true);
+            }
+        } else {
+            row.run_btn.set_sensitive(true);
+            row.script_label.set_text(&row.script_name);
+            row.action_btn.set_icon_name("document-edit-symbolic");
+            row.action_btn.set_sensitive(true);
+        }
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
-        let pinned = self.pinned_script_presets();
-        if pinned.is_empty() {
+        let mut entries = self.pinned_script_presets();
+        for running_key in self.running_pinned_scripts.borrow().keys() {
+            if !entries.contains(running_key) {
+                entries.push(running_key.clone());
+            }
+        }
+        if entries.is_empty() {
             self.refresh_pinned_scripts();
             return;
         }
+
+        self.pinned_popover_rows.borrow_mut().clear();
 
         button.set_tooltip_text(None);
         let popover = gtk::Popover::new();
@@ -1487,7 +1538,8 @@ impl AppWindow {
         content.set_margin_start(6);
         content.set_margin_end(6);
 
-        for (script_path, preset_name) in pinned {
+        for (script_path, preset_name) in entries {
+            let key = (script_path.clone(), preset_name.clone());
             let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
 
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -1517,68 +1569,130 @@ impl AppWindow {
             run_btn.set_child(Some(&labels));
             {
                 let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
                 let path = script_path.clone();
                 let preset = preset_name.clone();
                 run_btn.connect_clicked(move |_| {
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
+                    let Some(this) = weak.upgrade() else {
+                        return;
+                    };
+                    let key = (path.clone(), preset.clone());
+                    if this.running_pinned_scripts.borrow().contains_key(&key) {
+                        return;
                     }
-                    if let Some(this) = weak.upgrade() {
-                        let current_file =
-                            this.active_tab().doc.borrow().path().map(Path::to_path_buf);
-                        let sidebar_root = this.explorer.root_folder();
-                        let weak_toast = Rc::downgrade(&this);
-                        let weak_out = Rc::downgrade(&this);
-                        crate::ui::run_script_dialog::run_pinned_preset(
-                            &this.window,
-                            path.clone(),
-                            preset.clone(),
-                            current_file,
-                            sidebar_root,
-                            move |kind, msg| {
-                                if let Some(this) = weak_toast.upgrade() {
-                                    this.toast(kind, msg);
-                                }
-                            },
-                            move |title, output| {
-                                if let Some(this) = weak_out.upgrade() {
-                                    this.open_script_output_tab(title, output);
-                                }
-                            },
-                        );
-                    }
+                    let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
+                    let sidebar_root = this.explorer.root_folder();
+                    let weak_toast = Rc::downgrade(&this);
+                    let weak_start = Rc::downgrade(&this);
+                    let weak_finish = Rc::downgrade(&this);
+                    let weak_out = Rc::downgrade(&this);
+                    let key_start = key.clone();
+                    let key_finish = key;
+                    crate::ui::run_script_dialog::run_pinned_preset(
+                        &this.window,
+                        path.clone(),
+                        preset.clone(),
+                        current_file,
+                        sidebar_root,
+                        move |kind, msg| {
+                            if let Some(this) = weak_toast.upgrade() {
+                                this.toast(kind, msg);
+                            }
+                        },
+                        move |cancel| {
+                            if let Some(this) = weak_start.upgrade() {
+                                this.running_pinned_scripts.borrow_mut().insert(
+                                    key_start.clone(),
+                                    PinnedScriptRun {
+                                        cancel,
+                                        cancelling: false,
+                                    },
+                                );
+                                this.sync_pinned_row(&key_start);
+                                this.refresh_pinned_scripts();
+                            }
+                        },
+                        move || {
+                            if let Some(this) = weak_finish.upgrade() {
+                                this.running_pinned_scripts.borrow_mut().remove(&key_finish);
+                                this.sync_pinned_row(&key_finish);
+                                this.refresh_pinned_scripts();
+                            }
+                        },
+                        move |title, output| {
+                            if let Some(this) = weak_out.upgrade() {
+                                this.open_script_output_tab(title, output);
+                            }
+                        },
+                    );
                 });
             }
 
-            let edit_btn = gtk::Button::from_icon_name("document-edit-symbolic");
-            edit_btn.add_css_class("flat");
-            edit_btn.set_valign(gtk::Align::Center);
+            let action_btn = gtk::Button::from_icon_name("document-edit-symbolic");
+            action_btn.add_css_class("flat");
+            action_btn.set_valign(gtk::Align::Center);
             {
                 let weak = Rc::downgrade(self);
                 let pop_weak = popover.downgrade();
                 let path = script_path.clone();
                 let preset = preset_name.clone();
-                edit_btn.connect_clicked(move |_| {
+                action_btn.connect_clicked(move |_| {
+                    let Some(this) = weak.upgrade() else {
+                        return;
+                    };
+                    let key = (path.clone(), preset.clone());
+                    let cancelled = {
+                        let mut runs = this.running_pinned_scripts.borrow_mut();
+                        if let Some(run) = runs.get_mut(&key) {
+                            run.cancelling = true;
+                            run.cancel.cancel();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if cancelled {
+                        this.sync_pinned_row(&key);
+                        return;
+                    }
                     if let Some(pop) = pop_weak.upgrade() {
                         pop.popdown();
                     }
-                    if let Some(this) = weak.upgrade() {
-                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
-                    }
+                    this.open_run_script_dialog(Some((path.clone(), preset.clone())));
                 });
             }
 
+            self.pinned_popover_rows.borrow_mut().insert(
+                key.clone(),
+                PinnedRowWidgets {
+                    script_name,
+                    run_btn: run_btn.clone(),
+                    script_label,
+                    action_btn: action_btn.clone(),
+                },
+            );
+            self.sync_pinned_row(&key);
+
             row.append(&run_btn);
-            row.append(&edit_btn);
+            row.append(&action_btn);
             content.append(&row);
         }
 
         popover.set_child(Some(&content));
         let btn_weak = button.downgrade();
+        let weak = Rc::downgrade(self);
         popover.connect_closed(move |pop| {
+            let running = if let Some(this) = weak.upgrade() {
+                this.pinned_popover_rows.borrow_mut().clear();
+                !this.running_pinned_scripts.borrow().is_empty()
+            } else {
+                false
+            };
             if let Some(btn) = btn_weak.upgrade() {
-                btn.set_tooltip_text(Some("Run script"));
+                btn.set_tooltip_text(Some(if running {
+                    "Script running"
+                } else {
+                    "Run script"
+                }));
             }
             let pop_weak = pop.downgrade();
             glib::idle_add_local_once(move || {

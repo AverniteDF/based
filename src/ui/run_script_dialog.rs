@@ -78,6 +78,8 @@ pub fn run_pinned_preset(
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
     on_toast: impl Fn(ToastKind, &str) + 'static,
+    on_started: impl Fn(CancelHandle) + 'static,
+    on_finished: impl Fn() + 'static,
     on_output: impl Fn(String, ScriptOutput) + 'static,
 ) {
     let state = ScriptStateStore::default().load();
@@ -178,10 +180,10 @@ pub fn run_pinned_preset(
     }
 
     let parent_clone = parent.clone();
-    let on_toast = Rc::new(on_toast);
+    let on_started = Rc::new(on_started);
+    let on_finished = Rc::new(on_finished);
     let on_output = Rc::new(on_output);
     let launch = Rc::new(move || {
-        on_toast(ToastKind::Info, &format!("Running \"{preset_name}\"…"));
         let context = InvocationContext {
             current_file: current_file.clone(),
             current_dir: current_dir.clone(),
@@ -189,6 +191,7 @@ pub fn run_pinned_preset(
         };
         let (args, env_vars) = scripts::build_invocation(&meta, &values, &context);
         let cancel = CancelHandle::new();
+        on_started(cancel.clone());
         let worker_path = script_path.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -199,9 +202,11 @@ pub fn run_pinned_preset(
         let parent_for_err = parent_clone.clone();
         let script_for_name = script_path.clone();
         let output_ext = meta.output_ext.clone();
+        let on_finished = on_finished.clone();
         let on_output = on_output.clone();
         glib::timeout_add_local(Duration::from_millis(25), move || match rx.try_recv() {
             Ok(Ok(output)) => {
+                on_finished();
                 let timestamp = glib::DateTime::now_local()
                     .ok()
                     .and_then(|dt| dt.format("%Y-%m-%d-%H%M%S").ok())
@@ -212,7 +217,12 @@ pub fn run_pinned_preset(
                 on_output(filename, output);
                 glib::ControlFlow::Break
             }
+            Ok(Err(ScriptRunError::Cancelled)) => {
+                on_finished();
+                glib::ControlFlow::Break
+            }
             Ok(Err(err)) => {
+                on_finished();
                 dialogs::ask(
                     &parent_for_err,
                     err.heading(),
@@ -225,7 +235,10 @@ pub fn run_pinned_preset(
                 glib::ControlFlow::Break
             }
             Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            Err(TryRecvError::Disconnected) => {
+                on_finished();
+                glib::ControlFlow::Break
+            }
         });
     });
 
