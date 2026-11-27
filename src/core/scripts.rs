@@ -99,6 +99,7 @@ pub struct FieldSpec {
     pub required: bool,
     pub arg: Option<String>,
     pub positional: bool,
+    pub writable: bool,
     pub options: Vec<String>,
     pub min: Option<i64>,
     pub max: Option<i64>,
@@ -531,6 +532,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "required",
                 "arg",
                 "positional",
+                "writable",
                 "options",
                 "min",
                 "max",
@@ -612,6 +614,12 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             .unwrap_or_else(|| id.clone());
         let required = parse_bool_opt(map.get("required"), "required", section_line, &id)?;
         let positional = parse_bool_opt(map.get("positional"), "positional", section_line, &id)?;
+        let writable = parse_bool_opt(map.get("writable"), "writable", section_line, &id)?;
+        if writable && field_type != FieldType::Dir {
+            return Err(format!(
+                "line {section_line} ([field.{id}]): `writable = true` is only valid for `dir` fields"
+            ));
+        }
         let arg = map.get("arg").filter(|s| !s.is_empty()).cloned();
         if positional && arg.is_some() {
             return Err(format!(
@@ -670,6 +678,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             required,
             arg,
             positional,
+            writable,
             options,
             min,
             max,
@@ -1551,5 +1560,33 @@ print("ok")
                 .unwrap_or_else(|err| panic!("{} failed to parse: {err}", script.path.display()));
             assert!(!meta.fields.is_empty());
         }
+    }
+
+    #[test]
+    fn writable_flag_is_accepted_on_dir_and_rejected_on_other_types() {
+        let ok_src = "\
+#!/bin/sh
+# --- based-script ---
+# name = Archive
+# sandbox = writable-dir
+# [field.dest]
+# type = dir
+# writable = true
+# --- end-based-script ---
+";
+        let meta = parse_metadata(ok_src, Path::new("archive.sh")).expect("valid writable dir");
+        assert!(meta.fields[0].writable);
+
+        let bad_src = "\
+#!/bin/sh
+# --- based-script ---
+# name = Bad
+# [field.name]
+# type = text
+# writable = true
+# --- end-based-script ---
+";
+        let err = parse_metadata(bad_src, Path::new("bad.sh")).unwrap_err();
+        assert!(err.contains("writable = true"), "unexpected error: {err}");
     }
 }

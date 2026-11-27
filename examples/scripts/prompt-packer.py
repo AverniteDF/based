@@ -261,6 +261,26 @@ class Entry(object):
         self.size = size
 
 
+def parse_exclude_pattern(raw):
+    p = raw.strip()
+    if not p:
+        return None
+    dir_only = p.endswith('/')
+    p = p.rstrip('/')
+    anchored = False
+    while p.startswith('./'):
+        p = p[2:]
+        anchored = True
+    if p.startswith('/'):
+        p = p.lstrip('/')
+        anchored = True
+    if not p:
+        return None
+    if '/' in p:
+        anchored = True
+    return (p, anchored, dir_only)
+
+
 class Collector(object):
     def __init__(self, max_files, excludes):
         self.max_files = max_files
@@ -270,9 +290,14 @@ class Collector(object):
         self.notes = []     # (path, reason)
         self.truncated = False
 
-    def is_excluded(self, name, rel_in_root):
-        for pat in self.excludes:
-            if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(rel_in_root, pat):
+    def is_excluded(self, name, rel_in_root, is_dir=False):
+        for pat, anchored, dir_only in self.excludes:
+            if dir_only and not is_dir:
+                continue
+            if anchored:
+                if fnmatch.fnmatchcase(rel_in_root, pat):
+                    return True
+            elif fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(rel_in_root, pat):
                 return True
         return False
 
@@ -332,7 +357,7 @@ def walk_dir(col, dirpath, rel, rel_in_root):
 
         if stat.S_ISDIR(mode):
             reason = dir_skip_reason(name)
-            if not reason and col.is_excluded(name, child_in_root):
+            if not reason and col.is_excluded(name, child_in_root, is_dir=True):
                 reason = 'excluded by --exclude'
             if reason:
                 col.skipped.append((child_rel + '/', reason))
@@ -684,7 +709,7 @@ def build_parser():
 
 
 def run(args, console):
-    excludes = [e.rstrip('/') for e in args.exclude if e.rstrip('/')]
+    excludes = [p for e in args.exclude if (p := parse_exclude_pattern(e))]
     col = Collector(args.max_files, excludes)
 
     collect(args.paths, col)

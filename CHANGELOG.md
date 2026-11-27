@@ -20,7 +20,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
   Run Script example demonstrating `sandbox = writable-dir` and
   `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
-  archives with optional timestamping and glob exclusions.
+  archives with optional timestamping and glob exclusions (including `./`
+  prefix normalization), upgraded the Run Script writable-folder button to a
+  popover with **Enter a path**, **Browse…**, and recent folders, and added
+  pre-run directory validation with red-outline feedback (including optional
+  `writable = true` metadata on `dir` fields).
 - Show the active file-backed document's directory path (shortened under `~/`
   with a trailing slash) as a compact subtitle beneath its file name in the top
   header bar without increasing the header bar height.

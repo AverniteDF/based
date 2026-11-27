@@ -1000,7 +1000,9 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   plus **+ File…** and
   **+ Folder…** buttons), or `list` (newline- or
   comma-separated values).
-- `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`).
+- `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`),
+  `writable` (`true`/`false`, for `dir` fields checked against the allowed
+  writable folder before running).
 - `arg` (CLI flag such as `--prompt`, `-x`, `--verbose`, or `--key=`) or
   `positional = true` (mutually exclusive). Flags are passed first, followed by
   positional values; empty optional values are omitted.

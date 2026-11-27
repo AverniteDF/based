@@ -13,6 +13,8 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::core::explorer;
+use crate::core::recent::RecentDocuments;
 use crate::core::script_state::{
     self, SavedFieldValue, ScriptDialogState, ScriptParams, ScriptStateStore,
 };
@@ -335,6 +337,7 @@ struct DialogState {
     form_box: gtk::Box,
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
+    writable_dir_popover: gtk::Popover,
     running_box: gtk::Box,
     spinner: gtk::Spinner,
     current_file: Option<PathBuf>,
@@ -476,6 +479,16 @@ impl DialogState {
         let writable_dir_button = gtk::Button::with_label(&display_path(&default_writable, &home));
         writable_dir_button.set_tooltip_text(Some(&default_writable.display().to_string()));
         writable_dir_button.set_visible(false);
+        let writable_dir_popover = gtk::Popover::new();
+        writable_dir_popover.set_parent(&writable_dir_button);
+        {
+            let popover = writable_dir_popover.clone();
+            writable_dir_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
 
         footer.append(&sandbox_dropdown);
         footer.append(&writable_dir_button);
@@ -504,6 +517,7 @@ impl DialogState {
             form_box,
             sandbox_dropdown,
             writable_dir_button,
+            writable_dir_popover,
             running_box,
             spinner,
             current_file,
@@ -597,12 +611,20 @@ impl DialogState {
                 });
         }
 
-        // Writable folder picker.
+        // Writable folder picker popover.
+        {
+            let weak = Rc::downgrade(self);
+            self.writable_dir_popover.connect_visible_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.refresh_writable_dir_tooltip();
+                }
+            });
+        }
         {
             let weak = Rc::downgrade(self);
             self.writable_dir_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.choose_writable_dir();
+                    this.open_writable_dir_popover();
                 }
             });
         }
@@ -1431,8 +1453,153 @@ impl DialogState {
         let home = glib::home_dir();
         self.writable_dir_button
             .set_label(&display_path(&dir, &home));
-        self.writable_dir_button
-            .set_tooltip_text(Some(&dir.display().to_string()));
+        self.refresh_writable_dir_tooltip();
+    }
+
+    fn refresh_writable_dir_tooltip(&self) {
+        if self.writable_dir_popover.is_visible() {
+            self.writable_dir_button.set_tooltip_text(None);
+        } else {
+            let dir = self.effective_writable_dir();
+            self.writable_dir_button
+                .set_tooltip_text(Some(&dir.display().to_string()));
+        }
+    }
+
+    fn set_writable_dir(&self, path: PathBuf) {
+        *self.writable_dir_override.borrow_mut() = Some(path);
+        self.refresh_writable_dir_button();
+    }
+
+    fn open_writable_dir_popover(self: &Rc<Self>) {
+        if self.writable_dir_popover.is_visible() {
+            self.writable_dir_popover.popdown();
+            return;
+        }
+        let current = self.effective_writable_dir();
+        let home = glib::home_dir();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_top(10);
+        content.set_margin_bottom(10);
+        content.set_margin_start(10);
+        content.set_margin_end(10);
+
+        let location_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let path_entry = gtk::Entry::new();
+        path_entry.set_placeholder_text(Some("Enter a path"));
+        path_entry.set_width_chars(26);
+        path_entry.set_hexpand(true);
+        {
+            let weak = Rc::downgrade(self);
+            let base_dir = current.clone();
+            let flash_gen = Rc::new(Cell::new(0u64));
+            path_entry.connect_activate(move |entry| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                let text = entry.text();
+                if text.trim().is_empty() {
+                    return;
+                }
+                let home = glib::home_dir();
+                if let Some(target) =
+                    explorer::resolve_folder_input(text.as_str(), &base_dir, &home)
+                {
+                    this.writable_dir_popover.popdown();
+                    this.set_writable_dir(target);
+                } else {
+                    flash_entry_error(entry, &flash_gen);
+                }
+            });
+        }
+
+        let browse_btn = gtk::Button::with_label("Browse…");
+        browse_btn.add_css_class("flat");
+        browse_btn.add_css_class("explorer-other-folder-button");
+        {
+            let weak = Rc::downgrade(self);
+            browse_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.writable_dir_popover.popdown();
+                    this.choose_writable_dir();
+                }
+            });
+        }
+        location_row.append(&path_entry);
+        location_row.append(&browse_btn);
+        content.append(&location_row);
+
+        let recent_dirs: Vec<PathBuf> = RecentDocuments::default_folders()
+            .pruned_directories()
+            .into_iter()
+            .filter(|dir| dir != &current)
+            .collect();
+        if !recent_dirs.is_empty() {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            for dir in recent_dirs {
+                let open_btn = gtk::Button::new();
+                open_btn.add_css_class("flat");
+                open_btn.set_halign(gtk::Align::Fill);
+                open_btn.set_hexpand(true);
+
+                let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                labels.set_hexpand(true);
+
+                let name = explorer::folder_display_name(&dir);
+                let name_label = gtk::Label::new(Some(&name));
+                name_label.set_xalign(0.0);
+                name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                name_label.set_max_width_chars(38);
+                let attrs = gtk::pango::AttrList::new();
+                attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+                name_label.set_attributes(Some(&attrs));
+                labels.append(&name_label);
+
+                if let Some(parent) = dir.parent() {
+                    let mut parent_text = display_path(parent, &home);
+                    if !parent_text.ends_with('/') {
+                        parent_text.push('/');
+                    }
+                    let parent_label = gtk::Label::new(Some(&parent_text));
+                    parent_label.set_xalign(0.0);
+                    parent_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                    parent_label.set_max_width_chars(44);
+                    parent_label.add_css_class("caption");
+                    parent_label.add_css_class("dim-label");
+                    labels.append(&parent_label);
+                }
+
+                open_btn.set_child(Some(&labels));
+                let weak = Rc::downgrade(self);
+                let target = dir.clone();
+                open_btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.writable_dir_popover.popdown();
+                        this.set_writable_dir(target.clone());
+                    }
+                });
+                recent_list.append(&open_btn);
+            }
+            if recent_list.first_child().is_some() {
+                let scroller = gtk::ScrolledWindow::new();
+                scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                scroller.set_propagate_natural_height(true);
+                scroller.set_max_content_height(240);
+                scroller.set_child(Some(&recent_list));
+                content.append(&scroller);
+            }
+        }
+
+        self.writable_dir_popover.set_child(Some(&content));
+        self.writable_dir_popover.popup();
+        let entry_weak = path_entry.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(entry) = entry_weak.upgrade() {
+                entry.grab_focus();
+            }
+        });
     }
 
     fn choose_writable_dir(self: &Rc<Self>) {
@@ -1450,8 +1617,7 @@ impl DialogState {
                 if let (Some(this), Ok(file)) = (weak.upgrade(), result)
                     && let Some(path) = file.path()
                 {
-                    *this.writable_dir_override.borrow_mut() = Some(path);
-                    this.refresh_writable_dir_button();
+                    this.set_writable_dir(path);
                 }
             },
         );
@@ -1960,7 +2126,64 @@ impl DialogState {
         });
     }
 
+    fn validate_fields_before_run(&self) -> bool {
+        let base_dir = self.initial_folder();
+        let home = glib::home_dir();
+        let sandbox = self.selected_sandbox();
+        for control in self.controls.borrow().iter() {
+            let FieldWidget::PathEntry(ref entry) = control.widget else {
+                continue;
+            };
+            if control.spec.field_type != FieldType::Dir {
+                continue;
+            }
+            let raw = entry.text();
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let Some(resolved) = explorer::resolve_folder_input(raw.as_str(), &base_dir, &home)
+            else {
+                self.reject_field_entry(entry, "Folder does not exist");
+                return false;
+            };
+            if control.spec.writable {
+                match &sandbox {
+                    SandboxMode::ReadOnly => {
+                        self.reject_field_entry(
+                            entry,
+                            "Switch sandbox from Read-Only to write to this folder",
+                        );
+                        return false;
+                    }
+                    SandboxMode::WritableDir(allowed) => {
+                        if !dir_within_writable_root(&resolved, allowed) {
+                            self.reject_field_entry(
+                                entry,
+                                "Destination folder must be inside the allowed writable folder",
+                            );
+                            return false;
+                        }
+                    }
+                    SandboxMode::None => {}
+                }
+            }
+        }
+        true
+    }
+
+    fn reject_field_entry(&self, entry: &gtk::Entry, message: &str) {
+        entry.grab_focus();
+        let flash_gen = Rc::new(Cell::new(0u64));
+        flash_entry_error(entry, &flash_gen);
+        let t = toast::new(ToastKind::Warning, message);
+        t.set_timeout(3);
+        self.toasts.add_toast(t);
+    }
+
     fn request_run(self: &Rc<Self>) {
+        if !self.validate_fields_before_run() {
+            return;
+        }
         if !matches!(self.selected_sandbox(), SandboxMode::None) {
             self.start_run();
             return;
@@ -2022,6 +2245,33 @@ impl DialogState {
             }
         }
     }
+}
+
+/// Flash the red error outline on `entry` for one second.
+fn flash_entry_error(entry: &gtk::Entry, flash_gen: &Rc<Cell<u64>>) {
+    entry.add_css_class("based-open-location-error");
+    let generation = flash_gen.get().wrapping_add(1);
+    flash_gen.set(generation);
+    let entry_weak = entry.downgrade();
+    let flash_ref = flash_gen.clone();
+    glib::timeout_add_local_once(Duration::from_secs(1), move || {
+        if flash_ref.get() == generation
+            && let Some(entry) = entry_weak.upgrade()
+        {
+            entry.remove_css_class("based-open-location-error");
+        }
+    });
+}
+
+/// Check whether `dir` is equal to or inside `allowed_root` after canonicalization.
+fn dir_within_writable_root(dir: &Path, allowed_root: &Path) -> bool {
+    let Ok(dir_canon) = std::fs::canonicalize(dir) else {
+        return false;
+    };
+    let Ok(allowed_canon) = std::fs::canonicalize(allowed_root) else {
+        return false;
+    };
+    dir_canon.starts_with(&allowed_canon)
 }
 
 /// Resolve a user-entered file or folder path relative to `base_dir`, expanding

@@ -35,11 +35,12 @@
 # label = Exclude Patterns
 # type = list
 # arg = --exclude
-# placeholder = Glob patterns to skip, one per line or comma-separated (e.g. target, .git, node_modules)
+# placeholder = Globs to skip (e.g. *.o, target, /target/ for top-level dir only)
 #
 # [field.dest]
 # label = Destination Folder
 # type = dir
+# writable = true
 # arg = --dest=
 # placeholder = Defaults to the allowed writable folder (or first item's parent)
 #
@@ -88,9 +89,44 @@ def format_bytes(n: int) -> str:
     return f"{n / (1024 * 1024 * 1024):.2f} GB"
 
 
-def is_excluded(name: str, rel_in_root: str, patterns: list[str]) -> bool:
-    for pat in patterns:
-        if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(rel_in_root, pat):
+def parse_exclude_pattern(raw: str) -> tuple[str, bool, bool] | None:
+    """Parse a glob pattern into (pattern, anchored, dir_only).
+    - Trailing '/' restricts matches to directories.
+    - Leading '/' or './', or any remaining '/', anchors matching to the
+      relative path from the input root rather than bare basename.
+    """
+    p = raw.strip()
+    if not p:
+        return None
+    dir_only = p.endswith("/")
+    p = p.rstrip("/")
+    anchored = False
+    while p.startswith("./"):
+        p = p[2:]
+        anchored = True
+    if p.startswith("/"):
+        p = p.lstrip("/")
+        anchored = True
+    if not p:
+        return None
+    if "/" in p:
+        anchored = True
+    return (p, anchored, dir_only)
+
+
+def is_excluded(
+    name: str,
+    rel_in_root: str,
+    patterns: list[tuple[str, bool, bool]],
+    is_dir: bool,
+) -> bool:
+    for pat, anchored, dir_only in patterns:
+        if dir_only and not is_dir:
+            continue
+        if anchored:
+            if fnmatch.fnmatchcase(rel_in_root, pat):
+                return True
+        elif fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(rel_in_root, pat):
             return True
     return False
 
@@ -147,7 +183,7 @@ def build_archive_name(name_arg: str, first_source: str, fmt: str, add_timestamp
 
 def collect_entries(
     raw_paths: list[str],
-    excludes: list[str],
+    excludes: list[tuple[str, bool, bool]],
     skip_real_paths: set[str],
 ) -> tuple[list[tuple[str, str, int]], list[tuple[str, str]]]:
     """Return (entries, skipped) where each entry is (fs_path, arcname, size)."""
@@ -189,6 +225,8 @@ def collect_entries(
             return
 
         for name in names:
+            if name.startswith(".based-archive-") and name.endswith(".tmp"):
+                continue
             full = os.path.join(folder_path, name)
             child_rel = f"{rel_in_root}/{name}" if rel_in_root else name
             real = os.path.realpath(full)
@@ -218,12 +256,12 @@ def collect_entries(
                 size = lst.st_size
 
             if stat.S_ISDIR(mode):
-                if is_excluded(name, child_rel, excludes):
+                if is_excluded(name, child_rel, excludes, is_dir=True):
                     skipped.append((make_arcname(full) + "/", "excluded"))
                     continue
                 walk_folder(full, child_rel)
             elif stat.S_ISREG(mode):
-                if is_excluded(name, child_rel, excludes):
+                if is_excluded(name, child_rel, excludes, is_dir=False):
                     skipped.append((make_arcname(full), "excluded"))
                     continue
                 if real in seen_real:
@@ -242,7 +280,7 @@ def collect_entries(
             walk_folder(full, "")
         elif os.path.isfile(full):
             name = os.path.basename(full)
-            if is_excluded(name, name, excludes):
+            if is_excluded(name, name, excludes, is_dir=False):
                 skipped.append((make_arcname(full), "excluded"))
                 continue
             if real in seen_real:
@@ -261,8 +299,12 @@ def write_archive(tmp_path: str, fmt: str, entries: list[tuple[str, str, int]]) 
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for fs_path, arcname, _ in entries:
                 zf.write(fs_path, arcname=arcname)
+    elif fmt == "tar.gz":
+        with tarfile.open(tmp_path, "w:gz", compresslevel=6) as tf:
+            for fs_path, arcname, _ in entries:
+                tf.add(fs_path, arcname=arcname, recursive=False)
     else:
-        mode = {"tar.gz": "w:gz", "tar.xz": "w:xz", "tar": "w"}[fmt]
+        mode = {"tar.xz": "w:xz", "tar": "w"}[fmt]
         with tarfile.open(tmp_path, mode) as tf:
             for fs_path, arcname, _ in entries:
                 tf.add(fs_path, arcname=arcname, recursive=False)
@@ -306,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    excludes = [e.rstrip("/") for e in args.exclude if e.rstrip("/")]
+    excludes = [p for e in args.exclude if (p := parse_exclude_pattern(e))]
 
     try:
         first_abs = os.path.abspath(args.paths[0])

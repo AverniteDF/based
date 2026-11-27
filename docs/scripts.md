@@ -133,6 +133,7 @@ order.
 | `required` | No | `true` or `false` (default `false`). When `true`, **Run** stays disabled until the field has a non-empty value |
 | `arg` | No | CLI flag to pass this field (for example `--prompt`, `-x`, `--verbose`, or `--format=`). Mutually exclusive with `positional = true` |
 | `positional` | No | `true` or `false` (default `false`). Appends value(s) as positional CLI arguments after all flags. Mutually exclusive with `arg` |
+| `writable` | No (`dir`) | `true` or `false` (default `false`). Marks a `dir` field as an output directory so Run Script verifies before launching that a non-empty value exists and stays inside the allowed writable folder |
 | `options` | For `choice` & `slider` | Discrete choices separated by bare pipe characters (see example below), or by commas if no pipe is present. Duplicate entries are ignored |
 | `min` / `max` | No (`int`) | Optional integer lower/upper bounds (`min` must be `<= max`) |
 
