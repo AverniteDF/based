@@ -1266,66 +1266,22 @@ impl DialogState {
             list_row.set_selectable(false);
             list_row.set_child(Some(&row));
 
-            let right_click = gtk::GestureClick::new();
-            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
             {
                 let weak = Rc::downgrade(self);
-                let row_weak = list_row.downgrade();
-                let label_weak = label.downgrade();
-                let full_path = path.display().to_string();
-                right_click.connect_pressed(move |gesture, _, x, y| {
-                    let (Some(this), Some(list_row)) = (weak.upgrade(), row_weak.upgrade()) else {
-                        return;
-                    };
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-
-                    if let Some(label) = label_weak.upgrade() {
-                        label.set_tooltip_text(None);
-                    }
-
-                    let menu = gio::Menu::new();
-                    menu.append(Some("Copy full path"), Some("row.copy-full-path"));
-
-                    let actions = gio::SimpleActionGroup::new();
-                    let copy_action = gio::SimpleAction::new("copy-full-path", None);
-                    let this_weak = Rc::downgrade(&this);
-                    let copy_text = full_path.clone();
-                    copy_action.connect_activate(move |_, _| {
-                        if let Some(this) = this_weak.upgrade() {
-                            this.dialog.display().clipboard().set_text(&copy_text);
-                            let t = toast::new(ToastKind::Success, "Copied full path");
+                crate::ui::attach_copy_path_menu(
+                    &list_row,
+                    path.clone(),
+                    path.is_dir(),
+                    Some(label.upcast()),
+                    move |kind| {
+                        if let Some(this) = weak.upgrade() {
+                            let t = toast::new(ToastKind::Success, kind.toast_message());
                             t.set_timeout(2);
                             this.toasts.add_toast(t);
                         }
-                    });
-                    actions.add_action(&copy_action);
-
-                    let popover = gtk::PopoverMenu::from_model(Some(&menu));
-                    popover.insert_action_group("row", Some(&actions));
-                    popover.set_parent(&list_row);
-                    popover.set_has_arrow(false);
-                    popover.set_autohide(true);
-                    popover
-                        .set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-
-                    let label_restore = label_weak.clone();
-                    let tooltip_restore = full_path.clone();
-                    popover.connect_closed(move |pop| {
-                        if let Some(label) = label_restore.upgrade() {
-                            label.set_tooltip_text(Some(&tooltip_restore));
-                        }
-                        let pop_weak = pop.downgrade();
-                        glib::idle_add_local_once(move || {
-                            if let Some(pop) = pop_weak.upgrade() {
-                                pop.unparent();
-                            }
-                        });
-                    });
-
-                    popover.popup();
-                });
+                    },
+                );
             }
-            list_row.add_controller(right_click);
             list.append(&list_row);
         }
     }

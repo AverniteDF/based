@@ -103,6 +103,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
 struct DialogState {
     parent: adw::ApplicationWindow,
     dialog: adw::Dialog,
+    toasts: adw::ToastOverlay,
     query_entry: gtk::SearchEntry,
     match_case: gtk::ToggleButton,
     whole_word: gtk::ToggleButton,
@@ -308,13 +309,16 @@ impl DialogState {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(&body));
-        dialog.set_child(Some(&toolbar));
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&toolbar));
+        dialog.set_child(Some(&toasts));
 
         search_button.set_sensitive(!query_entry.text().is_empty());
 
         Self {
             parent: parent.clone(),
             dialog,
+            toasts,
             query_entry,
             match_case,
             whole_word,
@@ -662,6 +666,25 @@ impl DialogState {
 
         header.append(&path_label);
         header.append(&count_label);
+        {
+            let toasts_weak = self.toasts.downgrade();
+            crate::ui::attach_copy_path_menu(
+                &header,
+                first.path.clone(),
+                false,
+                Some(path_label.upcast()),
+                move |kind| {
+                    if let Some(toasts) = toasts_weak.upgrade() {
+                        let t = crate::ui::toast::new(
+                            crate::ui::toast::ToastKind::Success,
+                            kind.toast_message(),
+                        );
+                        t.set_timeout(2);
+                        toasts.add_toast(t);
+                    }
+                },
+            );
+        }
 
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::None);
@@ -678,6 +701,25 @@ impl DialogState {
             list_row.set_selectable(false);
             list_row.add_css_class("find-result-row");
             list_row.set_child(Some(&row_widget));
+            {
+                let toasts_weak = self.toasts.downgrade();
+                crate::ui::attach_copy_path_menu(
+                    &list_row,
+                    hit.path.clone(),
+                    false,
+                    None,
+                    move |kind| {
+                        if let Some(toasts) = toasts_weak.upgrade() {
+                            let t = crate::ui::toast::new(
+                                crate::ui::toast::ToastKind::Success,
+                                kind.toast_message(),
+                            );
+                            t.set_timeout(2);
+                            toasts.add_toast(t);
+                        }
+                    },
+                );
+            }
             list.append(&list_row);
             if let Some(ratio) = center_ratio {
                 pre_scroll_targets.push((hadj_weak, ratio));

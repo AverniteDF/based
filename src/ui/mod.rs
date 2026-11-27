@@ -52,6 +52,144 @@ pub(crate) fn disable_scroll_wheel(widget: &impl gtk::prelude::IsA<gtk::Widget>)
     }
 }
 
+/// Which path representation was chosen in a right-click copy-path menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyPathKind {
+    FileName,
+    FolderName,
+    FullPath,
+}
+
+impl CopyPathKind {
+    pub(crate) fn toast_message(self) -> &'static str {
+        match self {
+            Self::FileName => "Copied file name",
+            Self::FolderName => "Copied folder name",
+            Self::FullPath => "Copied full path",
+        }
+    }
+}
+
+/// Open a native right-click context menu (`Copy file name` / `Copy folder name`
+/// and `Copy full path`) anchored at `(x, y)` inside `parent`. Copies the chosen
+/// text to the display clipboard and calls `on_copied`.
+pub(crate) fn popup_copy_path_menu(
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    x: f64,
+    y: f64,
+    path: &std::path::Path,
+    is_dir: bool,
+    tooltip_widget: Option<&impl gtk::prelude::IsA<gtk::Widget>>,
+    on_copied: impl Fn(CopyPathKind) + 'static,
+) {
+    use gtk::prelude::*;
+    use gtk::{gio, glib};
+    use std::rc::Rc;
+
+    let name_kind = if is_dir {
+        CopyPathKind::FolderName
+    } else {
+        CopyPathKind::FileName
+    };
+    let name_label = if is_dir {
+        "Copy folder name"
+    } else {
+        "Copy file name"
+    };
+    let name_text = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let full_text = path.display().to_string();
+
+    let saved_tooltip = tooltip_widget.and_then(|w| {
+        let prev = w.tooltip_text();
+        w.set_tooltip_text(None);
+        prev.map(|t| (w.as_ref().downgrade(), t))
+    });
+
+    let menu = gio::Menu::new();
+    menu.append(Some(name_label), Some("path.copy-name"));
+    menu.append(Some("Copy full path"), Some("path.copy-full-path"));
+
+    let actions = gio::SimpleActionGroup::new();
+    let on_copied = Rc::new(on_copied);
+    let display = parent.display();
+
+    {
+        let copy_name = gio::SimpleAction::new("copy-name", None);
+        let display = display.clone();
+        let on_copied = on_copied.clone();
+        copy_name.connect_activate(move |_, _| {
+            display.clipboard().set_text(&name_text);
+            on_copied(name_kind);
+        });
+        actions.add_action(&copy_name);
+    }
+    {
+        let copy_full = gio::SimpleAction::new("copy-full-path", None);
+        copy_full.connect_activate(move |_, _| {
+            display.clipboard().set_text(&full_text);
+            on_copied(CopyPathKind::FullPath);
+        });
+        actions.add_action(&copy_full);
+    }
+
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.insert_action_group("path", Some(&actions));
+    popover.set_parent(parent);
+    popover.set_has_arrow(false);
+    popover.set_autohide(true);
+    popover.set_cascade_popdown(false);
+    popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+
+    popover.connect_closed(move |pop| {
+        if let Some((ref w_weak, ref prev)) = saved_tooltip
+            && let Some(w) = w_weak.upgrade()
+        {
+            w.set_tooltip_text(Some(prev.as_str()));
+        }
+        let pop_weak = pop.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(pop) = pop_weak.upgrade() {
+                pop.unparent();
+            }
+        });
+    });
+
+    popover.popup();
+}
+
+/// Attach a right-click `Copy file/folder name` + `Copy full path` menu to `widget`.
+pub(crate) fn attach_copy_path_menu(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    path: std::path::PathBuf,
+    is_dir: bool,
+    tooltip_widget: Option<gtk::Widget>,
+    on_copied: impl Fn(CopyPathKind) + 'static,
+) {
+    use gtk::prelude::*;
+    use std::rc::Rc;
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let tooltip_weak = tooltip_widget.map(|w| w.downgrade());
+    let on_copied = Rc::new(on_copied);
+    right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let tip = tooltip_weak.as_ref().and_then(|w| w.upgrade());
+        let cb = on_copied.clone();
+        popup_copy_path_menu(&target, x, y, &path, is_dir, tip.as_ref(), move |kind| {
+            cb(kind);
+        });
+    });
+    widget.add_controller(right_click);
+}
+
 pub fn initialize(app: &adw::Application) {
     theme::install();
     window::initialize(app);

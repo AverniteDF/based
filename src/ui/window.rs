@@ -1161,6 +1161,16 @@ impl AppWindow {
                 }
             });
 
+            {
+                let weak = Rc::downgrade(self);
+                crate::ui::attach_copy_path_menu(&row.open, path.clone(), false, None, move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.open_popover.popdown();
+                        this.flash_copy_button();
+                    }
+                });
+            }
+
             let weak = Rc::downgrade(self);
             let delete_path = path.clone();
             row.trash.connect_clicked(move |_| {

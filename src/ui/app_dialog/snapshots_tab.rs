@@ -176,6 +176,7 @@ impl State {
                     &badges(candidate),
                     action.as_ref(),
                 );
+                self.attach_copy_menu(&row, &candidate.entry.live_path);
                 list.append(&row);
             }
         }
@@ -203,6 +204,7 @@ impl State {
                     &[],
                     None,
                 );
+                self.attach_copy_menu(&row, &entry.live_path);
                 list.append(&row);
             }
         }
@@ -309,6 +311,7 @@ impl State {
                 &badges(candidate),
                 Some(&button),
             );
+            self.attach_copy_menu(&row, &entry.live_path);
             self.copy_rows
                 .borrow_mut()
                 .push((path.to_lowercase(), row.clone().upcast()));
@@ -318,6 +321,17 @@ impl State {
         expander.set_child(Some(&body));
         self.apply_filter();
         expander
+    }
+
+    fn attach_copy_menu(&self, row: &gtk::Box, path: &std::path::Path) {
+        let toasts_weak = self.toasts.downgrade();
+        crate::ui::attach_copy_path_menu(row, path.to_path_buf(), false, None, move |kind| {
+            if let Some(toasts) = toasts_weak.upgrade() {
+                let notice = toast::new(ToastKind::Success, kind.toast_message());
+                notice.set_timeout(2);
+                toasts.add_toast(notice);
+            }
+        });
     }
 
     fn apply_filter(&self) {

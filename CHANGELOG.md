@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added right-click **Copy file name** / **Copy folder name** and **Copy full
+  path** context menus across Open File recent documents, Folder Sidebar
+  top-bar folder button, recent folders (in both the popover and Open Folder
+  dialog), and Diffs popover rows, Find in Files results, Manage App Baseline
+  Snapshots rows, and Run Script `paths` rows.
 - Bespoke **Based** application icon (`io.github.AverniteDF.Based`).
 - **Folder Sidebar** top bar (full-width folder button showing the folder name
   with a trailing `/` and an ellipsis-only full-name tooltip, with clickable path
