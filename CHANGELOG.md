@@ -17,14 +17,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   open, with a toast) on Open File recent documents, Folder Sidebar popover
   recent folders, and Diffs popover rows, and an ellipsis-only full-path
   tooltip on Open File recent document rows.
+- Added **Pinned Script Presets**: a pin toggle (`view-pin-symbolic`) beside
+  each preset in Run Script's **Presets** popover pins script-preset pairs to a
+  clickable terminal icon in the editor status bar (shown only when at least one
+  preset is pinned) for immediate one-click execution or quick editing in Run
+  Script.
 - Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
   Run Script example demonstrating `sandbox = writable-dir` and
   `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
-  archives with optional timestamping and glob exclusions (including `./`
-  prefix normalization), upgraded the Run Script writable-folder button to a
-  popover with **Enter a path**, **Browse…**, and recent folders, and added
-  pre-run directory validation with red-outline feedback (including optional
-  `writable = true` metadata on `dir` fields).
+  archives with configurable `strftime` / `{sec}` timestamping and glob
+  exclusions (including `./` and `/` anchoring), upgraded the Run Script
+  writable-folder button to a popover with **Enter a path**, **Browse…**, and
+  recent folders, and added pre-run directory validation with red-outline
+  feedback (including optional `writable = true` metadata on `dir` fields).
 - Show the active file-backed document's directory path (shortened under `~/`
   with a trailing slash) as a compact subtitle beneath its file name in the top
   header bar without increasing the header bar height.

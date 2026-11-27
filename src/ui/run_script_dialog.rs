@@ -32,14 +32,18 @@ const SANDBOX_NONE: u32 = 2;
 
 type OutputCallback = Box<dyn Fn(String, ScriptOutput)>;
 type OpenDocsCallback = Box<dyn Fn()>;
+type PinsChangedCallback = Box<dyn Fn()>;
 
-/// Present the Run Script dialog over `parent`.
-pub fn present(
+/// Present the Run Script dialog over `parent`, optionally selecting a specific
+/// `(script_path, preset_name)` pair immediately.
+pub fn present_with_preset(
     parent: &adw::ApplicationWindow,
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
+    initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
     on_output: impl Fn(String, ScriptOutput) + 'static,
+    on_pins_changed: impl Fn() + 'static,
 ) {
     let state = Rc::new(DialogState::new(
         parent,
@@ -48,10 +52,253 @@ pub fn present(
         ScriptStateStore::default(),
         Box::new(on_open_docs),
         Box::new(on_output),
+        Box::new(on_pins_changed),
     ));
     state.wire_signals();
-    state.load_initial_scripts();
+    if let Some((script_path, preset_name)) = initial_preset {
+        state.saved_state.borrow_mut().selected_script =
+            Some(script_state::canonical_script_key(&script_path));
+        state.load_initial_scripts();
+        state.apply_preset(&preset_name);
+    } else {
+        state.load_initial_scripts();
+    }
     state.dialog.present(Some(parent));
+}
+
+/// Run a pinned `(script_path, preset_name)` immediately without opening the
+/// Run Script dialog. Shows a confirmation dialog if the preset uses
+/// `No Sandbox`, validates `dir` / `writable` fields, runs asynchronously, and
+/// delivers stdout via `on_output`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_pinned_preset(
+    parent: &adw::ApplicationWindow,
+    script_path: PathBuf,
+    preset_name: String,
+    current_file: Option<PathBuf>,
+    sidebar_root: Option<PathBuf>,
+    on_toast: impl Fn(ToastKind, &str) + 'static,
+    on_output: impl Fn(String, ScriptOutput) + 'static,
+) {
+    let state = ScriptStateStore::default().load();
+    let key = script_state::canonical_script_key(&script_path);
+    let Some(params) = state
+        .presets_for(&key)
+        .and_then(|m| m.get(&preset_name))
+        .cloned()
+    else {
+        on_toast(ToastKind::Warning, "Pinned preset no longer exists");
+        return;
+    };
+
+    let inspected = scripts::inspect_script(&script_path);
+    if !inspected.executable {
+        on_toast(ToastKind::Warning, "Pinned script is not executable");
+        return;
+    }
+    let meta = match inspected.metadata {
+        Ok(meta) => meta,
+        Err(_) => {
+            on_toast(ToastKind::Warning, "Pinned script has a header error");
+            return;
+        }
+    };
+
+    let current_dir = current_file
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    let initial_folder = current_dir
+        .clone()
+        .or_else(|| sidebar_root.clone())
+        .unwrap_or_else(glib::home_dir);
+    let bwrap_ok = scripts::bwrap_available();
+
+    let effective_sandbox = params.sandbox.unwrap_or(meta.sandbox);
+    let sandbox = if !bwrap_ok {
+        SandboxMode::None
+    } else {
+        match effective_sandbox {
+            SandboxDefault::ReadOnly => SandboxMode::ReadOnly,
+            SandboxDefault::WritableDir => SandboxMode::WritableDir(
+                params
+                    .writable_dir
+                    .clone()
+                    .unwrap_or_else(|| initial_folder.clone()),
+            ),
+            SandboxDefault::None => SandboxMode::None,
+        }
+    };
+
+    let home = glib::home_dir();
+    let mut values = Vec::with_capacity(meta.fields.len());
+    for spec in &meta.fields {
+        let val = resolve_saved_field_value(spec, params.fields.get(&spec.id));
+        if spec.required && val.is_empty() {
+            on_toast(
+                ToastKind::Warning,
+                &format!(
+                    "Preset \"{preset_name}\" is missing required field \"{}\"",
+                    spec.label
+                ),
+            );
+            return;
+        }
+        if spec.field_type == FieldType::Dir
+            && let FieldValue::Text(ref raw) = val
+            && !raw.is_empty()
+        {
+            let Some(resolved) = explorer::resolve_folder_input(raw, &initial_folder, &home) else {
+                on_toast(ToastKind::Warning, "Folder does not exist");
+                return;
+            };
+            if spec.writable {
+                match &sandbox {
+                    SandboxMode::ReadOnly => {
+                        on_toast(
+                            ToastKind::Warning,
+                            "Switch sandbox from Read-Only to write to this folder",
+                        );
+                        return;
+                    }
+                    SandboxMode::WritableDir(allowed) => {
+                        if !dir_within_writable_root(&resolved, allowed) {
+                            on_toast(
+                                ToastKind::Warning,
+                                "Destination folder must be inside the allowed writable folder",
+                            );
+                            return;
+                        }
+                    }
+                    SandboxMode::None => {}
+                }
+            }
+        }
+        values.push((spec.id.clone(), val));
+    }
+
+    let parent_clone = parent.clone();
+    let on_toast = Rc::new(on_toast);
+    let on_output = Rc::new(on_output);
+    let launch = Rc::new(move || {
+        on_toast(ToastKind::Info, &format!("Running \"{preset_name}\"…"));
+        let context = InvocationContext {
+            current_file: current_file.clone(),
+            current_dir: current_dir.clone(),
+            sandbox: sandbox.clone(),
+        };
+        let (args, env_vars) = scripts::build_invocation(&meta, &values, &context);
+        let cancel = CancelHandle::new();
+        let worker_path = script_path.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = scripts::run_script(&worker_path, &args, &env_vars, &context, &cancel);
+            let _ = tx.send(result);
+        });
+
+        let parent_for_err = parent_clone.clone();
+        let script_for_name = script_path.clone();
+        let output_ext = meta.output_ext.clone();
+        let on_output = on_output.clone();
+        glib::timeout_add_local(Duration::from_millis(25), move || match rx.try_recv() {
+            Ok(Ok(output)) => {
+                let timestamp = glib::DateTime::now_local()
+                    .ok()
+                    .and_then(|dt| dt.format("%Y-%m-%d-%H%M%S").ok())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "output".to_string());
+                let filename =
+                    scripts::format_output_filename(&script_for_name, &output_ext, &timestamp);
+                on_output(filename, output);
+                glib::ControlFlow::Break
+            }
+            Ok(Err(err)) => {
+                dialogs::ask(
+                    &parent_for_err,
+                    err.heading(),
+                    &err.message(),
+                    &[Response::new("close", "Close")],
+                    "close",
+                    "close",
+                    |_| {},
+                );
+                glib::ControlFlow::Break
+            }
+            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        });
+    });
+
+    if matches!(effective_sandbox, SandboxDefault::None) || !bwrap_ok {
+        let launch_cb = launch.clone();
+        dialogs::ask(
+            parent,
+            "Run without a sandbox?",
+            "This script will run with your normal permissions and can read or change your files. Only continue if you trust it.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("run", "Run Without Sandbox"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "run" {
+                    launch_cb();
+                }
+            },
+        );
+    } else {
+        launch();
+    }
+}
+
+fn resolve_saved_field_value(spec: &FieldSpec, saved: Option<&SavedFieldValue>) -> FieldValue {
+    let saved_text = match saved {
+        Some(SavedFieldValue::Text(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    match spec.field_type {
+        FieldType::Text | FieldType::Multiline | FieldType::File | FieldType::Dir => {
+            FieldValue::Text(
+                saved_text
+                    .or(spec.default.as_deref())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+            )
+        }
+        FieldType::Int => {
+            let lo = spec.min.unwrap_or(i32::MIN as i64);
+            let hi = spec.max.unwrap_or(i32::MAX as i64);
+            let val = saved_text
+                .and_then(|s| s.parse::<i64>().ok())
+                .map(|n| n.clamp(lo, hi))
+                .unwrap_or_else(|| default_int_value(spec));
+            FieldValue::Int(val)
+        }
+        FieldType::Bool => {
+            let active = match saved_text {
+                Some("true" | "1") => true,
+                Some("false" | "0") => false,
+                _ => default_bool_value(spec),
+            };
+            FieldValue::Bool(active)
+        }
+        FieldType::Choice | FieldType::Slider => {
+            let idx = saved_text
+                .and_then(|val| spec.options.iter().position(|o| o == val))
+                .unwrap_or_else(|| default_option_index(spec, &spec.options));
+            FieldValue::Text(spec.options.get(idx).cloned().unwrap_or_default())
+        }
+        FieldType::Paths => match saved {
+            Some(SavedFieldValue::List(items)) => FieldValue::List(items.clone()),
+            _ => FieldValue::List(Vec::new()),
+        },
+        FieldType::List => {
+            let raw = saved_text.or(spec.default.as_deref()).unwrap_or("");
+            FieldValue::List(scripts::parse_list_items(raw))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +337,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
         Box::new(|_, _| {}),
+        Box::new(|| {}),
     ));
     state1.wire_signals();
     state1.load_scripts_from(&scripts_dir);
@@ -129,6 +377,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
         Box::new(|_, _| {}),
+        Box::new(|| {}),
     ));
     let weak = Rc::downgrade(&state);
     state.wire_signals();
@@ -357,6 +606,7 @@ struct DialogState {
     running_cancel: RefCell<Option<CancelHandle>>,
     on_open_docs: OpenDocsCallback,
     on_output: OutputCallback,
+    on_pins_changed: PinsChangedCallback,
 }
 
 impl DialogState {
@@ -367,6 +617,7 @@ impl DialogState {
         state_store: ScriptStateStore,
         on_open_docs: OpenDocsCallback,
         on_output: OutputCallback,
+        on_pins_changed: PinsChangedCallback,
     ) -> Self {
         let current_dir = current_file
             .as_deref()
@@ -537,6 +788,7 @@ impl DialogState {
             running_cancel: RefCell::new(None),
             on_open_docs,
             on_output,
+            on_pins_changed,
         }
     }
 
@@ -1838,6 +2090,34 @@ impl DialogState {
                     });
                 }
 
+                let is_pinned = snapshot
+                    .as_ref()
+                    .is_some_and(|(key, _)| self.saved_state.borrow().is_pinned(key, &name));
+                let pin_btn = gtk::Button::from_icon_name("view-pin-symbolic");
+                pin_btn.add_css_class("flat");
+                pin_btn.set_valign(gtk::Align::Center);
+                if is_pinned {
+                    pin_btn.add_css_class("accent");
+                    pin_btn.set_tooltip_text(Some("Unpin from status bar"));
+                } else {
+                    pin_btn.add_css_class("dim-label");
+                    pin_btn.set_tooltip_text(Some("Pin to status bar"));
+                }
+                {
+                    let weak = Rc::downgrade(self);
+                    let pop_ref = popover.downgrade();
+                    let box_ref = container.clone();
+                    let preset_name = name.clone();
+                    pin_btn.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.toggle_preset_pin(&preset_name);
+                            if let Some(pop) = pop_ref.upgrade() {
+                                this.populate_presets_popover(&pop, &box_ref);
+                            }
+                        }
+                    });
+                }
+
                 let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
                 delete_btn.add_css_class("flat");
                 delete_btn.set_valign(gtk::Align::Center);
@@ -1871,6 +2151,7 @@ impl DialogState {
                 }
 
                 row.append(&load_btn);
+                row.append(&pin_btn);
                 row.append(&delete_btn);
                 list_box.append(&row);
             }
@@ -1974,6 +2255,18 @@ impl DialogState {
         self.select_script(Some(idx));
     }
 
+    fn toggle_preset_pin(&self, name: &str) {
+        let Some(script) = self.selected_script() else {
+            return;
+        };
+        let key = script_state::canonical_script_key(&script.path);
+        self.saved_state
+            .borrow_mut()
+            .toggle_pin(key, name.to_string());
+        self.flush_state();
+        (self.on_pins_changed)();
+    }
+
     fn delete_preset(&self, name: &str) {
         let Some(script) = self.selected_script() else {
             return;
@@ -1985,6 +2278,7 @@ impl DialogState {
                 self.active_presets.borrow_mut().remove(&key);
             }
             self.flush_state();
+            (self.on_pins_changed)();
             let t = toast::new(ToastKind::Info, &format!("Deleted preset \"{name}\""));
             t.set_timeout(2);
             self.toasts.add_toast(t);

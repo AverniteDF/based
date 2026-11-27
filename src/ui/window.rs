@@ -419,6 +419,7 @@ impl AppWindow {
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
         self.update_status_for(&tab);
+        self.refresh_pinned_scripts_for(&tab);
         tab
     }
 
@@ -470,6 +471,15 @@ impl AppWindow {
             tab.editor_view.connect_overwrite_notify(move |_| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
                     this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+
+        if let Some(scripts_btn) = tab.status.scripts_button() {
+            let weak = Rc::downgrade(self);
+            scripts_btn.connect_clicked(move |btn| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_pinned_scripts_popover(btn);
                 }
             });
         }
@@ -1401,6 +1411,184 @@ impl AppWindow {
         if tab.set_baseline_differs(differs) && self.is_active_tab(tab) {
             self.update_diff_button();
         }
+    }
+
+    pub(super) fn open_run_script_dialog(
+        self: &Rc<Self>,
+        initial_preset: Option<(PathBuf, String)>,
+    ) {
+        let current_file = self.active_tab().doc.borrow().path().map(Path::to_path_buf);
+        let sidebar_root = self.explorer.root_folder();
+        let weak_docs = Rc::downgrade(self);
+        let weak_out = Rc::downgrade(self);
+        let weak_pins = Rc::downgrade(self);
+        crate::ui::run_script_dialog::present_with_preset(
+            &self.window,
+            current_file,
+            sidebar_root,
+            initial_preset,
+            move || {
+                if let Some(this) = weak_docs.upgrade() {
+                    this.open_reference_tab("scripts.md", include_str!("../../docs/scripts.md"));
+                }
+            },
+            move |title, output| {
+                if let Some(this) = weak_out.upgrade() {
+                    this.open_script_output_tab(title, output);
+                }
+            },
+            move || {
+                if let Some(this) = weak_pins.upgrade() {
+                    this.refresh_pinned_scripts();
+                }
+            },
+        );
+    }
+
+    fn pinned_script_presets(&self) -> Vec<(PathBuf, String)> {
+        if !self.persist_settings {
+            return Vec::new();
+        }
+        crate::core::script_state::ScriptStateStore::default()
+            .load()
+            .pinned_presets()
+            .into_iter()
+            .filter(|(path, _)| path.is_file())
+            .collect()
+    }
+
+    fn refresh_pinned_scripts(&self) {
+        let visible = !self.pinned_script_presets().is_empty();
+        for tab in self.tabs.borrow().iter() {
+            tab.status.set_pinned_scripts_visible(visible);
+        }
+    }
+
+    fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
+        let visible = !self.pinned_script_presets().is_empty();
+        tab.status.set_pinned_scripts_visible(visible);
+    }
+
+    fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
+        let pinned = self.pinned_script_presets();
+        if pinned.is_empty() {
+            self.refresh_pinned_scripts();
+            return;
+        }
+
+        button.set_tooltip_text(None);
+        let popover = gtk::Popover::new();
+        popover.set_parent(button);
+        popover.set_autohide(true);
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+
+        for (script_path, preset_name) in pinned {
+            let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
+
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            let run_btn = gtk::Button::new();
+            run_btn.add_css_class("flat");
+            run_btn.set_hexpand(true);
+            run_btn.set_halign(gtk::Align::Fill);
+
+            let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let preset_label = gtk::Label::new(Some(&preset_name));
+            preset_label.set_xalign(0.0);
+            preset_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            preset_label.set_max_width_chars(36);
+            let attrs = gtk::pango::AttrList::new();
+            attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+            preset_label.set_attributes(Some(&attrs));
+            labels.append(&preset_label);
+
+            let script_label = gtk::Label::new(Some(&script_name));
+            script_label.set_xalign(0.0);
+            script_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            script_label.set_max_width_chars(36);
+            script_label.add_css_class("caption");
+            script_label.add_css_class("dim-label");
+            labels.append(&script_label);
+
+            run_btn.set_child(Some(&labels));
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                run_btn.connect_clicked(move |_| {
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        let current_file =
+                            this.active_tab().doc.borrow().path().map(Path::to_path_buf);
+                        let sidebar_root = this.explorer.root_folder();
+                        let weak_toast = Rc::downgrade(&this);
+                        let weak_out = Rc::downgrade(&this);
+                        crate::ui::run_script_dialog::run_pinned_preset(
+                            &this.window,
+                            path.clone(),
+                            preset.clone(),
+                            current_file,
+                            sidebar_root,
+                            move |kind, msg| {
+                                if let Some(this) = weak_toast.upgrade() {
+                                    this.toast(kind, msg);
+                                }
+                            },
+                            move |title, output| {
+                                if let Some(this) = weak_out.upgrade() {
+                                    this.open_script_output_tab(title, output);
+                                }
+                            },
+                        );
+                    }
+                });
+            }
+
+            let edit_btn = gtk::Button::from_icon_name("document-edit-symbolic");
+            edit_btn.add_css_class("flat");
+            edit_btn.set_valign(gtk::Align::Center);
+            edit_btn.set_tooltip_text(Some("Open in Run Script"));
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                edit_btn.connect_clicked(move |_| {
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
+                    }
+                });
+            }
+
+            row.append(&run_btn);
+            row.append(&edit_btn);
+            content.append(&row);
+        }
+
+        popover.set_child(Some(&content));
+        let btn_weak = button.downgrade();
+        popover.connect_closed(move |pop| {
+            if let Some(btn) = btn_weak.upgrade() {
+                btn.set_tooltip_text(Some("Pinned scripts"));
+            }
+            let pop_weak = pop.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.unparent();
+                }
+            });
+        });
+        popover.popup();
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {

@@ -30,7 +30,7 @@
 # type = text
 # arg = --timestamp-format=
 # default = _%Y-%m-%d_%H%M
-# placeholder = Leave blank for no timestamp (strftime format, e.g. _%Y-%m-%d_%H%M)
+# placeholder = Leave blank for none (strftime or {sec} for seconds since midnight)
 #
 # [field.exclude]
 # label = Exclude Patterns
@@ -178,8 +178,11 @@ def build_archive_name(name_arg: str, first_source: str, fmt: str, timestamp_fmt
 
     ts_fmt = timestamp_fmt.strip()
     if ts_fmt:
+        now = time.localtime()
+        sec_of_day = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
+        expanded = ts_fmt.replace("{sec}", f"{sec_of_day:05d}")
         try:
-            rendered = time.strftime(ts_fmt)
+            rendered = time.strftime(expanded, now)
         except ValueError as err:
             raise ArchiveError(f"Invalid Timestamp Format {ts_fmt!r}: {err}") from err
         if "/" in rendered or "\\" in rendered or "\0" in rendered:

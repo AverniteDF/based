@@ -56,14 +56,20 @@ pub struct ScriptDialogState {
     pub selected_script: Option<PathBuf>,
     pub scripts: BTreeMap<PathBuf, ScriptParams>,
     pub presets: BTreeMap<PathBuf, BTreeMap<String, ScriptParams>>,
+    pub pinned: Vec<(PathBuf, String)>,
 }
 
 impl ScriptDialogState {
-    /// Remove any script draft entries that hold no overrides, and any empty
-    /// per-script preset maps.
+    /// Remove any script draft entries that hold no overrides, any empty
+    /// per-script preset maps, and any pins referencing deleted presets.
     pub fn prune_empty(&mut self) {
         self.scripts.retain(|_, params| !params.is_empty());
         self.presets.retain(|_, map| !map.is_empty());
+        self.pinned.retain(|(path, name)| {
+            self.presets
+                .get(path)
+                .is_some_and(|map| map.contains_key(name))
+        });
     }
 
     /// True when nothing remains to persist.
@@ -133,7 +139,45 @@ impl ScriptDialogState {
         if map.is_empty() {
             self.presets.remove(key);
         }
+        if removed {
+            self.pinned.retain(|(k, n)| !(k == key && n == name));
+        }
         removed
+    }
+
+    /// True if `(key, name)` is pinned to the status bar.
+    pub fn is_pinned(&self, key: &Path, name: &str) -> bool {
+        self.pinned.iter().any(|(k, n)| k == key && n == name)
+    }
+
+    /// Toggle whether `(key, name)` is pinned. Returns the new pinned state.
+    pub fn toggle_pin(&mut self, key: PathBuf, name: String) -> bool {
+        if let Some(pos) = self
+            .pinned
+            .iter()
+            .position(|(k, n)| k == &key && n == &name)
+        {
+            self.pinned.remove(pos);
+            false
+        } else if self
+            .presets
+            .get(&key)
+            .is_some_and(|map| map.contains_key(&name))
+        {
+            self.pinned.push((key, name));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Return pinned `(script_path, preset_name)` pairs whose preset exists.
+    pub fn pinned_presets(&self) -> Vec<(PathBuf, String)> {
+        self.pinned
+            .iter()
+            .filter(|(k, n)| self.presets.get(k).is_some_and(|m| m.contains_key(n)))
+            .cloned()
+            .collect()
     }
 }
 
@@ -282,6 +326,7 @@ enum ParseSection {
     Preset {
         script: PathBuf,
         name: Option<String>,
+        pinned: bool,
         params: ScriptParams,
     },
 }
@@ -324,10 +369,14 @@ fn flush_preset_section(state: &mut ScriptDialogState, section: ParseSection) {
     if let ParseSection::Preset {
         script,
         name: Some(name),
+        pinned,
         params,
     } = section
+        && state.save_preset(script.clone(), &name, params).is_ok()
+        && pinned
+        && !state.is_pinned(&script, &name)
     {
-        let _ = state.save_preset(script, &name, params);
+        state.pinned.push((script, name));
     }
 }
 
@@ -368,6 +417,7 @@ pub fn parse(text: &str) -> ScriptDialogState {
                 section = ParseSection::Preset {
                     script: path,
                     name: None,
+                    pinned: false,
                     params: ScriptParams::default(),
                 };
             } else {
@@ -394,11 +444,18 @@ pub fn parse(text: &str) -> ScriptDialogState {
                 let entry = state.scripts.entry(script_path.clone()).or_default();
                 apply_param_entry(entry, key, val);
             }
-            ParseSection::Preset { name, params, .. } => {
+            ParseSection::Preset {
+                name,
+                pinned,
+                params,
+                ..
+            } => {
                 if key == "name" {
                     if let Some(valid) = validate_preset_name(&unescape_value(val)) {
                         *name = Some(valid);
                     }
+                } else if key == "pinned" {
+                    *pinned = matches!(val.trim(), "true" | "1");
                 } else {
                     apply_param_entry(params, key, val);
                 }
@@ -497,6 +554,9 @@ pub fn render(state: &ScriptDialogState) -> String {
             out.push_str("name = ");
             out.push_str(&escape_value(&valid_name));
             out.push('\n');
+            if state.is_pinned(path, name) {
+                out.push_str("pinned = true\n");
+            }
             render_params(&mut out, params);
         }
     }
@@ -510,6 +570,38 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn pin_and_unpin_roundtrip_and_delete_clears_pin() {
+        let mut state = ScriptDialogState::default();
+        let script = PathBuf::from("/tmp/example-archive.py");
+        let mut params = ScriptParams::default();
+        params
+            .fields
+            .insert("name".into(), SavedFieldValue::Text("backup".into()));
+        assert_eq!(
+            state.save_preset(script.clone(), "Daily", params),
+            Ok(false)
+        );
+        assert!(!state.is_pinned(&script, "Daily"));
+        assert!(state.toggle_pin(script.clone(), "Daily".into()));
+        assert!(state.is_pinned(&script, "Daily"));
+        assert_eq!(
+            state.pinned_presets(),
+            vec![(script.clone(), "Daily".into())]
+        );
+
+        let parsed = parse(&render(&state));
+        assert!(parsed.is_pinned(&script, "Daily"));
+        assert_eq!(
+            parsed.pinned_presets(),
+            vec![(script.clone(), "Daily".into())]
+        );
+
+        assert!(state.delete_preset(&script, "Daily"));
+        assert!(!state.is_pinned(&script, "Daily"));
+        assert!(state.pinned_presets().is_empty());
+    }
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -528,6 +620,7 @@ mod tests {
             selected_script: Some(PathBuf::from("/home/user/scripts/prompt [v2].py")),
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
+            pinned: Vec::new(),
         };
 
         let mut params = ScriptParams {
@@ -618,6 +711,7 @@ item.paths = /two
             selected_script: Some(PathBuf::from("/tmp/a.py")),
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
+            pinned: Vec::new(),
         };
         let mut params = ScriptParams::default();
         params

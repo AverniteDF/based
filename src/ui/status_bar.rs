@@ -86,6 +86,10 @@ pub struct StatusBar {
     /// Editor bar only: hidden until the first edit.
     last_edit_separator: Option<gtk::Separator>,
     last_edit: Option<gtk::Label>,
+    /// Editor bar only: clickable script icon shown only when at least one
+    /// script-preset pair is pinned, opening the pinned scripts popover.
+    scripts_button: Option<gtk::Button>,
+    scripts_separator: Option<gtk::Separator>,
     /// Editor bar only: yellow ▲ shown only when the document has a baseline
     /// that differs from its live content, clickable to enter Diff Mode.
     baseline_diff: Option<gtk::Label>,
@@ -140,32 +144,51 @@ impl StatusBar {
         spacer.set_hexpand(true);
         root.append(&spacer);
 
-        let (baseline_diff, baseline_diff_spacer, trailing) = if editor {
-            let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let (scripts_button, scripts_separator, baseline_diff, baseline_diff_spacer, trailing) =
+            if editor {
+                let scripts_btn = gtk::Button::from_icon_name("utilities-terminal-symbolic");
+                scripts_btn.add_css_class("flat");
+                scripts_btn.add_css_class("status-bar-button");
+                scripts_btn.set_focus_on_click(false);
+                scripts_btn.set_tooltip_text(Some("Pinned scripts"));
+                scripts_btn.set_visible(false);
+                root.append(&scripts_btn);
 
-            let diff = field("▲");
-            diff.add_css_class("baseline-diff");
-            diff.set_tooltip_text(Some("Compare with baseline"));
-            diff.set_cursor_from_name(Some("pointer"));
-            diff.set_visible(false);
-            indicators.append(&diff);
+                let scripts_sep = separator();
+                scripts_sep.set_visible(false);
+                root.append(&scripts_sep);
 
-            let diff_spacer = field(" ");
-            diff_spacer.set_visible(false);
-            indicators.append(&diff_spacer);
+                let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
-            let label = field("■");
-            label.add_css_class("trailing-dot");
-            label.add_css_class("trailing-clean");
-            label.set_tooltip_text(Some("No trailing whitespace"));
-            indicators.append(&label);
+                let diff = field("▲");
+                diff.add_css_class("baseline-diff");
+                diff.set_tooltip_text(Some("Compare with baseline"));
+                diff.set_cursor_from_name(Some("pointer"));
+                diff.set_visible(false);
+                indicators.append(&diff);
 
-            root.append(&indicators);
-            root.append(&separator());
-            (Some(diff), Some(diff_spacer), Some(label))
-        } else {
-            (None, None, None)
-        };
+                let diff_spacer = field(" ");
+                diff_spacer.set_visible(false);
+                indicators.append(&diff_spacer);
+
+                let label = field("■");
+                label.add_css_class("trailing-dot");
+                label.add_css_class("trailing-clean");
+                label.set_tooltip_text(Some("No trailing whitespace"));
+                indicators.append(&label);
+
+                root.append(&indicators);
+                root.append(&separator());
+                (
+                    Some(scripts_btn),
+                    Some(scripts_sep),
+                    Some(diff),
+                    Some(diff_spacer),
+                    Some(label),
+                )
+            } else {
+                (None, None, None, None, None)
+            };
 
         let ending = field("");
         root.append(&ending);
@@ -188,6 +211,8 @@ impl StatusBar {
             cursor,
             last_edit_separator,
             last_edit,
+            scripts_button,
+            scripts_separator,
             baseline_diff,
             baseline_diff_spacer,
             trailing,
@@ -279,6 +304,21 @@ impl StatusBar {
                 dot.set_cursor_from_name(Some("pointer"));
             }
         }
+    }
+
+    /// Show or hide the pinned-scripts button in the editor status bar.
+    pub fn set_pinned_scripts_visible(&self, visible: bool) {
+        if let Some(btn) = &self.scripts_button {
+            btn.set_visible(visible);
+        }
+        if let Some(sep) = &self.scripts_separator {
+            sep.set_visible(visible);
+        }
+    }
+
+    /// Return the pinned-scripts button on an editor status bar, if present.
+    pub fn scripts_button(&self) -> Option<&gtk::Button> {
+        self.scripts_button.as_ref()
     }
 
     /// Show or hide the yellow baseline-diff triangle to the left of the

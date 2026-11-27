@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
 use gtk::{gio, glib};
 
-use crate::ui::{about_dialog, app_dialog, display_path, find_in_files_dialog, run_script_dialog};
+use crate::ui::{about_dialog, app_dialog, display_path, find_in_files_dialog};
 
 use super::{AppWindow, add_action};
 
@@ -54,28 +54,7 @@ impl AppWindow {
             );
         });
         add_action(window, this, "run-script", |this| {
-            let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
-            let sidebar_root = this.explorer.root_folder();
-            let weak_docs = Rc::downgrade(this);
-            let weak_out = Rc::downgrade(this);
-            run_script_dialog::present(
-                &this.window,
-                current_file,
-                sidebar_root,
-                move || {
-                    if let Some(this) = weak_docs.upgrade() {
-                        this.open_reference_tab(
-                            "scripts.md",
-                            include_str!("../../../docs/scripts.md"),
-                        );
-                    }
-                },
-                move |title, output| {
-                    if let Some(this) = weak_out.upgrade() {
-                        this.open_script_output_tab(title, output);
-                    }
-                },
-            );
+            this.open_run_script_dialog(None);
         });
         add_action(window, this, "about", |this| {
             about_dialog::present(&this.window)
