@@ -164,7 +164,6 @@ struct PinnedScriptRun {
 
 struct PinnedRowWidgets {
     script_name: String,
-    run_btn: gtk::Button,
     script_label: gtk::Label,
     action_btn: gtk::Button,
 }
@@ -1496,8 +1495,7 @@ impl AppWindow {
         };
         let runs = self.running_pinned_scripts.borrow();
         if let Some(run) = runs.get(key) {
-            row.run_btn.set_sensitive(false);
-            row.action_btn.set_icon_name("process-stop-symbolic");
+            row.action_btn.set_icon_name("media-playback-stop-symbolic");
             if run.cancelling {
                 row.script_label.set_text("Cancelling…");
                 row.action_btn.set_sensitive(false);
@@ -1506,9 +1504,9 @@ impl AppWindow {
                 row.action_btn.set_sensitive(true);
             }
         } else {
-            row.run_btn.set_sensitive(true);
             row.script_label.set_text(&row.script_name);
-            row.action_btn.set_icon_name("document-edit-symbolic");
+            row.action_btn
+                .set_icon_name("media-playback-start-symbolic");
             row.action_btn.set_sensitive(true);
         }
     }
@@ -1543,10 +1541,10 @@ impl AppWindow {
             let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
 
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            let run_btn = gtk::Button::new();
-            run_btn.add_css_class("flat");
-            run_btn.set_hexpand(true);
-            run_btn.set_halign(gtk::Align::Fill);
+            let open_btn = gtk::Button::new();
+            open_btn.add_css_class("flat");
+            open_btn.set_hexpand(true);
+            open_btn.set_halign(gtk::Align::Fill);
 
             let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
             let preset_label = gtk::Label::new(Some(&preset_name));
@@ -1566,17 +1564,46 @@ impl AppWindow {
             script_label.add_css_class("dim-label");
             labels.append(&script_label);
 
-            run_btn.set_child(Some(&labels));
+            open_btn.set_child(Some(&labels));
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                open_btn.connect_clicked(move |_| {
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
+                    }
+                });
+            }
+
+            let action_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+            action_btn.add_css_class("flat");
+            action_btn.set_valign(gtk::Align::Center);
             {
                 let weak = Rc::downgrade(self);
                 let path = script_path.clone();
                 let preset = preset_name.clone();
-                run_btn.connect_clicked(move |_| {
+                action_btn.connect_clicked(move |_| {
                     let Some(this) = weak.upgrade() else {
                         return;
                     };
                     let key = (path.clone(), preset.clone());
-                    if this.running_pinned_scripts.borrow().contains_key(&key) {
+                    let cancelled = {
+                        let mut runs = this.running_pinned_scripts.borrow_mut();
+                        if let Some(run) = runs.get_mut(&key) {
+                            run.cancelling = true;
+                            run.cancel.cancel();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if cancelled {
+                        this.sync_pinned_row(&key);
                         return;
                     }
                     let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
@@ -1627,52 +1654,17 @@ impl AppWindow {
                 });
             }
 
-            let action_btn = gtk::Button::from_icon_name("document-edit-symbolic");
-            action_btn.add_css_class("flat");
-            action_btn.set_valign(gtk::Align::Center);
-            {
-                let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
-                let path = script_path.clone();
-                let preset = preset_name.clone();
-                action_btn.connect_clicked(move |_| {
-                    let Some(this) = weak.upgrade() else {
-                        return;
-                    };
-                    let key = (path.clone(), preset.clone());
-                    let cancelled = {
-                        let mut runs = this.running_pinned_scripts.borrow_mut();
-                        if let Some(run) = runs.get_mut(&key) {
-                            run.cancelling = true;
-                            run.cancel.cancel();
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if cancelled {
-                        this.sync_pinned_row(&key);
-                        return;
-                    }
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
-                    }
-                    this.open_run_script_dialog(Some((path.clone(), preset.clone())));
-                });
-            }
-
             self.pinned_popover_rows.borrow_mut().insert(
                 key.clone(),
                 PinnedRowWidgets {
                     script_name,
-                    run_btn: run_btn.clone(),
                     script_label,
                     action_btn: action_btn.clone(),
                 },
             );
             self.sync_pinned_row(&key);
 
-            row.append(&run_btn);
+            row.append(&open_btn);
             row.append(&action_btn);
             content.append(&row);
         }
