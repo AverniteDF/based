@@ -1516,8 +1516,22 @@ impl AppWindow {
         false
     }
 
-    /// Open a clean read-only tab displaying built-in reference documentation.
+    /// Open a clean read-only tab displaying built-in reference documentation,
+    /// focusing the existing tab if the same reference document is already open.
     pub(super) fn open_reference_tab(self: &Rc<Self>, title: &str, text: &str) {
+        let existing = self.tabs.borrow().iter().find_map(|tab| {
+            let matches = tab.doc.borrow().path().is_none()
+                && tab.untitled_name.borrow().as_deref() == Some(title)
+                && tab.flags.read_only.get()
+                && !tab.flags.dirty.get();
+            matches.then(|| tab.clone())
+        });
+        if let Some(tab) = existing {
+            self.tab_view.set_selected_page(tab.page());
+            self.window.present();
+            tab.editor_view.grab_focus();
+            return;
+        }
         let tab = match self.try_active_tab() {
             Some(tab) if tab.is_empty_untitled() => tab,
             _ => {

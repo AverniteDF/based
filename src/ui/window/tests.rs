@@ -725,6 +725,19 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &SnapshotStore
     wait_for(crate::ui::find_in_files_dialog::close_for_smoke(
         &window.window,
     ));
+
+    // Re-opening the same built-in reference tab focuses the existing tab
+    // instead of creating a duplicate.
+    window.open_reference_tab("scripts.md", "guide\n");
+    let ref_id = window.active_tab().id;
+    assert_eq!(window.tab_view.n_pages(), 1);
+    window.window.lookup_action("new").unwrap().activate(None);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_ne!(window.active_tab().id, ref_id);
+    window.open_reference_tab("scripts.md", "guide\n");
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.active_tab().id, ref_id);
+
     window.window.destroy();
 }
 

@@ -68,6 +68,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Clear the sole remaining tab (saved or untitled) in place on close instead of
   replacing it (avoiding tab-bar transition flicker), and keep header chrome
   synchronized.
+- Focus the existing `scripts.md` reference tab when clicking the Run Script
+  info button again instead of opening a duplicate tab.
 
 ## [1.0.0] - 2026-11-25
 
