@@ -546,13 +546,29 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     std::fs::write(&multi_b, "beta multi\n").unwrap();
     window.explorer.refresh();
     window.explorer.select_path_for_test(&multi_a);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
     window.explorer.add_path_to_selection_for_test(&multi_b);
     assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("selection-mode-symbolic")
+    );
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_b).as_deref(),
+        Some("selection-mode-symbolic")
+    );
     assert!(!window.explorer.rename_selected());
     assert!(window.explorer.copy_selected());
     window
         .explorer
         .select_path_for_test(&root.join("created_dir"));
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
     assert!(window.explorer.paste_into_selected());
     assert!(root.join("created_dir/multi-a.md").is_file());
     assert!(root.join("created_dir/multi-b.md").is_file());

@@ -1385,6 +1385,12 @@ impl ExplorerPanel {
             Some(store_from_entries(listing.entries).upcast())
         });
         let selection = gtk::MultiSelection::new(Some(tree_model.clone()));
+        {
+            let list_view = self.list_view.clone();
+            selection.connect_selection_changed(move |sel, _, _| {
+                sync_selection_icons_for(&list_view, sel);
+            });
+        }
 
         self.list_view.set_model(Some(&selection));
         *self.tree_model.borrow_mut() = Some(tree_model);
@@ -1422,6 +1428,34 @@ impl ExplorerPanel {
         let target = path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
         *self.active_file_path.borrow_mut() = target;
         self.sync_active_file_styles();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_icon_name_for_test(&self, path: &Path) -> Option<String> {
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut stack = vec![self.list_view.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+                && let Some(row) = expander.list_row()
+                && let Some(entry) = entry_from_tree_row(&row)
+            {
+                let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+                if entry_canon == target {
+                    return expander
+                        .child()
+                        .and_then(|w| w.first_child())
+                        .and_then(|w| w.downcast::<gtk::Image>().ok())
+                        .and_then(|img| img.icon_name())
+                        .map(|s| s.to_string());
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+        None
     }
 
     #[cfg(test)]
@@ -2544,6 +2578,39 @@ fn can_drop_entries(entries: &[ExplorerEntry], dest_dir: &Path) -> bool {
     entries.iter().any(|entry| can_drop_entry(entry, dest_dir))
 }
 
+fn row_icon_name(is_dir: bool, multi_selected: bool) -> &'static str {
+    if multi_selected {
+        "selection-mode-symbolic"
+    } else if is_dir {
+        "folder-symbolic"
+    } else {
+        "text-x-generic-symbolic"
+    }
+}
+
+fn sync_selection_icons_for(list_view: &gtk::ListView, selection: &gtk::MultiSelection) {
+    let is_multi = selection.selection().size() >= 2;
+    let mut stack = vec![list_view.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = stack.pop() {
+        if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+            && let Some(row) = expander.list_row()
+            && let Some(entry) = entry_from_tree_row(&row)
+            && let Some(icon) = expander
+                .child()
+                .and_then(|w| w.first_child())
+                .and_then(|w| w.downcast::<gtk::Image>().ok())
+        {
+            let multi_selected = is_multi && selection.is_selected(row.position());
+            icon.set_icon_name(Some(row_icon_name(entry.is_dir, multi_selected)));
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+}
+
 fn sync_cut_row_styles_for(
     list_view: &gtk::ListView,
     clipboard: &RefCell<Option<ExplorerClipboard>>,
@@ -2618,6 +2685,7 @@ fn build_row_factory(
     on_action: Rc<dyn Fn(ExplorerAction)>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
+    let selection_for_bind = selection.clone();
     factory.connect_setup(move |_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
             return;
@@ -2626,6 +2694,7 @@ fn build_row_factory(
         expander.set_indent_for_icon(false);
         let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let icon = gtk::Image::new();
+        icon.set_cursor_from_name(Some("pointer"));
         {
             let icon_click = gtk::GestureClick::new();
             icon_click.set_button(gdk::BUTTON_PRIMARY);
@@ -2849,11 +2918,10 @@ fn build_row_factory(
             .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
         {
             let entry = boxed.borrow::<ExplorerEntry>();
-            icon.set_icon_name(Some(if entry.is_dir {
-                "folder-symbolic"
-            } else {
-                "text-x-generic-symbolic"
-            }));
+            let multi_selected = selection_for_bind.borrow().as_ref().is_some_and(|sel| {
+                sel.selection().size() >= 2 && sel.is_selected(tree_row.position())
+            });
+            icon.set_icon_name(Some(row_icon_name(entry.is_dir, multi_selected)));
             label.set_text(&entry.name);
             let is_cut = clipboard.borrow().as_ref().is_some_and(|c| {
                 c.op == ClipboardOp::Cut && c.entries.iter().any(|e| e.path == entry.path)

@@ -52,9 +52,12 @@
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar
-  for keyboard shortcuts); clicking an item's leading icon toggles it in the
+  for keyboard shortcuts); clicking an item's leading icon (which shows a
+  pointer cursor on hover) toggles it in the
   current selection (like **Ctrl+Click**), and **Ctrl+Click**, **Shift+Click**,
-  **Shift+Arrow**, and **Ctrl+A** select multiple items for batch **Open** (files only), **Cut**,
+  **Shift+Arrow**, and **Ctrl+A** select multiple items (replacing selected
+  items' icons with a circled checkmark when two or more items are selected)
+  for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
   two-click armed **Delete** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing

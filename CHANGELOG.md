@@ -25,7 +25,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   other saved tabs** when multiple tabs are open, suppressing that tab's
   tooltip while the menu is visible.
 - Folder Sidebar multi-selection (clicking an item's leading icon to toggle,
-  **Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
+  with a pointer hover cursor and circled-checkmark icons when two or more items
+  are selected, plus **Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
   with batch **Open** (for file-only selections, plus single-file **Open**),
   **Cut** / **Copy** / **Paste**, drag-and-drop move/open, **Restore** (in
   Trash), and armed **Delete** / **Delete Permanently**, plus context popovers
