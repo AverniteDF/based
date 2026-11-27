@@ -336,3 +336,7 @@ See the ready-to-use scripts in `examples/scripts/`:
 - [`examples/scripts/prompt-packer.py`](../examples/scripts/prompt-packer.py) —
   a full-featured script demonstrating `paths`, `multiline`, `list`, `slider`,
   and `int` fields.
+- [`examples/scripts/create-archive.py`](../examples/scripts/create-archive.py) —
+  a compressed archive builder (`.tar.gz`, `.zip`, `.tar.xz`, `.tar`)
+  demonstrating `sandbox = writable-dir` and `BASED_WRITABLE_DIR` with `paths`,
+  `text`, `choice`, `bool`, `list`, and `dir` fields.

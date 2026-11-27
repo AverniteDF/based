@@ -17,6 +17,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   open, with a toast) on Open File recent documents, Folder Sidebar popover
   recent folders, and Diffs popover rows, and an ellipsis-only full-path
   tooltip on Open File recent document rows.
+- Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
+  Run Script example demonstrating `sandbox = writable-dir` and
+  `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
+  archives with optional timestamping and glob exclusions.
 - Show the active file-backed document's directory path (shortened under `~/`
   with a trailing slash) as a compact subtitle beneath its file name in the top
   header bar without increasing the header bar height.
