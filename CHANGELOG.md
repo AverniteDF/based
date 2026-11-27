@@ -89,6 +89,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Disabled `adw::TabView`'s `Ctrl+Home`, `Ctrl+End`, `Ctrl+Shift+Home`, and
   `Ctrl+Shift+End` tab shortcuts so those keys move or extend the editor cursor
   to the start and end of the document as expected.
+- Preserved relative directory paths between files in different locations in
+  the **LLM Prompt Packer** example script (`examples/scripts/prompt-packer.py`)
+  instead of collapsing them to bare filenames.
 
 ## [1.0.0] - 2026-11-25
 

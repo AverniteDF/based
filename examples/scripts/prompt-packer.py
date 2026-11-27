@@ -468,7 +468,17 @@ def strip_common_folder_prefix(items):
         return
 
     if len(items) == 1:
-        items[0].rel = items[0].rel.split('/')[-1]
+        items[0].rel = os.path.basename(items[0].fs_path)
+        return
+
+    try:
+        common_dir = os.path.commonpath([os.path.dirname(i.fs_path) for i in items])
+    except ValueError:
+        common_dir = None
+
+    if common_dir:
+        for item in items:
+            item.rel = os.path.relpath(item.fs_path, common_dir).replace(os.sep, '/')
         return
 
     split_paths = [i.rel.split('/') for i in items]
