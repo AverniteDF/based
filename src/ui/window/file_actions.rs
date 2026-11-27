@@ -212,6 +212,14 @@ impl AppWindow {
             return;
         }
 
+        let document = match Document::open(path) {
+            Ok(document) => document,
+            Err(err) => {
+                self.show_error("Could not open file", &err.open_message());
+                return;
+            }
+        };
+
         let active = self.try_active_tab();
         let (tab, after) = match active {
             Some(tab) if tab.is_empty_untitled() => (tab, AfterOpen::Stay),
@@ -222,27 +230,19 @@ impl AppWindow {
                 (tab, AfterOpen::CloseTabOnCancel(id))
             }
         };
-        Self::open_path_into_tab(self, &tab, path, after, on_loaded);
+        Self::open_document_into_tab(self, &tab, document, path, after, on_loaded);
     }
 
-    /// Load `path` into `tab`, prompting for Convert Tabs when needed.
-    pub(super) fn open_path_into_tab(
+    /// Load an already-read `document` into `tab`, prompting for Convert Tabs
+    /// when needed.
+    fn open_document_into_tab(
         this: &Rc<Self>,
         tab: &Rc<DocumentTab>,
+        document: Document,
         path: &Path,
         after: AfterOpen,
         on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
     ) {
-        let document = match Document::open(path) {
-            Ok(document) => document,
-            Err(err) => {
-                if let AfterOpen::CloseTabOnCancel(id) = after {
-                    this.close_tab_by_id_immediately(id);
-                }
-                this.show_error("Could not open file", &err.open_message());
-                return;
-            }
-        };
         let large = std::fs::metadata(path)
             .map(|meta| meta.len() > LARGE_FILE_WARNING_BYTES)
             .unwrap_or(false);

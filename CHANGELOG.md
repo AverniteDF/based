@@ -19,9 +19,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   tooltip on Open File recent document rows.
 - Added **Pinned Script Presets**: a pin toggle (`view-pin-symbolic`) beside
   each preset in Run Script's **Presets** popover pins script-preset pairs to a
-  clickable terminal icon in the editor status bar (shown only when at least one
-  preset is pinned) for immediate one-click execution or quick editing in Run
-  Script.
+  clickable gear icon (`Run script`) in the editor status bar (shown only when
+  at least one preset is pinned) for immediate one-click execution or quick
+  editing in Run Script.
 - Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
   Run Script example demonstrating `sandbox = writable-dir` and
   `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
@@ -108,6 +108,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Preserved relative directory paths between files in different locations in
   the **LLM Prompt Packer** example script (`examples/scripts/prompt-packer.py`)
   instead of collapsing them to bare filenames.
+- Avoided creating and immediately closing a temporary tab when opening a file
+  fails (preventing document-tab flicker before the **Could not open file**
+  dialog appears).
 
 ## [1.0.0] - 2026-11-25
 

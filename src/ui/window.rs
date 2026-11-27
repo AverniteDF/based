@@ -1554,7 +1554,6 @@ impl AppWindow {
             let edit_btn = gtk::Button::from_icon_name("document-edit-symbolic");
             edit_btn.add_css_class("flat");
             edit_btn.set_valign(gtk::Align::Center);
-            edit_btn.set_tooltip_text(Some("Open in Run Script"));
             {
                 let weak = Rc::downgrade(self);
                 let pop_weak = popover.downgrade();
@@ -1579,7 +1578,7 @@ impl AppWindow {
         let btn_weak = button.downgrade();
         popover.connect_closed(move |pop| {
             if let Some(btn) = btn_weak.upgrade() {
-                btn.set_tooltip_text(Some("Pinned scripts"));
+                btn.set_tooltip_text(Some("Run script"));
             }
             let pop_weak = pop.downgrade();
             glib::idle_add_local_once(move || {

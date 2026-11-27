@@ -146,18 +146,6 @@ impl StatusBar {
 
         let (scripts_button, scripts_separator, baseline_diff, baseline_diff_spacer, trailing) =
             if editor {
-                let scripts_btn = gtk::Button::from_icon_name("utilities-terminal-symbolic");
-                scripts_btn.add_css_class("flat");
-                scripts_btn.add_css_class("status-bar-button");
-                scripts_btn.set_focus_on_click(false);
-                scripts_btn.set_tooltip_text(Some("Pinned scripts"));
-                scripts_btn.set_visible(false);
-                root.append(&scripts_btn);
-
-                let scripts_sep = separator();
-                scripts_sep.set_visible(false);
-                root.append(&scripts_sep);
-
                 let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
                 let diff = field("▲");
@@ -179,6 +167,20 @@ impl StatusBar {
 
                 root.append(&indicators);
                 root.append(&separator());
+
+                let scripts_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
+                scripts_btn.add_css_class("flat");
+                scripts_btn.add_css_class("status-bar-button");
+                scripts_btn.set_focus_on_click(false);
+                scripts_btn.set_cursor_from_name(Some("pointer"));
+                scripts_btn.set_tooltip_text(Some("Run script"));
+                scripts_btn.set_visible(false);
+                root.append(&scripts_btn);
+
+                let scripts_sep = separator();
+                scripts_sep.set_visible(false);
+                root.append(&scripts_sep);
+
                 (
                     Some(scripts_btn),
                     Some(scripts_sep),

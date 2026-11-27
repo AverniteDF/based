@@ -2098,10 +2098,8 @@ impl DialogState {
                 pin_btn.set_valign(gtk::Align::Center);
                 if is_pinned {
                     pin_btn.add_css_class("accent");
-                    pin_btn.set_tooltip_text(Some("Unpin from status bar"));
                 } else {
                     pin_btn.add_css_class("dim-label");
-                    pin_btn.set_tooltip_text(Some("Pin to status bar"));
                 }
                 {
                     let weak = Rc::downgrade(self);
