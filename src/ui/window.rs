@@ -475,7 +475,14 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 };
                 if this.closing_tab_force.get() {
-                    tab_view.close_page_finish(page, true);
+                    if let Some(tab) = this.tab_for_page(page)
+                        && this.is_sole_tab()
+                    {
+                        this.reset_tab_to_untitled_in_place(&tab);
+                        tab_view.close_page_finish(page, false);
+                    } else {
+                        tab_view.close_page_finish(page, true);
+                    }
                     return glib::Propagation::Stop;
                 }
                 let Some(tab) = this.tab_for_page(page) else {
@@ -483,8 +490,8 @@ impl AppWindow {
                     return glib::Propagation::Stop;
                 };
                 if !tab.flags.dirty.get() && !tab.has_accepted_diff() {
-                    if this.is_sole_untitled_tab(&tab) {
-                        this.reset_untitled_tab_in_place(&tab);
+                    if this.is_sole_tab() {
+                        this.reset_tab_to_untitled_in_place(&tab);
                         tab_view.close_page_finish(page, false);
                     } else {
                         tab_view.close_page_finish(page, true);
@@ -585,28 +592,48 @@ impl AppWindow {
         self.update_status_for(&tab);
     }
 
-    fn is_sole_untitled_tab(&self, tab: &DocumentTab) -> bool {
-        self.tab_view.n_pages() == 1
-            && !self.closing_window.get()
-            && !self.allow_close.get()
-            && tab.doc.borrow().path().is_none()
+    fn is_sole_tab(&self) -> bool {
+        self.tab_view.n_pages() == 1 && !self.closing_window.get() && !self.allow_close.get()
     }
 
-    /// Clear the sole untitled tab in place instead of destroying and
-    /// recreating its widgets when the user closes it.
-    fn reset_untitled_tab_in_place(&self, tab: &DocumentTab) {
+    /// Clear the sole remaining tab in place to a clean untitled document
+    /// instead of destroying and recreating its widgets when the user closes it
+    /// (avoiding tab-bar transition flicker).
+    fn reset_tab_to_untitled_in_place(&self, tab: &DocumentTab) {
         if tab.is_empty_untitled() {
             return;
         }
+        if self.tab_popover_tab_id.get() == Some(tab.id) {
+            self.tab_popover_tab_id.set(None);
+            if self.tab_popover.is_visible() {
+                self.tab_popover.popdown();
+            }
+        }
+        tab.diff_state.borrow_mut().take();
+        if let Some(diff_page) = tab.diff.borrow_mut().take() {
+            tab.stack.set_visible_child_name("editor");
+            tab.stack.remove(&diff_page.root);
+        }
+        tab.search_bar.set_search_mode(false);
+        tab.search_entry.set_text("");
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        tab.untitled_name.borrow_mut().take();
+        tab.pending_open.borrow_mut().take();
         tab.set_editor_text("");
         tab.reset_cursor_to_top();
         tab.flags.dirty.set(false);
         tab.flags.read_only.set(false);
+        tab.flags.external_dialog_open.set(false);
         tab.editor_view.set_editable(true);
+        tab.editor_view.set_overwrite(false);
+        tab.word_wrap.set(true);
+        tab.editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
+        tab.last_copy_view.set(Some(&tab.editor_view));
         tab.status_state.clear_edit();
         tab.status_state.invalidate_text();
+        tab.status.set_last_edit(None);
         tab.invalidate_baseline_cache();
+        tab.set_baseline_differs(false);
         tab.update_tab_page();
         self.sync_active_tab_chrome();
         tab.editor_view.grab_focus();

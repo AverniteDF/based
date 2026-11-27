@@ -3307,14 +3307,20 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
 
-    // Closing the last tab (which has a baseline) creates a fresh untitled tab
-    // and updates the header action button from Review Changes back to Save As.
+    // Closing the last tab (even when file-backed with a baseline) resets it
+    // in place to a clean untitled tab without recreating it, clearing its undo
+    // stack and updating the header action button from Review Changes back to
+    // Save As.
     let tab2 = window.tabs.borrow()[1].clone();
     window.tab_view.close_page(tab2.page());
     assert_eq!(window.tab_view.n_pages(), 1);
     assert_eq!(window.diff_button.label().as_deref(), Some(REVIEW_LABEL));
     window.tab_view.close_page(tab1.page());
     assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.active_tab().id, tab1.id);
+    assert_eq!(window.current_text(), "");
+    assert!(window.active_tab().path_for_snapshot().is_none());
+    assert!(!window.active_tab().editor_buffer.can_undo());
     assert_eq!(window.diff_button.label().as_deref(), Some(SAVE_AS_LABEL));
 
     // Closing the sole untitled tab keeps the same tab in place: a no-op when

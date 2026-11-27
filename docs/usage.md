@@ -19,8 +19,8 @@
   uncommitted review changes), hiding that tab's tooltip while the menu is
   showing and returning focus to the active document when closed (a sole
   untitled tab has no tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
-  reviewing); closing the last saved tab opens a fresh empty untitled tab, and
-  closing the sole untitled tab clears it in place. **Ctrl+Q** or closing the
+  reviewing); closing the sole remaining tab (saved or untitled) clears it in
+  place to a fresh empty untitled tab without tab-bar transition flicker. **Ctrl+Q** or closing the
   window steps sequentially through each dirty tab or tab with uncommitted
   accepted review changes.
 - **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped

@@ -65,9 +65,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- Clear the sole untitled tab in place on close instead of replacing it, and
-  keep header chrome synchronized when closing the last tab creates a fresh
-  untitled tab.
+- Clear the sole remaining tab (saved or untitled) in place on close instead of
+  replacing it (avoiding tab-bar transition flicker), and keep header chrome
+  synchronized.
 
 ## [1.0.0] - 2026-11-25
 
