@@ -70,16 +70,44 @@ impl CopyPathKind {
     }
 }
 
+/// Collect every widget in `root`'s subtree that currently has a tooltip
+/// enabled (`tooltip_text` or `query-tooltip`), disable them so a context
+/// popover is never occluded, and return the saved state for restoration.
+fn suppress_subtree_tooltips(
+    root: &gtk::Widget,
+) -> Vec<(gtk::glib::WeakRef<gtk::Widget>, Option<gtk::glib::GString>)> {
+    use gtk::prelude::*;
+
+    let mut saved = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        if widget.is::<gtk::Popover>() {
+            continue;
+        }
+        if widget.has_tooltip() {
+            let text = widget.tooltip_text();
+            widget.set_has_tooltip(false);
+            saved.push((widget.downgrade(), text));
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            stack.push(c);
+        }
+    }
+    saved
+}
+
 /// Open a native right-click context menu (`Copy file name` / `Copy folder name`
 /// and `Copy full path`) anchored at `(x, y)` inside `parent`. Copies the chosen
-/// text to the display clipboard and calls `on_copied`.
+/// text to the display clipboard and calls `on_copied`. Any tooltips inside
+/// `parent` are suppressed while the menu is open and restored when it closes.
 pub(crate) fn popup_copy_path_menu(
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
     x: f64,
     y: f64,
     path: &std::path::Path,
     is_dir: bool,
-    tooltip_widget: Option<&impl gtk::prelude::IsA<gtk::Widget>>,
     on_copied: impl Fn(CopyPathKind) + 'static,
 ) {
     use gtk::prelude::*;
@@ -102,11 +130,7 @@ pub(crate) fn popup_copy_path_menu(
         .unwrap_or_else(|| path.display().to_string());
     let full_text = path.display().to_string();
 
-    let saved_tooltip = tooltip_widget.and_then(|w| {
-        let prev = w.tooltip_text();
-        w.set_tooltip_text(None);
-        prev.map(|t| (w.as_ref().downgrade(), t))
-    });
+    let saved_tooltips = suppress_subtree_tooltips(parent.as_ref());
 
     let menu = gio::Menu::new();
     menu.append(Some(name_label), Some("path.copy-name"));
@@ -144,10 +168,14 @@ pub(crate) fn popup_copy_path_menu(
     popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 
     popover.connect_closed(move |pop| {
-        if let Some((ref w_weak, ref prev)) = saved_tooltip
-            && let Some(w) = w_weak.upgrade()
-        {
-            w.set_tooltip_text(Some(prev.as_str()));
+        for (w_weak, prev_text) in &saved_tooltips {
+            if let Some(w) = w_weak.upgrade() {
+                if let Some(prev) = prev_text {
+                    w.set_tooltip_text(Some(prev.as_str()));
+                } else {
+                    w.set_has_tooltip(true);
+                }
+            }
         }
         let pop_weak = pop.downgrade();
         glib::idle_add_local_once(move || {
@@ -165,7 +193,6 @@ pub(crate) fn attach_copy_path_menu(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
     path: std::path::PathBuf,
     is_dir: bool,
-    tooltip_widget: Option<gtk::Widget>,
     on_copied: impl Fn(CopyPathKind) + 'static,
 ) {
     use gtk::prelude::*;
@@ -174,16 +201,14 @@ pub(crate) fn attach_copy_path_menu(
     let right_click = gtk::GestureClick::new();
     right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
     let widget_weak = widget.as_ref().downgrade();
-    let tooltip_weak = tooltip_widget.map(|w| w.downgrade());
     let on_copied = Rc::new(on_copied);
     right_click.connect_pressed(move |gesture, _, x, y| {
         let Some(target) = widget_weak.upgrade() else {
             return;
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        let tip = tooltip_weak.as_ref().and_then(|w| w.upgrade());
         let cb = on_copied.clone();
-        popup_copy_path_menu(&target, x, y, &path, is_dir, tip.as_ref(), move |kind| {
+        popup_copy_path_menu(&target, x, y, &path, is_dir, move |kind| {
             cb(kind);
         });
     });

@@ -358,6 +358,20 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
     content.append(&name_label);
     content.append(&directory_label);
     open.set_child(Some(&content));
+    open.set_has_tooltip(true);
+    {
+        let name_ref = name_label.clone();
+        let dir_ref = directory_label.clone();
+        let full_path = path.display().to_string();
+        open.connect_query_tooltip(move |_, _, _, _, tooltip| {
+            if name_ref.layout().is_ellipsized() || dir_ref.layout().is_ellipsized() {
+                tooltip.set_text(Some(&full_path));
+                true
+            } else {
+                false
+            }
+        });
+    }
 
     let trash = gtk::Button::from_icon_name("view-conceal-symbolic");
     trash.add_css_class("flat");

@@ -1272,7 +1272,6 @@ impl DialogState {
                     &list_row,
                     path.clone(),
                     path.is_dir(),
-                    Some(label.upcast()),
                     move |kind| {
                         if let Some(this) = weak.upgrade() {
                             let t = toast::new(ToastKind::Success, kind.toast_message());

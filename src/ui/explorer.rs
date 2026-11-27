@@ -433,7 +433,6 @@ impl ExplorerPanel {
                     y,
                     &root,
                     true,
-                    None::<&gtk::Widget>,
                     move |kind| match kind {
                         crate::ui::CopyPathKind::FullPath => {
                             on_action(ExplorerAction::CopyFullPath(copy_path.clone()));
@@ -737,24 +736,17 @@ impl ExplorerPanel {
                 let popover = self.diffs_popover.clone();
                 let on_action = self.on_action.clone();
                 let copy_path = path.clone();
-                crate::ui::attach_copy_path_menu(
-                    &button,
-                    path.clone(),
-                    false,
-                    Some(button.clone().upcast()),
-                    move |kind| {
-                        popover.popdown();
-                        match kind {
-                            crate::ui::CopyPathKind::FullPath => {
-                                on_action(ExplorerAction::CopyFullPath(copy_path.clone()));
-                            }
-                            crate::ui::CopyPathKind::FileName
-                            | crate::ui::CopyPathKind::FolderName => {
-                                on_action(ExplorerAction::CopyName(copy_path.clone()));
-                            }
+                crate::ui::attach_copy_path_menu(&button, path.clone(), false, move |kind| {
+                    popover.popdown();
+                    match kind {
+                        crate::ui::CopyPathKind::FullPath => {
+                            on_action(ExplorerAction::CopyFullPath(copy_path.clone()));
                         }
-                    },
-                );
+                        crate::ui::CopyPathKind::FileName | crate::ui::CopyPathKind::FolderName => {
+                            on_action(ExplorerAction::CopyName(copy_path.clone()));
+                        }
+                    }
+                });
             }
             list.append(&button);
         }
@@ -3472,7 +3464,7 @@ fn build_recent_folder_row(
 
     open_btn.set_child(Some(&labels));
     open_btn.connect_clicked(move |_| on_open());
-    crate::ui::attach_copy_path_menu(&open_btn, dir.to_path_buf(), true, None, on_copied);
+    crate::ui::attach_copy_path_menu(&open_btn, dir.to_path_buf(), true, on_copied);
 
     let remove_btn = gtk::Button::from_icon_name("view-conceal-symbolic");
     remove_btn.add_css_class("flat");

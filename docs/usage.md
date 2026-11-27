@@ -125,7 +125,8 @@ notes for details and workarounds.
   button's **Open File (Ctrl+O)** tooltip is hidden while this menu is showing.
   Each recent entry shows the file name in bold on
   the first line and its directory path in smaller, dimmed text below, ending
-  with a slash. Directories under your home folder are shortened to `~/...`; the
+  with a slash; if either line is ellipsized, hovering shows the full path as a
+  tooltip. Directories under your home folder are shortened to `~/...`; the
   stored paths stay absolute. Each entry has a right-aligned hide icon (an eye
   with a slash); clicking it removes just that entry immediately, without
   confirmation. While **Shift** is held, a small new-window icon appears beside

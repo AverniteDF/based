@@ -668,22 +668,16 @@ impl DialogState {
         header.append(&count_label);
         {
             let toasts_weak = self.toasts.downgrade();
-            crate::ui::attach_copy_path_menu(
-                &header,
-                first.path.clone(),
-                false,
-                Some(path_label.upcast()),
-                move |kind| {
-                    if let Some(toasts) = toasts_weak.upgrade() {
-                        let t = crate::ui::toast::new(
-                            crate::ui::toast::ToastKind::Success,
-                            kind.toast_message(),
-                        );
-                        t.set_timeout(2);
-                        toasts.add_toast(t);
-                    }
-                },
-            );
+            crate::ui::attach_copy_path_menu(&header, first.path.clone(), false, move |kind| {
+                if let Some(toasts) = toasts_weak.upgrade() {
+                    let t = crate::ui::toast::new(
+                        crate::ui::toast::ToastKind::Success,
+                        kind.toast_message(),
+                    );
+                    t.set_timeout(2);
+                    toasts.add_toast(t);
+                }
+            });
         }
 
         let list = gtk::ListBox::new();
@@ -703,22 +697,16 @@ impl DialogState {
             list_row.set_child(Some(&row_widget));
             {
                 let toasts_weak = self.toasts.downgrade();
-                crate::ui::attach_copy_path_menu(
-                    &list_row,
-                    hit.path.clone(),
-                    false,
-                    None,
-                    move |kind| {
-                        if let Some(toasts) = toasts_weak.upgrade() {
-                            let t = crate::ui::toast::new(
-                                crate::ui::toast::ToastKind::Success,
-                                kind.toast_message(),
-                            );
-                            t.set_timeout(2);
-                            toasts.add_toast(t);
-                        }
-                    },
-                );
+                crate::ui::attach_copy_path_menu(&list_row, hit.path.clone(), false, move |kind| {
+                    if let Some(toasts) = toasts_weak.upgrade() {
+                        let t = crate::ui::toast::new(
+                            crate::ui::toast::ToastKind::Success,
+                            kind.toast_message(),
+                        );
+                        t.set_timeout(2);
+                        toasts.add_toast(t);
+                    }
+                });
             }
             list.append(&list_row);
             if let Some(ratio) = center_ratio {

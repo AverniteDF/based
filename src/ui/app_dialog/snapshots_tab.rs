@@ -325,7 +325,7 @@ impl State {
 
     fn attach_copy_menu(&self, row: &gtk::Box, path: &std::path::Path) {
         let toasts_weak = self.toasts.downgrade();
-        crate::ui::attach_copy_path_menu(row, path.to_path_buf(), false, None, move |kind| {
+        crate::ui::attach_copy_path_menu(row, path.to_path_buf(), false, move |kind| {
             if let Some(toasts) = toasts_weak.upgrade() {
                 let notice = toast::new(ToastKind::Success, kind.toast_message());
                 notice.set_timeout(2);
