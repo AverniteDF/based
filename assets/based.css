@@ -145,6 +145,16 @@ tabbar tabbox.single-tab tab:selected {
     font-variant-numeric: tabular-nums;
 }
 
+list.boxed-list > row.script-path-row {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    transition: outline-color 200ms ease-out;
+}
+
+list.boxed-list > row.script-path-row.script-path-duplicate {
+    outline-color: #2ec27e;
+}
+
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }

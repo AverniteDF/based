@@ -107,6 +107,7 @@ struct DialogState {
     match_case: gtk::ToggleButton,
     whole_word: gtk::ToggleButton,
     folder_entry: gtk::Entry,
+    initial_folder: PathBuf,
     recursive: gtk::CheckButton,
     browse_button: gtk::Button,
     include_entry: gtk::Entry,
@@ -328,6 +329,7 @@ impl DialogState {
             results_box,
             status_label,
             spinner,
+            initial_folder,
             running_cancel: RefCell::new(None),
             snapshot_dirty,
             on_open_match,
@@ -424,17 +426,11 @@ impl DialogState {
     }
 
     fn resolve_folder(&self) -> PathBuf {
-        let raw = self.folder_entry.text().as_str().trim().to_string();
-        if raw.is_empty() {
-            return glib::home_dir();
-        }
-        if raw == "~" {
-            return glib::home_dir();
-        }
-        if let Some(rest) = raw.strip_prefix("~/") {
-            return glib::home_dir().join(rest);
-        }
-        PathBuf::from(raw)
+        resolve_search_folder(
+            self.folder_entry.text().as_str(),
+            &self.initial_folder,
+            &glib::home_dir(),
+        )
     }
 
     fn choose_folder(self: &Rc<Self>) {
@@ -922,4 +918,46 @@ pub fn default_folder_for(doc_path: Option<&Path>) -> PathBuf {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(glib::home_dir)
+}
+
+fn resolve_search_folder(raw: &str, base_dir: &Path, home: &Path) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        return home.join(rest);
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() {
+        path
+    } else {
+        base_dir.join(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_search_folder;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn resolve_search_folder_handles_empty_home_absolute_and_relative() {
+        let base = Path::new("/work/project");
+        let home = Path::new("/home/you");
+        assert_eq!(resolve_search_folder("", base, home), home);
+        assert_eq!(resolve_search_folder("~", base, home), home);
+        assert_eq!(
+            resolve_search_folder("~/notes", base, home),
+            PathBuf::from("/home/you/notes")
+        );
+        assert_eq!(
+            resolve_search_folder("/tmp/dir", base, home),
+            PathBuf::from("/tmp/dir")
+        );
+        assert_eq!(
+            resolve_search_folder("src/ui", base, home),
+            PathBuf::from("/work/project/src/ui")
+        );
+    }
 }

@@ -55,11 +55,13 @@ impl AppWindow {
         });
         add_action(window, this, "run-script", |this| {
             let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
+            let sidebar_root = this.explorer.root_folder();
             let weak_docs = Rc::downgrade(this);
             let weak_out = Rc::downgrade(this);
             run_script_dialog::present(
                 &this.window,
                 current_file,
+                sidebar_root,
                 move || {
                     if let Some(this) = weak_docs.upgrade() {
                         this.open_reference_tab(

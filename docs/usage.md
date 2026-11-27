@@ -112,7 +112,8 @@ notes for details and workarounds.
   button always opens a menu: its first row has a path field and a **Browse…**
   button, followed by up to ten recently opened file paths, newest first. Type
   an absolute path or `~/...`, or a path relative to the current document's
-  folder, and press Enter to open it (or **Shift+Enter** to open it in a new
+  folder (falling back to the open Folder Sidebar root, then home), and press
+  Enter to open it (or **Shift+Enter** to open it in a new
   window); **Browse…** opens the chooser (**Shift-click** opens the chosen file
   in a new window). A directory
   or device opens the chooser at that location (opening the chosen file in a
@@ -987,7 +988,9 @@ Each `[field.<id>]` section defines one input widget in declaration order:
 - `type` (required): `text`, `multiline`, `int`, `bool`, `choice`, `slider`
   (stepped scale over discrete `options`), `file`, `dir`, `paths` (multi-path
   picker with a path entry — press **Enter** to add an existing file or folder,
-  expanding `~` and resolving relative paths — plus **+ File…** and
+  expanding `~` and resolving relative paths from the current document's folder,
+  open Folder Sidebar root, or home; trying to add a path already in the list
+  flashes that row green — plus **+ File…** and
   **+ Folder…** buttons), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`).

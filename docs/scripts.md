@@ -118,7 +118,7 @@ order.
 | `slider` | Stepped horizontal scale with tick marks and live value readout | Selected option string | `options` (required), `default` |
 | `file` | Text entry + **Browse…** file picker | Trimmed path string | `default`, `placeholder` |
 | `dir` | Text entry + **Browse…** folder picker | Trimmed path string | `default`, `placeholder` |
-| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths) plus **+ File…** and **+ Folder…** | List of absolute paths | *(none)* |
+| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green) plus **+ File…** and **+ Folder…** | List of absolute paths | *(none)* |
 | `list` | Multi-line text box split on newlines and commas | List of trimmed non-empty strings | `default`, `placeholder` |
 
 ### Field Keys

@@ -337,10 +337,13 @@ impl AppWindow {
     }
 
     /// Open a path typed into the Open menu's path field. Relative paths
-    /// resolve from the active tab's folder, or from home when untitled.
+    /// resolve from the active tab's folder, falling back to the open Folder
+    /// Sidebar root, then home.
     pub(super) fn request_open_location(self: &Rc<Self>, text: &str) {
         let current = self.try_active_tab().and_then(|t| t.path_for_snapshot());
-        let Some(path) = resolve_open_location(text, current.as_deref()) else {
+        let sidebar_root = self.explorer.root_folder();
+        let Some(path) = resolve_open_location(text, current.as_deref(), sidebar_root.as_deref())
+        else {
             return;
         };
 
@@ -1234,8 +1237,13 @@ fn is_device(_: &std::fs::Metadata) -> bool {
 
 /// Resolve a path typed into the Open menu. Surrounding quotes and whitespace
 /// are ignored; `~` and `~/...` expand to the home folder, and relative paths
-/// resolve from the current document's folder (or home when untitled).
-fn resolve_open_location(text: &str, current: Option<&Path>) -> Option<PathBuf> {
+/// resolve from the current document's folder, falling back to the open Folder
+/// Sidebar root, then home.
+fn resolve_open_location(
+    text: &str,
+    current: Option<&Path>,
+    sidebar_root: Option<&Path>,
+) -> Option<PathBuf> {
     let text = text.trim();
     let text = text
         .strip_prefix('"')
@@ -1263,6 +1271,7 @@ fn resolve_open_location(text: &str, current: Option<&Path>) -> Option<PathBuf> 
         let base = current
             .and_then(Path::parent)
             .map(Path::to_path_buf)
+            .or_else(|| sidebar_root.map(Path::to_path_buf))
             .unwrap_or(home);
         Some(base.join(path))
     }
@@ -1277,34 +1286,42 @@ mod tests {
     #[test]
     fn open_location_paths_resolve_from_the_document_folder() {
         let current = Path::new("/home/you/notes/todo.md");
+        let sidebar = Path::new("/home/you/project");
         assert_eq!(
-            resolve_open_location(" other.md ", Some(current)),
+            resolve_open_location(" other.md ", Some(current), Some(sidebar)),
             Some(PathBuf::from("/home/you/notes/other.md"))
         );
         assert_eq!(
-            resolve_open_location("\"/tmp/x.md\"", Some(current)),
+            resolve_open_location("src/main.rs", None, Some(sidebar)),
+            Some(PathBuf::from("/home/you/project/src/main.rs"))
+        );
+        assert_eq!(
+            resolve_open_location("\"/tmp/x.md\"", Some(current), None),
             Some(PathBuf::from("/tmp/x.md"))
         );
         assert_eq!(
-            resolve_open_location("'/tmp/y.md'", Some(current)),
+            resolve_open_location("'/tmp/y.md'", Some(current), None),
             Some(PathBuf::from("/tmp/y.md"))
         );
         let home = glib::home_dir();
         assert_eq!(
-            resolve_open_location("~/notes/z.md", Some(current)),
+            resolve_open_location("~/notes/z.md", Some(current), None),
             Some(home.join("notes/z.md"))
         );
         assert_eq!(
-            resolve_open_location("~", Some(current)),
+            resolve_open_location("~", Some(current), None),
             Some(home.clone())
         );
-        assert_eq!(resolve_open_location("a.md", None), Some(home.join("a.md")));
+        assert_eq!(
+            resolve_open_location("a.md", None, None),
+            Some(home.join("a.md"))
+        );
     }
 
     #[test]
     fn blank_open_locations_are_ignored() {
         for text in ["", "   ", "\"\"", "''"] {
-            assert_eq!(resolve_open_location(text, None), None, "{text:?}");
+            assert_eq!(resolve_open_location(text, None, None), None, "{text:?}");
         }
     }
 

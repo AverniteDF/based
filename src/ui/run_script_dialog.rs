@@ -35,12 +35,14 @@ type OpenDocsCallback = Box<dyn Fn()>;
 pub fn present(
     parent: &adw::ApplicationWindow,
     current_file: Option<PathBuf>,
+    sidebar_root: Option<PathBuf>,
     on_open_docs: impl Fn() + 'static,
     on_output: impl Fn(String, ScriptOutput) + 'static,
 ) {
     let state = Rc::new(DialogState::new(
         parent,
         current_file,
+        sidebar_root,
         ScriptStateStore::default(),
         Box::new(on_open_docs),
         Box::new(on_output),
@@ -82,6 +84,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     let state1 = Rc::new(DialogState::new(
         parent,
         None,
+        None,
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
         Box::new(|_, _| {}),
@@ -119,6 +122,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     // Second session: Beta should be selected with count=12, and switching to Alpha restores its edits.
     let state = Rc::new(DialogState::new(
         parent,
+        None,
         None,
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
@@ -335,6 +339,7 @@ struct DialogState {
     spinner: gtk::Spinner,
     current_file: Option<PathBuf>,
     current_dir: Option<PathBuf>,
+    sidebar_root: Option<PathBuf>,
     writable_dir_override: RefCell<Option<PathBuf>>,
     bwrap_ok: bool,
     scripts: RefCell<Vec<DiscoveredScript>>,
@@ -344,6 +349,7 @@ struct DialogState {
     state_store: ScriptStateStore,
     saved_state: RefCell<ScriptDialogState>,
     active_presets: RefCell<HashMap<PathBuf, String>>,
+    duplicate_flash_gens: RefCell<HashMap<usize, u64>>,
     rebuilding_sidebar: Cell<bool>,
     running_cancel: RefCell<Option<CancelHandle>>,
     on_open_docs: OpenDocsCallback,
@@ -354,6 +360,7 @@ impl DialogState {
     fn new(
         parent: &adw::ApplicationWindow,
         current_file: Option<PathBuf>,
+        sidebar_root: Option<PathBuf>,
         state_store: ScriptStateStore,
         on_open_docs: OpenDocsCallback,
         on_output: OutputCallback,
@@ -362,7 +369,10 @@ impl DialogState {
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf);
-        let default_writable = current_dir.clone().unwrap_or_else(glib::home_dir);
+        let default_writable = current_dir
+            .clone()
+            .or_else(|| sidebar_root.clone())
+            .unwrap_or_else(glib::home_dir);
         let bwrap_ok = scripts::bwrap_available();
         let saved_state = state_store.load();
 
@@ -498,6 +508,7 @@ impl DialogState {
             spinner,
             current_file,
             current_dir,
+            sidebar_root,
             writable_dir_override: RefCell::new(None),
             bwrap_ok,
             scripts: RefCell::new(Vec::new()),
@@ -507,6 +518,7 @@ impl DialogState {
             state_store,
             saved_state: RefCell::new(saved_state),
             active_presets: RefCell::new(HashMap::new()),
+            duplicate_flash_gens: RefCell::new(HashMap::new()),
             rebuilding_sidebar: Cell::new(false),
             running_cancel: RefCell::new(None),
             on_open_docs,
@@ -1167,15 +1179,47 @@ impl DialogState {
         list: &gtk::ListBox,
         path: PathBuf,
     ) {
-        {
+        let existing_idx = {
             let mut vec = paths.borrow_mut();
-            if vec.contains(&path) {
-                return;
+            if let Some(idx) = vec.iter().position(|p| p == &path) {
+                Some(idx)
+            } else {
+                vec.push(path);
+                None
             }
-            vec.push(path);
+        };
+        if let Some(idx) = existing_idx {
+            if let Some(row) = list.row_at_index(idx as i32) {
+                self.flash_duplicate_path_row(&row);
+            }
+            return;
         }
         self.rebuild_paths_list(paths, list);
         self.update_run_sensitivity();
+    }
+
+    fn flash_duplicate_path_row(self: &Rc<Self>, row: &gtk::ListBoxRow) {
+        let key = row.as_ptr() as usize;
+        let generation = {
+            let mut gens = self.duplicate_flash_gens.borrow_mut();
+            let next = gens.get(&key).copied().unwrap_or(0).wrapping_add(1);
+            gens.insert(key, next);
+            next
+        };
+        row.add_css_class("script-path-duplicate");
+        let weak = Rc::downgrade(self);
+        let row_weak = row.downgrade();
+        glib::timeout_add_local_once(Duration::from_secs(1), move || {
+            if let Some(this) = weak.upgrade() {
+                let mut gens = this.duplicate_flash_gens.borrow_mut();
+                if gens.get(&key).copied() == Some(generation) {
+                    gens.remove(&key);
+                    if let Some(row) = row_weak.upgrade() {
+                        row.remove_css_class("script-path-duplicate");
+                    }
+                }
+            }
+        });
     }
 
     fn rebuild_paths_list(self: &Rc<Self>, paths: &Rc<RefCell<Vec<PathBuf>>>, list: &gtk::ListBox) {
@@ -1216,12 +1260,20 @@ impl DialogState {
 
             row.append(&label);
             row.append(&remove);
-            list.append(&row);
+            let list_row = gtk::ListBoxRow::new();
+            list_row.add_css_class("script-path-row");
+            list_row.set_activatable(false);
+            list_row.set_selectable(false);
+            list_row.set_child(Some(&row));
+            list.append(&list_row);
         }
     }
 
     fn initial_folder(&self) -> PathBuf {
-        self.current_dir.clone().unwrap_or_else(glib::home_dir)
+        self.current_dir
+            .clone()
+            .or_else(|| self.sidebar_root.clone())
+            .unwrap_or_else(glib::home_dir)
     }
 
     fn pick_single_path(&self, entry: &gtk::Entry, is_dir: bool) {
