@@ -26,10 +26,11 @@
 # default = tar.gz
 #
 # [field.timestamp]
-# label = Append timestamp (_YYYY-MM-DD_HHMMhrs)
-# type = bool
-# arg = --timestamp
-# default = true
+# label = Timestamp Format
+# type = text
+# arg = --timestamp-format=
+# default = _%Y-%m-%d_%H%M
+# placeholder = Leave blank for no timestamp (strftime format, e.g. _%Y-%m-%d_%H%M)
 #
 # [field.exclude]
 # label = Exclude Patterns
@@ -160,7 +161,7 @@ def resolve_destination_dir(dest_arg: str, first_source: str) -> str:
     return dest
 
 
-def build_archive_name(name_arg: str, first_source: str, fmt: str, add_timestamp: bool) -> str:
+def build_archive_name(name_arg: str, first_source: str, fmt: str, timestamp_fmt: str) -> str:
     raw = name_arg.strip()
     if raw:
         if "/" in raw or "\\" in raw or "\0" in raw or raw in (".", ".."):
@@ -175,8 +176,17 @@ def build_archive_name(name_arg: str, first_source: str, fmt: str, add_timestamp
     if not base:
         base = "archive"
 
-    if add_timestamp:
-        base = f"{base}_{time.strftime('%Y-%m-%d_%H%Mhrs')}"
+    ts_fmt = timestamp_fmt.strip()
+    if ts_fmt:
+        try:
+            rendered = time.strftime(ts_fmt)
+        except ValueError as err:
+            raise ArchiveError(f"Invalid Timestamp Format {ts_fmt!r}: {err}") from err
+        if "/" in rendered or "\\" in rendered or "\0" in rendered:
+            raise ArchiveError(
+                f"Timestamp Format must not produce path separators: {rendered!r}"
+            )
+        base = f"{base}{rendered}"
 
     return f"{base}.{fmt}"
 
@@ -339,7 +349,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="+", metavar="PATH", help="files and/or folders to archive")
     p.add_argument("--name", default="", help="archive base name (without extension)")
     p.add_argument("--format", dest="fmt", choices=FORMATS, default="tar.gz", help="archive format")
-    p.add_argument("--timestamp", action="store_true", help="append _YYYY-MM-DD_HHMMhrs timestamp")
+    p.add_argument(
+        "--timestamp-format",
+        default="",
+        help="strftime format appended to the archive name (blank for none)",
+    )
     p.add_argument("-x", "--exclude", action="append", default=[], help="glob pattern to exclude")
     p.add_argument("--dest", default="", help="destination folder")
     p.add_argument("--overwrite", action="store_true", help="overwrite an existing archive")
@@ -353,7 +367,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         first_abs = os.path.abspath(args.paths[0])
         dest_dir = resolve_destination_dir(args.dest, first_abs)
-        archive_filename = build_archive_name(args.name, first_abs, args.fmt, args.timestamp)
+        archive_filename = build_archive_name(
+            args.name, first_abs, args.fmt, args.timestamp_format
+        )
         dest_path = os.path.join(dest_dir, archive_filename)
 
         if not args.overwrite and os.path.lexists(dest_path):
