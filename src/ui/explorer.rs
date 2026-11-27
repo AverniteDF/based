@@ -100,6 +100,7 @@ pub(crate) struct ExplorerPanel {
     root_folder: RefCell<Option<PathBuf>>,
     show_hidden: Cell<bool>,
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
+    check_mode: Rc<Cell<bool>>,
     tree_model: RefCell<Option<gtk::TreeListModel>>,
     last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
@@ -205,6 +206,7 @@ impl ExplorerPanel {
         top_bar.append(&collapse_button);
 
         let selection: Rc<RefCell<Option<gtk::MultiSelection>>> = Rc::new(RefCell::new(None));
+        let check_mode = Rc::new(Cell::new(false));
         let dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let clipboard: Rc<RefCell<Option<ExplorerClipboard>>> = Rc::new(RefCell::new(None));
         let active_file_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
@@ -212,6 +214,7 @@ impl ExplorerPanel {
 
         let factory = build_row_factory(
             selection.clone(),
+            check_mode.clone(),
             dragged_entries.clone(),
             clipboard.clone(),
             active_file_path.clone(),
@@ -374,6 +377,7 @@ impl ExplorerPanel {
             root_folder: RefCell::new(None),
             show_hidden: Cell::new(false),
             selection,
+            check_mode,
             tree_model: RefCell::new(None),
             last_snapshot: RefCell::new(Vec::new()),
             active_file_path,
@@ -1385,10 +1389,18 @@ impl ExplorerPanel {
             Some(store_from_entries(listing.entries).upcast())
         });
         let selection = gtk::MultiSelection::new(Some(tree_model.clone()));
+        self.check_mode.set(false);
         {
             let list_view = self.list_view.clone();
+            let check_mode = self.check_mode.clone();
             selection.connect_selection_changed(move |sel, _, _| {
-                sync_selection_icons_for(&list_view, sel);
+                let count = sel.selection().size();
+                if count >= 2 {
+                    check_mode.set(true);
+                } else if count == 0 {
+                    check_mode.set(false);
+                }
+                sync_selection_icons_for(&list_view, sel, check_mode.get());
             });
         }
 
@@ -1527,11 +1539,62 @@ impl ExplorerPanel {
             };
             let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
             if entry_canon == target {
+                self.check_mode.set(false);
                 selection.select_item(pos, true);
+                sync_selection_icons_for(&self.list_view, &selection, false);
                 return;
             }
         }
+        self.check_mode.set(false);
         selection.unselect_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn click_row_icon_for_test(&self, path: &Path, ctrl: bool) {
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            return;
+        };
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        for pos in 0..tree_model.n_items() {
+            let Some(row) = tree_model.row(pos) else {
+                continue;
+            };
+            let Some(entry) = entry_from_tree_row(&row) else {
+                continue;
+            };
+            let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+            if entry_canon == target {
+                apply_icon_click(&selection, &self.check_mode, &self.list_view, pos, ctrl);
+                return;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ctrl_click_row_label_for_test(&self, path: &Path) {
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            return;
+        };
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        for pos in 0..tree_model.n_items() {
+            let Some(row) = tree_model.row(pos) else {
+                continue;
+            };
+            let Some(entry) = entry_from_tree_row(&row) else {
+                continue;
+            };
+            let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+            if entry_canon == target {
+                apply_ctrl_click(&selection, &self.check_mode, &self.list_view, pos);
+                return;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -2588,8 +2651,63 @@ fn row_icon_name(is_dir: bool, multi_selected: bool) -> &'static str {
     }
 }
 
-fn sync_selection_icons_for(list_view: &gtk::ListView, selection: &gtk::MultiSelection) {
-    let is_multi = selection.selection().size() >= 2;
+fn apply_ctrl_click(
+    selection: &gtk::MultiSelection,
+    check_mode: &Cell<bool>,
+    list_view: &gtk::ListView,
+    pos: u32,
+) {
+    let count = selection.selection().size();
+    let is_selected = selection.is_selected(pos);
+    if count == 1 && is_selected {
+        // Scenarios D & E: Ctrl+clicking the sole selected item toggles
+        // checkmark mode while keeping the item selected.
+        check_mode.set(!check_mode.get());
+    } else if is_selected {
+        selection.unselect_item(pos);
+        if selection.selection().size() == 0 {
+            check_mode.set(false);
+        }
+    } else {
+        check_mode.set(true);
+        selection.select_item(pos, false);
+    }
+    sync_selection_icons_for(list_view, selection, check_mode.get());
+}
+
+fn apply_icon_click(
+    selection: &gtk::MultiSelection,
+    check_mode: &Cell<bool>,
+    list_view: &gtk::ListView,
+    pos: u32,
+    ctrl: bool,
+) {
+    if ctrl {
+        apply_ctrl_click(selection, check_mode, list_view, pos);
+        return;
+    }
+    if !check_mode.get() {
+        // Scenarios A, B & C: clicking an icon outside checkmark mode selects
+        // only that item and enters checkmark mode.
+        check_mode.set(true);
+        selection.select_item(pos, true);
+    } else if selection.is_selected(pos) {
+        selection.unselect_item(pos);
+        if selection.selection().size() == 0 {
+            check_mode.set(false);
+        }
+    } else {
+        selection.select_item(pos, false);
+    }
+    sync_selection_icons_for(list_view, selection, check_mode.get());
+}
+
+fn sync_selection_icons_for(
+    list_view: &gtk::ListView,
+    selection: &gtk::MultiSelection,
+    check_mode: bool,
+) {
+    let show_check = check_mode || selection.selection().size() >= 2;
     let mut stack = vec![list_view.clone().upcast::<gtk::Widget>()];
     while let Some(widget) = stack.pop() {
         if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
@@ -2600,8 +2718,8 @@ fn sync_selection_icons_for(list_view: &gtk::ListView, selection: &gtk::MultiSel
                 .and_then(|w| w.first_child())
                 .and_then(|w| w.downcast::<gtk::Image>().ok())
         {
-            let multi_selected = is_multi && selection.is_selected(row.position());
-            icon.set_icon_name(Some(row_icon_name(entry.is_dir, multi_selected)));
+            let checked = show_check && selection.is_selected(row.position());
+            icon.set_icon_name(Some(row_icon_name(entry.is_dir, checked)));
         }
         let mut child = widget.first_child();
         while let Some(next) = child {
@@ -2678,6 +2796,7 @@ fn perform_paste(
 
 fn build_row_factory(
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
+    check_mode: Rc<Cell<bool>>,
     dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
@@ -2686,6 +2805,7 @@ fn build_row_factory(
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let selection_for_bind = selection.clone();
+    let check_mode_for_bind = check_mode.clone();
     factory.connect_setup(move |_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
             return;
@@ -2701,6 +2821,7 @@ fn build_row_factory(
             icon_click.set_propagation_phase(gtk::PropagationPhase::Capture);
             let expander_ref = expander.downgrade();
             let selection = selection.clone();
+            let check_mode = check_mode.clone();
             icon_click.connect_pressed(move |gesture, n_press, _, _| {
                 if n_press != 1 {
                     return;
@@ -2715,24 +2836,68 @@ fn build_row_factory(
                 let Some(tree_row) = expander.list_row() else {
                     return;
                 };
+                let Some(list_view) = expander
+                    .ancestor(gtk::ListView::static_type())
+                    .and_then(|w| w.downcast::<gtk::ListView>().ok())
+                else {
+                    return;
+                };
                 let pos = tree_row.position();
                 if let Some(sel) = selection.borrow().as_ref() {
-                    if sel.is_selected(pos) {
-                        sel.unselect_item(pos);
-                    } else {
-                        sel.select_item(pos, false);
-                    }
+                    let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+                    apply_icon_click(sel, &check_mode, &list_view, pos, ctrl);
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    if let Some(list_view) = expander.ancestor(gtk::ListView::static_type()) {
-                        list_view.grab_focus();
-                    }
+                    list_view.grab_focus();
                 }
             });
             icon.add_controller(icon_click);
         }
         let label = gtk::Label::new(None);
         label.set_xalign(0.0);
+        label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        {
+            let label_click = gtk::GestureClick::new();
+            label_click.set_button(gdk::BUTTON_PRIMARY);
+            label_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let expander_ref = expander.downgrade();
+            let selection = selection.clone();
+            let check_mode = check_mode.clone();
+            label_click.connect_pressed(move |gesture, n_press, _, _| {
+                if n_press != 1 {
+                    return;
+                }
+                let state = gesture.current_event_state();
+                if state.contains(gdk::ModifierType::SHIFT_MASK) {
+                    return;
+                }
+                let Some(expander) = expander_ref.upgrade() else {
+                    return;
+                };
+                let Some(list_view) = expander
+                    .ancestor(gtk::ListView::static_type())
+                    .and_then(|w| w.downcast::<gtk::ListView>().ok())
+                else {
+                    return;
+                };
+                if state.contains(gdk::ModifierType::CONTROL_MASK) {
+                    let Some(tree_row) = expander.list_row() else {
+                        return;
+                    };
+                    let pos = tree_row.position();
+                    if let Some(sel) = selection.borrow().as_ref() {
+                        apply_ctrl_click(sel, &check_mode, &list_view, pos);
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        list_view.grab_focus();
+                    }
+                } else if check_mode.replace(false)
+                    && let Some(sel) = selection.borrow().as_ref()
+                {
+                    sync_selection_icons_for(&list_view, sel, false);
+                }
+            });
+            label.add_controller(label_click);
+        }
         row_box.append(&icon);
         row_box.append(&label);
         expander.set_child(Some(&row_box));
@@ -2918,10 +3083,11 @@ fn build_row_factory(
             .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
         {
             let entry = boxed.borrow::<ExplorerEntry>();
-            let multi_selected = selection_for_bind.borrow().as_ref().is_some_and(|sel| {
-                sel.selection().size() >= 2 && sel.is_selected(tree_row.position())
+            let checked = selection_for_bind.borrow().as_ref().is_some_and(|sel| {
+                (check_mode_for_bind.get() || sel.selection().size() >= 2)
+                    && sel.is_selected(tree_row.position())
             });
-            icon.set_icon_name(Some(row_icon_name(entry.is_dir, multi_selected)));
+            icon.set_icon_name(Some(row_icon_name(entry.is_dir, checked)));
             label.set_text(&entry.name);
             let is_cut = clipboard.borrow().as_ref().is_some_and(|c| {
                 c.op == ClipboardOp::Cut && c.entries.iter().any(|e| e.path == entry.path)

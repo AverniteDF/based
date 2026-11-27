@@ -545,6 +545,54 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     std::fs::write(&multi_a, "alpha multi\n").unwrap();
     std::fs::write(&multi_b, "beta multi\n").unwrap();
     window.explorer.refresh();
+    // Scenarios A–E for icon clicks and Ctrl+clicks:
+    // A: none selected -> icon click selects item with checkmark.
+    window.explorer.selection_model().unwrap().unselect_all();
+    window.explorer.click_row_icon_for_test(&multi_a, false);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("selection-mode-symbolic")
+    );
+    // B: 1 selected without checkmark -> clicking its icon keeps it selected with checkmark.
+    window.explorer.select_path_for_test(&multi_a);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
+    window.explorer.click_row_icon_for_test(&multi_a, false);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("selection-mode-symbolic")
+    );
+    // C: 1 selected without checkmark -> clicking another item's icon switches selection + checkmark.
+    window.explorer.select_path_for_test(&multi_a);
+    window.explorer.click_row_icon_for_test(&multi_b, false);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_b).as_deref(),
+        Some("selection-mode-symbolic")
+    );
+    // D & E: 1 selected -> Ctrl+click on its label toggles checkmark while keeping selection.
+    window.explorer.select_path_for_test(&multi_a);
+    window.explorer.ctrl_click_row_label_for_test(&multi_a);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("selection-mode-symbolic")
+    );
+    window.explorer.ctrl_click_row_label_for_test(&multi_a);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
+
     window.explorer.select_path_for_test(&multi_a);
     assert_eq!(
         window.explorer.row_icon_name_for_test(&multi_a).as_deref(),

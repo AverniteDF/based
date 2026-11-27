@@ -53,10 +53,11 @@
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar
   for keyboard shortcuts); clicking an item's leading icon (which shows a
-  pointer cursor on hover) toggles it in the
-  current selection (like **Ctrl+Click**), and **Ctrl+Click**, **Shift+Click**,
-  **Shift+Arrow**, and **Ctrl+A** select multiple items (replacing selected
-  items' icons with a circled checkmark when two or more items are selected)
+  pointer cursor on hover) enters checkmark selection mode on that item (or
+  toggles items in and out once checkmark mode is active), **Ctrl+Click** on
+  the sole selected item toggles checkmark mode while keeping it selected, and
+  **Ctrl+Click**, **Shift+Click**, **Shift+Arrow**, and **Ctrl+A** build
+  multi-selections (showing circled checkmarks on selected items)
   for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
   two-click armed **Delete** / **Delete Permanently** (nested descendants of a
