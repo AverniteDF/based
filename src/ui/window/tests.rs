@@ -315,7 +315,11 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     wait_for(|| !window.explorer.item_popover.is_visible());
 
     // Pressing Delete while a row is selected opens the popover already armed.
-    window.explorer.selection_model().unwrap().set_selected(1);
+    window
+        .explorer
+        .selection_model()
+        .unwrap()
+        .select_item(1, true);
     assert!(window.explorer.open_armed_delete_for_selected());
     wait_for(|| window.explorer.item_popover.is_visible());
     let armed_btn = window
@@ -419,9 +423,12 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     store
         .write_for_canonical(&created_file, "base-created\n")
         .unwrap();
-    window.handle_explorer_action(crate::ui::explorer::ExplorerAction::Move {
-        source: created_file.clone(),
-        is_dir: false,
+    window.handle_explorer_action(crate::ui::explorer::ExplorerAction::MoveEntries {
+        entries: vec![crate::core::explorer::ExplorerEntry {
+            name: "created.md".to_string(),
+            path: created_file.clone(),
+            is_dir: false,
+        }],
         dest_dir: renamed_sub.clone(),
     });
     let moved_created = renamed_sub.join("created.md").canonicalize().unwrap();
@@ -474,17 +481,17 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     // overwrite deliberate sidebar selection.
     window.explorer.refresh();
     window.explorer.select_path_for_test(&restore_target);
-    let selected_before = window.explorer.selection_model().unwrap().selected();
+    let selected_before = window.explorer.selected_positions_for_test();
     AppWindow::open_path(&window, &restore_target);
     assert!(window.explorer.row_has_active_file_class(&restore_target));
     assert_eq!(
-        window.explorer.selection_model().unwrap().selected(),
+        window.explorer.selected_positions_for_test(),
         selected_before
     );
     window.window.lookup_action("new").unwrap().activate(None);
     assert!(!window.explorer.row_has_active_file_class(&restore_target));
     assert_eq!(
-        window.explorer.selection_model().unwrap().selected(),
+        window.explorer.selected_positions_for_test(),
         selected_before
     );
     assert!(window.explorer.copy_selected());
@@ -517,6 +524,75 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
 
     // Collapse All collapses any expanded folders.
     window.explorer.collapse_all();
+
+    // Multi-select: selecting two files enables batch Copy/Paste, batch armed
+    // Delete, and context-menu Open (omitted when a folder is also selected),
+    // while disabling F2 Rename.
+    let multi_a = root.join("multi-a.md");
+    let multi_b = root.join("multi-b.md");
+    std::fs::write(&multi_a, "alpha multi\n").unwrap();
+    std::fs::write(&multi_b, "beta multi\n").unwrap();
+    window.explorer.refresh();
+    window.explorer.select_path_for_test(&multi_a);
+    window.explorer.add_path_to_selection_for_test(&multi_b);
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    assert!(!window.explorer.rename_selected());
+    assert!(window.explorer.copy_selected());
+    window
+        .explorer
+        .select_path_for_test(&root.join("created_dir"));
+    assert!(window.explorer.paste_into_selected());
+    assert!(root.join("created_dir/multi-a.md").is_file());
+    assert!(root.join("created_dir/multi-b.md").is_file());
+
+    // Multi-select armed Delete shows "Delete 2 items", and Open opens both files.
+    window.explorer.select_path_for_test(&multi_a);
+    window.explorer.add_path_to_selection_for_test(&multi_b);
+    assert!(window.explorer.open_armed_delete_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let multi_popover_child = window.explorer.item_popover.child().unwrap();
+    let multi_open_btn =
+        find_response_button(&multi_popover_child, "Open").expect("multi-file Open button");
+    let multi_del_btn = window
+        .explorer
+        .last_delete_button_for_test()
+        .expect("multi-select armed Delete button");
+    assert!(multi_del_btn.has_css_class("error"));
+    multi_open_btn.emit_clicked();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+    assert!(
+        window
+            .tab_for_canonical_path(&multi_a.canonicalize().unwrap())
+            .is_some()
+    );
+    assert!(
+        window
+            .tab_for_canonical_path(&multi_b.canonicalize().unwrap())
+            .is_some()
+    );
+
+    // Batch Cut + Paste moves both files into renamed_sub/.
+    window.explorer.select_path_for_test(&multi_a);
+    window.explorer.add_path_to_selection_for_test(&multi_b);
+    assert!(window.explorer.cut_selected());
+    window.explorer.select_path_for_test(&renamed_sub);
+    assert!(window.explorer.paste_into_selected());
+    assert!(!multi_a.exists());
+    assert!(!multi_b.exists());
+    assert!(renamed_sub.join("multi-a.md").is_file());
+    assert!(renamed_sub.join("multi-b.md").is_file());
+
+    // Selecting a file + folder omits Open from the multi-select context menu.
+    window.explorer.select_path_for_test(&restore_target);
+    window
+        .explorer
+        .add_path_to_selection_for_test(&root.join("created_dir"));
+    assert!(window.explorer.open_armed_delete_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let mixed_popover_child = window.explorer.item_popover.child().unwrap();
+    assert!(find_response_button(&mixed_popover_child, "Open").is_none());
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
 
     // Browsing Trash in the sidebar disables Cut/Rename and routes armed
     // Delete on a top-level trashed item to permanent deletion.
@@ -1273,10 +1349,15 @@ fn app_data_stack(dialog: &adw::Dialog) -> gtk::Stack {
 }
 
 fn find_response_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
-    if let Some(button) = widget.downcast_ref::<gtk::Button>()
-        && button.label().as_deref() == Some(label)
-    {
-        return Some(button.clone());
+    if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+        let matches = button.label().as_deref() == Some(label)
+            || button
+                .child()
+                .and_then(|c| c.downcast::<gtk::Label>().ok())
+                .is_some_and(|l| l.text() == label);
+        if matches {
+            return Some(button.clone());
+        }
     }
     let mut child = widget.first_child();
     while let Some(widget) = child {

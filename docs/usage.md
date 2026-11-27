@@ -50,27 +50,39 @@
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar
-  for keyboard shortcuts); double-clicking or pressing **Enter** opens a file in
+  for keyboard shortcuts); **Ctrl+Click**, **Shift+Click**, **Shift+Arrow**, and
+  **Ctrl+A** select multiple items for batch **Open** (files only), **Cut**,
+  **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
+  two-click armed **Delete** / **Delete Permanently** (nested descendants of a
+  selected folder are automatically deduplicated). Double-clicking or pressing
+  **Enter** opens a file in
   a tab (or focuses its existing tab) or expands/collapses a folder (clicking a
   folder's disclosure arrow expands/collapses in one click). The active tab's
-  file is shown in bold independently of sidebar selection. Dragging a file or
-  folder onto another folder (or onto a file to target its parent folder, or
-  onto empty list space to target the root folder) moves it there, carrying
-  along its baseline(s) and updating any open tabs (hovering a collapsed folder
-  expands it). Dragging a file from the sidebar (or an external file manager)
-  onto the tab bar or editor area opens it in a tab (or focuses its existing
-  tab). Right-clicking a file opens a popover with **Cut**, **Copy**, **Paste** (when
+  file is shown in bold independently of sidebar selection. Dragging one or more
+  selected files or
+  folders onto another folder (or onto a file to target its parent folder, or
+  onto empty list space to target the root folder) moves them there, carrying
+  along their baseline(s) and updating any open tabs (hovering a collapsed folder
+  expands it). Dragging one or more files from the sidebar (or an external file
+  manager)
+  onto the tab bar or editor area opens them in tabs (or focuses existing
+  tabs). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
+  **Paste** (when
   an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
-  **Copy full path**, and a **Delete** row whose trashcan button requires
+  **Copy full path**, and a **Delete** row requiring
   two clicks (arming red on the first click, moving to Trash on the second).
+  Right-clicking inside a multi-selection keeps the selection and shows
+  multi-item actions (**Open** when all selected items are files, **Cut**,
+  **Copy**, **Restore** in Trash, and armed **Delete N items** / **Delete N
+  items permanently**).
   Right-clicking a folder adds **Open as Root**, **Find in Folder…**, **New
   File…**, and **New Folder…**; right-clicking empty space in the list opens a
   **New File…** / **New Folder…** popover (plus **Paste** and **Collapse All**
   when applicable) for the root folder. When the sidebar list has focus,
   **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
-  pending Cut, **F2** renames the selected item, and **Delete** opens its
-  popover with the **Delete** trashcan button already armed and focused. Renaming
+  pending Cut, **F2** renames a single selected item, and **Delete** opens the
+  popover with the **Delete** button already armed and focused. Renaming
   or moving a file or folder carries along its baseline(s) and updates any open
   tabs; moving an item to Trash deletes its associated baseline(s) and closes
   clean tabs for it automatically while keeping dirty tabs open (blocked while

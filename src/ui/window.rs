@@ -980,6 +980,16 @@ impl AppWindow {
                 let Some(this) = weak.upgrade() else {
                     return false;
                 };
+                if this.explorer.is_dragging_dir() {
+                    return false;
+                }
+                let dragged_files = this.explorer.dragged_file_paths();
+                if !dragged_files.is_empty() {
+                    for path in dragged_files {
+                        this.open_path_in_tab(&path, false);
+                    }
+                    return true;
+                }
                 let Ok(file) = value.get::<gio::File>() else {
                     return false;
                 };

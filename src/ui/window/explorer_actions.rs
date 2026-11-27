@@ -22,6 +22,11 @@ use super::tab::DocumentTab;
 impl AppWindow {
     pub(super) fn handle_explorer_action(self: &Rc<Self>, action: ExplorerAction) {
         match action {
+            ExplorerAction::OpenFiles(paths) => {
+                for path in paths {
+                    self.open_path_in_tab(&path, false);
+                }
+            }
             ExplorerAction::OpenAsRoot(dir) => self.set_explorer_folder(&dir),
             ExplorerAction::FindInFolder(dir) => self.open_find_in_folder(dir),
             ExplorerAction::NewFile { parent_dir } => self.show_new_entry_dialog(parent_dir, false),
@@ -35,31 +40,93 @@ impl AppWindow {
                     self.show_rename_explorer_file(path);
                 }
             }
-            ExplorerAction::Move {
-                source,
-                is_dir,
-                dest_dir,
-            } => {
-                let dest_input = format!("{}/", dest_dir.display());
-                if is_dir {
-                    self.rename_explorer_folder(&source, &dest_input);
-                } else {
-                    self.rename_explorer_file(&source, &dest_input);
-                }
+            ExplorerAction::MoveEntries { entries, dest_dir } => {
+                self.move_explorer_entries(&entries, &dest_dir);
             }
-            ExplorerAction::CopyEntry { source, dest_dir } => {
-                self.copy_explorer_entry(&source, &dest_dir);
+            ExplorerAction::CopyEntries { sources, dest_dir } => {
+                self.copy_explorer_entries(&sources, &dest_dir);
             }
             ExplorerAction::CopyName(path) => self.copy_explorer_name(&path),
             ExplorerAction::CopyFullPath(path) => self.copy_explorer_full_path(&path),
-            ExplorerAction::Delete { path, is_dir } => {
-                self.trash_explorer_entry(&path, is_dir);
+            ExplorerAction::DeleteEntries(entries) => {
+                self.trash_explorer_entries(&entries);
             }
             ExplorerAction::TrashOpenFile(path) => self.open_path_in_tab(&path, false),
-            ExplorerAction::TrashRestore(entry) => self.restore_trash_entry(&entry),
-            ExplorerAction::TrashDelete(entry) => self.delete_trash_entry(&entry),
+            ExplorerAction::TrashRestoreEntries(entries) => self.restore_trash_entries(&entries),
+            ExplorerAction::TrashDeleteEntries(entries) => self.delete_trash_entries(&entries),
             ExplorerAction::TrashEmpty => self.empty_trash(),
             ExplorerAction::OpenTrashFolder => self.open_trash_folder(),
+        }
+    }
+
+    pub(super) fn restore_trash_entries(&self, entries: &[crate::core::trash::TrashEntry]) {
+        if entries.len() == 1 {
+            self.restore_trash_entry(&entries[0]);
+            return;
+        }
+        let mut restored_count = 0usize;
+        let mut needs_refresh = false;
+        let mut errors = Vec::new();
+        for entry in entries {
+            match self.trash_store.restore(entry) {
+                Ok(restored) => {
+                    restored_count += 1;
+                    if self.explorer.contains_path(&restored)
+                        || self.explorer.contains_path(&entry.trashed_path)
+                    {
+                        needs_refresh = true;
+                    }
+                }
+                Err(err) => errors.push(format!("{}: {err}", entry.display_name())),
+            }
+        }
+        if needs_refresh {
+            self.explorer.refresh();
+        }
+        if restored_count > 0 {
+            self.toast(
+                ToastKind::Success,
+                &format!("Restored {restored_count} items"),
+            );
+        }
+        if !errors.is_empty() {
+            self.show_error("Could not restore some items", &errors.join("\n"));
+        }
+    }
+
+    pub(super) fn delete_trash_entries(&self, entries: &[crate::core::trash::TrashEntry]) {
+        if entries.len() == 1 {
+            self.delete_trash_entry(&entries[0]);
+            return;
+        }
+        let mut deleted_count = 0usize;
+        let mut needs_refresh = false;
+        let mut errors = Vec::new();
+        for entry in entries {
+            match self.trash_store.delete_permanently(entry) {
+                Ok(()) => {
+                    deleted_count += 1;
+                    if self.explorer.contains_path(&entry.trashed_path) {
+                        needs_refresh = true;
+                    }
+                }
+                Err(err) => errors.push(format!("{}: {err}", entry.display_name())),
+            }
+        }
+        if needs_refresh {
+            self.explorer.refresh();
+        }
+        if deleted_count > 0 {
+            self.toast(
+                ToastKind::Info,
+                &format!("Permanently deleted {deleted_count} items"),
+            );
+        }
+        if !errors.is_empty() {
+            self.show_error(
+                "Could not delete some items permanently",
+                &errors.join("\n"),
+            );
         }
     }
 
@@ -129,6 +196,28 @@ impl AppWindow {
                     .is_some_and(|this| this.open_search_match(path, jump))
             },
         );
+    }
+
+    pub(super) fn copy_explorer_entries(&self, sources: &[PathBuf], dest_dir: &Path) {
+        if sources.len() == 1 {
+            self.copy_explorer_entry(&sources[0], dest_dir);
+            return;
+        }
+        let mut copied = 0usize;
+        let mut errors = Vec::new();
+        for source in sources {
+            match explorer::copy_entry(source, dest_dir) {
+                Ok(_) => copied += 1,
+                Err(err) => errors.push(err),
+            }
+        }
+        if copied > 0 {
+            self.explorer.refresh_and_expand(dest_dir);
+            self.toast(ToastKind::Success, &format!("Copied {copied} items"));
+        }
+        if !errors.is_empty() {
+            self.show_error("Could not copy some items", &errors.join("\n"));
+        }
     }
 
     pub(super) fn copy_explorer_entry(&self, source: &Path, dest_dir: &Path) {
@@ -508,6 +597,250 @@ impl AppWindow {
             }
             Err(err) => self.show_error("Could not rename or move folder", &err.to_string()),
         }
+    }
+
+    pub(super) fn move_explorer_entries(
+        &self,
+        entries: &[explorer::ExplorerEntry],
+        dest_dir: &Path,
+    ) {
+        let pruned = explorer::prune_nested_entries(entries);
+        if pruned.is_empty() {
+            return;
+        }
+        let dest_input = format!("{}/", dest_dir.display());
+        if pruned.len() == 1 {
+            let entry = &pruned[0];
+            if entry.is_dir {
+                self.rename_explorer_folder(&entry.path, &dest_input);
+            } else {
+                self.rename_explorer_file(&entry.path, &dest_input);
+            }
+            return;
+        }
+
+        let mut moved = 0usize;
+        let mut errors = Vec::new();
+        let mut baseline_failures = 0usize;
+        for entry in &pruned {
+            let path = &entry.path;
+            if entry.is_dir {
+                if let Some(reason) = self.folder_mutation_block_reason(path, "moving") {
+                    errors.push(format!("{}: {reason}", entry.name));
+                    continue;
+                }
+                let is_symlink = fs::symlink_metadata(path)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false);
+                let old_canonical = if is_symlink {
+                    None
+                } else {
+                    path.canonicalize().ok()
+                };
+                match rename::rename_directory_path(path, &self.store, &dest_input) {
+                    Ok((new_dir, baseline_move)) => {
+                        moved += 1;
+                        baseline_failures += baseline_move.failed.len();
+                        if let Some(old_dir) = old_canonical.as_deref() {
+                            for tab in self.tabs_under_dir(old_dir) {
+                                if let Some(old_tab_path) = tab.path_for_snapshot()
+                                    && let Ok(rel) = old_tab_path.strip_prefix(old_dir)
+                                {
+                                    let new_tab_path = new_dir.join(rel);
+                                    tab.doc.borrow_mut().retarget_path(new_tab_path);
+                                    tab.invalidate_baseline_cache();
+                                    tab.refresh_baseline_differs(&self.store);
+                                    self.update_title_for(&tab);
+                                    if self.is_active_tab(&tab) {
+                                        self.update_diff_button();
+                                    }
+                                }
+                            }
+                            self.explorer.refresh_after_dir_rename(old_dir, &new_dir);
+                        }
+                    }
+                    Err(RenameError::Unchanged) => {}
+                    Err(err) => errors.push(format!("{}: {err}", entry.name)),
+                }
+            } else {
+                let is_symlink = fs::symlink_metadata(path)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false);
+                if !is_symlink
+                    && let Ok(canonical) = path.canonicalize()
+                    && let Some(tab) = self.tab_for_canonical_path(&canonical)
+                {
+                    if tab.diff_active() {
+                        errors.push(format!(
+                            "{}: Leave Diff Mode before moving this file.",
+                            entry.name
+                        ));
+                        continue;
+                    }
+                    match rename::rename_file_path(path, &self.store, &dest_input) {
+                        Ok((new_path, baseline)) => {
+                            moved += 1;
+                            if matches!(baseline, BaselineMove::Failed(_)) {
+                                baseline_failures += 1;
+                            }
+                            tab.doc.borrow_mut().retarget_path(new_path);
+                            tab.invalidate_baseline_cache();
+                            tab.refresh_baseline_differs(&self.store);
+                            self.update_title_for(&tab);
+                            if self.is_active_tab(&tab) {
+                                self.update_diff_button();
+                            }
+                        }
+                        Err(RenameError::Unchanged) => {}
+                        Err(err) => errors.push(format!("{}: {err}", entry.name)),
+                    }
+                    continue;
+                }
+                match rename::rename_file_path(path, &self.store, &dest_input) {
+                    Ok((_, baseline)) => {
+                        moved += 1;
+                        if matches!(baseline, BaselineMove::Failed(_)) {
+                            baseline_failures += 1;
+                        }
+                    }
+                    Err(RenameError::Unchanged) => {}
+                    Err(err) => errors.push(format!("{}: {err}", entry.name)),
+                }
+            }
+        }
+
+        if moved > 0 {
+            self.explorer.refresh_and_expand(dest_dir);
+            let dest_name = explorer::folder_display_name(dest_dir);
+            if baseline_failures == 0 {
+                self.toast(
+                    ToastKind::Success,
+                    &format!("Moved {moved} items to \"{dest_name}\""),
+                );
+            } else {
+                self.toast(
+                    ToastKind::Warning,
+                    &format!(
+                        "Moved {moved} items to \"{dest_name}\", but {baseline_failures} baseline(s) could not be moved"
+                    ),
+                );
+            }
+        }
+        if !errors.is_empty() {
+            self.show_error("Could not move some items", &errors.join("\n"));
+        }
+    }
+
+    pub(super) fn trash_explorer_entries(&self, entries: &[explorer::ExplorerEntry]) {
+        let pruned = explorer::prune_nested_entries(entries);
+        if pruned.is_empty() {
+            return;
+        }
+        if pruned.len() == 1 {
+            let entry = &pruned[0];
+            self.trash_explorer_entry(&entry.path, entry.is_dir);
+            return;
+        }
+
+        let mut trashed = 0usize;
+        let mut baseline_errors = 0usize;
+        let mut errors = Vec::new();
+        for entry in &pruned {
+            match self.trash_single_entry_quiet(&entry.path, entry.is_dir) {
+                Ok(bl_errs) => {
+                    trashed += 1;
+                    baseline_errors += bl_errs;
+                }
+                Err(Some(err)) => errors.push(format!("{}: {err}", entry.name)),
+                Err(None) => {}
+            }
+        }
+        self.explorer.refresh();
+        if trashed > 0 {
+            if baseline_errors == 0 {
+                self.toast(ToastKind::Info, &format!("Moved {trashed} items to Trash"));
+            } else {
+                self.toast(
+                    ToastKind::Warning,
+                    &format!(
+                        "Moved {trashed} items to Trash, but could not remove {baseline_errors} baseline(s)"
+                    ),
+                );
+            }
+        }
+        if !errors.is_empty() {
+            self.show_error("Could not move some items to Trash", &errors.join("\n"));
+        }
+    }
+
+    /// Move one item to Trash without refreshing or toasting. Returns the
+    /// number of baseline removal errors on success, or `Err(None)` if the
+    /// path was already missing.
+    fn trash_single_entry_quiet(&self, path: &Path, is_dir: bool) -> Result<usize, Option<String>> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(None),
+            Err(err) => return Err(Some(err.to_string())),
+        };
+        let is_symlink = meta.file_type().is_symlink();
+        let canonical = if is_symlink {
+            None
+        } else {
+            path.canonicalize().ok()
+        };
+        let affected_tabs = if let Some(canon) = canonical.as_deref() {
+            if is_dir {
+                self.tabs_under_dir(canon)
+            } else {
+                self.tab_for_canonical_path(canon).into_iter().collect()
+            }
+        } else {
+            Vec::new()
+        };
+        if affected_tabs
+            .iter()
+            .any(|tab| tab.diff_active() || tab.has_accepted_diff())
+        {
+            return Err(Some(
+                "Leave Diff Mode on open files before deleting them.".into(),
+            ));
+        }
+        if let Some(canon) = canonical.as_deref()
+            && self.has_pending_open_under(canon, is_dir)
+        {
+            return Err(Some(
+                "Finish the open prompt before deleting this item.".into(),
+            ));
+        }
+        if let Err(err) = gio::File::for_path(path).trash(None::<&gio::Cancellable>) {
+            return Err(Some(err.to_string()));
+        }
+        let mut baseline_errors = 0usize;
+        if let Some(canon) = canonical.as_deref() {
+            if is_dir {
+                let (_, errors) = self.store.delete_baselines_under(canon);
+                baseline_errors = errors.len();
+            } else {
+                match self.store.delete_for_canonical(canon) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => baseline_errors = 1,
+                }
+            }
+        }
+        for tab in affected_tabs {
+            if !tab.flags.dirty.get() {
+                self.close_tab_immediately(&tab);
+            } else {
+                tab.invalidate_baseline_cache();
+                tab.refresh_baseline_differs(&self.store);
+                self.update_title_for(&tab);
+                if self.is_active_tab(&tab) {
+                    self.update_diff_button();
+                }
+            }
+        }
+        Ok(baseline_errors)
     }
 
     pub(super) fn trash_explorer_entry(&self, path: &Path, is_dir: bool) {

@@ -265,6 +265,30 @@ fn copy_recursive(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Filter out duplicate entries and any entry that is a strict descendant of a
+/// selected directory, preserving the original order of the remaining items.
+pub fn prune_nested_entries(entries: &[ExplorerEntry]) -> Vec<ExplorerEntry> {
+    let mut seen = std::collections::HashSet::new();
+    let dirs: Vec<&Path> = entries
+        .iter()
+        .filter(|e| e.is_dir)
+        .map(|e| e.path.as_path())
+        .collect();
+    let mut result = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if !seen.insert(entry.path.as_path()) {
+            continue;
+        }
+        let nested = dirs
+            .iter()
+            .any(|dir| *dir != entry.path.as_path() && entry.path.starts_with(dir));
+        if !nested {
+            result.push(entry.clone());
+        }
+    }
+    result
+}
+
 fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
     b.is_dir
         .cmp(&a.is_dir)
@@ -520,5 +544,37 @@ mod tests {
         assert!(resolve_folder_input("missing", &canon_dir, &canon_dir).is_none());
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prune_nested_entries_drops_descendants_and_duplicates() {
+        let entry = |path: &str, is_dir: bool| ExplorerEntry {
+            name: Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            path: PathBuf::from(path),
+            is_dir,
+        };
+        let input = vec![
+            entry("/root/dir", true),
+            entry("/root/dir/nested.md", false),
+            entry("/root/dir/sub", true),
+            entry("/root/dir/sub/deep.md", false),
+            entry("/root/dir-sibling/file.md", false),
+            entry("/root/top.md", false),
+            entry("/root/top.md", false),
+        ];
+        let pruned = prune_nested_entries(&input);
+        let paths: Vec<&Path> = pruned.iter().map(|e| e.path.as_path()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                Path::new("/root/dir"),
+                Path::new("/root/dir-sibling/file.md"),
+                Path::new("/root/top.md"),
+            ]
+        );
     }
 }

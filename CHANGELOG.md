@@ -23,7 +23,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Right-click context menu on saved tab headers (outside the close button)
   offering **Copy file name** and **Copy full path**, suppressing that tab's
   tooltip while the menu is visible.
-- Folder Sidebar context popovers for files, folders, and empty list space
+- Folder Sidebar multi-selection (**Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
+  with batch **Open** (for file-only selections, plus single-file **Open**),
+  **Cut** / **Copy** / **Paste**, drag-and-drop move/open, **Restore** (in
+  Trash), and armed **Delete** / **Delete Permanently**, plus context popovers
+  for files, folders, and empty list space
   (**Open as Root**, **Find in Folder…**, **New File…**, **New Folder…**,
   **Cut** / **Copy** / **Paste**, **Rename or Move…**, **Copy name/path**,
   **Collapse All**, and a two-click armed **Delete** row), plus sidebar
