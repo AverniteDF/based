@@ -314,6 +314,18 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     window.explorer.item_popover.popdown();
     wait_for(|| !window.explorer.item_popover.is_visible());
 
+    // Pressing the Menu key (or Shift+F10) opens the unarmed context popover
+    // for the selected row(s).
+    assert!(window.explorer.open_context_popover_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let menu_del_btn = window
+        .explorer
+        .last_delete_button_for_test()
+        .expect("Menu key popover should have an unarmed Delete button");
+    assert!(!menu_del_btn.has_css_class("error"));
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+
     // Pressing Delete while a row is selected opens the popover already armed.
     window
         .explorer

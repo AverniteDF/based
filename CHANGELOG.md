@@ -24,11 +24,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   offering **Copy file name** and **Copy full path** for saved tabs and **Close
   other saved tabs** when multiple tabs are open, suppressing that tab's
   tooltip while the menu is visible.
-- Folder Sidebar multi-selection (**Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
+- Folder Sidebar multi-selection (clicking an item's leading icon to toggle,
+  **Ctrl+Click**, **Shift+Click**, **Ctrl+A**)
   with batch **Open** (for file-only selections, plus single-file **Open**),
   **Cut** / **Copy** / **Paste**, drag-and-drop move/open, **Restore** (in
   Trash), and armed **Delete** / **Delete Permanently**, plus context popovers
-  for files, folders, and empty list space
+  for files, folders, and empty list space (also accessible via the **Menu** key
+  or **Shift+F10**, returning focus to the sidebar on dismiss)
   (**Open as Root**, **Find in Folder…**, **New File…**, **New Folder…**,
   **Cut** / **Copy** / **Paste**, **Rename or Move…**, **Copy name/path**,
   **Collapse All**, and a two-click armed **Delete** row), plus sidebar

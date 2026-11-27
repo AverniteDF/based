@@ -373,7 +373,6 @@ impl AppWindow {
         }
         popovers.push(this.explorer.folder_popover.clone());
         popovers.push(this.explorer.diffs_popover.clone());
-        popovers.push(this.explorer.item_popover.clone());
         popovers.push(this.explorer.trash_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());

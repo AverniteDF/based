@@ -52,8 +52,9 @@
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar
-  for keyboard shortcuts); **Ctrl+Click**, **Shift+Click**, **Shift+Arrow**, and
-  **Ctrl+A** select multiple items for batch **Open** (files only), **Cut**,
+  for keyboard shortcuts); clicking an item's leading icon toggles it in the
+  current selection (like **Ctrl+Click**), and **Ctrl+Click**, **Shift+Click**,
+  **Shift+Arrow**, and **Ctrl+A** select multiple items for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
   two-click armed **Delete** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing
@@ -84,8 +85,11 @@
   when applicable) for the root folder. When the sidebar list has focus,
   **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
-  pending Cut, **F2** renames a single selected item, and **Delete** opens the
-  popover with the **Delete** button already armed and focused. Renaming
+  pending Cut, **F2** renames a single selected item, the **Menu** key (or
+  **Shift+F10**) opens the context popover for the current selection, and
+  **Delete** opens the popover with the **Delete** button already armed and
+  focused. Dismissing the sidebar context popover returns focus to the sidebar
+  list. Renaming
   or moving a file or folder carries along its baseline(s) and updates any open
   tabs; moving an item to Trash deletes its associated baseline(s) and closes
   clean tabs for it automatically while keeping dirty tabs open (blocked while
