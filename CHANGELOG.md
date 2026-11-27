@@ -65,7 +65,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Replaced the **+ Current File** and **+ Current Folder** buttons in the Run
   Script `paths` field widget with an inline **Enter a path** entry (press
   **Enter** to add an existing file or folder, with `~` and relative path
-  expansion; trying to add a duplicate flashes the existing row green), unified
+  expansion; trying to add a duplicate flashes the existing row green;
+  right-clicking a listed row offers **Copy full path**), unified
   the Open File and Folder Sidebar path-entry placeholders to **Enter a path**,
   and aligned relative path resolution across Open File, Run Script, and Find in
   Files (active tab's folder → open Folder Sidebar root → home).

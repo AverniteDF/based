@@ -990,7 +990,8 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   picker with a path entry — press **Enter** to add an existing file or folder,
   expanding `~` and resolving relative paths from the current document's folder,
   open Folder Sidebar root, or home; trying to add a path already in the list
-  flashes that row green — plus **+ File…** and
+  flashes that row green; right-click any listed row for **Copy full path** —
+  plus **+ File…** and
   **+ Folder…** buttons), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`).
