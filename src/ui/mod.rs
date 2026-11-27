@@ -164,7 +164,6 @@ pub(crate) fn popup_copy_path_menu(
     popover.set_parent(parent);
     popover.set_has_arrow(false);
     popover.set_autohide(true);
-    popover.set_cascade_popdown(false);
     popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 
     popover.connect_closed(move |pop| {
@@ -211,6 +210,30 @@ pub(crate) fn attach_copy_path_menu(
         popup_copy_path_menu(&target, x, y, &path, is_dir, move |kind| {
             cb(kind);
         });
+    });
+    widget.add_controller(right_click);
+}
+
+/// Attach a secondary-click gesture that immediately copies `path`'s full path
+/// to the clipboard and invokes `on_copied`, without opening a nested popover.
+pub(crate) fn attach_right_click_copy_full_path(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    path: std::path::PathBuf,
+    on_copied: impl Fn() + 'static,
+) {
+    use gtk::prelude::*;
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let full_text = path.display().to_string();
+    right_click.connect_pressed(move |gesture, _, _, _| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        target.display().clipboard().set_text(&full_text);
+        on_copied();
     });
     widget.add_controller(right_click);
 }

@@ -47,7 +47,10 @@ impl AppWindow {
                 self.copy_explorer_entries(&sources, &dest_dir);
             }
             ExplorerAction::CopyName(path) => self.copy_explorer_name(&path),
-            ExplorerAction::CopyFullPath(path) => self.copy_explorer_full_path(&path),
+            ExplorerAction::CopyFullPath(path) => self.copy_explorer_full_path(&path, false),
+            ExplorerAction::CopyFullPathWithToast(path) => {
+                self.copy_explorer_full_path(&path, true)
+            }
             ExplorerAction::DeleteEntries(entries) => {
                 self.trash_explorer_entries(&entries);
             }
@@ -242,7 +245,7 @@ impl AppWindow {
         self.flash_copy_button();
     }
 
-    fn copy_explorer_full_path(self: &Rc<Self>, path: &Path) {
+    fn copy_explorer_full_path(self: &Rc<Self>, path: &Path, show_toast: bool) {
         let full = path
             .canonicalize()
             .unwrap_or_else(|_| path.to_path_buf())
@@ -250,6 +253,9 @@ impl AppWindow {
             .to_string();
         self.window.clipboard().set_text(&full);
         self.flash_copy_button();
+        if show_toast {
+            self.toast(ToastKind::Success, "Copied full path");
+        }
     }
 
     fn show_new_entry_dialog(self: &Rc<Self>, parent_dir: PathBuf, is_dir: bool) {

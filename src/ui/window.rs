@@ -1163,10 +1163,10 @@ impl AppWindow {
 
             {
                 let weak = Rc::downgrade(self);
-                crate::ui::attach_copy_path_menu(&row.open, path.clone(), false, move |_| {
+                crate::ui::attach_right_click_copy_full_path(&row.open, path.clone(), move || {
                     if let Some(this) = weak.upgrade() {
-                        this.open_popover.popdown();
                         this.flash_copy_button();
+                        this.toast(ToastKind::Success, "Copied full path");
                     }
                 });
             }

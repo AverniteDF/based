@@ -69,6 +69,7 @@ pub(crate) enum ExplorerAction {
     },
     CopyName(PathBuf),
     CopyFullPath(PathBuf),
+    CopyFullPathWithToast(PathBuf),
     DeleteEntries(Vec<ExplorerEntry>),
     TrashOpenFile(PathBuf),
     TrashRestoreEntries(Vec<TrashEntry>),
@@ -733,19 +734,10 @@ impl ExplorerPanel {
                 on_open(&target);
             });
             {
-                let popover = self.diffs_popover.clone();
                 let on_action = self.on_action.clone();
                 let copy_path = path.clone();
-                crate::ui::attach_copy_path_menu(&button, path.clone(), false, move |kind| {
-                    popover.popdown();
-                    match kind {
-                        crate::ui::CopyPathKind::FullPath => {
-                            on_action(ExplorerAction::CopyFullPath(copy_path.clone()));
-                        }
-                        crate::ui::CopyPathKind::FileName | crate::ui::CopyPathKind::FolderName => {
-                            on_action(ExplorerAction::CopyName(copy_path.clone()));
-                        }
-                    }
+                crate::ui::attach_right_click_copy_full_path(&button, path.clone(), move || {
+                    on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
                 });
             }
             list.append(&button);
@@ -1147,7 +1139,7 @@ impl ExplorerPanel {
             let home = glib::home_dir();
             let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
             for dir in recent_dirs {
-                let row = build_recent_folder_row(
+                let (row, open_btn) = build_recent_folder_row(
                     &dir,
                     &home,
                     {
@@ -1169,24 +1161,14 @@ impl ExplorerPanel {
                             }
                         }
                     },
-                    {
-                        let popover = self.folder_popover.clone();
-                        let on_action = self.on_action.clone();
-                        let copy_path = dir.clone();
-                        move |kind| {
-                            popover.popdown();
-                            match kind {
-                                crate::ui::CopyPathKind::FullPath => {
-                                    on_action(ExplorerAction::CopyFullPath(copy_path.clone()));
-                                }
-                                crate::ui::CopyPathKind::FileName
-                                | crate::ui::CopyPathKind::FolderName => {
-                                    on_action(ExplorerAction::CopyName(copy_path.clone()));
-                                }
-                            }
-                        }
-                    },
                 );
+                {
+                    let on_action = self.on_action.clone();
+                    let copy_path = dir.clone();
+                    crate::ui::attach_right_click_copy_full_path(&open_btn, dir, move || {
+                        on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
+                    });
+                }
                 recent_list.append(&row);
             }
             content.append(&recent_list);
@@ -3423,8 +3405,7 @@ fn build_recent_folder_row(
     home: &Path,
     on_open: impl Fn() + 'static,
     on_remove: impl Fn() + 'static,
-    on_copied: impl Fn(crate::ui::CopyPathKind) + 'static,
-) -> gtk::Box {
+) -> (gtk::Box, gtk::Button) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     row.set_hexpand(true);
 
@@ -3464,7 +3445,6 @@ fn build_recent_folder_row(
 
     open_btn.set_child(Some(&labels));
     open_btn.connect_clicked(move |_| on_open());
-    crate::ui::attach_copy_path_menu(&open_btn, dir.to_path_buf(), true, on_copied);
 
     let remove_btn = gtk::Button::from_icon_name("view-conceal-symbolic");
     remove_btn.add_css_class("flat");
@@ -3474,7 +3454,7 @@ fn build_recent_folder_row(
 
     row.append(&open_btn);
     row.append(&remove_btn);
-    row
+    (row, open_btn)
 }
 
 fn populate_recent_folders_dialog_list(
@@ -3503,7 +3483,7 @@ fn populate_recent_folders_dialog_list(
         let container_weak = container.downgrade();
         let target_rm = dir.clone();
         let toasts_weak_copy = toasts.downgrade();
-        let row = build_recent_folder_row(
+        let (row, open_btn) = build_recent_folder_row(
             &dir,
             &home,
             move || {
@@ -3523,17 +3503,17 @@ fn populate_recent_folders_dialog_list(
                     populate_recent_folders_dialog_list(&panel, &dialog, &toasts, &container);
                 }
             },
-            move |kind| {
-                if let Some(toasts) = toasts_weak_copy.upgrade() {
-                    let t = crate::ui::toast::new(
-                        crate::ui::toast::ToastKind::Success,
-                        kind.toast_message(),
-                    );
-                    t.set_timeout(2);
-                    toasts.add_toast(t);
-                }
-            },
         );
+        crate::ui::attach_copy_path_menu(&open_btn, dir, true, move |kind| {
+            if let Some(toasts) = toasts_weak_copy.upgrade() {
+                let t = crate::ui::toast::new(
+                    crate::ui::toast::ToastKind::Success,
+                    kind.toast_message(),
+                );
+                t.set_timeout(2);
+                toasts.add_toast(t);
+            }
+        });
         recent_list.append(&row);
     }
     let scroller = gtk::ScrolledWindow::new();

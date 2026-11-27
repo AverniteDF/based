@@ -127,8 +127,10 @@ notes for details and workarounds.
   the first line and its directory path in smaller, dimmed text below, ending
   with a slash; if either line is ellipsized, hovering shows the full path as a
   tooltip. Directories under your home folder are shortened to `~/...`; the
-  stored paths stay absolute. Each entry has a right-aligned hide icon (an eye
-  with a slash); clicking it removes just that entry immediately, without
+  stored paths stay absolute. Right-clicking a recent entry copies its full path
+  to the clipboard without closing the menu. Each entry has a right-aligned hide
+  icon (an eye with a slash); clicking it removes just that entry immediately,
+  without
   confirmation. While **Shift** is held, a small new-window icon appears beside
   each recent file name, and clicking an entry opens it in a new window without
   disturbing the current document.
