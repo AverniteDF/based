@@ -62,6 +62,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Diff Mode, shown only when the document differs from its baseline).
 - Show a strong-red caret instead of a pilcrow (`¶`) for pure insertions or
   deletions on blank lines in Diff Mode.
+- Replaced the **+ Current File** and **+ Current Folder** buttons in the Run
+  Script `paths` field widget with an inline **Enter a path** entry (press
+  **Enter** to add an existing file or folder, with `~` and relative path
+  expansion), and unified the Open File and Folder Sidebar path-entry
+  placeholders to **Enter a path**.
 
 ### Fixed
 

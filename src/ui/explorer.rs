@@ -3142,7 +3142,7 @@ fn build_folder_location_row(
 ) -> gtk::Box {
     let location_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let path_entry = gtk::Entry::new();
-    path_entry.set_placeholder_text(Some("Type a path"));
+    path_entry.set_placeholder_text(Some("Enter a path"));
     path_entry.set_width_chars(24);
     path_entry.set_hexpand(true);
     {

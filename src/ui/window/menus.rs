@@ -249,7 +249,7 @@ pub(super) fn build_open_location_row() -> OpenLocationRow {
     root.set_margin_end(6);
 
     let entry = gtk::Entry::new();
-    entry.set_placeholder_text(Some("Type a path"));
+    entry.set_placeholder_text(Some("Enter a path"));
     entry.set_width_chars(32);
     entry.set_hexpand(true);
 

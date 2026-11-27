@@ -986,8 +986,9 @@ Each `[field.<id>]` section defines one input widget in declaration order:
 
 - `type` (required): `text`, `multiline`, `int`, `bool`, `choice`, `slider`
   (stepped scale over discrete `options`), `file`, `dir`, `paths` (multi-path
-  picker with **+ File…**, **+ Folder…**, and quick **+ Current File** /
-  **+ Current Folder** buttons when a file is open), or `list` (newline- or
+  picker with a path entry — press **Enter** to add an existing file or folder,
+  expanding `~` and resolving relative paths — plus **+ File…** and
+  **+ Folder…** buttons), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`).
 - `arg` (CLI flag such as `--prompt`, `-x`, `--verbose`, or `--key=`) or

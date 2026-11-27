@@ -1073,11 +1073,51 @@ impl DialogState {
                 }
 
                 let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let path_entry = gtk::Entry::new();
+                path_entry.set_placeholder_text(Some("Enter a path"));
+                path_entry.set_hexpand(true);
                 let add_files = gtk::Button::with_label("+ File…");
                 let add_folder = gtk::Button::with_label("+ Folder…");
+                actions.append(&path_entry);
                 actions.append(&add_files);
                 actions.append(&add_folder);
 
+                {
+                    let weak = Rc::downgrade(self);
+                    let paths = paths.clone();
+                    let list = list.clone();
+                    let flash_gen = Rc::new(Cell::new(0u64));
+                    path_entry.connect_activate(move |entry| {
+                        let Some(this) = weak.upgrade() else {
+                            return;
+                        };
+                        let text = entry.text();
+                        if text.trim().is_empty() {
+                            return;
+                        }
+                        let base_dir = this.initial_folder();
+                        let home = glib::home_dir();
+                        if let Some(path) = resolve_existing_path(text.as_str(), &base_dir, &home) {
+                            flash_gen.set(flash_gen.get().wrapping_add(1));
+                            entry.remove_css_class("based-open-location-error");
+                            this.append_path(&paths, &list, path);
+                            entry.set_text("");
+                        } else {
+                            entry.add_css_class("based-open-location-error");
+                            let generation = flash_gen.get().wrapping_add(1);
+                            flash_gen.set(generation);
+                            let entry_weak = entry.downgrade();
+                            let flash_ref = flash_gen.clone();
+                            glib::timeout_add_local_once(Duration::from_secs(1), move || {
+                                if flash_ref.get() == generation
+                                    && let Some(entry) = entry_weak.upgrade()
+                                {
+                                    entry.remove_css_class("based-open-location-error");
+                                }
+                            });
+                        }
+                    });
+                }
                 {
                     let weak = Rc::downgrade(self);
                     let paths = paths.clone();
@@ -1097,33 +1137,6 @@ impl DialogState {
                             this.pick_folder_into_list(paths.clone(), list.clone());
                         }
                     });
-                }
-
-                if let Some(ref current_file) = self.current_file {
-                    let add_current = gtk::Button::with_label("+ Current File");
-                    let weak = Rc::downgrade(self);
-                    let paths = paths.clone();
-                    let list = list.clone();
-                    let path = current_file.clone();
-                    add_current.connect_clicked(move |_| {
-                        if let Some(this) = weak.upgrade() {
-                            this.append_path(&paths, &list, path.clone());
-                        }
-                    });
-                    actions.append(&add_current);
-                }
-                if let Some(ref current_dir) = self.current_dir {
-                    let add_dir = gtk::Button::with_label("+ Current Folder");
-                    let weak = Rc::downgrade(self);
-                    let paths = paths.clone();
-                    let list = list.clone();
-                    let path = current_dir.clone();
-                    add_dir.connect_clicked(move |_| {
-                        if let Some(this) = weak.upgrade() {
-                            this.append_path(&paths, &list, path.clone());
-                        }
-                    });
-                    actions.append(&add_dir);
                 }
 
                 container.append(&list);
@@ -1940,5 +1953,86 @@ impl DialogState {
                 );
             }
         }
+    }
+}
+
+/// Resolve a user-entered file or folder path relative to `base_dir`, expanding
+/// a leading `~` or `~/` to `home`. Returns `None` for blank input or when the
+/// resolved path does not exist on disk.
+fn resolve_existing_path(input: &str, base_dir: &Path, home: &Path) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    let trimmed = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed);
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let expanded = if trimmed == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        let path = PathBuf::from(trimmed);
+        if path.is_absolute() {
+            path
+        } else {
+            base_dir.join(path)
+        }
+    };
+    std::fs::canonicalize(&expanded).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_existing_path;
+    use std::fs;
+
+    #[test]
+    fn resolve_existing_path_handles_relative_absolute_home_quotes_and_missing() {
+        let root =
+            std::env::temp_dir().join(format!("based-run-script-path-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("note.txt");
+        fs::write(&file, "hi").unwrap();
+
+        let canon_root = fs::canonicalize(&root).unwrap();
+        let canon_sub = fs::canonicalize(&sub).unwrap();
+        let canon_file = fs::canonicalize(&file).unwrap();
+
+        assert_eq!(
+            resolve_existing_path("sub/note.txt", &canon_root, &canon_root),
+            Some(canon_file.clone())
+        );
+        assert_eq!(
+            resolve_existing_path("~/sub", &canon_sub, &canon_root),
+            Some(canon_sub.clone())
+        );
+        assert_eq!(
+            resolve_existing_path("~", &canon_sub, &canon_root),
+            Some(canon_root.clone())
+        );
+        assert_eq!(
+            resolve_existing_path(
+                &format!("\"{}\"", canon_file.display()),
+                &canon_root,
+                &canon_root
+            ),
+            Some(canon_file)
+        );
+        assert_eq!(
+            resolve_existing_path("missing.txt", &canon_root, &canon_root),
+            None
+        );
+        assert_eq!(resolve_existing_path("   ", &canon_root, &canon_root), None);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
