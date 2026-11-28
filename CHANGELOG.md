@@ -12,11 +12,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Added a **Filter Files in Folder** search button (`system-search-symbolic`) to
   the left of **Hidden Files** in the Folder Sidebar status bar that opens a
   sortable, filterable table popover (**Name**, **Location**, **Size**,
-  **Modified**) recursively listing files and folders under the current folder
-  (respecting **Hidden Files**, skipping common VCS/build folders unless opened
-  as root, opening clicked files in tabs or clicked folders as the sidebar root,
-  supporting **Enter** to open the top match, and right-clicking to copy full
-  path).
+  **Modified**) with clickable top path breadcrumbs, a pinned `..` parent-folder
+  row, a **Sync Sidebar** button (disabled when already at the sidebar's root),
+  and a session-remembered **Recursive** checkbox (defaulting to off; skipping
+  common VCS/build folders when enabled unless browsed directly), where
+  left-clicking files opens them in tabs, left-clicking folders, `..`,
+  breadcrumbs, or nested **Location** cells navigates in-place inside the
+  popover, and right-clicking any item, location, or breadcrumb (as well as
+  breadcrumbs and child subdirectories in the Folder button popover) copies its
+  full path.
 - Added right-click **Copy file name** / **Copy folder name** and **Copy full
   path** context menus across the Folder Sidebar top-bar folder button, Open
   Folder dialog recent folders, Find in Files results, Manage App Baseline

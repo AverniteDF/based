@@ -34,7 +34,8 @@
   button showing the folder name with a trailing `/` (with a tooltip showing the
   full folder name only when ellipsized; clicking it opens a popover with
   clickable horizontal path breadcrumbs,
-  clickable child subdirectories, a path entry with **Browse…** (`Shift+Ctrl+O`),
+  clickable child subdirectories (right-clicking any breadcrumb segment, child
+  subdirectory, or recent folder copies its full path), a path entry with **Browse…** (`Shift+Ctrl+O`),
   and up to ten recent folders with per-entry remove buttons) and a collapse
   (`<`) button, the lazy-loading file tree in the middle
   (automatically checking for folder changes every few seconds while open), and
@@ -43,14 +44,20 @@
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
   clicking it opens a popover listing those files so you can open them directly) and right-aligned **Filter Files in Folder** search, **Hidden Files** eye, and **Trash**
-  buttons. Clicking **Filter Files in Folder** opens a popover indexing files
-  and folders recursively under the current folder (respecting **Hidden Files**
-  and skipping common VCS/build directories such as `.git`, `node_modules`, and
-  `target` unless opened directly as root) in a sortable table (**Name**,
-  **Location**, **Size**, **Modified**) with a live **Filter** input (matching
-  relative path, name, and modification date; pressing **Enter** opens the first
-  match, clicking a file opens it in a tab, clicking a folder opens it as the
-  sidebar root, and right-clicking copies its full path). Clicking **Trash** opens a popover listing items in the Linux Trash
+  buttons. Clicking **Filter Files in Folder** opens a popover with clickable
+  horizontal path breadcrumbs at the top, a sortable table (**Name**,
+  **Location**, **Size**, **Modified**) with a pinned `..` parent-folder row, a
+  live **Filter** input (matching relative path, name, and modification date;
+  pressing **Enter** opens or enters the first match), a **Sync Sidebar** button
+  (disabled when already viewing the sidebar's root folder), and a **Recursive**
+  checkbox (unchecked by default, remembered for the session; when checked,
+  walks subfolders while skipping common VCS/build directories such as `.git`,
+  `node_modules`, and `target` unless browsed directly). Clicking a file opens
+  it in a tab and closes the popover; clicking a folder, `..`, a breadcrumb
+  segment, or a nested **Location** cell navigates inside the popover without
+  changing the sidebar root (direct children show `.` in **Location**).
+  Right-clicking any file, folder, `..`, nested **Location**, or breadcrumb
+  segment copies its full path. Clicking **Trash** opens a popover listing items in the Linux Trash
   (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
   Permanently**, a live **Filter** input (matching item name, location, and

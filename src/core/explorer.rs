@@ -345,20 +345,29 @@ fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
         .then_with(|| a.name.cmp(&b.name))
 }
 
-/// Recursively index files and folders under `root` in breadth-first order.
+/// Index files and folders under `root` either shallowly (`recursive == false`)
+/// or recursively in breadth-first order (`recursive == true`).
 ///
 /// - Dot-prefixed entries are skipped unless `show_hidden` is true.
-/// - Common VCS/build directories (`IGNORED_RECURSIVE_DIRS`) are skipped when
-///   encountered below `root` (opening one directly as `root` still indexes it).
-/// - Directory symlinks are never recursed into, preventing symlink cycles.
+/// - When `recursive` is true, common VCS/build directories
+///   (`IGNORED_RECURSIVE_DIRS`) are skipped below `root` (opening one directly
+///   as `root` still indexes it), and directory symlinks are never recursed
+///   into.
+/// - When `recursive` is false, direct children (including build/VCS folders)
+///   are listed without descending into subdirectories.
 /// - Results are capped at [`MAX_RECURSIVE_ENTRIES`].
-pub fn list_recursive(root: &Path, show_hidden: bool) -> Result<RecursiveListing, String> {
-    list_recursive_with_limit(root, show_hidden, MAX_RECURSIVE_ENTRIES)
-}
-
-fn list_recursive_with_limit(
+pub fn list_folder_index(
     root: &Path,
     show_hidden: bool,
+    recursive: bool,
+) -> Result<RecursiveListing, String> {
+    list_folder_index_with_limit(root, show_hidden, recursive, MAX_RECURSIVE_ENTRIES)
+}
+
+fn list_folder_index_with_limit(
+    root: &Path,
+    show_hidden: bool,
+    recursive: bool,
     limit: usize,
 ) -> Result<RecursiveListing, String> {
     // Verify the root itself is readable before starting the walk.
@@ -392,7 +401,7 @@ fn list_recursive_with_limit(
             };
             let is_dir = target_meta.as_ref().is_some_and(|m| m.is_dir());
 
-            if is_dir && IGNORED_RECURSIVE_DIRS.contains(&name.as_str()) {
+            if recursive && is_dir && IGNORED_RECURSIVE_DIRS.contains(&name.as_str()) {
                 continue;
             }
 
@@ -415,7 +424,7 @@ fn list_recursive_with_limit(
                 modified,
             });
 
-            if is_dir && !is_symlink {
+            if recursive && is_dir && !is_symlink {
                 let child_rel = if rel_dir.is_empty() {
                     name
                 } else {
@@ -431,7 +440,10 @@ fn list_recursive_with_limit(
         truncated = true;
     }
 
-    while !truncated && let Some((dir_path, rel_dir)) = queue.pop_front() {
+    while recursive
+        && !truncated
+        && let Some((dir_path, rel_dir)) = queue.pop_front()
+    {
         let Ok(read_dir) = fs::read_dir(&dir_path) else {
             continue;
         };
@@ -817,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn list_recursive_walks_subfolders_respects_hidden_and_skips_ignored_dirs() {
+    fn list_folder_index_supports_shallow_and_recursive_modes() {
         let dir = temp_dir("recursive");
         fs::write(dir.join("root.md"), "hello").unwrap();
         fs::write(dir.join(".hidden.md"), "secret").unwrap();
@@ -829,7 +841,18 @@ mod tests {
         fs::create_dir_all(dir.join(".git")).unwrap();
         fs::write(dir.join(".git/HEAD"), "ref").unwrap();
 
-        let hidden_off = list_recursive(&dir, false).unwrap();
+        // Non-recursive lists direct children including `target/`, without
+        // descending into subdirectories.
+        let shallow = list_folder_index(&dir, false, false).unwrap();
+        assert!(!shallow.truncated);
+        let shallow_names: Vec<&str> = shallow.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(shallow_names.contains(&"root.md"));
+        assert!(shallow_names.contains(&"sub"));
+        assert!(shallow_names.contains(&"target"));
+        assert!(!shallow_names.contains(&"mid.txt"));
+        assert!(!shallow_names.contains(&".hidden.md"));
+
+        let hidden_off = list_folder_index(&dir, false, true).unwrap();
         assert!(!hidden_off.truncated);
         let rels: Vec<String> = hidden_off
             .entries
@@ -851,18 +874,18 @@ mod tests {
         assert!(!rels.iter().any(|r| r.contains("target")));
         assert!(!rels.iter().any(|r| r.contains(".git")));
 
-        let hidden_on = list_recursive(&dir, true).unwrap();
+        let hidden_on = list_folder_index(&dir, true, true).unwrap();
         assert!(hidden_on.entries.iter().any(|e| e.name == ".hidden.md"));
-        // `.git` and `target` remain skipped even with hidden files shown.
+        // `.git` and `target` remain skipped in recursive mode even with hidden files shown.
         assert!(!hidden_on.entries.iter().any(|e| e.name == ".git"));
         assert!(!hidden_on.entries.iter().any(|e| e.name == "target"));
 
         // Opening an ignored dir directly as root still lists its contents.
-        let target_listing = list_recursive(&dir.join("target"), false).unwrap();
+        let target_listing = list_folder_index(&dir.join("target"), false, true).unwrap();
         assert!(target_listing.entries.iter().any(|e| e.name == "artifact"));
 
         // Truncation limit is respected.
-        let capped = list_recursive_with_limit(&dir, false, 2).unwrap();
+        let capped = list_folder_index_with_limit(&dir, false, true, 2).unwrap();
         assert_eq!(capped.entries.len(), 2);
         assert!(capped.truncated);
 
@@ -879,7 +902,7 @@ mod tests {
         fs::write(dir.join("sub/file.txt"), "ok").unwrap();
         symlink(&dir, dir.join("sub/loop_back")).unwrap();
 
-        let listing = list_recursive(&dir, false).unwrap();
+        let listing = list_folder_index(&dir, false, true).unwrap();
         assert!(!listing.truncated);
         assert!(listing.entries.iter().any(|e| e.name == "file.txt"));
         assert!(
