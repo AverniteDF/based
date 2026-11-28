@@ -21,8 +21,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   each preset in Run Script's **Presets** popover pins script-preset pairs to a
   clickable gear icon (`Run script`) in the editor status bar (shown only when
   at least one preset is pinned, swapping to an animated spinner while a pinned
-  script is running) for immediate one-click execution with in-popover
-  `Running…` status and cancellation, or quick editing in Run Script.
+  script is running); left-clicking a row runs the preset (or cancels a running
+  preset) and right-clicking opens it in Run Script.
 - Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
   Run Script example demonstrating `sandbox = writable-dir` and
   `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`

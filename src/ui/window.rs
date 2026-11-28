@@ -164,8 +164,8 @@ struct PinnedScriptRun {
 
 struct PinnedRowWidgets {
     script_name: String,
+    row_btn: gtk::Button,
     script_label: gtk::Label,
-    action_btn: gtk::Button,
 }
 
 impl AppWindow {
@@ -1495,19 +1495,16 @@ impl AppWindow {
         };
         let runs = self.running_pinned_scripts.borrow();
         if let Some(run) = runs.get(key) {
-            row.action_btn.set_icon_name("media-playback-stop-symbolic");
             if run.cancelling {
                 row.script_label.set_text("Cancelling…");
-                row.action_btn.set_sensitive(false);
+                row.row_btn.set_sensitive(false);
             } else {
-                row.script_label.set_text("Running…");
-                row.action_btn.set_sensitive(true);
+                row.script_label.set_text("Running… (click to cancel)");
+                row.row_btn.set_sensitive(true);
             }
         } else {
             row.script_label.set_text(&row.script_name);
-            row.action_btn
-                .set_icon_name("media-playback-start-symbolic");
-            row.action_btn.set_sensitive(true);
+            row.row_btn.set_sensitive(true);
         }
     }
 
@@ -1540,11 +1537,10 @@ impl AppWindow {
             let key = (script_path.clone(), preset_name.clone());
             let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
 
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            let open_btn = gtk::Button::new();
-            open_btn.add_css_class("flat");
-            open_btn.set_hexpand(true);
-            open_btn.set_halign(gtk::Align::Fill);
+            let row_btn = gtk::Button::new();
+            row_btn.add_css_class("flat");
+            row_btn.set_hexpand(true);
+            row_btn.set_halign(gtk::Align::Fill);
 
             let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
             let preset_label = gtk::Label::new(Some(&preset_name));
@@ -1564,30 +1560,14 @@ impl AppWindow {
             script_label.add_css_class("dim-label");
             labels.append(&script_label);
 
-            open_btn.set_child(Some(&labels));
+            row_btn.set_child(Some(&labels));
+
             {
                 let weak = Rc::downgrade(self);
                 let pop_weak = popover.downgrade();
                 let path = script_path.clone();
                 let preset = preset_name.clone();
-                open_btn.connect_clicked(move |_| {
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
-                    }
-                    if let Some(this) = weak.upgrade() {
-                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
-                    }
-                });
-            }
-
-            let action_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
-            action_btn.add_css_class("flat");
-            action_btn.set_valign(gtk::Align::Center);
-            {
-                let weak = Rc::downgrade(self);
-                let path = script_path.clone();
-                let preset = preset_name.clone();
-                action_btn.connect_clicked(move |_| {
+                row_btn.connect_clicked(move |_| {
                     let Some(this) = weak.upgrade() else {
                         return;
                     };
@@ -1605,6 +1585,9 @@ impl AppWindow {
                     if cancelled {
                         this.sync_pinned_row(&key);
                         return;
+                    }
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
                     }
                     let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
                     let sidebar_root = this.explorer.root_folder();
@@ -1654,19 +1637,36 @@ impl AppWindow {
                 });
             }
 
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                let right_click = gtk::GestureClick::new();
+                right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+                right_click.connect_released(move |gesture, _, _, _| {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
+                    }
+                });
+                row_btn.add_controller(right_click);
+            }
+
             self.pinned_popover_rows.borrow_mut().insert(
                 key.clone(),
                 PinnedRowWidgets {
                     script_name,
+                    row_btn: row_btn.clone(),
                     script_label,
-                    action_btn: action_btn.clone(),
                 },
             );
             self.sync_pinned_row(&key);
 
-            row.append(&open_btn);
-            row.append(&action_btn);
-            content.append(&row);
+            content.append(&row_btn);
         }
 
         popover.set_child(Some(&content));
