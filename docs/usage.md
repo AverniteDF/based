@@ -962,16 +962,14 @@ preset immediately; while running, reopening the popover shows `Running… (clic
 to cancel)` so left-clicking cancels it. Right-clicking any row opens that
 script and preset in **Run Script**.
 
-The repository includes five example scripts under `examples/scripts/`:
+The repository includes four example scripts under `examples/scripts/`:
 
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
-- `create-archive.py` — creates `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
-  archives of selected files and folders inside a chosen writable directory,
-  with optional `strftime` / `{sec}` timestamping and glob exclusions.
-- `create-archive.sh` — Bash + `tar` counterpart creating `.tar.gz`, `.tar.xz`,
-  or `.tar` archives with no extra dependencies and reporting the exact `tar`
-  command run.
+- `create-archive.sh` — Bash + `tar` archive builder creating `.tar.gz`,
+  `.tar.xz`, or `.tar` archives of selected files and folders inside a chosen
+  writable directory, with optional `strftime` / `{sec}` timestamping, glob
+  exclusions, and the executed `tar` command recorded in the Markdown report.
 - `folder-search.py` — recursively searches UTF-8 text files in a folder for a
   literal or regex query and outputs a grouped or tabular Markdown report.
 - `file-stats.py` — summarizes line, word, character and byte counts plus the
