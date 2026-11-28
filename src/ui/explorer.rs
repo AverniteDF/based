@@ -958,6 +958,7 @@ impl ExplorerPanel {
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_child(Some(&list));
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_vexpand(true);
         scroller.set_propagate_natural_width(true);
         scroller.set_max_content_width(SEARCH_POPOVER_MAX_WIDTH - 16);
         scroller.set_propagate_natural_height(true);
@@ -1022,6 +1023,7 @@ impl ExplorerPanel {
             filter_query: RefCell::new(String::new()),
             first_match: RefCell::new(None),
             min_width_floor: Cell::new(SEARCH_POPOVER_MIN_WIDTH),
+            min_height_floor: Cell::new(0),
         });
 
         reload_search_popover(self, &state);
@@ -1049,7 +1051,7 @@ impl ExplorerPanel {
             let state = state.clone();
             btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    crate::ui::ratchet_min_width(&state.content, &state.min_width_floor);
+                    ratchet_search_popover(&state);
                     let (next_col, next_dir) = this.next_search_sort(column);
                     update_sort_header_labels(&header_labels, next_col, next_dir);
                     populate_search_rows(&this, &state);
@@ -1063,7 +1065,7 @@ impl ExplorerPanel {
             recursive_check.connect_toggled(move |check| {
                 if let Some(this) = weak.upgrade() {
                     this.search_recursive.set(check.is_active());
-                    crate::ui::ratchet_min_width(&state.content, &state.min_width_floor);
+                    ratchet_search_popover(&state);
                     reload_search_popover(&this, &state);
                     state.scroller.vadjustment().set_value(0.0);
                 }
@@ -1074,7 +1076,7 @@ impl ExplorerPanel {
             let weak = Rc::downgrade(self);
             let state = state.clone();
             entry.connect_changed(move |entry| {
-                crate::ui::ratchet_min_width(&state.content, &state.min_width_floor);
+                ratchet_search_popover(&state);
                 let query = entry.text().trim().to_string();
                 *state.filter_query.borrow_mut() = query;
                 if let Some(this) = weak.upgrade() {
@@ -3959,6 +3961,12 @@ struct SearchPopoverState {
     filter_query: RefCell<String>,
     first_match: RefCell<Option<(PathBuf, bool)>>,
     min_width_floor: Cell<i32>,
+    min_height_floor: Cell<i32>,
+}
+
+fn ratchet_search_popover(state: &SearchPopoverState) {
+    crate::ui::ratchet_min_width(&state.content, &state.min_width_floor);
+    crate::ui::ratchet_min_height(&state.content, &state.min_height_floor);
 }
 
 fn populate_breadcrumbs_box(
@@ -4072,7 +4080,7 @@ fn reload_search_popover(panel: &Rc<ExplorerPanel>, state: &Rc<SearchPopoverStat
 }
 
 fn navigate_search_popover(panel: &Rc<ExplorerPanel>, state: &Rc<SearchPopoverState>, dir: &Path) {
-    crate::ui::ratchet_min_width(&state.content, &state.min_width_floor);
+    ratchet_search_popover(state);
     *state.browse_dir.borrow_mut() = dir.to_path_buf();
     *state.filter_query.borrow_mut() = String::new();
     if !state.filter_entry.text().is_empty() {

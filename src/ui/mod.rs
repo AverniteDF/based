@@ -301,7 +301,8 @@ pub(crate) fn clear_initial_popover_prelight(content: &impl gtk::prelude::IsA<gt
 
 /// Ratchet `widget`'s minimum width up to its current allocated width so a
 /// popover never narrows while open (for example, as live filter results
-/// shrink). Pass a fresh `Cell` per popover open so closing resets it.
+/// shrink). Preserves any existing minimum height request. Pass a fresh `Cell`
+/// per popover open so closing resets it.
 pub(crate) fn ratchet_min_width(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
     max_width: &std::cell::Cell<i32>,
@@ -311,7 +312,27 @@ pub(crate) fn ratchet_min_width(
     let width = widget.width();
     if width > max_width.get() {
         max_width.set(width);
-        widget.set_size_request(width, -1);
+        let (_, cur_h) = widget.size_request();
+        widget.set_size_request(width, cur_h);
+    }
+}
+
+/// Ratchet `widget`'s minimum height up to its current allocated height so a
+/// popover never shrinks vertically while open (for example, when live filter
+/// results shrink or browsing into a smaller folder). Preserves any existing
+/// minimum width request. Pass a fresh `Cell` per popover open so closing
+/// resets it.
+pub(crate) fn ratchet_min_height(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    max_height: &std::cell::Cell<i32>,
+) {
+    use gtk::prelude::*;
+
+    let height = widget.height();
+    if height > max_height.get() {
+        max_height.set(height);
+        let (cur_w, _) = widget.size_request();
+        widget.set_size_request(cur_w, height);
     }
 }
 
