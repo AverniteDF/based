@@ -13,7 +13,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use crate::core::explorer::{self, ExplorerEntry};
+use crate::core::explorer::{
+    self, ExplorerEntry, FileIndexEntry, FileSearchSortColumn, RecursiveListing,
+};
 use crate::core::recent::RecentDocuments;
 use crate::core::snapshot_store::FolderBaselineStatus;
 use crate::core::trash::{self, SortDirection, TrashEntry, TrashSortColumn, TrashStore};
@@ -26,9 +28,13 @@ const POPOVER_MIN_WIDTH: i32 = 240;
 const POPOVER_MAX_WIDTH: i32 = 560;
 const TRASH_POPOVER_MIN_WIDTH: i32 = 620;
 const TRASH_POPOVER_MAX_WIDTH: i32 = 880;
+const SEARCH_POPOVER_MIN_WIDTH: i32 = 620;
+const SEARCH_POPOVER_MAX_WIDTH: i32 = 900;
+const SEARCH_POPOVER_MAX_ROWS: usize = 200;
 const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
 const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
+const SEARCH_POPOVER_SCROLL_THRESHOLD: usize = 8;
 const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
 type ListDiffsCallback = Rc<dyn Fn(&Path) -> FolderBaselineStatus>;
@@ -84,6 +90,7 @@ pub(crate) struct ExplorerPanel {
     pub(crate) folder_popover: gtk::Popover,
     pub(crate) diffs_popover: gtk::Popover,
     pub(crate) item_popover: gtk::Popover,
+    pub(crate) search_popover: gtk::Popover,
     pub(crate) trash_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
@@ -112,6 +119,7 @@ pub(crate) struct ExplorerPanel {
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
     recent_folders: RefCell<RecentDocuments>,
+    search_sort: Cell<(FileSearchSortColumn, SortDirection)>,
     trash_sort: Cell<(TrashSortColumn, SortDirection)>,
     item_popover_action_chosen: Rc<Cell<bool>>,
     on_open_file: Rc<dyn Fn(&Path)>,
@@ -323,6 +331,27 @@ impl ExplorerPanel {
         status_spacer.set_hexpand(true);
         status_bar.append(&status_spacer);
 
+        let search_button = gtk::Button::from_icon_name("system-search-symbolic");
+        search_button.add_css_class("flat");
+        search_button.add_css_class("status-bar-button");
+        search_button.set_focus_on_click(false);
+        search_button.set_valign(gtk::Align::Center);
+        search_button.set_cursor_from_name(Some("pointer"));
+        search_button.set_tooltip_text(Some("Filter Files in Folder"));
+        status_bar.append(&search_button);
+
+        let search_popover = gtk::Popover::new();
+        search_popover.add_css_class("explorer-search-popover");
+        search_popover.set_parent(&search_button);
+        {
+            let popover = search_popover.clone();
+            search_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
         let hidden_toggle_button = gtk::Button::from_icon_name(HIDDEN_CONCEALED_ICON);
         hidden_toggle_button.add_css_class("flat");
         hidden_toggle_button.add_css_class("status-bar-button");
@@ -364,6 +393,7 @@ impl ExplorerPanel {
             folder_popover,
             diffs_popover,
             item_popover,
+            search_popover,
             trash_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
@@ -392,6 +422,7 @@ impl ExplorerPanel {
             clipboard,
             trash_store,
             recent_folders: RefCell::new(recent_folders),
+            search_sort: Cell::new((FileSearchSortColumn::Modified, SortDirection::Descending)),
             trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
             item_popover_action_chosen,
             on_open_file: Rc::new(on_open_file),
@@ -456,6 +487,15 @@ impl ExplorerPanel {
             diffs_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.open_diffs_popover();
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(&this);
+            search_button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_search_popover();
                 }
             });
         }
@@ -795,6 +835,312 @@ impl ExplorerPanel {
         self.diffs_popover.popup();
     }
 
+    pub(crate) fn open_search_popover(self: &Rc<Self>) {
+        let Some(filter_entry) = self.rebuild_search_popover() else {
+            return;
+        };
+        self.search_popover.popup();
+        if let Some(entry) = filter_entry {
+            let entry_weak = entry.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(entry) = entry_weak.upgrade() {
+                    entry.grab_focus();
+                }
+            });
+        }
+    }
+
+    fn next_search_sort(
+        &self,
+        column: FileSearchSortColumn,
+    ) -> (FileSearchSortColumn, SortDirection) {
+        let (current_col, current_dir) = self.search_sort.get();
+        let next_dir = if current_col == column {
+            current_dir.toggle()
+        } else if matches!(
+            column,
+            FileSearchSortColumn::Modified | FileSearchSortColumn::Size
+        ) {
+            SortDirection::Descending
+        } else {
+            SortDirection::Ascending
+        };
+        let next = (column, next_dir);
+        self.search_sort.set(next);
+        next
+    }
+
+    fn rebuild_search_popover(self: &Rc<Self>) -> Option<Option<gtk::Entry>> {
+        let root = self.root_folder.borrow().clone()?;
+        let listing =
+            explorer::list_recursive(&root, self.show_hidden.get()).unwrap_or(RecursiveListing {
+                entries: Vec::new(),
+                truncated: false,
+            });
+        let truncated = listing.truncated;
+        let is_empty = listing.entries.is_empty();
+        let (sort_col, sort_dir) = self.search_sort.get();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_size_request(
+            if is_empty {
+                POPOVER_MIN_WIDTH
+            } else {
+                SEARCH_POPOVER_MIN_WIDTH
+            },
+            -1,
+        );
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
+
+        let filter_entry = if is_empty {
+            let empty = gtk::Label::new(Some("Folder is empty"));
+            empty.add_css_class("dim-label");
+            empty.set_xalign(0.0);
+            empty.set_margin_start(6);
+            empty.set_margin_end(6);
+            empty.set_margin_top(4);
+            empty.set_margin_bottom(4);
+            content.append(&empty);
+            None
+        } else {
+            let indexed_rows: Rc<RefCell<Vec<SearchRowData>>> = Rc::new(RefCell::new(
+                listing
+                    .entries
+                    .into_iter()
+                    .map(|entry| {
+                        let modified_text = entry.modified.and_then(crate::ui::format_local_time);
+                        SearchRowData {
+                            entry,
+                            modified_text,
+                        }
+                    })
+                    .collect(),
+            ));
+            let filter_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+            let first_match: Rc<RefCell<Option<(PathBuf, bool)>>> = Rc::new(RefCell::new(None));
+            let min_width_floor = Rc::new(Cell::new(SEARCH_POPOVER_MIN_WIDTH));
+
+            let name_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let location_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let size_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let modified_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let make_sort_header = |hexpand: bool, xalign: f32| -> (gtk::Button, gtk::Label) {
+                let label = gtk::Label::new(None);
+                label.set_xalign(xalign);
+                label.add_css_class("caption");
+                let btn = gtk::Button::new();
+                btn.set_child(Some(&label));
+                btn.add_css_class("flat");
+                btn.add_css_class("explorer-trash-header");
+                btn.set_focus_on_click(false);
+                btn.set_halign(gtk::Align::Fill);
+                btn.set_hexpand(hexpand);
+                (btn, label)
+            };
+
+            let (name_hdr, name_lbl) = make_sort_header(false, 0.0);
+            name_group.add_widget(&name_hdr);
+            header.append(&name_hdr);
+
+            let (loc_hdr, loc_lbl) = make_sort_header(true, 0.0);
+            location_group.add_widget(&loc_hdr);
+            header.append(&loc_hdr);
+
+            let (size_hdr, size_lbl) = make_sort_header(false, 1.0);
+            size_group.add_widget(&size_hdr);
+            header.append(&size_hdr);
+
+            let (mod_hdr, mod_lbl) = make_sort_header(false, 0.0);
+            modified_group.add_widget(&mod_hdr);
+            header.append(&mod_hdr);
+
+            let header_labels = Rc::new(vec![
+                (FileSearchSortColumn::Name, "Name", name_lbl),
+                (FileSearchSortColumn::Location, "Location", loc_lbl),
+                (FileSearchSortColumn::Size, "Size", size_lbl),
+                (FileSearchSortColumn::Modified, "Modified", mod_lbl),
+            ]);
+            update_sort_header_labels(&header_labels, sort_col, sort_dir);
+
+            content.append(&header);
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            let size_groups = Rc::new(SearchSizeGroups {
+                name: name_group,
+                location: location_group,
+                size: size_group,
+                modified: modified_group,
+            });
+
+            let count_label = gtk::Label::new(None);
+            count_label.set_xalign(1.0);
+            count_label.set_valign(gtk::Align::Center);
+            count_label.add_css_class("dim-label");
+            count_label.add_css_class("caption");
+            count_label.add_css_class("explorer-trash-date");
+
+            populate_search_rows(
+                self,
+                &indexed_rows,
+                truncated,
+                &list,
+                &size_groups,
+                &count_label,
+                &first_match,
+                "",
+            );
+
+            for (btn, column) in [
+                (name_hdr, FileSearchSortColumn::Name),
+                (loc_hdr, FileSearchSortColumn::Location),
+                (size_hdr, FileSearchSortColumn::Size),
+                (mod_hdr, FileSearchSortColumn::Modified),
+            ] {
+                let weak = Rc::downgrade(self);
+                let indexed_rows = indexed_rows.clone();
+                let header_labels = header_labels.clone();
+                let list = list.clone();
+                let size_groups = size_groups.clone();
+                let count_label = count_label.clone();
+                let first_match = first_match.clone();
+                let filter_query = filter_query.clone();
+                let content = content.clone();
+                let min_width_floor = min_width_floor.clone();
+                btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        crate::ui::ratchet_min_width(&content, &min_width_floor);
+                        let (next_col, next_dir) = this.next_search_sort(column);
+                        update_sort_header_labels(&header_labels, next_col, next_dir);
+                        let query = filter_query.borrow().clone();
+                        populate_search_rows(
+                            &this,
+                            &indexed_rows,
+                            truncated,
+                            &list,
+                            &size_groups,
+                            &count_label,
+                            &first_match,
+                            &query,
+                        );
+                    }
+                });
+            }
+
+            let entry_count = indexed_rows.borrow().len();
+            if entry_count > SEARCH_POPOVER_SCROLL_THRESHOLD {
+                let scroller = gtk::ScrolledWindow::new();
+                scroller.set_child(Some(&list));
+                scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                scroller.set_propagate_natural_width(true);
+                scroller.set_max_content_width(SEARCH_POPOVER_MAX_WIDTH - 16);
+                scroller.set_propagate_natural_height(true);
+                scroller.set_max_content_height(320);
+                content.append(&scroller);
+            } else {
+                content.append(&list);
+            }
+
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+            let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let entry = gtk::Entry::new();
+            entry.set_placeholder_text(Some("Filter"));
+            entry.set_width_chars(22);
+            entry.set_hexpand(true);
+            entry.set_halign(gtk::Align::Fill);
+            entry.set_valign(gtk::Align::Center);
+            {
+                let weak = Rc::downgrade(self);
+                let indexed_rows = indexed_rows.clone();
+                let list = list.clone();
+                let size_groups = size_groups.clone();
+                let count_label = count_label.clone();
+                let first_match = first_match.clone();
+                let filter_query = filter_query.clone();
+                let content = content.clone();
+                let min_width_floor = min_width_floor.clone();
+                entry.connect_changed(move |entry| {
+                    crate::ui::ratchet_min_width(&content, &min_width_floor);
+                    let query = entry.text().trim().to_string();
+                    *filter_query.borrow_mut() = query.clone();
+                    if let Some(this) = weak.upgrade() {
+                        populate_search_rows(
+                            &this,
+                            &indexed_rows,
+                            truncated,
+                            &list,
+                            &size_groups,
+                            &count_label,
+                            &first_match,
+                            &query,
+                        );
+                    }
+                });
+            }
+            {
+                let weak = Rc::downgrade(self);
+                let first_match = first_match.clone();
+                entry.connect_activate(move |_| {
+                    if let Some(this) = weak.upgrade()
+                        && let Some((path, is_dir)) = first_match.borrow().clone()
+                    {
+                        this.search_popover.popdown();
+                        if is_dir {
+                            (this.on_select_folder)(&path);
+                        } else {
+                            (this.on_open_file)(&path);
+                        }
+                    }
+                });
+            }
+            {
+                let entry_weak = entry.downgrade();
+                let pop_weak = self.search_popover.downgrade();
+                let keys = gtk::EventControllerKey::new();
+                keys.connect_key_pressed(move |_, key, _, _| {
+                    if key == gdk::Key::Escape {
+                        if let Some(entry) = entry_weak.upgrade()
+                            && !entry.text().is_empty()
+                        {
+                            entry.set_text("");
+                            return glib::Propagation::Stop;
+                        }
+                        if let Some(pop) = pop_weak.upgrade() {
+                            pop.popdown();
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+                entry.add_controller(keys);
+            }
+            footer.append(&entry);
+            footer.append(&count_label);
+            content.append(&footer);
+
+            Some(entry)
+        };
+
+        let max_width = if is_empty {
+            POPOVER_MAX_WIDTH
+        } else {
+            SEARCH_POPOVER_MAX_WIDTH
+        };
+        crate::ui::clear_initial_popover_prelight(&content);
+        let clamp = adw::Clamp::new();
+        clamp.set_maximum_size(max_width);
+        clamp.set_tightening_threshold(max_width);
+        clamp.set_child(Some(&content));
+        self.search_popover.set_child(Some(&clamp));
+        Some(filter_entry)
+    }
+
     pub(crate) fn open_trash_popover(self: &Rc<Self>) {
         let filter_entry = self.rebuild_trash_popover();
         self.trash_popover.popup();
@@ -907,7 +1253,7 @@ impl ExplorerPanel {
                 (TrashSortColumn::Location, "Location", loc_lbl),
                 (TrashSortColumn::Deleted, "Deleted", del_lbl),
             ]);
-            update_trash_header_labels(&header_labels, sort_col, sort_dir);
+            update_sort_header_labels(&header_labels, sort_col, sort_dir);
 
             content.append(&header);
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -939,7 +1285,7 @@ impl ExplorerPanel {
                     if let Some(this) = weak.upgrade() {
                         crate::ui::ratchet_min_width(&content, &min_width_floor);
                         let (next_col, next_dir) = this.next_trash_sort(column);
-                        update_trash_header_labels(&header_labels, next_col, next_dir);
+                        update_sort_header_labels(&header_labels, next_col, next_dir);
                         let query = filter_query.borrow().clone();
                         populate_trash_rows(&this, &list, &size_groups, &armed_btn, &query);
                     }
@@ -3585,6 +3931,18 @@ fn build_folder_location_row(
     location_row
 }
 
+struct SearchRowData {
+    entry: FileIndexEntry,
+    modified_text: Option<String>,
+}
+
+struct SearchSizeGroups {
+    name: gtk::SizeGroup,
+    location: gtk::SizeGroup,
+    size: gtk::SizeGroup,
+    modified: gtk::SizeGroup,
+}
+
 struct TrashSizeGroups {
     item: gtk::SizeGroup,
     location: gtk::SizeGroup,
@@ -3592,9 +3950,9 @@ struct TrashSizeGroups {
     actions: gtk::SizeGroup,
 }
 
-fn update_trash_header_labels(
-    headers: &[(TrashSortColumn, &str, gtk::Label)],
-    sort_col: TrashSortColumn,
+fn update_sort_header_labels<T: PartialEq>(
+    headers: &[(T, &str, gtk::Label)],
+    sort_col: T,
     sort_dir: SortDirection,
 ) {
     let arrow = match sort_dir {
@@ -3610,6 +3968,187 @@ fn update_trash_header_labels(
             label.add_css_class("dim-label");
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn populate_search_rows(
+    panel: &Rc<ExplorerPanel>,
+    indexed_rows: &Rc<RefCell<Vec<SearchRowData>>>,
+    truncated: bool,
+    list: &gtk::Box,
+    size_groups: &SearchSizeGroups,
+    count_label: &gtk::Label,
+    first_match: &Rc<RefCell<Option<(PathBuf, bool)>>>,
+    filter: &str,
+) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    *first_match.borrow_mut() = None;
+
+    let (sort_col, sort_dir) = panel.search_sort.get();
+    {
+        let mut rows = indexed_rows.borrow_mut();
+        let mut entries: Vec<FileIndexEntry> = rows.iter().map(|r| r.entry.clone()).collect();
+        explorer::sort_file_index(&mut entries, sort_col, sort_dir);
+        let mut by_path: std::collections::HashMap<PathBuf, Option<String>> = rows
+            .drain(..)
+            .map(|r| (r.entry.path, r.modified_text))
+            .collect();
+        for entry in entries {
+            let modified_text = by_path.remove(&entry.path).flatten();
+            rows.push(SearchRowData {
+                entry,
+                modified_text,
+            });
+        }
+    }
+
+    let rows = indexed_rows.borrow();
+    let total = rows.len();
+    let mut matched = 0usize;
+    let mut shown = 0usize;
+
+    for row_data in rows.iter() {
+        let entry = &row_data.entry;
+        if !explorer::matches_file_filter(entry, filter, row_data.modified_text.as_deref()) {
+            continue;
+        }
+        matched += 1;
+        if matched == 1 {
+            *first_match.borrow_mut() = Some((entry.path.clone(), entry.is_dir));
+        }
+        if shown >= SEARCH_POPOVER_MAX_ROWS {
+            continue;
+        }
+        shown += 1;
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+
+        let icon = gtk::Image::from_icon_name(if entry.is_dir {
+            "folder-symbolic"
+        } else {
+            "text-x-generic-symbolic"
+        });
+        let name_label = gtk::Label::new(Some(&entry.name));
+        name_label.set_xalign(0.0);
+        name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name_label.set_max_width_chars(28);
+
+        let item_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        item_box.append(&icon);
+        item_box.append(&name_label);
+
+        let open_btn = gtk::Button::new();
+        open_btn.set_child(Some(&item_box));
+        open_btn.add_css_class("flat");
+        open_btn.add_css_class("explorer-diff-item");
+        open_btn.set_focus_on_click(false);
+        open_btn.set_halign(gtk::Align::Fill);
+        open_btn.set_tooltip_text(Some(&entry.path.display().to_string()));
+        {
+            let popover = panel.search_popover.clone();
+            let on_open_file = panel.on_open_file.clone();
+            let on_select_folder = panel.on_select_folder.clone();
+            let path = entry.path.clone();
+            let is_dir = entry.is_dir;
+            open_btn.connect_clicked(move |_| {
+                popover.popdown();
+                if is_dir {
+                    on_select_folder(&path);
+                } else {
+                    on_open_file(&path);
+                }
+            });
+        }
+        {
+            let on_action = panel.on_action.clone();
+            let copy_path = entry.path.clone();
+            crate::ui::attach_right_click_copy_full_path(
+                &open_btn,
+                entry.path.clone(),
+                move || {
+                    on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
+                },
+            );
+        }
+        size_groups.name.add_widget(&open_btn);
+        row.append(&open_btn);
+
+        let loc_display = if entry.relative_dir.is_empty() {
+            "—"
+        } else {
+            entry.relative_dir.as_str()
+        };
+        let loc_label = gtk::Label::new(Some(loc_display));
+        loc_label.set_xalign(0.0);
+        loc_label.set_hexpand(true);
+        loc_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        loc_label.add_css_class("dim-label");
+        loc_label.set_valign(gtk::Align::Center);
+        if !entry.relative_dir.is_empty() {
+            loc_label.set_tooltip_text(Some(&entry.relative_dir));
+        }
+        size_groups.location.add_widget(&loc_label);
+        row.append(&loc_label);
+
+        let size_text = entry
+            .size
+            .map(explorer::format_file_size)
+            .unwrap_or_else(|| "—".to_string());
+        let size_label = gtk::Label::new(Some(&size_text));
+        size_label.set_xalign(1.0);
+        size_label.add_css_class("dim-label");
+        size_label.add_css_class("caption");
+        size_label.add_css_class("explorer-trash-date");
+        size_label.set_valign(gtk::Align::Center);
+        size_groups.size.add_widget(&size_label);
+        row.append(&size_label);
+
+        let date_label = gtk::Label::new(Some(row_data.modified_text.as_deref().unwrap_or("—")));
+        date_label.set_xalign(0.0);
+        date_label.add_css_class("dim-label");
+        date_label.add_css_class("caption");
+        date_label.add_css_class("explorer-trash-date");
+        date_label.set_valign(gtk::Align::Center);
+        size_groups.modified.add_widget(&date_label);
+        row.append(&date_label);
+
+        list.append(&row);
+    }
+
+    if matched == 0 && !filter.is_empty() {
+        let empty = gtk::Label::new(Some("No matching items"));
+        empty.add_css_class("dim-label");
+        empty.add_css_class("caption");
+        empty.set_margin_top(6);
+        empty.set_margin_bottom(6);
+        list.append(&empty);
+    }
+
+    let suffix = if truncated { "+" } else { "" };
+    let summary = if matched == 0 {
+        "0 items".to_string()
+    } else if shown < matched {
+        format!(
+            "Showing {} of {}{suffix}",
+            crate::core::textstats::format_thousands(shown),
+            crate::core::textstats::format_thousands(matched)
+        )
+    } else if !filter.is_empty() {
+        format!(
+            "{} of {}{suffix}",
+            crate::core::textstats::format_thousands(matched),
+            crate::core::textstats::format_thousands(total)
+        )
+    } else {
+        let noun = if total == 1 { "item" } else { "items" };
+        format!(
+            "{}{suffix} {noun}",
+            crate::core::textstats::format_thousands(total)
+        )
+    };
+    count_label.set_text(&summary);
 }
 
 fn populate_trash_rows(

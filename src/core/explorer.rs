@@ -1,11 +1,60 @@
 //! GTK-free directory listing logic for the optional folder-scoped Explorer panel.
 
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::core::trash::SortDirection;
 
 /// Cap entries per directory so pathological directories cannot stall the UI.
 pub const MAX_ENTRIES_PER_DIR: usize = 5_000;
+
+/// Cap total entries collected during a recursive folder index so huge trees
+/// (such as `$HOME`) cannot stall the UI.
+pub const MAX_RECURSIVE_ENTRIES: usize = 10_000;
+
+/// Heavy build/VCS directories skipped during recursive folder indexing unless
+/// explicitly opened as the root folder.
+const IGNORED_RECURSIVE_DIRS: &[&str] = &[
+    ".git",
+    ".svn",
+    ".hg",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "venv",
+    ".venv",
+    "__pycache__",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileIndexEntry {
+    pub name: String,
+    /// Relative directory under the indexed root (`""` for direct children).
+    pub relative_dir: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    /// File size in bytes (`None` for directories or unreadable metadata).
+    pub size: Option<u64>,
+    pub modified: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecursiveListing {
+    pub entries: Vec<FileIndexEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileSearchSortColumn {
+    Name,
+    Location,
+    Size,
+    Modified,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExplorerEntry {
@@ -296,6 +345,195 @@ fn compare_entries(a: &ExplorerEntry, b: &ExplorerEntry) -> Ordering {
         .then_with(|| a.name.cmp(&b.name))
 }
 
+/// Recursively index files and folders under `root` in breadth-first order.
+///
+/// - Dot-prefixed entries are skipped unless `show_hidden` is true.
+/// - Common VCS/build directories (`IGNORED_RECURSIVE_DIRS`) are skipped when
+///   encountered below `root` (opening one directly as `root` still indexes it).
+/// - Directory symlinks are never recursed into, preventing symlink cycles.
+/// - Results are capped at [`MAX_RECURSIVE_ENTRIES`].
+pub fn list_recursive(root: &Path, show_hidden: bool) -> Result<RecursiveListing, String> {
+    list_recursive_with_limit(root, show_hidden, MAX_RECURSIVE_ENTRIES)
+}
+
+fn list_recursive_with_limit(
+    root: &Path,
+    show_hidden: bool,
+    limit: usize,
+) -> Result<RecursiveListing, String> {
+    // Verify the root itself is readable before starting the walk.
+    let initial_read = fs::read_dir(root).map_err(|err| format!("{}: {err}", root.display()))?;
+    let mut entries = Vec::new();
+    let mut queue: VecDeque<(PathBuf, String)> = VecDeque::new();
+    let mut truncated = false;
+
+    let process_dir = |read_dir: fs::ReadDir,
+                       rel_dir: &str,
+                       entries: &mut Vec<FileIndexEntry>,
+                       queue: &mut VecDeque<(PathBuf, String)>|
+     -> bool {
+        for item in read_dir {
+            let Ok(entry) = item else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !show_hidden && name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let sym_meta = fs::symlink_metadata(&path).ok();
+            let is_symlink = sym_meta
+                .as_ref()
+                .is_some_and(|m| m.file_type().is_symlink());
+            let target_meta = if is_symlink {
+                fs::metadata(&path).ok()
+            } else {
+                sym_meta
+            };
+            let is_dir = target_meta.as_ref().is_some_and(|m| m.is_dir());
+
+            if is_dir && IGNORED_RECURSIVE_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+
+            let size = if is_dir {
+                None
+            } else {
+                target_meta.as_ref().map(|m| m.len())
+            };
+            let modified = target_meta.as_ref().and_then(|m| m.modified().ok());
+
+            if entries.len() >= limit {
+                return true;
+            }
+            entries.push(FileIndexEntry {
+                name: name.clone(),
+                relative_dir: rel_dir.to_string(),
+                path: path.clone(),
+                is_dir,
+                size,
+                modified,
+            });
+
+            if is_dir && !is_symlink {
+                let child_rel = if rel_dir.is_empty() {
+                    name
+                } else {
+                    format!("{rel_dir}/{name}")
+                };
+                queue.push_back((path, child_rel));
+            }
+        }
+        false
+    };
+
+    if process_dir(initial_read, "", &mut entries, &mut queue) {
+        truncated = true;
+    }
+
+    while !truncated && let Some((dir_path, rel_dir)) = queue.pop_front() {
+        let Ok(read_dir) = fs::read_dir(&dir_path) else {
+            continue;
+        };
+        if process_dir(read_dir, &rel_dir, &mut entries, &mut queue) {
+            truncated = true;
+        }
+    }
+
+    Ok(RecursiveListing { entries, truncated })
+}
+
+/// Sort recursive file-index entries in place by `column` and `direction`.
+pub fn sort_file_index(
+    entries: &mut [FileIndexEntry],
+    column: FileSearchSortColumn,
+    direction: SortDirection,
+) {
+    entries.sort_by(|a, b| {
+        let ord = match column {
+            FileSearchSortColumn::Name => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name)),
+            FileSearchSortColumn::Location => a
+                .relative_dir
+                .to_lowercase()
+                .cmp(&b.relative_dir.to_lowercase())
+                .then_with(|| a.relative_dir.cmp(&b.relative_dir)),
+            FileSearchSortColumn::Size => a.size.cmp(&b.size),
+            FileSearchSortColumn::Modified => a.modified.cmp(&b.modified),
+        };
+        let ord = match direction {
+            SortDirection::Ascending => ord,
+            SortDirection::Descending => ord.reverse(),
+        };
+        ord.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.relative_dir.cmp(&b.relative_dir))
+    });
+}
+
+/// Return true if `entry` matches a whitespace-separated, case-insensitive
+/// filter query across its name, relative path, and optional formatted
+/// modification date.
+pub fn matches_file_filter(
+    entry: &FileIndexEntry,
+    query: &str,
+    modified_text: Option<&str>,
+) -> bool {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let rel_path = if entry.relative_dir.is_empty() {
+        entry.name.to_lowercase()
+    } else {
+        format!(
+            "{}/{}",
+            entry.relative_dir.to_lowercase(),
+            entry.name.to_lowercase()
+        )
+    };
+    let date_lower = modified_text.map(str::to_lowercase);
+    trimmed.split_whitespace().all(|token| {
+        let needle = token.to_lowercase();
+        rel_path.contains(&needle)
+            || date_lower
+                .as_deref()
+                .is_some_and(|date| date.contains(&needle))
+    })
+}
+
+/// Format a byte count into a compact human-readable size (`512 B`, `4.2 KiB`,
+/// `1.8 MiB`, `2.0 GiB`).
+pub fn format_file_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+
+    let b = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if b < MIB {
+        let val = b / KIB;
+        if val >= 100.0 {
+            format!("{val:.0} KiB")
+        } else {
+            format!("{val:.1} KiB")
+        }
+    } else if b < GIB {
+        let val = b / MIB;
+        if val >= 100.0 {
+            format!("{val:.0} MiB")
+        } else {
+            format!("{val:.1} MiB")
+        }
+    } else {
+        format!("{:.1} GiB", b / GIB)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,5 +814,163 @@ mod tests {
                 Path::new("/root/top.md"),
             ]
         );
+    }
+
+    #[test]
+    fn list_recursive_walks_subfolders_respects_hidden_and_skips_ignored_dirs() {
+        let dir = temp_dir("recursive");
+        fs::write(dir.join("root.md"), "hello").unwrap();
+        fs::write(dir.join(".hidden.md"), "secret").unwrap();
+        fs::create_dir_all(dir.join("sub/deep")).unwrap();
+        fs::write(dir.join("sub/mid.txt"), "mid").unwrap();
+        fs::write(dir.join("sub/deep/leaf.rs"), "fn main() {}").unwrap();
+        fs::create_dir_all(dir.join("target/debug")).unwrap();
+        fs::write(dir.join("target/debug/artifact"), "bin").unwrap();
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/HEAD"), "ref").unwrap();
+
+        let hidden_off = list_recursive(&dir, false).unwrap();
+        assert!(!hidden_off.truncated);
+        let rels: Vec<String> = hidden_off
+            .entries
+            .iter()
+            .map(|e| {
+                if e.relative_dir.is_empty() {
+                    e.name.clone()
+                } else {
+                    format!("{}/{}", e.relative_dir, e.name)
+                }
+            })
+            .collect();
+        assert!(rels.contains(&"root.md".to_string()));
+        assert!(rels.contains(&"sub".to_string()));
+        assert!(rels.contains(&"sub/mid.txt".to_string()));
+        assert!(rels.contains(&"sub/deep".to_string()));
+        assert!(rels.contains(&"sub/deep/leaf.rs".to_string()));
+        assert!(!rels.iter().any(|r| r.contains(".hidden")));
+        assert!(!rels.iter().any(|r| r.contains("target")));
+        assert!(!rels.iter().any(|r| r.contains(".git")));
+
+        let hidden_on = list_recursive(&dir, true).unwrap();
+        assert!(hidden_on.entries.iter().any(|e| e.name == ".hidden.md"));
+        // `.git` and `target` remain skipped even with hidden files shown.
+        assert!(!hidden_on.entries.iter().any(|e| e.name == ".git"));
+        assert!(!hidden_on.entries.iter().any(|e| e.name == "target"));
+
+        // Opening an ignored dir directly as root still lists its contents.
+        let target_listing = list_recursive(&dir.join("target"), false).unwrap();
+        assert!(target_listing.entries.iter().any(|e| e.name == "artifact"));
+
+        // Truncation limit is respected.
+        let capped = list_recursive_with_limit(&dir, false, 2).unwrap();
+        assert_eq!(capped.entries.len(), 2);
+        assert!(capped.truncated);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_recursive_does_not_loop_on_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_dir("recursive-symlink-loop");
+        fs::create_dir(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/file.txt"), "ok").unwrap();
+        symlink(&dir, dir.join("sub/loop_back")).unwrap();
+
+        let listing = list_recursive(&dir, false).unwrap();
+        assert!(!listing.truncated);
+        assert!(listing.entries.iter().any(|e| e.name == "file.txt"));
+        assert!(
+            listing
+                .entries
+                .iter()
+                .any(|e| e.name == "loop_back" && e.is_dir)
+        );
+        assert_eq!(listing.entries.len(), 3);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sort_and_filter_file_index_and_format_sizes() {
+        use std::time::Duration;
+
+        let t1 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let t2 = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000);
+        let mut entries = vec![
+            FileIndexEntry {
+                name: "zeta.md".into(),
+                relative_dir: "docs".into(),
+                path: PathBuf::from("/root/docs/zeta.md"),
+                is_dir: false,
+                size: Some(100),
+                modified: Some(t1),
+            },
+            FileIndexEntry {
+                name: "Alpha.rs".into(),
+                relative_dir: "src".into(),
+                path: PathBuf::from("/root/src/Alpha.rs"),
+                is_dir: false,
+                size: Some(5_000),
+                modified: Some(t2),
+            },
+            FileIndexEntry {
+                name: "notes".into(),
+                relative_dir: String::new(),
+                path: PathBuf::from("/root/notes"),
+                is_dir: true,
+                size: None,
+                modified: Some(t1),
+            },
+        ];
+
+        sort_file_index(
+            &mut entries,
+            FileSearchSortColumn::Name,
+            SortDirection::Ascending,
+        );
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha.rs", "notes", "zeta.md"]);
+
+        sort_file_index(
+            &mut entries,
+            FileSearchSortColumn::Size,
+            SortDirection::Descending,
+        );
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha.rs", "zeta.md", "notes"]);
+
+        sort_file_index(
+            &mut entries,
+            FileSearchSortColumn::Modified,
+            SortDirection::Descending,
+        );
+        assert_eq!(entries[0].name, "Alpha.rs");
+
+        sort_file_index(
+            &mut entries,
+            FileSearchSortColumn::Location,
+            SortDirection::Ascending,
+        );
+        assert_eq!(entries[0].name, "notes");
+
+        assert!(matches_file_filter(&entries[0], "", None));
+        let alpha = entries.iter().find(|e| e.name == "Alpha.rs").unwrap();
+        assert!(matches_file_filter(alpha, "src alpha", None));
+        assert!(matches_file_filter(
+            alpha,
+            "2026-11",
+            Some("2026-11-28 08:30")
+        ));
+        assert!(!matches_file_filter(alpha, "docs alpha", None));
+
+        assert_eq!(format_file_size(0), "0 B");
+        assert_eq!(format_file_size(512), "512 B");
+        assert_eq!(format_file_size(1536), "1.5 KiB");
+        assert_eq!(format_file_size(200 * 1024), "200 KiB");
+        assert_eq!(format_file_size(2 * 1024 * 1024), "2.0 MiB");
+        assert_eq!(format_file_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
     }
 }
