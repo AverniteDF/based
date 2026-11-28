@@ -54,6 +54,7 @@ impl ScriptParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScriptDialogState {
     pub selected_script: Option<PathBuf>,
+    pub writable_dir: Option<PathBuf>,
     pub scripts: BTreeMap<PathBuf, ScriptParams>,
     pub presets: BTreeMap<PathBuf, BTreeMap<String, ScriptParams>>,
     pub pinned: Vec<(PathBuf, String)>,
@@ -77,6 +78,10 @@ impl ScriptDialogState {
         self.selected_script
             .as_deref()
             .is_none_or(|p| !rememberable_path(p))
+            && self
+                .writable_dir
+                .as_deref()
+                .is_none_or(|p| !rememberable_path(p))
             && self.scripts.values().all(ScriptParams::is_empty)
             && self.presets.values().all(BTreeMap::is_empty)
     }
@@ -437,6 +442,11 @@ pub fn parse(text: &str) -> ScriptDialogState {
                     if rememberable_path(&path) {
                         state.selected_script = Some(path);
                     }
+                } else if key == "writable_dir" {
+                    let path = PathBuf::from(val);
+                    if rememberable_path(&path) {
+                        state.writable_dir = Some(path);
+                    }
                 }
             }
             ParseSection::Ignored => {}
@@ -514,6 +524,14 @@ pub fn render(state: &ScriptDialogState) -> String {
     {
         out.push_str("selected = ");
         out.push_str(s);
+        out.push('\n');
+    }
+    if let Some(ref dir) = state.writable_dir
+        && rememberable_path(dir)
+        && let Some(dir_str) = dir.to_str()
+    {
+        out.push_str("writable_dir = ");
+        out.push_str(dir_str);
         out.push('\n');
     }
 
@@ -618,6 +636,7 @@ mod tests {
     fn roundtrips_all_value_shapes_losslessly() {
         let mut state = ScriptDialogState {
             selected_script: Some(PathBuf::from("/home/user/scripts/prompt [v2].py")),
+            writable_dir: Some(PathBuf::from("/home/user/backups")),
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
             pinned: Vec::new(),
@@ -709,6 +728,7 @@ item.paths = /two
 
         let mut state = ScriptDialogState {
             selected_script: Some(PathBuf::from("/tmp/a.py")),
+            writable_dir: None,
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
             pinned: Vec::new(),

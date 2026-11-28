@@ -37,14 +37,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   script is running), with a live filter input at the bottom; left-clicking a
   row runs the preset (or cancels a running preset) and right-clicking opens it
   in Run Script.
-- Added **Create Archive** (`examples/scripts/create-archive.py`), a bundled
-  Run Script example demonstrating `sandbox = writable-dir` and
-  `BASED_WRITABLE_DIR` to create `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
-  archives with configurable `strftime` / `{sec}` timestamping and glob
-  exclusions (including `./` and `/` anchoring), upgraded the Run Script
-  writable-folder button to a popover with **Enter a path**, **Browse…**, and
-  recent folders, and added pre-run directory validation with red-outline
-  feedback (including optional `writable = true` metadata on `dir` fields).
+- Added **Create Archive** (`examples/scripts/create-archive.py` and pure-Bash
+  `examples/scripts/create-archive.sh`), bundled Run Script examples
+  demonstrating `sandbox = writable-dir` and `BASED_WRITABLE_DIR` to create
+  compressed archives with configurable `strftime` / `{sec}` timestamping, glob
+  exclusions, and the executed command recorded in the Markdown report; upgraded
+  the Run Script writable-folder button to a popover with **Enter a path**,
+  **Browse…**, and recent folders (persisted as a standalone per-user folder
+  across sessions instead of defaulting to the active document or Folder Sidebar
+  root, while presets still retain their own saved writable folder), and added
+  pre-run directory validation with red-outline feedback (including optional
+  `writable = true` metadata on `dir` fields).
 - Show the active file-backed document's directory path (shortened under `~/`
   with a trailing slash) as a compact subtitle beneath its file name in the top
   header bar without increasing the header bar height.

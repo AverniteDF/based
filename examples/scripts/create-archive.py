@@ -65,6 +65,7 @@ Requires only Python 3.8+ (standard library).
 import argparse
 import fnmatch
 import os
+import shlex
 import stat
 import sys
 import tarfile
@@ -364,6 +365,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = sys.argv[1:] if argv is None else argv
+    command_text = shlex.join([sys.argv[0], *raw_argv])
     args = build_parser().parse_args(argv)
     excludes = [p for e in args.exclude if (p := parse_exclude_pattern(e))]
 
@@ -416,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = [
         "# Archive Created",
         "",
+        f"- **Command:** `{command_text}`",
         f"- **Archive:** `{dest_path}`",
         f"- **Format:** `{args.fmt}`",
         f"- **Files:** {len(entries):,}",

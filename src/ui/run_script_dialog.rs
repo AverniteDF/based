@@ -122,12 +122,24 @@ pub fn run_pinned_preset(
     } else {
         match effective_sandbox {
             SandboxDefault::ReadOnly => SandboxMode::ReadOnly,
-            SandboxDefault::WritableDir => SandboxMode::WritableDir(
-                params
+            SandboxDefault::WritableDir => {
+                let Some(allowed) = params
                     .writable_dir
                     .clone()
-                    .unwrap_or_else(|| initial_folder.clone()),
-            ),
+                    .or_else(|| state.writable_dir.clone())
+                else {
+                    on_toast(
+                        ToastKind::Warning,
+                        "Choose an allowed writable folder in Run Script first",
+                    );
+                    return;
+                };
+                if !allowed.is_dir() {
+                    on_toast(ToastKind::Warning, "Allowed writable folder does not exist");
+                    return;
+                }
+                SandboxMode::WritableDir(allowed)
+            }
             SandboxDefault::None => SandboxMode::None,
         }
     };
@@ -636,12 +648,9 @@ impl DialogState {
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf);
-        let default_writable = current_dir
-            .clone()
-            .or_else(|| sidebar_root.clone())
-            .unwrap_or_else(glib::home_dir);
         let bwrap_ok = scripts::bwrap_available();
         let saved_state = state_store.load();
+        let initial_writable = saved_state.writable_dir.clone();
 
         let dialog = adw::Dialog::builder()
             .title("Run Script")
@@ -740,8 +749,15 @@ impl DialogState {
         }
 
         let home = glib::home_dir();
-        let writable_dir_button = gtk::Button::with_label(&display_path(&default_writable, &home));
-        writable_dir_button.set_tooltip_text(Some(&default_writable.display().to_string()));
+        let (writable_label, writable_tooltip) = match initial_writable.as_deref() {
+            Some(dir) => (display_path(dir, &home), dir.display().to_string()),
+            None => (
+                "Choose folder…".to_string(),
+                "Choose a folder scripts are allowed to write to".to_string(),
+            ),
+        };
+        let writable_dir_button = gtk::Button::with_label(&writable_label);
+        writable_dir_button.set_tooltip_text(Some(&writable_tooltip));
         writable_dir_button.set_visible(false);
         let writable_dir_popover = gtk::Popover::new();
         writable_dir_popover.set_parent(&writable_dir_button);
@@ -787,7 +803,7 @@ impl DialogState {
             current_file,
             current_dir,
             sidebar_root,
-            writable_dir_override: RefCell::new(None),
+            writable_dir_override: RefCell::new(initial_writable),
             bwrap_ok,
             scripts: RefCell::new(Vec::new()),
             selected_index: Cell::new(None),
@@ -1085,8 +1101,9 @@ impl DialogState {
                     self.form_box.append(&desc);
                 }
 
-                *self.writable_dir_override.borrow_mut() =
-                    saved_params.as_ref().and_then(|p| p.writable_dir.clone());
+                if let Some(dir) = saved_params.as_ref().and_then(|p| p.writable_dir.clone()) {
+                    *self.writable_dir_override.borrow_mut() = Some(dir);
+                }
                 self.refresh_writable_dir_button();
 
                 if self.bwrap_ok {
@@ -1706,18 +1723,21 @@ impl DialogState {
         );
     }
 
-    fn effective_writable_dir(&self) -> PathBuf {
-        self.writable_dir_override
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| self.initial_folder())
+    fn effective_writable_dir(&self) -> Option<PathBuf> {
+        self.writable_dir_override.borrow().clone()
     }
 
     fn refresh_writable_dir_button(&self) {
-        let dir = self.effective_writable_dir();
         let home = glib::home_dir();
-        self.writable_dir_button
-            .set_label(&display_path(&dir, &home));
+        match self.effective_writable_dir() {
+            Some(dir) => {
+                self.writable_dir_button
+                    .set_label(&display_path(&dir, &home));
+            }
+            None => {
+                self.writable_dir_button.set_label("Choose folder…");
+            }
+        }
         self.refresh_writable_dir_tooltip();
     }
 
@@ -1725,14 +1745,24 @@ impl DialogState {
         if self.writable_dir_popover.is_visible() {
             self.writable_dir_button.set_tooltip_text(None);
         } else {
-            let dir = self.effective_writable_dir();
-            self.writable_dir_button
-                .set_tooltip_text(Some(&dir.display().to_string()));
+            match self.effective_writable_dir() {
+                Some(dir) => {
+                    self.writable_dir_button
+                        .set_tooltip_text(Some(&dir.display().to_string()));
+                }
+                None => {
+                    self.writable_dir_button
+                        .set_tooltip_text(Some("Choose a folder scripts are allowed to write to"));
+                }
+            }
         }
     }
 
     fn set_writable_dir(&self, path: PathBuf) {
-        *self.writable_dir_override.borrow_mut() = Some(path);
+        *self.writable_dir_override.borrow_mut() = Some(path.clone());
+        self.saved_state.borrow_mut().writable_dir = Some(path);
+        self.flush_state();
+        self.writable_dir_button.remove_css_class("error");
         self.refresh_writable_dir_button();
     }
 
@@ -1742,6 +1772,7 @@ impl DialogState {
             return;
         }
         let current = self.effective_writable_dir();
+        let base_dir = current.clone().unwrap_or_else(|| self.initial_folder());
         let home = glib::home_dir();
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -1757,7 +1788,6 @@ impl DialogState {
         path_entry.set_hexpand(true);
         {
             let weak = Rc::downgrade(self);
-            let base_dir = current.clone();
             let flash_gen = Rc::new(Cell::new(0u64));
             path_entry.connect_activate(move |entry| {
                 let Some(this) = weak.upgrade() else {
@@ -1798,7 +1828,7 @@ impl DialogState {
         let recent_dirs: Vec<PathBuf> = RecentDocuments::default_folders()
             .pruned_directories()
             .into_iter()
-            .filter(|dir| dir != &current)
+            .filter(|dir| current.as_ref() != Some(dir))
             .collect();
         if !recent_dirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -1868,7 +1898,9 @@ impl DialogState {
     }
 
     fn choose_writable_dir(self: &Rc<Self>) {
-        let current = self.effective_writable_dir();
+        let current = self
+            .effective_writable_dir()
+            .unwrap_or_else(|| self.initial_folder());
         let dialog = gtk::FileDialog::builder()
             .title("Allow Writing to Folder")
             .modal(true)
@@ -1929,7 +1961,11 @@ impl DialogState {
     }
 
     fn capture_current_script_state(&self) {
-        if let Some((key, params)) = self.snapshot_current_script_params() {
+        if let Some((key, mut params)) = self.snapshot_current_script_params() {
+            // The allowed writable folder is persisted as a standalone
+            // per-user value in `ScriptDialogState::writable_dir` rather than
+            // per-script draft state (presets still capture their own).
+            params.writable_dir = None;
             self.saved_state.borrow_mut().set_script_params(key, params);
         }
     }
@@ -1946,9 +1982,6 @@ impl DialogState {
             return false;
         };
         if self.bwrap_ok && self.selected_sandbox_default() != meta.sandbox {
-            return true;
-        }
-        if self.writable_dir_override.borrow().is_some() {
             return true;
         }
         self.controls.borrow().iter().any(|c| !c.is_default())
@@ -2339,7 +2372,10 @@ impl DialogState {
         }
         match self.sandbox_dropdown.selected() {
             SANDBOX_RO => SandboxMode::ReadOnly,
-            SANDBOX_WRITABLE => SandboxMode::WritableDir(self.effective_writable_dir()),
+            SANDBOX_WRITABLE => SandboxMode::WritableDir(
+                self.effective_writable_dir()
+                    .unwrap_or_else(|| self.initial_folder()),
+            ),
             _ => SandboxMode::None,
         }
     }
@@ -2432,6 +2468,26 @@ impl DialogState {
     }
 
     fn validate_fields_before_run(&self) -> bool {
+        if self.bwrap_ok && self.sandbox_dropdown.selected() == SANDBOX_WRITABLE {
+            let reason = match self.effective_writable_dir() {
+                None => Some("Choose an allowed writable folder first"),
+                Some(dir) if !dir.is_dir() => Some("Allowed writable folder does not exist"),
+                Some(_) => None,
+            };
+            if let Some(message) = reason {
+                self.writable_dir_button.add_css_class("error");
+                let btn_weak = self.writable_dir_button.downgrade();
+                glib::timeout_add_local_once(Duration::from_secs(1), move || {
+                    if let Some(btn) = btn_weak.upgrade() {
+                        btn.remove_css_class("error");
+                    }
+                });
+                let t = toast::new(ToastKind::Warning, message);
+                t.set_timeout(3);
+                self.toasts.add_toast(t);
+                return false;
+            }
+        }
         let base_dir = self.initial_folder();
         let home = glib::home_dir();
         let sandbox = self.selected_sandbox();

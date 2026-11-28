@@ -962,13 +962,16 @@ preset immediately; while running, reopening the popover shows `Running… (clic
 to cancel)` so left-clicking cancels it. Right-clicking any row opens that
 script and preset in **Run Script**.
 
-The repository includes four example scripts under `examples/scripts/`:
+The repository includes five example scripts under `examples/scripts/`:
 
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `create-archive.py` — creates `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
   archives of selected files and folders inside a chosen writable directory,
   with optional `strftime` / `{sec}` timestamping and glob exclusions.
+- `create-archive.sh` — Bash + `tar` counterpart creating `.tar.gz`, `.tar.xz`,
+  or `.tar` archives with no extra dependencies and reporting the exact `tar`
+  command run.
 - `folder-search.py` — recursively searches UTF-8 text files in a folder for a
   literal or regex query and outputs a grouped or tabular Markdown report.
 - `file-stats.py` — summarizes line, word, character and byte counts plus the
@@ -1057,7 +1060,10 @@ offers three modes:
 - **Read-Only Sandbox** (default): mounts the host filesystem read-only with a
   private ephemeral `/tmp`, restricting direct writes to host files.
 - **Allow Writing to Folder…**: keeps the rest of the filesystem read-only and
-  grants write access only to the chosen folder.
+  grants write access only to a standalone, user-chosen folder remembered across
+  sessions in `script-state` (never implicitly defaulting to the active document
+  or Folder Sidebar folder; starts unset as **Choose folder…** until picked, and
+  named/pinned presets preserve their own saved writable folder).
 - **No Sandbox**: runs the script directly with normal user permissions.
 
 If `bwrap` is absent or blocked, **No Sandbox** is the only available mode and
