@@ -46,26 +46,32 @@
   buttons. Clicking **Trash** opens a popover listing items in the Linux Trash
   (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
-  Permanently**, **Open Trash Folder in Sidebar**, and two-click armed **Empty
+  Permanently**, a live **Filter** input (matching item name, location, and
+  deletion date), **Open Trash Folder in Sidebar**, and two-click armed **Empty
   Trash** controls. When browsing the Trash folder in the sidebar, trashed items
   appear faded (`0.5` opacity), and top-level trashed items replace
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
   Single-clicking an item selects it (keeping focus in the sidebar
   for keyboard shortcuts); clicking an item's leading icon (which shows a
-  pointer cursor on hover) enters checkmark selection mode on that item (or
-  toggles items in and out once checkmark mode is active), **Ctrl+Click** on
-  the sole selected item toggles checkmark mode while keeping it selected, and
+  pointer cursor on hover) focuses that row and enters checkmark selection mode
+  on it (or toggles items in and out once checkmark mode is active),
+  **Ctrl+Click** on the sole selected item clears checkmark mode if active
+  without deselecting it, and
   **Ctrl+Click**, **Shift+Click**, **Shift+Arrow**, and **Ctrl+A** build
-  multi-selections (showing circled checkmarks on selected items)
+  multi-selections (showing circled checkmarks and a theme-accent outline on
+  checked items, thickened on the focused checked row; unmodified arrow
+  navigation exits checkmark mode)
   for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
   two-click armed **Delete** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing
-  **Enter** opens a file (or all selected files when multiple files are
-  selected) in
-  tabs (or focuses existing tabs) or expands/collapses a single folder (clicking a
-  folder's disclosure arrow expands/collapses in one click). The active tab's
+  **Enter** or **Space** opens a file (or all selected files when multiple files
+  are selected) in tabs (or focuses existing tabs) while keeping keyboard focus
+  in the sidebar, or expands/collapses a single folder (**Right** / **Left**
+  expand and collapse folders, with **Left** moving to the parent folder from a
+  file or collapsed folder, and clicking a folder's disclosure arrow
+  expands/collapses and focuses it in one click). The active tab's
   file is shown in bold independently of sidebar selection. Dragging one or more
   selected files or
   folders onto another folder (or onto a file to target its parent folder, or
@@ -924,16 +930,30 @@ you switch scripts, close the dialog, or click **Run**. They are kept in
 `~/.local/share/based/script-state`) and restored across restarts. Click
 **Presets** beside a script's title to save the current parameters and sandbox
 mode as a named preset for that script (saving with an existing name
-overwrites it), load a saved preset, delete a preset by activating its trashcan
+overwrites it), load a saved preset, pin or unpin a preset via the pin icon
+beside it, delete a preset by activating its trashcan
 icon twice (the first activation turns the icon red to arm it; activating it
 again deletes the preset, and closing the popover or arming another row disarms
 it), or choose **Reset to Defaults**. **No Sandbox** still asks for
 confirmation before every run even when remembered or loaded from a preset.
 
-The repository includes three example scripts under `examples/scripts/`:
+When at least one preset is pinned, a clickable gear icon (**Run script**)
+appears in the editor status bar (to the right of the whitespace indicator),
+swapping to an animated spinner while one or more pinned scripts are running.
+Clicking it opens a popover listing all pinned script-preset pairs with a live
+**Filter** input at the bottom (press **Enter** to launch the first match or
+**Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
+preset immediately; while running, reopening the popover shows `Running… (click
+to cancel)` so left-clicking cancels it. Right-clicking any row opens that
+script and preset in **Run Script**.
+
+The repository includes four example scripts under `examples/scripts/`:
 
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
+- `create-archive.py` — creates `.tar.gz`, `.zip`, `.tar.xz`, or `.tar`
+  archives of selected files and folders inside a chosen writable directory,
+  with optional `strftime` / `{sec}` timestamping and glob exclusions.
 - `folder-search.py` — recursively searches UTF-8 text files in a folder for a
   literal or regex query and outputs a grouped or tabular Markdown report.
 - `file-stats.py` — summarizes line, word, character and byte counts plus the

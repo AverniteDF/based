@@ -117,6 +117,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   as toggling **Hidden Files**, deleting items, or background directory updates)
   and updated the active selection model before binding new rows so selections
   never shift onto neighboring items.
+- Polished Folder Sidebar focus and multi-selection ergonomics: outlined
+  checked rows with the theme accent color (`1px` unfocused, `2px` focused),
+  tracked range-selection anchors across icon/Ctrl/Shift clicks, made **Space**
+  match **Enter** and **Left**/**Right** expand/collapse/navigate folders, kept
+  keyboard focus in the sidebar when opening files from it, fixed right-click
+  and chevron focus handling, and prevented background auto-refresh polls from
+  rebuilding the tree or resetting focus on folder expand/collapse.
 
 ## [1.0.0] - 2026-11-25
 
