@@ -96,6 +96,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Replaced the desktop icon with a bold blue **B**.
+
 - Renamed the sidebar to **Folder Sidebar**, removed the duplicate main-menu
   Open Folder item, blended its background against the document background, and
   switched its tree to deliberate single-click selection with double-click /

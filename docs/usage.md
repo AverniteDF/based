@@ -1,5 +1,7 @@
 # Using Based
 
+Look for the bold blue **B** icon in your desktop's app launcher.
+
 ## Tabs and Folder Sidebar
 
 - **Single-window tabbed editing:** Based runs as a single window with a tab
