@@ -212,6 +212,11 @@ listview.navigation-sidebar.explorer-tree {
     border-radius: 6px;
 }
 
+listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
+    outline: 1px solid {{accent}};
+    outline-offset: -1px;
+}
+
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:focus-within {
     outline: 2px solid {{accent}};
     outline-offset: -2px;

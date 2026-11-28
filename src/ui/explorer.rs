@@ -503,6 +503,25 @@ impl ExplorerPanel {
                     return glib::Propagation::Proceed;
                 };
                 if mods.is_empty() {
+                    if matches!(
+                        key,
+                        gdk::Key::Up
+                            | gdk::Key::Down
+                            | gdk::Key::KP_Up
+                            | gdk::Key::KP_Down
+                            | gdk::Key::Page_Up
+                            | gdk::Key::Page_Down
+                            | gdk::Key::KP_Page_Up
+                            | gdk::Key::KP_Page_Down
+                            | gdk::Key::Home
+                            | gdk::Key::End
+                            | gdk::Key::KP_Home
+                            | gdk::Key::KP_End
+                    ) && this.check_mode.replace(false)
+                        && let Some(sel) = this.selection.borrow().as_ref()
+                    {
+                        sync_selection_icons_for(&this.list_view, sel, false);
+                    }
                     let handled = match key {
                         gdk::Key::Return | gdk::Key::KP_Enter => this.activate_selected(),
                         gdk::Key::Menu => this.open_context_popover_for_selected(),
@@ -3024,7 +3043,12 @@ fn build_row_factory(
                     let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
                     apply_icon_click(sel, &check_mode, &list_view, pos, ctrl);
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    list_view.grab_focus();
+                    list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                    if let Some(row_widget) = expander.parent() {
+                        row_widget.grab_focus();
+                    } else {
+                        list_view.grab_focus();
+                    }
                 }
             });
             icon.add_controller(icon_click);
@@ -3065,7 +3089,12 @@ fn build_row_factory(
                     if let Some(sel) = selection.borrow().as_ref() {
                         apply_ctrl_click(sel, &check_mode, &list_view, pos);
                         gesture.set_state(gtk::EventSequenceState::Claimed);
-                        list_view.grab_focus();
+                        list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                        if let Some(row_widget) = expander.parent() {
+                            row_widget.grab_focus();
+                        } else {
+                            list_view.grab_focus();
+                        }
                     }
                 } else if check_mode.replace(false)
                     && let Some(sel) = selection.borrow().as_ref()
