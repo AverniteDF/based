@@ -1360,25 +1360,30 @@ impl ExplorerPanel {
 
     pub(crate) fn refresh(&self) {
         let expanded = self.expanded_directories();
-        self.refresh_preserving_expanded(&expanded);
+        let selected = self.selected_paths();
+        let was_check_mode = self.check_mode.get();
+        self.refresh_preserving_state(&expanded, &selected, was_check_mode);
     }
 
-    /// Refresh the tree while rewriting any expanded directory paths beneath
-    /// `old_dir` to `new_dir` so expanded subtrees stay open after a folder
-    /// rename or move.
+    /// Refresh the tree while rewriting any expanded directory and selected
+    /// paths beneath `old_dir` to `new_dir` so expanded subtrees and selections
+    /// stay intact after a folder rename or move.
     pub(crate) fn refresh_after_dir_rename(&self, old_dir: &Path, new_dir: &Path) {
+        let rewrite = |path: PathBuf| {
+            if let Ok(rel) = path.strip_prefix(old_dir) {
+                new_dir.join(rel)
+            } else {
+                path
+            }
+        };
         let expanded: Vec<PathBuf> = self
             .expanded_directories()
             .into_iter()
-            .map(|dir| {
-                if let Ok(rel) = dir.strip_prefix(old_dir) {
-                    new_dir.join(rel)
-                } else {
-                    dir
-                }
-            })
+            .map(&rewrite)
             .collect();
-        self.refresh_preserving_expanded(&expanded);
+        let selected: HashSet<PathBuf> = self.selected_paths().into_iter().map(rewrite).collect();
+        let was_check_mode = self.check_mode.get();
+        self.refresh_preserving_state(&expanded, &selected, was_check_mode);
     }
 
     /// Refresh the tree and ensure `dir` (when inside the current root) is
@@ -1388,10 +1393,17 @@ impl ExplorerPanel {
         if !expanded.iter().any(|existing| existing == dir) {
             expanded.push(dir.to_path_buf());
         }
-        self.refresh_preserving_expanded(&expanded);
+        let selected = self.selected_paths();
+        let was_check_mode = self.check_mode.get();
+        self.refresh_preserving_state(&expanded, &selected, was_check_mode);
     }
 
-    fn refresh_preserving_expanded(&self, expanded: &[PathBuf]) {
+    fn refresh_preserving_state(
+        &self,
+        expanded: &[PathBuf],
+        selected: &HashSet<PathBuf>,
+        was_check_mode: bool,
+    ) {
         self.item_popover.popdown();
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
@@ -1400,6 +1412,7 @@ impl ExplorerPanel {
         if let Ok(listing) = explorer::list_directory(&root, show_hidden) {
             self.install_tree_model(listing.entries);
             self.restore_expanded_directories(expanded);
+            self.restore_selection_by_paths(selected, was_check_mode);
             let snapshot = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = snapshot;
             self.sync_active_file_styles();
@@ -1416,13 +1429,51 @@ impl ExplorerPanel {
         if current != *self.last_snapshot.borrow()
             && let Some((_, root_entries)) = current.first()
         {
+            let selected = self.selected_paths();
+            let was_check_mode = self.check_mode.get();
             self.install_tree_model(root_entries.clone());
             self.restore_expanded_directories(&expanded);
+            self.restore_selection_by_paths(&selected, was_check_mode);
             let updated = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = updated;
             self.sync_active_file_styles();
         }
         self.refresh_diffs();
+    }
+
+    fn selected_paths(&self) -> HashSet<PathBuf> {
+        self.selected_entries()
+            .into_iter()
+            .map(|(_, entry)| entry.path)
+            .collect()
+    }
+
+    fn restore_selection_by_paths(&self, paths: &HashSet<PathBuf>, was_check_mode: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            return;
+        };
+        let mut matched = 0usize;
+        for pos in 0..tree_model.n_items() {
+            let Some(row) = tree_model.row(pos) else {
+                continue;
+            };
+            let Some(entry) = entry_from_tree_row(&row) else {
+                continue;
+            };
+            if paths.contains(&entry.path) {
+                selection.select_item(pos, false);
+                matched += 1;
+            }
+        }
+        self.check_mode
+            .set(matched >= 2 || (was_check_mode && matched >= 1));
+        sync_selection_icons_for(&self.list_view, &selection, self.check_mode.get());
     }
 
     fn expanded_directories(&self) -> Vec<PathBuf> {
@@ -1523,9 +1574,9 @@ impl ExplorerPanel {
             });
         }
 
-        self.list_view.set_model(Some(&selection));
         *self.tree_model.borrow_mut() = Some(tree_model);
-        *self.selection.borrow_mut() = Some(selection);
+        *self.selection.borrow_mut() = Some(selection.clone());
+        self.list_view.set_model(Some(&selection));
     }
 
     fn activate_row(&self, pos: u32) {

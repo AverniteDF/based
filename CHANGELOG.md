@@ -113,6 +113,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Avoided creating and immediately closing a temporary tab when opening a file
   fails (preventing document-tab flicker before the **Could not open file**
   dialog appears).
+- Preserved Folder Sidebar multi-selection by file path across refreshes (such
+  as toggling **Hidden Files**, deleting items, or background directory updates)
+  and updated the active selection model before binding new rows so selections
+  never shift onto neighboring items.
 
 ## [1.0.0] - 2026-11-25
 
