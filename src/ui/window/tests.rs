@@ -578,10 +578,17 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         window.explorer.row_icon_name_for_test(&multi_b).as_deref(),
         Some("selection-mode-symbolic")
     );
-    // D & E: 1 selected -> Ctrl+click on its label toggles checkmark while keeping selection.
+    // D & E: 1 selected without checkmark -> Ctrl+click on its label is a no-op
+    // (stays selected without a checkmark); when checked via icon click,
+    // Ctrl+clicking its label clears the checkmark while keeping it selected.
     window.explorer.select_path_for_test(&multi_a);
     window.explorer.ctrl_click_row_label_for_test(&multi_a);
     assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert_eq!(
+        window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
+        Some("text-x-generic-symbolic")
+    );
+    window.explorer.click_row_icon_for_test(&multi_a, false);
     assert_eq!(
         window.explorer.row_icon_name_for_test(&multi_a).as_deref(),
         Some("selection-mode-symbolic")

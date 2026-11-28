@@ -527,7 +527,9 @@ impl ExplorerPanel {
                         sync_selection_icons_for(&this.list_view, sel, false);
                     }
                     let handled = match key {
-                        gdk::Key::Return | gdk::Key::KP_Enter => this.activate_selected(),
+                        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                            this.activate_selected() || key == gdk::Key::space
+                        }
                         gdk::Key::Menu => this.open_context_popover_for_selected(),
                         gdk::Key::Delete => this.open_armed_delete_for_selected(),
                         gdk::Key::F2 => this.rename_selected(),
@@ -1952,19 +1954,27 @@ impl ExplorerPanel {
         true
     }
 
-    /// Handle Enter when multiple rows are selected: if all selected items are
-    /// files, open every one of them in a tab. Returns `false` for 0 or 1
-    /// selected rows so GTK's default `connect_activate` runs normally.
+    pub(crate) fn focus_tree(&self) {
+        self.list_view.grab_focus();
+    }
+
+    /// Handle Enter or Space in the sidebar: for a single selected row, toggle
+    /// folder expansion or open the file; for multiple selected files, open
+    /// every one of them in a tab.
     pub(crate) fn activate_selected(&self) -> bool {
         let selected = self.selected_entries();
-        if selected.len() <= 1 {
-            return false;
+        if selected.len() == 1 {
+            self.activate_row(selected[0].0);
+            return true;
         }
-        if selected.iter().all(|(_, e)| !e.is_dir) {
-            let paths: Vec<PathBuf> = selected.into_iter().map(|(_, e)| e.path).collect();
-            (self.on_action)(ExplorerAction::OpenFiles(paths));
+        if selected.len() > 1 {
+            if selected.iter().all(|(_, e)| !e.is_dir) {
+                let paths: Vec<PathBuf> = selected.into_iter().map(|(_, e)| e.path).collect();
+                (self.on_action)(ExplorerAction::OpenFiles(paths));
+            }
+            return true;
         }
-        true
+        false
     }
 
     pub(crate) fn rename_selected(&self) -> bool {
@@ -2861,17 +2871,19 @@ fn apply_ctrl_click(
     let count = selection.selection().size();
     let is_selected = selection.is_selected(pos);
     if count == 1 && is_selected {
-        // Scenarios D & E: Ctrl+clicking the sole selected item toggles
-        // checkmark mode while keeping the item selected.
-        check_mode.set(!check_mode.get());
+        // Sole selected item: clear checkmark mode if active, otherwise no-op
+        // so the row stays selected without a checkmark.
+        check_mode.set(false);
     } else if is_selected {
         selection.unselect_item(pos);
         if selection.selection().size() == 0 {
             check_mode.set(false);
         }
     } else {
-        check_mode.set(true);
         selection.select_item(pos, false);
+        if selection.selection().size() >= 2 {
+            check_mode.set(true);
+        }
     }
     sync_selection_icons_for(list_view, selection, check_mode.get());
 }

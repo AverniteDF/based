@@ -906,7 +906,9 @@ impl AppWindow {
     }
 
     fn open_from_explorer(self: &Rc<Self>, path: &Path) {
-        self.open_path_in_tab(path, false);
+        self.open_path_in_tab_then(path, false, |this, _| {
+            this.explorer.focus_tree();
+        });
     }
 
     pub(super) fn refresh_explorer_if_affected(

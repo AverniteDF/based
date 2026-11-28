@@ -24,7 +24,9 @@ impl AppWindow {
         match action {
             ExplorerAction::OpenFiles(paths) => {
                 for path in paths {
-                    self.open_path_in_tab(&path, false);
+                    self.open_path_in_tab_then(&path, false, |this, _| {
+                        this.explorer.focus_tree();
+                    });
                 }
             }
             ExplorerAction::OpenAsRoot(dir) => self.set_explorer_folder(&dir),
