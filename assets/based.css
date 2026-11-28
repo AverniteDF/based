@@ -197,6 +197,10 @@ listview.navigation-sidebar.explorer-tree {
     padding: 2px 6px;
 }
 
+.explorer-other-folder-button.explorer-sync-button {
+    font-weight: bold;
+}
+
 .explorer-breadcrumb-current {
     font-weight: bold;
     padding: 2px 6px;

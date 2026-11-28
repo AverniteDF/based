@@ -9,11 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Added a **Filter Files in Folder** search button (`system-search-symbolic`) to
+- Added a **Search** button (`system-search-symbolic`) to
   the left of **Hidden Files** in the Folder Sidebar status bar that opens a
   sortable, filterable table popover (**Name**, **Location**, **Size**,
-  **Modified**) with clickable top path breadcrumbs, a pinned `..` parent-folder
-  row, a **Sync Sidebar** button (disabled when already at the sidebar's root),
+  **Modified**, grouping folders before files) with clickable top path
+  breadcrumbs, a pinned `..` parent-folder row, a bold **Sync Sidebar** button
+  (disabled when already at the sidebar's root),
   and a session-remembered **Recursive** checkbox (defaulting to off; skipping
   common VCS/build folders when enabled unless browsed directly), where
   left-clicking files opens them in tabs, left-clicking folders, `..`,

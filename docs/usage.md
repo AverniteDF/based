@@ -43,12 +43,13 @@
   hollow `△` when no files under the folder have baselines, a green `▲` when all
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
-  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Filter Files in Folder** search, **Hidden Files** eye, and **Trash**
-  buttons. Clicking **Filter Files in Folder** opens a popover with clickable
+  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
+  buttons. Clicking **Search** opens a popover with clickable
   horizontal path breadcrumbs at the top, a sortable table (**Name**,
-  **Location**, **Size**, **Modified**) with a pinned `..` parent-folder row, a
+  **Location**, **Size**, **Modified**, always grouping folders before files)
+  with a pinned `..` parent-folder row, a
   live **Filter** input (matching relative path, name, and modification date;
-  pressing **Enter** opens or enters the first match), a **Sync Sidebar** button
+  pressing **Enter** opens or enters the first match), a bold **Sync Sidebar** button
   (disabled when already viewing the sidebar's root folder), and a **Recursive**
   checkbox (unchecked by default, remembered for the session; when checked,
   walks subfolders while skipping common VCS/build directories such as `.git`,

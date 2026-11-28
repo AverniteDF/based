@@ -455,7 +455,8 @@ fn list_folder_index_with_limit(
     Ok(RecursiveListing { entries, truncated })
 }
 
-/// Sort recursive file-index entries in place by `column` and `direction`.
+/// Sort recursive file-index entries in place by `column` and `direction`,
+/// always grouping folders before files.
 pub fn sort_file_index(
     entries: &mut [FileIndexEntry],
     column: FileSearchSortColumn,
@@ -480,7 +481,10 @@ pub fn sort_file_index(
             SortDirection::Ascending => ord,
             SortDirection::Descending => ord.reverse(),
         };
-        ord.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then(ord)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.relative_dir.cmp(&b.relative_dir))
     });
@@ -955,7 +959,7 @@ mod tests {
             SortDirection::Ascending,
         );
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["Alpha.rs", "notes", "zeta.md"]);
+        assert_eq!(names, vec!["notes", "Alpha.rs", "zeta.md"]);
 
         sort_file_index(
             &mut entries,
@@ -963,14 +967,15 @@ mod tests {
             SortDirection::Descending,
         );
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["Alpha.rs", "zeta.md", "notes"]);
+        assert_eq!(names, vec!["notes", "Alpha.rs", "zeta.md"]);
 
         sort_file_index(
             &mut entries,
             FileSearchSortColumn::Modified,
             SortDirection::Descending,
         );
-        assert_eq!(entries[0].name, "Alpha.rs");
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["notes", "Alpha.rs", "zeta.md"]);
 
         sort_file_index(
             &mut entries,

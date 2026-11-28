@@ -337,7 +337,7 @@ impl ExplorerPanel {
         search_button.set_focus_on_click(false);
         search_button.set_valign(gtk::Align::Center);
         search_button.set_cursor_from_name(Some("pointer"));
-        search_button.set_tooltip_text(Some("Filter Files in Folder"));
+        search_button.set_tooltip_text(Some("Search"));
         status_bar.append(&search_button);
 
         let search_popover = gtk::Popover::new();
@@ -956,6 +956,7 @@ impl ExplorerPanel {
         let sync_button = gtk::Button::with_label("Sync Sidebar");
         sync_button.add_css_class("flat");
         sync_button.add_css_class("explorer-other-folder-button");
+        sync_button.add_css_class("explorer-sync-button");
         sync_button.set_focus_on_click(false);
         sync_button.set_valign(gtk::Align::Center);
         sync_button.set_sensitive(false);
