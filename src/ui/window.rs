@@ -1739,6 +1739,7 @@ impl AppWindow {
             filter_entry.add_controller(keys);
         }
 
+        crate::ui::clear_initial_popover_prelight(&content);
         popover.set_child(Some(&content));
         let btn_weak = button.downgrade();
         let weak = Rc::downgrade(self);

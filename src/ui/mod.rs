@@ -238,6 +238,67 @@ pub(crate) fn attach_right_click_copy_full_path(
     widget.add_controller(right_click);
 }
 
+/// Recursively clear `PRELIGHT` (`:hover`) on `root` and all descendants.
+fn unset_subtree_prelight(root: &gtk::Widget) {
+    use gtk::prelude::*;
+
+    root.unset_state_flags(gtk::StateFlags::PRELIGHT);
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        unset_subtree_prelight(&w);
+        child = w.next_sibling();
+    }
+}
+
+/// Guard a popover's content container against a synthetic initial `:hover`
+/// (`PRELIGHT`) delivered when a bottom-anchored Wayland popup maps above its
+/// trigger button while the pointer is still outside the popover. Once real
+/// pointer motion occurs inside `content`, normal hover highlighting applies.
+pub(crate) fn clear_initial_popover_prelight(content: &impl gtk::prelude::IsA<gtk::Widget>) {
+    use gtk::glib;
+    use gtk::prelude::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let root = content.as_ref();
+    let saw_motion = Rc::new(Cell::new(false));
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let saw_motion = saw_motion.clone();
+        motion.connect_motion(move |_, _, _| {
+            saw_motion.set(true);
+        });
+    }
+    {
+        let saw_motion = saw_motion.clone();
+        let root_weak = root.downgrade();
+        motion.connect_enter(move |_, _, _| {
+            if saw_motion.get() {
+                return;
+            }
+            let saw_motion = saw_motion.clone();
+            let root_weak = root_weak.clone();
+            glib::idle_add_local_once(move || {
+                if !saw_motion.get()
+                    && let Some(root) = root_weak.upgrade()
+                {
+                    unset_subtree_prelight(&root);
+                }
+            });
+        });
+    }
+    root.add_controller(motion);
+
+    let root_weak = root.downgrade();
+    glib::idle_add_local_once(move || {
+        if !saw_motion.get()
+            && let Some(root) = root_weak.upgrade()
+        {
+            unset_subtree_prelight(&root);
+        }
+    });
+}
+
 pub fn initialize(app: &adw::Application) {
     theme::install();
     window::initialize(app);

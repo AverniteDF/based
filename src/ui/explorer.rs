@@ -1025,6 +1025,7 @@ impl ExplorerPanel {
         } else {
             TRASH_POPOVER_MAX_WIDTH
         };
+        crate::ui::clear_initial_popover_prelight(&content);
         let clamp = adw::Clamp::new();
         clamp.set_maximum_size(max_width);
         clamp.set_tightening_threshold(max_width);
