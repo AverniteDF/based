@@ -238,15 +238,20 @@ impl ScriptStateStore {
     /// history is disposable state. When nothing remains to save, the state
     /// file is removed.
     pub fn save(&self, state: &ScriptDialogState) {
+        let _ = self.try_save(state);
+    }
+
+    pub fn try_save(&self, state: &ScriptDialogState) -> std::io::Result<()> {
         let Some(path) = &self.path else {
-            return;
+            return Ok(());
         };
         if state.is_empty() {
-            let _ = fs::remove_file(path);
-            return;
+            return match fs::remove_file(path) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
         }
-        let rendered = render(state);
-        let _ = atomic_write_if_changed(path, &rendered, true);
+        atomic_write_if_changed(path, &render(state), true).map(|_| ())
     }
 }
 

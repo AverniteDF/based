@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, TryRecvError};
@@ -450,6 +451,50 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     );
 
     state.dialog.present(Some(parent));
+    let title_row = state.form_box.first_child().unwrap();
+    let title_group = title_row.first_child().unwrap();
+    let delete_button = title_group
+        .first_child()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::MenuButton>()
+        .unwrap();
+    assert_eq!(
+        delete_button.icon_name().as_deref(),
+        Some("user-trash-symbolic")
+    );
+    assert_eq!(
+        title_group
+            .next_sibling()
+            .unwrap()
+            .downcast::<gtk::MenuButton>()
+            .unwrap()
+            .label()
+            .as_deref(),
+        Some("Presets")
+    );
+
+    // The desktop may not support trashing files on the temporary filesystem.
+    let probe = temp_root.join("trash-probe");
+    fs::write(&probe, "").unwrap();
+    if gio::File::for_path(&probe)
+        .trash(None::<&gio::Cancellable>)
+        .is_ok()
+    {
+        for (path, delete_presets) in [(&script_a, false), (&script_b, true)] {
+            let key = script_state::canonical_script_key(path);
+            assert!(state.save_preset_from_current("Keep or delete"));
+            state.toggle_preset_pin("Keep or delete");
+            state.trash_script(path, delete_presets.then_some(key.as_path()));
+            assert!(!path.exists());
+            let saved = state.state_store.load();
+            assert_eq!(saved.presets_for(&key).is_some(), !delete_presets);
+            assert_eq!(saved.is_pinned(&key, "Keep or delete"), !delete_presets);
+        }
+        assert!(state.scripts.borrow().is_empty());
+        assert!(state.selected_index.get().is_none());
+    }
     state.dialog.close();
     let _ = fs::remove_dir_all(&temp_root);
     move || weak.upgrade().is_none()
@@ -1036,12 +1081,15 @@ impl DialogState {
 
         let home = glib::home_dir();
         let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let title_group = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        title_group.set_hexpand(true);
         let heading = gtk::Label::new(Some(&script.display_name()));
         heading.set_xalign(0.0);
-        heading.set_hexpand(true);
         heading.set_wrap(true);
         heading.add_css_class("title-2");
-        title_row.append(&heading);
+        title_group.append(&heading);
+        title_group.append(&self.script_delete_button(&script.path));
+        title_row.append(&title_group);
 
         if script.metadata.is_ok() {
             let presets_btn = gtk::MenuButton::builder().label("Presets").build();
@@ -1144,6 +1192,178 @@ impl DialogState {
         }
 
         self.update_run_sensitivity();
+    }
+
+    fn script_delete_button(self: &Rc<Self>, path: &Path) -> gtk::MenuButton {
+        let button = gtk::MenuButton::builder()
+            .icon_name("user-trash-symbolic")
+            .valign(gtk::Align::Center)
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label("Delete script")]);
+        button.add_css_class("flat");
+        button.add_css_class("script-delete");
+
+        let popover = gtk::Popover::new();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
+
+        let delete_all = gtk::Button::new();
+        let delete_only = gtk::Button::new();
+        let delete_all_label = gtk::Label::new(Some("Delete script and presets"));
+        let delete_only_label = gtk::Label::new(Some("Delete script"));
+        for (choice, label, delete_presets) in [
+            (&delete_all, &delete_all_label, true),
+            (&delete_only, &delete_only_label, false),
+        ] {
+            label.set_xalign(0.0);
+            choice.set_child(Some(label));
+            choice.add_css_class("flat");
+            content.append(choice);
+            let weak = Rc::downgrade(self);
+            let popover = popover.downgrade();
+            let path = path.to_path_buf();
+            choice.connect_clicked(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    if delete_presets {
+                        this.confirm_delete_script_and_presets(&path);
+                    } else {
+                        this.trash_script(&path, None);
+                    }
+                }
+            });
+        }
+
+        let weak = Rc::downgrade(self);
+        let key = script_state::canonical_script_key(path);
+        popover.connect_show(move |_| {
+            let has_presets = weak
+                .upgrade()
+                .is_some_and(|this| this.saved_state.borrow().presets_for(&key).is_some());
+            delete_all.set_visible(has_presets);
+            delete_only_label.set_label(if has_presets {
+                "Delete script only"
+            } else {
+                "Delete script"
+            });
+        });
+        popover.set_child(Some(&content));
+        button.set_popover(Some(&popover));
+        button
+    }
+
+    fn confirm_delete_script_and_presets(self: &Rc<Self>, path: &Path) {
+        let key = script_state::canonical_script_key(path);
+        let count = self
+            .saved_state
+            .borrow()
+            .presets_for(&key)
+            .map_or(0, |presets| presets.len());
+        let presets = if count == 1 { "preset" } else { "presets" };
+        let body = format!(
+            "Move this script to Trash and permanently delete its {count} saved {presets}?\n\n{}",
+            path.display()
+        );
+        let weak = Rc::downgrade(self);
+        let path = path.to_path_buf();
+        dialogs::ask(
+            &self.dialog,
+            "Delete script and presets?",
+            &body,
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("delete", "Delete script and presets"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "delete"
+                    && let Some(this) = weak.upgrade()
+                {
+                    this.trash_script(&path, Some(&key));
+                }
+            },
+        );
+    }
+
+    fn trash_script(self: &Rc<Self>, path: &Path, preset_key: Option<&Path>) {
+        let Some(index) = self.selected_index.get() else {
+            return;
+        };
+        if self.running_cancel.borrow().is_some()
+            || !self
+                .scripts
+                .borrow()
+                .get(index)
+                .is_some_and(|script| script.path == path)
+        {
+            return;
+        }
+
+        if preset_key.is_none() {
+            self.capture_current_script_state();
+        }
+        let result = fs::symlink_metadata(path)
+            .map_err(|err| err.to_string())
+            .and_then(|metadata| {
+                if !metadata.is_file() && !metadata.is_symlink() {
+                    return Err("The selected path is no longer a script file.".into());
+                }
+                if preset_key.is_some_and(|key| script_state::canonical_script_key(path) != key) {
+                    return Err("The script path changed. Choose the script again.".into());
+                }
+                gio::File::for_path(path)
+                    .trash(None::<&gio::Cancellable>)
+                    .map_err(|err| err.to_string())
+            });
+        if let Err(err) = result {
+            self.toasts.add_toast(toast::new(
+                ToastKind::Error,
+                &format!("Could not move script to Trash: {err}"),
+            ));
+            return;
+        }
+
+        if let Some(key) = preset_key {
+            let mut state = self.saved_state.borrow_mut();
+            state.presets.remove(key);
+            state.pinned.retain(|(path, _)| path != key);
+            state.scripts.remove(key);
+            self.active_presets.borrow_mut().remove(key);
+        }
+
+        let next = {
+            let mut scripts = self.scripts.borrow_mut();
+            scripts.remove(index);
+            let next = scripts[..index]
+                .iter()
+                .filter(|script| script.path.is_file())
+                .count();
+            scripts.retain(|script| script.path.is_file());
+            scripts.len().checked_sub(1).map(|last| next.min(last))
+        };
+        self.rebuild_sidebar(next);
+        (self.on_pins_changed)();
+        let message = if preset_key.is_none() {
+            "Script moved to Trash"
+        } else {
+            match self.state_store.try_save(&self.saved_state.borrow()) {
+                Ok(()) => "Script moved to Trash and presets deleted",
+                Err(err) => {
+                    self.toasts.add_toast(toast::new(
+                        ToastKind::Error,
+                        &format!("Script moved to Trash, but could not save preset changes: {err}"),
+                    ));
+                    return;
+                }
+            }
+        };
+        self.toasts.add_toast(toast::new(ToastKind::Info, message));
     }
 
     fn show_empty_state(&self) {

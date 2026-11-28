@@ -954,6 +954,14 @@ again deletes the preset, and closing the popover or arming another row disarms
 it), or choose **Reset to Defaults**. **No Sandbox** still asks for
 confirmation before every run even when remembered or loaded from a preset.
 
+The trash-can button immediately after the selected script's title in the
+right-hand pane opens a popover. **Delete script** moves the file to Trash.
+If the script has saved presets, the popover instead offers **Delete script
+only** and **Delete script and presets**. The first keeps saved presets and
+pins so they become available again when the script is restored to the same
+path. The second permanently removes them after confirmation. The button is
+unavailable while the dialog is running a script.
+
 When at least one preset is pinned, a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),
 swapping to an animated spinner while one or more pinned scripts are running.

@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added a trash-can button beside the selected script's title in Run Script,
+  with options to move the script to Trash and keep or delete its saved presets.
+
 - Added an **Open Terminal** button (`utilities-terminal-symbolic`) to the left
   of **Trash** in the Folder Sidebar status bar that launches a terminal
   emulator (`$TERMINAL`, `x-terminal-emulator`, or an installed Linux terminal)
