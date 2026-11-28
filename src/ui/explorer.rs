@@ -102,6 +102,7 @@ pub(crate) struct ExplorerPanel {
     show_hidden: Cell<bool>,
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
     check_mode: Rc<Cell<bool>>,
+    selection_anchor: Rc<Cell<Option<u32>>>,
     tree_model: RefCell<Option<gtk::TreeListModel>>,
     last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
@@ -208,6 +209,7 @@ impl ExplorerPanel {
 
         let selection: Rc<RefCell<Option<gtk::MultiSelection>>> = Rc::new(RefCell::new(None));
         let check_mode = Rc::new(Cell::new(false));
+        let selection_anchor = Rc::new(Cell::new(None));
         let dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let clipboard: Rc<RefCell<Option<ExplorerClipboard>>> = Rc::new(RefCell::new(None));
         let active_file_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
@@ -216,6 +218,7 @@ impl ExplorerPanel {
         let factory = build_row_factory(
             selection.clone(),
             check_mode.clone(),
+            selection_anchor.clone(),
             dragged_entries.clone(),
             clipboard.clone(),
             active_file_path.clone(),
@@ -379,6 +382,7 @@ impl ExplorerPanel {
             show_hidden: Cell::new(false),
             selection,
             check_mode,
+            selection_anchor,
             tree_model: RefCell::new(None),
             last_snapshot: RefCell::new(Vec::new()),
             active_file_path,
@@ -1580,16 +1584,22 @@ impl ExplorerPanel {
         });
         let selection = gtk::MultiSelection::new(Some(tree_model.clone()));
         self.check_mode.set(false);
+        self.selection_anchor.set(None);
         self.list_view.remove_css_class("explorer-check-mode");
         {
             let list_view = self.list_view.clone();
             let check_mode = self.check_mode.clone();
+            let selection_anchor = self.selection_anchor.clone();
             selection.connect_selection_changed(move |sel, _, _| {
-                let count = sel.selection().size();
+                let sel_set = sel.selection();
+                let count = sel_set.size();
                 if count >= 2 {
                     check_mode.set(true);
                 } else if count == 0 {
                     check_mode.set(false);
+                    selection_anchor.set(None);
+                } else if count == 1 {
+                    selection_anchor.set(Some(sel_set.nth(0)));
                 }
                 sync_selection_icons_for(&list_view, sel, check_mode.get());
             });
@@ -2866,6 +2876,40 @@ fn apply_ctrl_click(
     sync_selection_icons_for(list_view, selection, check_mode.get());
 }
 
+fn apply_shift_click(
+    selection: &gtk::MultiSelection,
+    check_mode: &Cell<bool>,
+    selection_anchor: &Cell<Option<u32>>,
+    list_view: &gtk::ListView,
+    pos: u32,
+    ctrl: bool,
+) {
+    let anchor = selection_anchor.get().unwrap_or_else(|| {
+        selection_anchor.set(Some(pos));
+        pos
+    });
+    let (start, end) = if anchor <= pos {
+        (anchor, pos)
+    } else {
+        (pos, anchor)
+    };
+    let n_items = end - start + 1;
+    selection.select_range(start, n_items, !ctrl);
+    if selection.selection().size() >= 2 {
+        check_mode.set(true);
+    }
+    sync_selection_icons_for(list_view, selection, check_mode.get());
+}
+
+fn focus_list_row(list_view: &gtk::ListView, expander: &gtk::TreeExpander, pos: u32) {
+    list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+    if let Some(row_widget) = expander.parent() {
+        row_widget.grab_focus();
+    } else {
+        list_view.grab_focus();
+    }
+}
+
 fn apply_icon_click(
     selection: &gtk::MultiSelection,
     check_mode: &Cell<bool>,
@@ -2990,9 +3034,11 @@ fn perform_paste(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_row_factory(
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
     check_mode: Rc<Cell<bool>>,
+    selection_anchor: Rc<Cell<Option<u32>>>,
     dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
@@ -3018,14 +3064,12 @@ fn build_row_factory(
             let expander_ref = expander.downgrade();
             let selection = selection.clone();
             let check_mode = check_mode.clone();
+            let selection_anchor = selection_anchor.clone();
             icon_click.connect_pressed(move |gesture, n_press, _, _| {
                 if n_press != 1 {
                     return;
                 }
                 let state = gesture.current_event_state();
-                if state.contains(gdk::ModifierType::SHIFT_MASK) {
-                    return;
-                }
                 let Some(expander) = expander_ref.upgrade() else {
                     return;
                 };
@@ -3041,14 +3085,21 @@ fn build_row_factory(
                 let pos = tree_row.position();
                 if let Some(sel) = selection.borrow().as_ref() {
                     let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-                    apply_icon_click(sel, &check_mode, &list_view, pos, ctrl);
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-                    if let Some(row_widget) = expander.parent() {
-                        row_widget.grab_focus();
+                    if state.contains(gdk::ModifierType::SHIFT_MASK) {
+                        apply_shift_click(
+                            sel,
+                            &check_mode,
+                            &selection_anchor,
+                            &list_view,
+                            pos,
+                            ctrl,
+                        );
                     } else {
-                        list_view.grab_focus();
+                        apply_icon_click(sel, &check_mode, &list_view, pos, ctrl);
+                        selection_anchor.set(Some(pos));
                     }
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    focus_list_row(&list_view, &expander, pos);
                 }
             });
             icon.add_controller(icon_click);
@@ -3064,15 +3115,16 @@ fn build_row_factory(
             let expander_ref = expander.downgrade();
             let selection = selection.clone();
             let check_mode = check_mode.clone();
+            let selection_anchor = selection_anchor.clone();
             label_click.connect_pressed(move |gesture, n_press, _, _| {
                 if n_press != 1 {
                     return;
                 }
                 let state = gesture.current_event_state();
-                if state.contains(gdk::ModifierType::SHIFT_MASK) {
-                    return;
-                }
                 let Some(expander) = expander_ref.upgrade() else {
+                    return;
+                };
+                let Some(tree_row) = expander.list_row() else {
                     return;
                 };
                 let Some(list_view) = expander
@@ -3081,25 +3133,35 @@ fn build_row_factory(
                 else {
                     return;
                 };
-                if state.contains(gdk::ModifierType::CONTROL_MASK) {
-                    let Some(tree_row) = expander.list_row() else {
-                        return;
-                    };
-                    let pos = tree_row.position();
+                let pos = tree_row.position();
+                let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+                if state.contains(gdk::ModifierType::SHIFT_MASK) {
+                    if let Some(sel) = selection.borrow().as_ref() {
+                        apply_shift_click(
+                            sel,
+                            &check_mode,
+                            &selection_anchor,
+                            &list_view,
+                            pos,
+                            ctrl,
+                        );
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        focus_list_row(&list_view, &expander, pos);
+                    }
+                } else if ctrl {
                     if let Some(sel) = selection.borrow().as_ref() {
                         apply_ctrl_click(sel, &check_mode, &list_view, pos);
+                        selection_anchor.set(Some(pos));
                         gesture.set_state(gtk::EventSequenceState::Claimed);
-                        list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-                        if let Some(row_widget) = expander.parent() {
-                            row_widget.grab_focus();
-                        } else {
-                            list_view.grab_focus();
-                        }
+                        focus_list_row(&list_view, &expander, pos);
                     }
-                } else if check_mode.replace(false)
-                    && let Some(sel) = selection.borrow().as_ref()
-                {
-                    sync_selection_icons_for(&list_view, sel, false);
+                } else {
+                    selection_anchor.set(Some(pos));
+                    if check_mode.replace(false)
+                        && let Some(sel) = selection.borrow().as_ref()
+                    {
+                        sync_selection_icons_for(&list_view, sel, false);
+                    }
                 }
             });
             label.add_controller(label_click);
