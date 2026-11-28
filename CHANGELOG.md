@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added **Install Script**, a bundled Run Script example that copies a chosen
+  script into the user's Based scripts folder with an optional new filename.
+
 - Added a trash-can button beside the selected script's title in Run Script,
   with options to move the script to Trash and keep or delete its saved presets.
 

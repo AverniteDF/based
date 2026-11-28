@@ -972,8 +972,22 @@ preset immediately; while running, reopening the popover shows `Running… (clic
 to cancel)` so left-clicking cancels it. Right-clicking any row opens that
 script and preset in **Run Script**.
 
-The repository includes four example scripts under `examples/scripts/`:
+### Installing scripts
 
+In **Run Script**, select **Install Script**. Use **Browse…** under **Source
+file** to select a script with a shebang (`#!`). Leave **File name** blank to
+keep the source file's name, or enter a new filename. In **Allow Writing to
+Folder…**, select `$XDG_DATA_HOME/based/scripts/` (normally
+`~/.local/share/based/scripts/`) as the allowed writable folder.
+
+**Run** makes an executable copy there, reports the installed path, and
+refuses to overwrite an existing file. Reopen **Run Script** to see the new
+entry. Based shows the copied script's metadata `name` if set; otherwise it
+uses the installed filename without its extension.
+
+The repository includes these example scripts under `examples/scripts/`:
+
+- `install-script.py` — installs a script from a chosen file without running it.
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `create-archive.sh` — Bash + `tar` archive builder creating `.tar.gz`,
@@ -996,9 +1010,7 @@ scripts manually from the project root:
 ```bash
 scripts="${XDG_DATA_HOME:-$HOME/.local/share}/based/scripts"
 mkdir -p "$scripts"
-cp examples/scripts/prompt-packer.py examples/scripts/folder-search.py \
-   examples/scripts/file-stats.py "$scripts/"
-chmod +x "$scripts/prompt-packer.py" "$scripts/folder-search.py" "$scripts/file-stats.py"
+install -m 755 examples/scripts/*.sh examples/scripts/*.py "$scripts/"
 ```
 
 ### Script metadata comment block
