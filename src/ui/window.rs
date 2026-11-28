@@ -144,6 +144,7 @@ pub struct AppWindow {
     flash: flash::FlashState,
     copy_flash: flash::FlashState,
     focus_action_chosen: Rc<Cell<bool>>,
+    last_focus: glib::WeakRef<gtk::Widget>,
     allow_close: Cell<bool>,
     closing_window: Cell<bool>,
     closing_tab_force: Cell<bool>,
@@ -381,6 +382,7 @@ impl AppWindow {
             flash: flash::FlashState::default(),
             copy_flash: flash::FlashState::default(),
             focus_action_chosen: Rc::new(Cell::new(false)),
+            last_focus: glib::WeakRef::new(),
             allow_close: Cell::new(false),
             closing_window: Cell::new(false),
             closing_tab_force: Cell::new(false),
@@ -409,6 +411,7 @@ impl AppWindow {
         }
         popovers.push(this.explorer.folder_popover.clone());
         popovers.push(this.explorer.diffs_popover.clone());
+        popovers.push(this.explorer.search_popover.clone());
         popovers.push(this.explorer.trash_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
@@ -503,6 +506,9 @@ impl AppWindow {
         Self::connect_tab_search(self, tab);
         Self::connect_tab_copy_signals(self, tab);
         Self::watch_editor_context_menu(self, tab);
+        for popover in tab.status.popovers() {
+            Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
+        }
     }
 
     fn connect_signals(this: &Rc<Self>, diff_button: &gtk::Button) {
@@ -1748,6 +1754,7 @@ impl AppWindow {
 
         crate::ui::clear_initial_popover_prelight(&content);
         popover.set_child(Some(&content));
+        Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
         let btn_weak = button.downgrade();
         let weak = Rc::downgrade(self);
         popover.connect_closed(move |pop| {

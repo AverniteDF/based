@@ -103,6 +103,7 @@ pub struct StatusBar {
     dot_state: Rc<Cell<DotState>>,
     alt_held: Cell<bool>,
     ending: gtk::Label,
+    ending_menu: OnceCell<gtk::PopoverMenu>,
     /// Editor bar only.
     mode: Option<gtk::Label>,
     mode_menu: OnceCell<ModeMenu>,
@@ -245,6 +246,7 @@ impl StatusBar {
             dot_state: Rc::new(Cell::new(DotState::Clean)),
             alt_held: Cell::new(false),
             ending,
+            ending_menu: OnceCell::new(),
             mode,
             mode_menu: OnceCell::new(),
         }
@@ -440,7 +442,21 @@ impl StatusBar {
     /// Make the line-ending field clickable: a primary click pops up `model`
     /// (whose actions are resolved through the window the bar lives in).
     pub fn set_ending_menu(&self, model: &gio::Menu) {
-        Self::attach_menu(&self.ending, model, "Convert line endings");
+        let popover = Self::attach_menu(&self.ending, model, "Convert line endings");
+        assert!(self.ending_menu.set(popover).is_ok());
+    }
+
+    /// Return all menu popovers owned by this status bar so the window can
+    /// restore keyboard focus when they close.
+    pub fn popovers(&self) -> Vec<gtk::Popover> {
+        let mut out = Vec::new();
+        if let Some(pop) = self.ending_menu.get() {
+            out.push(pop.clone().upcast());
+        }
+        if let Some(menu) = self.mode_menu.get() {
+            out.push(menu.popover.clone().upcast());
+        }
+        out
     }
 
     /// Make the INS/OVR/RO field clickable (no-op on a pane bar).

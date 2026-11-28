@@ -685,6 +685,12 @@ impl ExplorerPanel {
         self.root_folder.borrow().is_some()
     }
 
+    /// True when `widget` is the sidebar file tree (`list_view`) or a row
+    /// inside it (excluding top-bar and status-bar buttons).
+    pub(crate) fn is_tree_widget(&self, widget: &gtk::Widget) -> bool {
+        widget == self.list_view.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.list_view)
+    }
+
     pub(crate) fn is_dragging_dir(&self) -> bool {
         self.dragged_entries
             .borrow()

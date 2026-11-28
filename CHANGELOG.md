@@ -119,6 +119,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Return keyboard focus to the previous work area (active tab editor,
+  Find/Replace field, Diff pane, or Folder Sidebar) when closing the **Run
+  script** popover, Folder Sidebar **Search** popover, EOL conversion popover,
+  or `INS`/`OVR`/`RO` mode popover.
 - Clear the sole remaining tab (saved or untitled) in place on close instead of
   replacing it (avoiding tab-bar transition flicker), and keep header chrome
   synchronized.

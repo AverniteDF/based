@@ -26,7 +26,7 @@ impl AppWindow {
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The Trim Whitespace submenu action only controls the heading's
         // sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 17] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 19] = [
             "copy-file-name",
             "copy-full-path",
             "copy-tab-file-name",
@@ -41,6 +41,8 @@ impl AppWindow {
             "trim-trailing-whitespace",
             "trim-blank-lines-strip",
             "trim-blank-lines-remove",
+            "convert-eol-lf",
+            "convert-eol-crlf",
             "save",
             "refresh-explorer",
             "close-explorer",
@@ -64,6 +66,26 @@ impl AppWindow {
         }
         for popover in popovers {
             Self::connect_popover_focus(this, &popover, action_chosen.clone());
+        }
+
+        // Remember the most recent real work-area focus widget (Folder Sidebar
+        // tree or active tab editor/Find/Diff) so closing any transient popover
+        // returns keyboard focus to where the user actually was, without being
+        // clobbered by status-bar or header buttons taking temporary focus when
+        // a popover unmaps.
+        {
+            let weak = Rc::downgrade(this);
+            this.window.connect_focus_widget_notify(move |window| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                let Some(widget) = gtk::prelude::GtkWindowExt::focus(window) else {
+                    return;
+                };
+                if this.is_work_area_widget(&widget) {
+                    this.last_focus.set(Some(&widget));
+                }
+            });
         }
 
         // Covers Cancel/Escape on save prompts, Manage App, About and
@@ -124,9 +146,9 @@ impl AppWindow {
         }
     }
 
-    /// Restore content focus when `popover` closes, unless the action that
-    /// closed it has its own focus target.
-    fn connect_popover_focus(
+    /// Restore previous (or active content) focus when `popover` closes,
+    /// unless the action that closed it has its own focus target.
+    pub(super) fn connect_popover_focus(
         this: &Rc<Self>,
         popover: &gtk::Popover,
         action_chosen: Rc<Cell<bool>>,
@@ -135,20 +157,22 @@ impl AppWindow {
         popover.connect_show(move |_| shown.set(false));
         let weak = Rc::downgrade(this);
         let chosen = action_chosen;
-        popover.connect_closed(move |_| {
+        popover.connect_closed(move |popover| {
             let weak = weak.clone();
             let chosen = chosen.clone();
+            let pop_weak = popover.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(this) = weak.upgrade()
                     && (!chosen.get() || this.active_tab().search_bar.is_search_mode())
                 {
-                    this.restore_content_focus();
+                    let closing = pop_weak.upgrade();
+                    this.restore_previous_focus_ignoring(closing.as_ref());
                 }
             });
         });
     }
 
-    fn focus_restore_allowed(&self) -> bool {
+    fn focus_restore_allowed(&self, ignoring: Option<&gtk::Popover>) -> bool {
         if !self.window.is_visible() || self.window.visible_dialog().is_some() {
             return false;
         }
@@ -167,11 +191,13 @@ impl AppWindow {
         }
         // A newly opened popover owns focus, even if its initial keyboard
         // placement has not run yet. Hidden/dismissed popovers do not block us.
+        let ignoring_widget = ignoring.map(|p| p.upcast_ref::<gtk::Widget>());
         let mut widgets = vec![self.window.clone().upcast::<gtk::Widget>()];
         while let Some(widget) = widgets.pop() {
             if widget.is::<gtk::Popover>()
                 && widget.is_visible()
                 && !widget.has_css_class(READ_ONLY_WARNING_CLASS)
+                && ignoring_widget != Some(&widget)
             {
                 return false;
             }
@@ -184,8 +210,41 @@ impl AppWindow {
         true
     }
 
+    /// Return focus to the last work area (Folder Sidebar tree or active
+    /// Find/Replace field) if still mapped; otherwise fall back to the active
+    /// tab's primary content widget (Diff pane, Find bar, or editor).
+    fn restore_previous_focus_ignoring(&self, ignoring: Option<&gtk::Popover>) {
+        if !self.focus_restore_allowed(ignoring) {
+            return;
+        }
+        if let Some(widget) = self.last_focus.upgrade()
+            && widget.is_visible()
+            && widget.is_mapped()
+            && widget.is_sensitive()
+            && widget.is_focusable()
+        {
+            let in_sidebar_tree = self.explorer.root.is_visible()
+                && self.explorer.root.is_mapped()
+                && self.explorer.is_tree_widget(&widget);
+            let in_active_search = self.try_active_tab().is_some_and(|tab| {
+                !tab.diff_active()
+                    && tab.search_bar.is_search_mode()
+                    && (&widget == tab.search_bar.upcast_ref::<gtk::Widget>()
+                        || widget.is_ancestor(&tab.search_bar))
+            });
+            if (in_sidebar_tree || in_active_search) && widget.grab_focus() {
+                return;
+            }
+        }
+        self.restore_content_focus_ignoring(ignoring);
+    }
+
     pub(super) fn restore_content_focus(&self) {
-        if !self.focus_restore_allowed() {
+        self.restore_content_focus_ignoring(None);
+    }
+
+    fn restore_content_focus_ignoring(&self, ignoring: Option<&gtk::Popover>) {
+        if !self.focus_restore_allowed(ignoring) {
             return;
         }
         let Some(tab) = self.try_active_tab() else {
@@ -210,5 +269,30 @@ impl AppWindow {
         } else {
             tab.editor_view.grab_focus();
         }
+    }
+
+    /// True when `widget` lives inside a primary keyboard work area (Folder
+    /// Sidebar tree, active editor, Find/Replace bar, or Diff Mode pane) and
+    /// not inside a popover.
+    fn is_work_area_widget(&self, widget: &gtk::Widget) -> bool {
+        let mut current = Some(widget.clone());
+        while let Some(w) = current {
+            if w.is::<gtk::Popover>() {
+                return false;
+            }
+            current = w.parent();
+        }
+        if self.explorer.is_tree_widget(widget) {
+            return true;
+        }
+        self.try_active_tab().is_some_and(|tab| {
+            let within =
+                |container: &gtk::Widget| widget == container || widget.is_ancestor(container);
+            within(tab.editor_view.upcast_ref())
+                || within(tab.search_bar.upcast_ref())
+                || tab
+                    .diff_page()
+                    .is_some_and(|diff| within(diff.root.upcast_ref()))
+        })
     }
 }
