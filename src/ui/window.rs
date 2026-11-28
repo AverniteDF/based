@@ -1687,6 +1687,7 @@ impl AppWindow {
         content.append(&empty_label);
 
         let filter_entry = gtk::Entry::new();
+        filter_entry.set_placeholder_text(Some("Filter"));
         filter_entry.set_margin_top(4);
         content.append(&filter_entry);
 

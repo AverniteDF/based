@@ -945,6 +945,7 @@ impl ExplorerPanel {
             let footer = gtk::CenterBox::new();
 
             let entry = gtk::Entry::new();
+            entry.set_placeholder_text(Some("Filter"));
             entry.set_width_chars(18);
             entry.set_halign(gtk::Align::Start);
             entry.set_valign(gtk::Align::Center);
