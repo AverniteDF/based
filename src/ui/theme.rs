@@ -171,6 +171,7 @@ pub fn stylesheet(appearance: &Appearance, palette: &Palette) -> String {
             &css_font_family(appearance.font_family()),
         )
         .replace("{{font_size}}", &appearance.font_size_pt().to_string())
+        .replace("{{accent}}", &palette.accent)
         .replace("{{dirty_header_bg}}", &palette.dirty_header_bg)
         .replace("{{gutter_fallback}}", &gutter_fallback)
         .replace("{{explorer_bg}}", &palette.explorer_bg)

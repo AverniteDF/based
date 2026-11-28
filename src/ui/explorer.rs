@@ -1561,6 +1561,7 @@ impl ExplorerPanel {
         });
         let selection = gtk::MultiSelection::new(Some(tree_model.clone()));
         self.check_mode.set(false);
+        self.list_view.remove_css_class("explorer-check-mode");
         {
             let list_view = self.list_view.clone();
             let check_mode = self.check_mode.clone();
@@ -2879,6 +2880,11 @@ fn sync_selection_icons_for(
     check_mode: bool,
 ) {
     let show_check = check_mode || selection.selection().size() >= 2;
+    if show_check {
+        list_view.add_css_class("explorer-check-mode");
+    } else {
+        list_view.remove_css_class("explorer-check-mode");
+    }
     let mut stack = vec![list_view.clone().upcast::<gtk::Widget>()];
     while let Some(widget) = stack.pop() {
         if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()

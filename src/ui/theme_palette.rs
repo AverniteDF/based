@@ -27,6 +27,7 @@ pub struct Palette {
     pub word: Highlight,
     pub focused_hunk: Highlight,
     pub focused_word: Highlight,
+    pub accent: String,
     pub dirty_header_bg: String,
     pub explorer_bg: String,
     /// A CSS colour used to override the gutter when the theme derives its
@@ -322,6 +323,7 @@ pub fn resolve(
                 backgrounds[3],
                 &mut warnings,
             ),
+            accent: hex(&accent),
             dirty_header_bg: format!("mix(@headerbar_bg_color, {}, 0.35)", hex(&accent)),
             explorer_bg: explorer_background(&bg, dark),
             gutter_fallback,
