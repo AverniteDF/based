@@ -530,6 +530,12 @@ impl ExplorerPanel {
                         gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
                             this.activate_selected() || key == gdk::Key::space
                         }
+                        gdk::Key::Right | gdk::Key::KP_Right => {
+                            this.expand_or_collapse_selected(true)
+                        }
+                        gdk::Key::Left | gdk::Key::KP_Left => {
+                            this.expand_or_collapse_selected(false)
+                        }
                         gdk::Key::Menu => this.open_context_popover_for_selected(),
                         gdk::Key::Delete => this.open_armed_delete_for_selected(),
                         gdk::Key::F2 => this.rename_selected(),
@@ -1452,9 +1458,15 @@ impl ExplorerPanel {
         };
         let expanded = self.expanded_directories();
         let current = self.capture_snapshot(&root, &expanded);
-        if current != *self.last_snapshot.borrow()
-            && let Some((_, root_entries)) = current.first()
-        {
+        let disk_changed = {
+            let prev = self.last_snapshot.borrow();
+            current.iter().any(|(dir, entries)| {
+                prev.iter()
+                    .find(|(prev_dir, _)| prev_dir == dir)
+                    .is_some_and(|(_, prev_entries)| prev_entries != entries)
+            })
+        };
+        if disk_changed && let Some((_, root_entries)) = current.first() {
             let selected = self.selected_paths();
             let was_check_mode = self.check_mode.get();
             self.install_tree_model(root_entries.clone());
@@ -1463,6 +1475,8 @@ impl ExplorerPanel {
             let updated = self.capture_snapshot(&root, &self.expanded_directories());
             *self.last_snapshot.borrow_mut() = updated;
             self.sync_active_file_styles();
+        } else {
+            *self.last_snapshot.borrow_mut() = current;
         }
         self.refresh_diffs();
     }
@@ -1485,6 +1499,7 @@ impl ExplorerPanel {
             return;
         };
         let mut matched = 0usize;
+        let mut first_pos = None;
         for pos in 0..tree_model.n_items() {
             let Some(row) = tree_model.row(pos) else {
                 continue;
@@ -1494,12 +1509,20 @@ impl ExplorerPanel {
             };
             if paths.contains(&entry.path) {
                 selection.select_item(pos, false);
+                if first_pos.is_none() {
+                    first_pos = Some(pos);
+                }
                 matched += 1;
             }
         }
         self.check_mode
             .set(matched >= 2 || (was_check_mode && matched >= 1));
         sync_selection_icons_for(&self.list_view, &selection, self.check_mode.get());
+        if let Some(pos) = first_pos {
+            self.selection_anchor.set(Some(pos));
+            self.list_view
+                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+        }
     }
 
     fn expanded_directories(&self) -> Vec<PathBuf> {
@@ -1631,6 +1654,9 @@ impl ExplorerPanel {
         };
         if is_dir {
             row.set_expanded(!row.is_expanded());
+            self.list_view
+                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+            self.focus_tree();
         } else {
             (self.on_open_file)(&path);
         }
@@ -1853,8 +1879,13 @@ impl ExplorerPanel {
                 if let Some(selection) = self.selection.borrow().as_ref()
                     && !selection.is_selected(pos)
                 {
+                    self.check_mode.set(false);
                     selection.select_item(pos, true);
+                    sync_selection_icons_for(&self.list_view, selection, false);
                 }
+                self.selection_anchor.set(Some(pos));
+                self.list_view
+                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
                 let selected = self.selected_entries();
                 if selected.len() > 1 {
                     let entries: Vec<ExplorerEntry> =
@@ -1956,6 +1987,49 @@ impl ExplorerPanel {
 
     pub(crate) fn focus_tree(&self) {
         self.list_view.grab_focus();
+    }
+
+    fn expand_or_collapse_selected(&self, expand: bool) -> bool {
+        let Some((pos, _)) = self.single_selected_entry() else {
+            return false;
+        };
+        let Some(tree_model) = self.tree_model.borrow().clone() else {
+            return false;
+        };
+        let Some(row) = tree_model.row(pos) else {
+            return false;
+        };
+        if row.is_expandable() {
+            if expand && !row.is_expanded() {
+                row.set_expanded(true);
+                self.list_view
+                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                self.focus_tree();
+                return true;
+            }
+            if !expand && row.is_expanded() {
+                row.set_expanded(false);
+                self.list_view
+                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                self.focus_tree();
+                return true;
+            }
+        }
+        if !expand
+            && let Some(parent) = row.parent()
+            && let Some(selection) = self.selection.borrow().as_ref()
+        {
+            let parent_pos = parent.position();
+            self.check_mode.set(false);
+            selection.select_item(parent_pos, true);
+            self.selection_anchor.set(Some(parent_pos));
+            sync_selection_icons_for(&self.list_view, selection, false);
+            self.list_view
+                .scroll_to(parent_pos, gtk::ListScrollFlags::FOCUS, None);
+            self.focus_tree();
+            return true;
+        }
+        true
     }
 
     /// Handle Enter or Space in the sidebar: for a single selected row, toggle
@@ -3181,6 +3255,57 @@ fn build_row_factory(
         row_box.append(&icon);
         row_box.append(&label);
         expander.set_child(Some(&row_box));
+        {
+            let chevron_click = gtk::GestureClick::new();
+            chevron_click.set_button(gdk::BUTTON_PRIMARY);
+            chevron_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let expander_ref = expander.downgrade();
+            let row_box_ref = row_box.downgrade();
+            let selection = selection.clone();
+            let check_mode = check_mode.clone();
+            let selection_anchor = selection_anchor.clone();
+            chevron_click.connect_pressed(move |gesture, n_press, x, y| {
+                if n_press != 1 {
+                    return;
+                }
+                let (Some(expander), Some(row_box)) =
+                    (expander_ref.upgrade(), row_box_ref.upgrade())
+                else {
+                    return;
+                };
+                if let Some(picked) = expander.pick(x, y, gtk::PickFlags::DEFAULT)
+                    && (&picked == row_box.upcast_ref::<gtk::Widget>()
+                        || picked.is_ancestor(&row_box))
+                {
+                    return;
+                }
+                let Some(tree_row) = expander.list_row() else {
+                    return;
+                };
+                if !tree_row.is_expandable() {
+                    return;
+                }
+                let Some(list_view) = expander
+                    .ancestor(gtk::ListView::static_type())
+                    .and_then(|w| w.downcast::<gtk::ListView>().ok())
+                else {
+                    return;
+                };
+                let pos = tree_row.position();
+                tree_row.set_expanded(!tree_row.is_expanded());
+                if let Some(sel) = selection.borrow().as_ref()
+                    && !sel.is_selected(pos)
+                {
+                    check_mode.set(false);
+                    sel.select_item(pos, true);
+                    sync_selection_icons_for(&list_view, sel, false);
+                }
+                selection_anchor.set(Some(pos));
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                focus_list_row(&list_view, &expander, pos);
+            });
+            expander.add_controller(chevron_click);
+        }
 
         let drag_source = gtk::DragSource::new();
         drag_source.set_actions(gdk::DragAction::MOVE | gdk::DragAction::COPY);
