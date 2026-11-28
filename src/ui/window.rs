@@ -1533,6 +1533,9 @@ impl AppWindow {
         content.set_margin_start(6);
         content.set_margin_end(6);
 
+        let mut filterable_rows: Vec<(gtk::Button, String, String)> =
+            Vec::with_capacity(entries.len());
+
         for (script_path, preset_name) in entries {
             let key = (script_path.clone(), preset_name.clone());
             let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
@@ -1656,6 +1659,12 @@ impl AppWindow {
                 row_btn.add_controller(right_click);
             }
 
+            filterable_rows.push((
+                row_btn.clone(),
+                preset_name.to_lowercase(),
+                script_name.to_lowercase(),
+            ));
+
             self.pinned_popover_rows.borrow_mut().insert(
                 key.clone(),
                 PinnedRowWidgets {
@@ -1667,6 +1676,67 @@ impl AppWindow {
             self.sync_pinned_row(&key);
 
             content.append(&row_btn);
+        }
+
+        let empty_label = gtk::Label::new(Some("No matching scripts"));
+        empty_label.add_css_class("dim-label");
+        empty_label.add_css_class("caption");
+        empty_label.set_margin_top(6);
+        empty_label.set_margin_bottom(6);
+        empty_label.set_visible(false);
+        content.append(&empty_label);
+
+        let filter_entry = gtk::Entry::new();
+        filter_entry.set_margin_top(4);
+        content.append(&filter_entry);
+
+        let filterable_rows = Rc::new(filterable_rows);
+        {
+            let rows = filterable_rows.clone();
+            let empty = empty_label.clone();
+            filter_entry.connect_changed(move |entry| {
+                let query = entry.text().trim().to_lowercase();
+                let mut any_visible = false;
+                for (btn, preset_lower, script_lower) in rows.iter() {
+                    let visible = query.is_empty()
+                        || preset_lower.contains(&query)
+                        || script_lower.contains(&query);
+                    btn.set_visible(visible);
+                    if visible {
+                        any_visible = true;
+                    }
+                }
+                empty.set_visible(!any_visible);
+            });
+        }
+        {
+            let rows = filterable_rows;
+            filter_entry.connect_activate(move |_| {
+                if let Some((btn, _, _)) = rows.iter().find(|(btn, _, _)| btn.is_visible()) {
+                    btn.emit_clicked();
+                }
+            });
+        }
+        {
+            let entry_weak = filter_entry.downgrade();
+            let pop_weak = popover.downgrade();
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    if let Some(entry) = entry_weak.upgrade()
+                        && !entry.text().is_empty()
+                    {
+                        entry.set_text("");
+                        return glib::Propagation::Stop;
+                    }
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                        return glib::Propagation::Stop;
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            filter_entry.add_controller(keys);
         }
 
         popover.set_child(Some(&content));
@@ -1694,6 +1764,12 @@ impl AppWindow {
             });
         });
         popover.popup();
+        let entry_weak = filter_entry.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(entry) = entry_weak.upgrade() {
+                entry.grab_focus();
+            }
+        });
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {

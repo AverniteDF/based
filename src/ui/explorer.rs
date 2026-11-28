@@ -765,13 +765,21 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn open_trash_popover(self: &Rc<Self>) {
-        self.rebuild_trash_popover();
+        let filter_entry = self.rebuild_trash_popover();
         self.trash_popover.popup();
+        if let Some(entry) = filter_entry {
+            let entry_weak = entry.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(entry) = entry_weak.upgrade() {
+                    entry.grab_focus();
+                }
+            });
+        }
     }
 
     pub(crate) fn refresh_trash_popover_if_open(self: &Rc<Self>) {
         if self.trash_popover.is_visible() {
-            self.rebuild_trash_popover();
+            let _ = self.rebuild_trash_popover();
         }
     }
 
@@ -789,7 +797,7 @@ impl ExplorerPanel {
         next
     }
 
-    fn rebuild_trash_popover(self: &Rc<Self>) {
+    fn rebuild_trash_popover(self: &Rc<Self>) -> Option<gtk::Entry> {
         let entries = self.trash_store.list();
         let (sort_col, sort_dir) = self.trash_sort.get();
 
@@ -809,6 +817,8 @@ impl ExplorerPanel {
         content.set_margin_end(8);
 
         let armed_btn: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
+        let filter_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        let mut trash_list_and_groups: Option<(gtk::Box, Rc<TrashSizeGroups>)> = None;
 
         if is_empty {
             let empty = gtk::Label::new(Some("Trash is empty"));
@@ -877,7 +887,8 @@ impl ExplorerPanel {
                 deleted: deleted_group,
                 actions: actions_group,
             });
-            populate_trash_rows(self, &list, &size_groups, &armed_btn);
+            populate_trash_rows(self, &list, &size_groups, &armed_btn, "");
+            trash_list_and_groups = Some((list.clone(), size_groups.clone()));
 
             for (btn, column) in [
                 (item_hdr, TrashSortColumn::Item),
@@ -889,11 +900,13 @@ impl ExplorerPanel {
                 let list = list.clone();
                 let size_groups = size_groups.clone();
                 let armed_btn = armed_btn.clone();
+                let filter_query = filter_query.clone();
                 btn.connect_clicked(move |_| {
                     if let Some(this) = weak.upgrade() {
                         let (next_col, next_dir) = this.next_trash_sort(column);
                         update_trash_header_labels(&header_labels, next_col, next_dir);
-                        populate_trash_rows(&this, &list, &size_groups, &armed_btn);
+                        let query = filter_query.borrow().clone();
+                        populate_trash_rows(&this, &list, &size_groups, &armed_btn, &query);
                     }
                 });
             }
@@ -914,7 +927,6 @@ impl ExplorerPanel {
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let open_folder_btn = popover_action_button("Open Trash Folder in Sidebar");
         {
             let popover = self.trash_popover.clone();
@@ -924,13 +936,59 @@ impl ExplorerPanel {
                 on_action(ExplorerAction::OpenTrashFolder);
             });
         }
-        footer.append(&open_folder_btn);
 
-        if !is_empty {
+        let filter_entry = if let Some((list, size_groups)) = trash_list_and_groups {
+            let footer = gtk::CenterBox::new();
+
+            let entry = gtk::Entry::new();
+            entry.set_width_chars(18);
+            entry.set_halign(gtk::Align::Start);
+            entry.set_valign(gtk::Align::Center);
+            entry.set_margin_end(8);
+            {
+                let weak = Rc::downgrade(self);
+                let armed_btn = armed_btn.clone();
+                let filter_query = filter_query.clone();
+                entry.connect_changed(move |entry| {
+                    let query = entry.text().trim().to_lowercase();
+                    *filter_query.borrow_mut() = query.clone();
+                    if let Some(this) = weak.upgrade() {
+                        populate_trash_rows(&this, &list, &size_groups, &armed_btn, &query);
+                    }
+                });
+            }
+            {
+                let entry_weak = entry.downgrade();
+                let pop_weak = self.trash_popover.downgrade();
+                let keys = gtk::EventControllerKey::new();
+                keys.connect_key_pressed(move |_, key, _, _| {
+                    if key == gdk::Key::Escape {
+                        if let Some(entry) = entry_weak.upgrade()
+                            && !entry.text().is_empty()
+                        {
+                            entry.set_text("");
+                            return glib::Propagation::Stop;
+                        }
+                        if let Some(pop) = pop_weak.upgrade() {
+                            pop.popdown();
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+                entry.add_controller(keys);
+            }
+            footer.set_start_widget(Some(&entry));
+
+            open_folder_btn.set_hexpand(false);
+            open_folder_btn.set_halign(gtk::Align::Center);
+            footer.set_center_widget(Some(&open_folder_btn));
+
             let empty_btn = gtk::Button::with_label("Empty Trash");
             empty_btn.add_css_class("flat");
             empty_btn.add_css_class("explorer-other-folder-button");
             empty_btn.set_focus_on_click(false);
+            empty_btn.set_halign(gtk::Align::End);
             empty_btn.set_valign(gtk::Align::Center);
             let armed = armed_btn.clone();
             let on_action = self.on_action.clone();
@@ -954,9 +1012,13 @@ impl ExplorerPanel {
                     *armed.borrow_mut() = Some(("empty-all".to_string(), btn.clone()));
                 }
             });
-            footer.append(&empty_btn);
-        }
-        content.append(&footer);
+            footer.set_end_widget(Some(&empty_btn));
+            content.append(&footer);
+            Some(entry)
+        } else {
+            content.append(&open_folder_btn);
+            None
+        };
 
         let max_width = if is_empty {
             POPOVER_MAX_WIDTH
@@ -968,6 +1030,7 @@ impl ExplorerPanel {
         clamp.set_tightening_threshold(max_width);
         clamp.set_child(Some(&content));
         self.trash_popover.set_child(Some(&clamp));
+        filter_entry
     }
 
     /// Start or stop the periodic background check for folder changes.
@@ -3260,6 +3323,7 @@ fn populate_trash_rows(
     list: &gtk::Box,
     size_groups: &TrashSizeGroups,
     armed_btn: &Rc<RefCell<Option<(String, gtk::Button)>>>,
+    filter: &str,
 ) {
     if let Some((_, prev)) = armed_btn.borrow_mut().take() {
         prev.remove_css_class("error");
@@ -3272,7 +3336,30 @@ fn populate_trash_rows(
     let (sort_col, sort_dir) = panel.trash_sort.get();
     trash::sort_entries(&mut entries, sort_col, sort_dir);
 
+    let mut matched = 0usize;
     for entry in &entries {
+        let display_name = entry.display_name();
+        let loc_text = entry
+            .original_path
+            .as_deref()
+            .map(trash::original_parent_display)
+            .filter(|s| !s.is_empty());
+        let date_text = trash::format_deletion_date(entry.deletion_date.as_deref());
+
+        if !filter.is_empty() {
+            let matches_name = display_name.to_lowercase().contains(filter);
+            let matches_loc = loc_text
+                .as_deref()
+                .is_some_and(|s| s.to_lowercase().contains(filter));
+            let matches_date = date_text
+                .as_deref()
+                .is_some_and(|s| s.to_lowercase().contains(filter));
+            if !matches_name && !matches_loc && !matches_date {
+                continue;
+            }
+        }
+        matched += 1;
+
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 
         let icon = gtk::Image::from_icon_name(if entry.is_dir {
@@ -3280,7 +3367,7 @@ fn populate_trash_rows(
         } else {
             "text-x-generic-symbolic"
         });
-        let name_label = gtk::Label::new(Some(&entry.display_name()));
+        let name_label = gtk::Label::new(Some(&display_name));
         name_label.set_xalign(0.0);
         name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         name_label.set_max_width_chars(24);
@@ -3313,11 +3400,6 @@ fn populate_trash_rows(
         size_groups.item.add_widget(&item_cell);
         row.append(&item_cell);
 
-        let loc_text = entry
-            .original_path
-            .as_deref()
-            .map(trash::original_parent_display)
-            .filter(|s| !s.is_empty());
         let loc_label = gtk::Label::new(Some(loc_text.as_deref().unwrap_or("—")));
         loc_label.set_xalign(0.0);
         loc_label.set_hexpand(true);
@@ -3330,7 +3412,6 @@ fn populate_trash_rows(
         size_groups.location.add_widget(&loc_label);
         row.append(&loc_label);
 
-        let date_text = trash::format_deletion_date(entry.deletion_date.as_deref());
         let date_label = gtk::Label::new(Some(date_text.as_deref().unwrap_or("—")));
         date_label.set_xalign(0.0);
         date_label.add_css_class("dim-label");
@@ -3397,6 +3478,15 @@ fn populate_trash_rows(
         row.append(&actions_box);
 
         list.append(&row);
+    }
+
+    if matched == 0 && !filter.is_empty() {
+        let empty = gtk::Label::new(Some("No matching items"));
+        empty.add_css_class("dim-label");
+        empty.add_css_class("caption");
+        empty.set_margin_top(6);
+        empty.set_margin_bottom(6);
+        list.append(&empty);
     }
 }
 
