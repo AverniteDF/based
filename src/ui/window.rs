@@ -1691,10 +1691,14 @@ impl AppWindow {
         content.append(&filter_entry);
 
         let filterable_rows = Rc::new(filterable_rows);
+        let min_width_floor = Rc::new(Cell::new(0));
         {
             let rows = filterable_rows.clone();
             let empty = empty_label.clone();
+            let content = content.clone();
+            let min_width_floor = min_width_floor.clone();
             filter_entry.connect_changed(move |entry| {
+                crate::ui::ratchet_min_width(&content, &min_width_floor);
                 let query = entry.text().trim().to_lowercase();
                 let mut any_visible = false;
                 for (btn, preset_lower, script_lower) in rows.iter() {

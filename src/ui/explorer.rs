@@ -818,6 +818,7 @@ impl ExplorerPanel {
 
         let armed_btn: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
         let filter_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        let min_width_floor = Rc::new(Cell::new(TRASH_POPOVER_MIN_WIDTH));
         let mut trash_list_and_groups: Option<(gtk::Box, Rc<TrashSizeGroups>)> = None;
 
         if is_empty {
@@ -901,8 +902,11 @@ impl ExplorerPanel {
                 let size_groups = size_groups.clone();
                 let armed_btn = armed_btn.clone();
                 let filter_query = filter_query.clone();
+                let content = content.clone();
+                let min_width_floor = min_width_floor.clone();
                 btn.connect_clicked(move |_| {
                     if let Some(this) = weak.upgrade() {
+                        crate::ui::ratchet_min_width(&content, &min_width_floor);
                         let (next_col, next_dir) = this.next_trash_sort(column);
                         update_trash_header_labels(&header_labels, next_col, next_dir);
                         let query = filter_query.borrow().clone();
@@ -949,7 +953,10 @@ impl ExplorerPanel {
                 let weak = Rc::downgrade(self);
                 let armed_btn = armed_btn.clone();
                 let filter_query = filter_query.clone();
+                let content = content.clone();
+                let min_width_floor = min_width_floor.clone();
                 entry.connect_changed(move |entry| {
+                    crate::ui::ratchet_min_width(&content, &min_width_floor);
                     let query = entry.text().trim().to_lowercase();
                     *filter_query.borrow_mut() = query.clone();
                     if let Some(this) = weak.upgrade() {

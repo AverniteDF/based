@@ -299,6 +299,22 @@ pub(crate) fn clear_initial_popover_prelight(content: &impl gtk::prelude::IsA<gt
     });
 }
 
+/// Ratchet `widget`'s minimum width up to its current allocated width so a
+/// popover never narrows while open (for example, as live filter results
+/// shrink). Pass a fresh `Cell` per popover open so closing resets it.
+pub(crate) fn ratchet_min_width(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    max_width: &std::cell::Cell<i32>,
+) {
+    use gtk::prelude::*;
+
+    let width = widget.width();
+    if width > max_width.get() {
+        max_width.set(width);
+        widget.set_size_request(width, -1);
+    }
+}
+
 pub fn initialize(app: &adw::Application) {
     theme::install();
     window::initialize(app);
