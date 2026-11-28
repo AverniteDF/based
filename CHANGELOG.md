@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added an **Open Terminal** button (`utilities-terminal-symbolic`) to the left
+  of **Trash** in the Folder Sidebar status bar that launches a terminal
+  emulator (`$TERMINAL`, `x-terminal-emulator`, or an installed Linux terminal)
+  in the current sidebar folder.
 - Added a **Search** button (`system-search-symbolic`) to
   the left of **Hidden Files** in the Folder Sidebar status bar that opens a
   sortable, filterable table popover (**Name**, **Location**, **Size**,

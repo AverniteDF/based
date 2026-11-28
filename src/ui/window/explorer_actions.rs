@@ -61,6 +61,11 @@ impl AppWindow {
             ExplorerAction::TrashDeleteEntries(entries) => self.delete_trash_entries(&entries),
             ExplorerAction::TrashEmpty => self.empty_trash(),
             ExplorerAction::OpenTrashFolder => self.open_trash_folder(),
+            ExplorerAction::OpenTerminal(dir) => {
+                if let Err(err) = explorer::open_terminal_in(&dir) {
+                    self.toast(ToastKind::Warning, &err);
+                }
+            }
         }
     }
 

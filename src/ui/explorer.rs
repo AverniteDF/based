@@ -81,6 +81,7 @@ pub(crate) enum ExplorerAction {
     TrashDeleteEntries(Vec<TrashEntry>),
     TrashEmpty,
     OpenTrashFolder,
+    OpenTerminal(PathBuf),
 }
 
 pub(crate) struct ExplorerPanel {
@@ -362,6 +363,15 @@ impl ExplorerPanel {
         hidden_toggle_button.set_action_name(Some("win.explorer-show-hidden"));
         status_bar.append(&hidden_toggle_button);
 
+        let terminal_button = gtk::Button::from_icon_name("utilities-terminal-symbolic");
+        terminal_button.add_css_class("flat");
+        terminal_button.add_css_class("status-bar-button");
+        terminal_button.set_focus_on_click(false);
+        terminal_button.set_valign(gtk::Align::Center);
+        terminal_button.set_cursor_from_name(Some("pointer"));
+        terminal_button.set_tooltip_text(Some("Open Terminal"));
+        status_bar.append(&terminal_button);
+
         let trash_button = gtk::Button::from_icon_name("user-trash-symbolic");
         trash_button.add_css_class("flat");
         trash_button.add_css_class("status-bar-button");
@@ -497,6 +507,17 @@ impl ExplorerPanel {
             search_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.open_search_popover();
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(&this);
+            terminal_button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade()
+                    && let Some(root) = this.root_folder()
+                {
+                    (this.on_action)(ExplorerAction::OpenTerminal(root));
                 }
             });
         }

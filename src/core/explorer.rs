@@ -2,8 +2,10 @@
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use crate::core::trash::SortDirection;
@@ -550,6 +552,95 @@ pub fn format_file_size(bytes: u64) -> String {
     }
 }
 
+/// Fallback terminal emulators checked in order when `$TERMINAL` is unset.
+const TERMINAL_CANDIDATES: &[&str] = &[
+    "x-terminal-emulator",
+    "kgx",
+    "ptyxis",
+    "gnome-terminal",
+    "konsole",
+    "xfce4-terminal",
+    "alacritty",
+    "kitty",
+    "wezterm",
+    "foot",
+    "tilix",
+    "xterm",
+];
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_in_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let path_env = path_env?;
+    for dir in std::env::split_paths(path_env) {
+        let candidate = dir.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Resolve a terminal emulator binary by checking `terminal_env` (`$TERMINAL`)
+/// first, then standard Linux terminal emulators on `path_env` (`$PATH`).
+pub fn resolve_terminal_binary(
+    terminal_env: Option<&str>,
+    path_env: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if let Some(raw) = terminal_env.map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = Path::new(raw);
+        if raw.contains('/') {
+            if is_executable_file(candidate) {
+                return Some(candidate.to_path_buf());
+            }
+        } else if let Some(found) = find_in_path(raw, path_env) {
+            return Some(found);
+        }
+    }
+    for name in TERMINAL_CANDIDATES {
+        if let Some(found) = find_in_path(name, path_env) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Launch the user's terminal emulator detached in `dir`.
+pub fn open_terminal_in(dir: &Path) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not a folder.", dir.display()));
+    }
+    let terminal_env = std::env::var("TERMINAL").ok();
+    let path_env = std::env::var_os("PATH");
+    let Some(bin) = resolve_terminal_binary(terminal_env.as_deref(), path_env.as_deref()) else {
+        return Err("No terminal emulator found. Install one or set $TERMINAL.".to_string());
+    };
+    Command::new(&bin)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("Could not open {}: {err}", bin.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,5 +1091,53 @@ mod tests {
         assert_eq!(format_file_size(200 * 1024), "200 KiB");
         assert_eq!(format_file_size(2 * 1024 * 1024), "2.0 MiB");
         assert_eq!(format_file_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_terminal_binary_prefers_terminal_env_then_candidates() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("terminal");
+        let make_exec = |name: &str| {
+            let p = dir.join(name);
+            fs::write(&p, "#!/bin/sh\n").unwrap();
+            let mut perms = fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&p, perms).unwrap();
+            p
+        };
+
+        let path_env = dir.as_os_str();
+        assert_eq!(resolve_terminal_binary(None, Some(path_env)), None);
+
+        let xterm = make_exec("xterm");
+        assert_eq!(
+            resolve_terminal_binary(None, Some(path_env)),
+            Some(xterm.clone())
+        );
+
+        let kgx = make_exec("kgx");
+        assert_eq!(
+            resolve_terminal_binary(None, Some(path_env)),
+            Some(kgx.clone())
+        );
+
+        let custom = make_exec("my-term");
+        assert_eq!(
+            resolve_terminal_binary(Some("my-term"), Some(path_env)),
+            Some(custom.clone())
+        );
+        assert_eq!(
+            resolve_terminal_binary(Some(custom.to_str().unwrap()), None),
+            Some(custom)
+        );
+        // Non-existent $TERMINAL falls back to PATH candidates.
+        assert_eq!(
+            resolve_terminal_binary(Some("missing"), Some(path_env)),
+            Some(kgx)
+        );
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -43,8 +43,8 @@
   hollow `△` when no files under the folder have baselines, a green `▲` when all
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
-  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
-  buttons. Clicking **Search** opens a popover with clickable
+  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, **Open Terminal**, and **Trash**
+  buttons. Clicking **Open Terminal** launches your terminal emulator (`$TERMINAL`, `x-terminal-emulator`, or an installed Linux terminal) in the current sidebar folder. Clicking **Search** opens a popover with clickable
   horizontal path breadcrumbs at the top, a sortable table (**Name**,
   **Location**, **Size**, **Modified**, always grouping folders before files)
   with a pinned `..` parent-folder row, a
