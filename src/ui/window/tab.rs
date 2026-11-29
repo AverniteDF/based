@@ -222,13 +222,18 @@ impl DocumentTab {
             .unwrap_or_else(|| "Untitled".to_string())
     }
 
-    /// Sync the `adw::TabPage` title (including dirty dot) and tooltip.
+    /// Sync the `adw::TabPage` title (including change indicators) and tooltip.
     pub(super) fn update_tab_page(&self) {
         let Some(page) = self.page.get() else {
             return;
         };
         let name = self.display_name();
-        let prefix = if self.flags.dirty.get() { "●  " } else { "" };
+        let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
+            (true, true) => "▲ ●  ",
+            (true, false) => "▲  ",
+            (false, true) => "●  ",
+            (false, false) => "",
+        };
         let read_only = if self.flags.read_only.get() {
             " (Read-Only)"
         } else {

@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added a `▲` tab title indicator for accepted changes awaiting confirmation
+  in Diff Mode. It appears before the `●` for unsaved document text when both
+  apply.
+
 - Added a Run Script sidebar context menu for installing, making executable,
   or deleting scripts. Right-clicking a row selects it and opens the menu.
   A red square marks non-executable scripts and a yellow dot marks executable

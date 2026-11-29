@@ -3372,7 +3372,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.persist(None).unwrap();
     assert!(
         !window.active_tab().page().title().starts_with("▲"),
-        "tab titles must not prefix ▲"
+        "a baseline difference alone must not put ▲ in the tab title"
     );
     assert!(diff_indicator.is_visible());
     assert_eq!(diff_indicator.text(), "▲");
@@ -3386,6 +3386,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     window.focus_relative(1);
     window.accept_focused();
     assert!(window.has_accepted_diff());
+    assert_eq!(window.active_tab().page().title(), "▲  per-tab-diff-1.txt");
 
     // Save As and Rename are disabled on the Diff Mode tab, while New and Open
     // remain enabled so the user can open additional tabs.
@@ -3408,6 +3409,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     let tab1 = window.active_tab();
     AppWindow::open_path(&window, &path2);
     assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(tab1.page().title(), "▲  per-tab-diff-1.txt");
     assert!(!window.diff_active());
     assert!(window.active_tab().diff_page().is_none());
     for name in ["save-as", "rename"] {
@@ -3424,11 +3426,24 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
 
     // Leaving Diff Mode restores Save As and Rename.
     window.undo_accept();
+    assert_eq!(tab1.page().title(), "per-tab-diff-1.txt");
     window.exit_diff();
     assert!(!window.diff_active());
     for name in ["save-as", "rename"] {
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
+
+    tab1.editor_buffer.set_text("unsaved change\n");
+    window.settle_dirty();
+    assert_eq!(tab1.page().title(), "●  per-tab-diff-1.txt");
+    window.enter_diff();
+    window.focus_relative(1);
+    window.accept_focused();
+    assert_eq!(tab1.page().title(), "▲ ●  per-tab-diff-1.txt");
+    window.persist(None).unwrap();
+    assert_eq!(tab1.page().title(), "▲  per-tab-diff-1.txt");
+    window.undo_accept();
+    window.exit_diff();
 
     // Closing the last tab (even when file-backed with a baseline) resets it
     // in place to a clean untitled tab without recreating it, clearing its undo
@@ -6139,6 +6154,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     assert!(!goto_line.is_enabled());
     window.focus_relative(1);
     window.accept_focused();
+    assert_eq!(window.active_tab().page().title(), "▲  partial-confirm.txt");
     let focus = window
         .active_tab()
         .diff_state
@@ -6182,6 +6198,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
 
     window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
+    assert_eq!(window.active_tab().page().title(), "partial-confirm.txt");
     assert_eq!(window.diff().header_texts().1, "Baseline");
     assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
     assert!(!window.diff().exit_button.has_css_class("success"));
@@ -6233,6 +6250,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Snapshot
     assert!(window.diff().exit_button.has_css_class("success"));
     window.diff().exit_button.emit_clicked();
     assert!(!window.diff_active());
+    assert_eq!(window.active_tab().page().title(), "partial-confirm.txt");
     assert_eq!(
         store.read_for_canonical(&canonical).unwrap().as_deref(),
         Some("A\nb\nC\nd\nE\n")

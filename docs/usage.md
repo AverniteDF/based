@@ -12,8 +12,11 @@ Look for the bold blue **B** icon in your desktop's app launcher.
 - **Tab navigation and closing:** Switch tabs with the tab bar,
   **Ctrl+Tab** / **Ctrl+Page_Down** (next tab), or
   **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
-  highlighted with the theme's `based:accent` tint, and dirty tabs show a `●`
-  prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
+  highlighted with the theme's `based:accent` tint. A `●` prefix marks unsaved
+  document text, and `▲` marks accepted review changes awaiting **Confirm**.
+  If both apply, the tab shows `▲ ●` before its name. Saving the document
+  clears the dot but leaves the triangle.
+  Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
   button's checkmark with no toast), then **Close other saved tabs** (shown
