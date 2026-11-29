@@ -223,6 +223,7 @@ fn gtk_window_smoke() {
     tab_open_and_new_scenario(&app, &dir, &store);
     recent_menu_scenario(&app, &dir, &store);
     scratchpad_scenario(&app, &dir, &store);
+    pinned_script_status_scenario(&app, &store);
     behavior_session_scenario(&app, &dir, &store);
     open_location_scenario(&app, &dir, &store);
     recent_trash_scenario(&app, &dir, &store);
@@ -2258,11 +2259,13 @@ fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.active_tab().status_state.has_edit());
     window.update_last_edit();
 
-    // Save As preserves the last edit.
+    // Both kinds of save clear the last-edit stamp until the next edit.
     window.persist(Some(&dir.join("state-saved.md"))).unwrap();
+    assert!(!window.active_tab().status_state.has_edit());
+    window.active_tab().editor_buffer.insert_at_cursor("y");
     assert!(window.active_tab().status_state.has_edit());
     window.persist(None).unwrap();
-    assert!(window.active_tab().status_state.has_edit());
+    assert!(!window.active_tab().status_state.has_edit());
     AppWindow::open_path(&window, &path);
     assert!(!window.active_tab().status_state.has_edit());
 
@@ -3202,6 +3205,7 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert_eq!(window.title_label.text(), "●  Blue Tab");
     assert_eq!(window.window.title().as_deref(), Some("●  Blue Tab"));
     wait_for(|| !tab.flags.dirty.get() && blue.exists());
+    assert!(!tab.status_state.has_edit());
     assert_eq!(window.title_label.text(), "○  Blue Tab");
     assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes");
     for (path, mode) in [(&window.scratchpad_root, 0o700), (&blue, 0o600)] {
@@ -3244,6 +3248,7 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "café\r\nnotes!");
     assert_eq!(tab.scratchpad.get(), Some(Scratchpad::Blue));
     assert!(tab.flags.dirty.get());
+    assert!(tab.status_state.has_edit());
 
     std::fs::write(&blue, "café\r\nnotes").unwrap();
     window.request_close_active_tab();
@@ -3272,6 +3277,44 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert!(reopened.active_tab().is_empty_untitled());
     assert!(reopened.active_tab().page().icon().is_none());
     reopened.window.destroy();
+}
+
+fn pinned_script_status_scenario(app: &adw::Application, store: &SnapshotStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    let status = super::pinned_script_status("Wait 10 Seconds");
+    let row_btn = gtk::Button::new();
+    row_btn.set_child(Some(&status));
+    let key = (PathBuf::from("/test/wait-10s.py"), "Wait".to_string());
+    window.pinned_popover_rows.borrow_mut().insert(
+        key.clone(),
+        super::PinnedRowWidgets {
+            row_btn: row_btn.clone(),
+            status: status.clone(),
+        },
+    );
+    let running = status.child_by_name("running").unwrap();
+    assert!(running.first_child().unwrap().has_css_class("success"));
+    let cancel = running.last_child().unwrap().prev_sibling().unwrap();
+    assert!(cancel.has_css_class("error"));
+    let cancelling = status.child_by_name("cancelling").unwrap();
+    assert!(cancelling.has_css_class("warning"));
+
+    window.running_pinned_scripts.borrow_mut().insert(
+        key.clone(),
+        super::PinnedScriptRun {
+            cancel: crate::core::scripts::CancelHandle::new(),
+            cancelling_since: Some(std::time::Instant::now()),
+        },
+    );
+    window.sync_pinned_row(&key);
+    window.finish_pinned_script(&key, true);
+    assert_eq!(status.visible_child_name().as_deref(), Some("cancelling"));
+    assert!(!row_btn.is_sensitive());
+    assert!(row_btn.has_css_class("based-script-cancelling"));
+    wait_for(|| status.visible_child_name().as_deref() == Some("idle"));
+    assert!(row_btn.is_sensitive());
+    assert!(!row_btn.has_css_class("based-script-cancelling"));
+    window.window.destroy();
 }
 
 fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {

@@ -264,7 +264,7 @@ impl AppWindow {
         }
     }
 
-    /// A document was loaded, which is not an edit: hide the field.
+    /// Hide the elapsed-time field after loading or saving a document.
     pub(super) fn clear_edit_for(&self, tab: &DocumentTab) {
         tab.status_state.clear_edit();
         self.update_last_edit_for(tab);

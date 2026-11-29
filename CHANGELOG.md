@@ -117,6 +117,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The last-edit timer clears after a successful save and returns on the next edit.
+- Pinned script rows show green **Running…**, red **cancel**, and undimmed yellow
+  **Cancelling…** in the **Run script** popover.
+
 - Successful Save and Save As actions no longer show a **Saved** toast.
 - Scratchpad autosave defaults to five seconds, preserving saved preferences.
 - Moved **Manage App…** into its own section immediately above **Run Script…**.

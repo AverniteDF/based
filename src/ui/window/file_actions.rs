@@ -518,6 +518,7 @@ impl AppWindow {
                     self.recent.record(&saved);
                 }
                 tab.flags.dirty.set(false);
+                self.clear_edit_for(tab);
                 self.update_title_for(tab);
                 if self.is_active_tab(tab) {
                     self.update_diff_button();

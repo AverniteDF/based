@@ -39,6 +39,7 @@ mod theme_keys;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
@@ -175,13 +176,48 @@ pub struct AppWindow {
 
 struct PinnedScriptRun {
     cancel: crate::core::scripts::CancelHandle,
-    cancelling: bool,
+    cancelling_since: Option<Instant>,
 }
 
 struct PinnedRowWidgets {
-    script_name: String,
     row_btn: gtk::Button,
-    script_label: gtk::Label,
+    status: gtk::Stack,
+}
+
+fn pinned_script_status(script_name: &str) -> gtk::Stack {
+    let status = gtk::Stack::new();
+    status.set_hhomogeneous(false);
+
+    let idle = gtk::Label::new(Some(script_name));
+    idle.set_xalign(0.0);
+    idle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    idle.set_max_width_chars(36);
+    idle.add_css_class("caption");
+    idle.add_css_class("dim-label");
+    status.add_named(&idle, Some("idle"));
+
+    let running = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    for (text, color) in [
+        ("Running…", Some("success")),
+        (" (click to ", None),
+        ("cancel", Some("error")),
+        (")", None),
+    ] {
+        let label = gtk::Label::new(Some(text));
+        label.add_css_class("caption");
+        if let Some(color) = color {
+            label.add_css_class(color);
+        }
+        running.append(&label);
+    }
+    status.add_named(&running, Some("running"));
+
+    let cancelling = gtk::Label::new(Some("Cancelling…"));
+    cancelling.set_xalign(0.0);
+    cancelling.add_css_class("caption");
+    cancelling.add_css_class("warning");
+    status.add_named(&cancelling, Some("cancelling"));
+    status
 }
 
 impl AppWindow {
@@ -1616,18 +1652,46 @@ impl AppWindow {
             return;
         };
         let runs = self.running_pinned_scripts.borrow();
-        if let Some(run) = runs.get(key) {
-            if run.cancelling {
-                row.script_label.set_text("Cancelling…");
-                row.row_btn.set_sensitive(false);
-            } else {
-                row.script_label.set_text("Running… (click to cancel)");
-                row.row_btn.set_sensitive(true);
-            }
+        let state = match runs.get(key) {
+            Some(run) if run.cancelling_since.is_some() => "cancelling",
+            Some(_) => "running",
+            None => "idle",
+        };
+        row.status.set_visible_child_name(state);
+        let cancelling = state == "cancelling";
+        if cancelling {
+            row.row_btn.add_css_class("based-script-cancelling");
         } else {
-            row.script_label.set_text(&row.script_name);
-            row.row_btn.set_sensitive(true);
+            row.row_btn.remove_css_class("based-script-cancelling");
         }
+        row.row_btn.set_sensitive(!cancelling);
+    }
+
+    fn finish_pinned_script(self: &Rc<Self>, key: &(PathBuf, String), preview: bool) {
+        // The worker has already finished. Only hold the visual state for
+        // inspection when explicitly previewing it.
+        if preview
+            && let Some(since) = self
+                .running_pinned_scripts
+                .borrow()
+                .get(key)
+                .and_then(|run| run.cancelling_since)
+        {
+            let remaining = Duration::from_secs(2).saturating_sub(since.elapsed());
+            if !remaining.is_zero() {
+                let weak = Rc::downgrade(self);
+                let key = key.clone();
+                glib::timeout_add_local_once(remaining, move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.finish_pinned_script(&key, false);
+                    }
+                });
+                return;
+            }
+        }
+        self.running_pinned_scripts.borrow_mut().remove(key);
+        self.sync_pinned_row(key);
+        self.refresh_pinned_scripts();
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
@@ -1677,13 +1741,8 @@ impl AppWindow {
             preset_label.set_attributes(Some(&attrs));
             labels.append(&preset_label);
 
-            let script_label = gtk::Label::new(Some(&script_name));
-            script_label.set_xalign(0.0);
-            script_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            script_label.set_max_width_chars(36);
-            script_label.add_css_class("caption");
-            script_label.add_css_class("dim-label");
-            labels.append(&script_label);
+            let status = pinned_script_status(&script_name);
+            labels.append(&status);
 
             row_btn.set_child(Some(&labels));
 
@@ -1700,8 +1759,10 @@ impl AppWindow {
                     let cancelled = {
                         let mut runs = this.running_pinned_scripts.borrow_mut();
                         if let Some(run) = runs.get_mut(&key) {
-                            run.cancelling = true;
-                            run.cancel.cancel();
+                            if run.cancelling_since.is_none() {
+                                run.cancelling_since = Some(Instant::now());
+                                run.cancel.cancel();
+                            }
                             true
                         } else {
                             false
@@ -1739,7 +1800,7 @@ impl AppWindow {
                                     key_start.clone(),
                                     PinnedScriptRun {
                                         cancel,
-                                        cancelling: false,
+                                        cancelling_since: None,
                                     },
                                 );
                                 this.sync_pinned_row(&key_start);
@@ -1748,9 +1809,9 @@ impl AppWindow {
                         },
                         move || {
                             if let Some(this) = weak_finish.upgrade() {
-                                this.running_pinned_scripts.borrow_mut().remove(&key_finish);
-                                this.sync_pinned_row(&key_finish);
-                                this.refresh_pinned_scripts();
+                                let preview = std::env::var_os("BASED_PREVIEW_SCRIPT_CANCELLING")
+                                    .is_some_and(|value| value == "1");
+                                this.finish_pinned_script(&key_finish, preview);
                             }
                         },
                         move |title, output| {
@@ -1790,9 +1851,8 @@ impl AppWindow {
             self.pinned_popover_rows.borrow_mut().insert(
                 key.clone(),
                 PinnedRowWidgets {
-                    script_name,
                     row_btn: row_btn.clone(),
-                    script_label,
+                    status,
                 },
             );
             self.sync_pinned_row(&key);

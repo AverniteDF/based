@@ -442,8 +442,9 @@ notes for details and workarounds.
   After the cursor
   fields, `31 seconds ago` shows how long ago your last edit was, in
   a single unit (seconds, minutes or hours), with **just now** shown during the
-  first second instead of `0 seconds ago`. It appears after the first edit
-  and resets when a file is opened or reloaded.
+  first second instead of `0 seconds ago`. Opening, reloading, or successfully
+  saving hides the field until the next edit. This includes scratchpad
+  autosaves that save changes. **Save a Copy…** leaves the timer in place.
 - Based has a **no tab characters** policy. Opening a file that contains
   tabs shows a **Convert Tabs** prompt with **Cancel**, **Yes** (red), and
   **No (Read Only)** (blue, the default for Enter). **Yes** replaces each tab with one
@@ -1060,9 +1061,10 @@ swapping to an animated spinner while one or more pinned scripts are running.
 Clicking it opens a popover listing all pinned script-preset pairs with a live
 **Filter** input at the bottom (press **Enter** to launch the first match or
 **Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
-preset immediately; while running, reopening the popover shows `Running… (click
-to cancel)` so left-clicking cancels it. Right-clicking any row opens that
-script and preset in **Run Script**.
+preset immediately; while running, reopening the popover shows green
+**Running…** and red **cancel** in `Running… (click to cancel)`. Clicking the
+row cancels the run and shows yellow **Cancelling…** until it stops.
+Right-clicking any row opens that script and preset in **Run Script**.
 
 ### Bundled scripts
 

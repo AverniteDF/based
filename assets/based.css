@@ -75,6 +75,12 @@ searchentry.based-search-no-match:focus-within {
     -gtk-icon-size: 14px;
 }
 
+/* Keep the warning readable without making the cancelling row actionable. */
+button.based-script-cancelling:disabled,
+button.based-script-cancelling label.warning:disabled {
+    filter: none;
+}
+
 .status-bar button.diffs-clean-button:hover,
 .status-bar button.diffs-clean-button:active {
     background: transparent;

@@ -134,6 +134,7 @@ impl AppWindow {
                 pad.save(&self.scratchpad_root, doc.text(), &text)
                     .map_err(|err| format!("Could not save {}: {err}", pad.name()))?;
                 doc.record_saved_text(text);
+                self.clear_edit_for(tab);
             }
         }
         tab.scratchpad_save_failed.set(false);

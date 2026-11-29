@@ -208,6 +208,12 @@ The GitHub Actions workflow runs formatting, clippy with `-D warnings`, the
 unit tests, the ignored smoke test under Xvfb plus a DBus session, and a
 separate `cargo check` on Rust 1.92.
 
+To preview the yellow **Cancelling…** state in the **Run script** popover,
+quit any running Based instance and launch `BASED_PREVIEW_SCRIPT_CANCELLING=1 based`.
+Start a pinned preset, reopen the popover, and click the running row.
+The script is still cancelled immediately; the popover holds the state for
+at least two seconds after the click.
+
 ## Production builds
 
 The committed release profile keeps `lto = "thin"` and leaves symbols in place,
