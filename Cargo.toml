@@ -1,7 +1,7 @@
 [package]
 name = "based"
 version = "1.0.0"
-authors = ["Robert Hewitt (Avernite)"]
+authors = ["Robert Hewitt (avernite)"]
 # The Rust language edition (2015, 2018, 2021, 2024), not a Based edition.
 # The app's own version is the `version` field above.
 edition = "2024"
