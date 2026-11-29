@@ -1245,7 +1245,7 @@ impl ExplorerPanel {
             header.append(&actions_hdr);
 
             let header_labels = Rc::new(vec![
-                (TrashSortColumn::Item, "Item", item_lbl),
+                (TrashSortColumn::Item, "Name", item_lbl),
                 (TrashSortColumn::Location, "Location", loc_lbl),
                 (TrashSortColumn::Deleted, "Deleted", del_lbl),
             ]);

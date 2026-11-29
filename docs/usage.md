@@ -61,7 +61,7 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   changing the sidebar root (direct children show `.` in **Location**).
   Right-clicking any file, folder, `..`, nested **Location**, or breadcrumb
   segment copies its full path. Clicking **Trash** opens a popover listing items in the Linux Trash
-  (`~/.local/share/Trash`) in a sortable table (**Item**, **Location**,
+  (`~/.local/share/Trash`) in a sortable table (**Name**, **Location**,
   **Deleted**, **Actions**) with **Restore**, two-click armed **Delete
   Permanently**, a live **Filter** input (matching item name, location, and
   deletion date), **Open Trash Folder in Sidebar**, and two-click armed **Empty
