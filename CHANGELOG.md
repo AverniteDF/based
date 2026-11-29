@@ -10,8 +10,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Added a Run Script sidebar context menu for installing, making executable,
-  or deleting scripts, with a red square for non-executable scripts and a yellow
-  dot for executable scripts that aren't installed.
+  or deleting scripts. Right-clicking a row selects it and opens the menu.
+  A red square marks non-executable scripts and a yellow dot marks executable
+  scripts that aren't installed.
 
 - Added a trash-can button beside the selected script's title in Run Script,
   with options to move the script to Trash and keep or delete its saved presets.
@@ -103,10 +104,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- Replaced the info emoji in the Run Script header with a document icon for
-  the script authoring guide.
-
-- Replaced the desktop icon with a bold blue **B**.
+- Replaced the desktop icon with a bold blue **B** and displayed it in
+  **About Based** above the refreshed title and version layout.
 
 - Renamed the sidebar to **Folder Sidebar**, removed the duplicate main-menu
   Open Folder item, blended its background against the document background, and
@@ -130,9 +129,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Files (active tab's folder → open Folder Sidebar root → home).
 
 ### Fixed
-
-- Right-clicking a script in Run Script opens its context menu without
-  changing which script is selected.
 
 - Return keyboard focus to the previous work area (active tab editor,
   Find/Replace field, Diff pane, or Folder Sidebar) when closing the **Run

@@ -5,11 +5,11 @@ use adw::prelude::*;
 use crate::ui::toast::{self, ToastKind};
 
 // Version, author and description come from Cargo.toml so they cannot drift.
-const APP_NAME: &str = "Based Text Editor";
+const APP_NAME: &str = "Based";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
-const EASTER_EGG_DESCRIPTION_MARKUP: &str = "“It's a great text editor. The <i>best</i> text editor. A text editor like no one's ever seen.”";
+const EASTER_EGG_DESCRIPTION: &str = "“It's a great text editor. Probably the best text editor. A text editor like no one's ever seen.”";
 const RELEASE_DATE: &str = "November 25, 2026";
 const LICENSE_NAME: &str = "MIT License";
 const LICENSE_URL: &str = "https://opensource.org/licenses/MIT";
@@ -21,8 +21,18 @@ pub fn present(parent: &adw::ApplicationWindow) {
 }
 
 fn build_dialog() -> adw::Dialog {
+    let icon = gtk::Image::from_icon_name(crate::APP_ID);
+    icon.set_pixel_size(96);
+    icon.set_halign(gtk::Align::Center);
+
     let name = gtk::Label::new(Some(APP_NAME));
-    name.add_css_class("title-1");
+    name.add_css_class("about-app-name");
+    let subtitle = gtk::Label::new(Some("Text Editor"));
+    subtitle.add_css_class("title-4");
+    subtitle.add_css_class("dim-label");
+    let branding = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    branding.append(&name);
+    branding.append(&subtitle);
 
     let toast_overlay = adw::ToastOverlay::new();
 
@@ -32,6 +42,7 @@ fn build_dialog() -> adw::Dialog {
     version.add_css_class("suggested-action");
     version.add_css_class("version-pill");
     version.set_halign(gtk::Align::Center);
+    version.set_margin_bottom(12);
     {
         let toast_overlay = toast_overlay.downgrade();
         version.connect_clicked(move |button| {
@@ -46,7 +57,7 @@ fn build_dialog() -> adw::Dialog {
     }
 
     let description = if gtk::glib::random_int_range(0, 10) == 0 {
-        centered_markup_label(EASTER_EGG_DESCRIPTION_MARKUP)
+        centered_label(EASTER_EGG_DESCRIPTION)
     } else {
         centered_label(&format!(
             "{DESCRIPTION}. Review changes without a repository."
@@ -68,7 +79,8 @@ fn build_dialog() -> adw::Dialog {
     content.set_margin_end(24);
     content.set_margin_top(0);
     content.set_margin_bottom(24);
-    content.append(&name);
+    content.append(&icon);
+    content.append(&branding);
     content.append(&version);
     content.append(&description);
     content.append(&released);

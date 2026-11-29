@@ -412,9 +412,10 @@ notes for details and workarounds.
    instead), or indents each selected non-blank line by one space.
    **Shift+Tab** removes one leading space from the selected lines (or the
    current line when nothing is selected).
-- **About Based** (menu) shows everything at once: the version (a blue
-  button; click it to copy the version number), a short description, the
-  release date, the copyright line and the no-warranty / MIT License notice.
+- **About Based** (menu) shows the Based icon above the **Based** title and
+  **Text Editor** subtitle. Click the blue version pill to copy the version
+  number. Below it are a short description, the release date, the copyright
+  line and the no-warranty / MIT License notice.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
   attached to the editor or Diff Mode buffers, so Markdown headings, emphasis,
   code spans and list markers appear literally, and a `.rs`, `.md` or
@@ -931,8 +932,8 @@ document. **Run Script…** remains available while Diff Mode is open.
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
-[Writing Scripts](scripts.md) or click the document icon (**Open the script
-authoring guide**) in the Run Script dialog header.
+[Writing Scripts](scripts.md) or click **ℹ️** (**Open the script authoring
+guide**) in the Run Script dialog header.
 
 ### Discovering and choosing scripts
 
@@ -944,8 +945,8 @@ filename marks a non-executable script; a yellow dot marks an executable
 script that isn't installed. Hover over the marker to see the script's status.
 Non-executable scripts also show a warning in the right-hand pane.
 
-Right-click a script in the list to open its context menu without changing
-the selected script. **Install script**
+Right-click a script in the list to select it and open its context menu.
+**Install script**
 copies a script from outside the Based scripts folder, makes the copy executable
 and selects it. If the filename is already taken, Based asks for a different
 name. **Make executable** appears for non-executable scripts and

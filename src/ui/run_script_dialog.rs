@@ -479,8 +479,11 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         spin.set_value(9.0);
     }
     state.open_script_context_menu(&selected_row, &script_a, 8.0, 8.0);
-    assert_eq!(state.selected_index.get(), Some(1));
-    assert_eq!(state.sidebar_list.selected_row(), Some(beta_row));
+    assert_eq!(state.selected_index.get(), Some(0));
+    assert_eq!(
+        state.sidebar_list.selected_row().as_ref(),
+        Some(&selected_row)
+    );
     let menu = selected_row
         .last_child()
         .unwrap()
@@ -505,7 +508,9 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         "Make executable"
     );
     make_executable.emit_clicked();
-    assert_eq!(state.selected_index.get(), Some(1));
+    assert_eq!(state.selected_index.get(), Some(0));
+    let beta_row = state.sidebar_list.row_at_index(1).unwrap();
+    state.sidebar_list.select_row(Some(&beta_row));
     assert_eq!(state.controls.borrow()[0].value(), FieldValue::Int(9));
     let alpha_row = state.sidebar_list.row_at_index(0).unwrap();
     state.sidebar_list.select_row(Some(&alpha_row));
@@ -795,7 +800,7 @@ impl DialogState {
         let browse_button = gtk::Button::with_label("Browse…");
         let title_label = gtk::Label::new(Some("Run Script"));
         title_label.add_css_class("title");
-        let guide_button = gtk::Button::from_icon_name("text-x-generic-symbolic");
+        let guide_button = gtk::Button::with_label("ℹ️");
         guide_button.add_css_class("flat");
         guide_button.add_css_class("circular");
         guide_button.set_valign(gtk::Align::Center);
@@ -1363,6 +1368,7 @@ impl DialogState {
         x: f64,
         y: f64,
     ) {
+        self.sidebar_list.select_row(Some(row));
         let popover = self.script_actions_popover(path, true);
         popover.set_has_arrow(false);
         popover.set_parent(row);
