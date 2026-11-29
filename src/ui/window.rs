@@ -27,6 +27,7 @@ mod flags;
 mod flash;
 mod focus;
 mod menus;
+mod scratchpad_actions;
 mod search;
 mod status;
 mod tab;
@@ -34,7 +35,7 @@ mod tab;
 mod tests;
 mod theme_keys;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
@@ -135,6 +136,8 @@ pub struct AppWindow {
     open_popover: gtk::PopoverMenu,
     open_recent_rows: RefCell<Vec<menus::RecentRow>>,
     open_location_row: RefCell<Option<menus::OpenLocationRow>>,
+    open_scratchpad_row: OnceCell<gtk::Box>,
+    file_menu: gio::Menu,
     diff_button: gtk::Button,
     copy_button: gtk::Button,
     title_box: gtk::Box,
@@ -150,6 +153,7 @@ pub struct AppWindow {
     closing_tab_force: Cell<bool>,
     persist_settings: bool,
     store: SnapshotStore,
+    scratchpad_root: PathBuf,
     trash_store: TrashStore,
     recent: RecentDocuments,
     running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
@@ -172,17 +176,16 @@ struct PinnedRowWidgets {
 impl AppWindow {
     #[cfg(test)]
     fn with_store(app: &adw::Application, store: SnapshotStore) -> Rc<Self> {
-        let trash_root = store
-            .root()
-            .parent()
-            .unwrap_or_else(|| store.root())
-            .join("trash");
+        let data_root = store.root().parent().unwrap_or_else(|| store.root());
+        let trash_root = data_root.join("trash");
+        let scratchpad_root = data_root.join("scratchpads");
         Self::with_parts(
             app,
             store,
             TrashStore::at(trash_root),
             false,
             RecentDocuments::disabled(),
+            scratchpad_root,
         )
     }
 
@@ -192,6 +195,7 @@ impl AppWindow {
         trash_store: TrashStore,
         persist_settings: bool,
         recent: RecentDocuments,
+        scratchpad_root: PathBuf,
     ) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -256,7 +260,7 @@ impl AppWindow {
         let diff_button = gtk::Button::with_label(REVIEW_LABEL);
         header.pack_end(&diff_button);
 
-        let main_menu = menus::build_main_menu_button();
+        let (main_menu, file_menu) = menus::build_main_menu_button();
         header.pack_end(&main_menu);
 
         let tab_view = adw::TabView::new();
@@ -383,6 +387,8 @@ impl AppWindow {
             open_popover: open_popover.clone(),
             open_recent_rows: RefCell::new(Vec::new()),
             open_location_row: RefCell::new(None),
+            open_scratchpad_row: OnceCell::new(),
+            file_menu,
             diff_button: diff_button.clone(),
             copy_button: copy_button.clone(),
             title_box: title_box.clone(),
@@ -397,6 +403,7 @@ impl AppWindow {
             closing_window: Cell::new(false),
             closing_tab_force: Cell::new(false),
             persist_settings,
+            scratchpad_root,
             store,
             trash_store,
             recent,
@@ -585,6 +592,9 @@ impl AppWindow {
                             .position(|tab| tab.page() == page)
                             .map(|index| tabs.remove(index))
                     };
+                    if let Some(tab) = &removed {
+                        tab.cancel_scratchpad_save();
+                    }
                     if let Some(removed_tab) = &removed
                         && this.tab_popover_tab_id.get() == Some(removed_tab.id)
                     {
@@ -648,6 +658,7 @@ impl AppWindow {
         };
         self.flash.cancel();
         self.update_title_for(&tab);
+        menus::update_save_as_label(&self.file_menu, tab.scratchpad.get().is_some());
         self.update_diff_button();
         self.sync_editing_actions_for(&tab);
         self.update_search_actions();
@@ -678,6 +689,12 @@ impl AppWindow {
         }
         tab.search_bar.set_search_mode(false);
         tab.search_entry.set_text("");
+        let was_scratchpad = tab.scratchpad.take().is_some();
+        if was_scratchpad {
+            tab.cancel_scratchpad_save();
+            tab.scratchpad_save_failed.set(false);
+            tab.page().set_icon(None::<&gio::Icon>);
+        }
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
         tab.untitled_name.borrow_mut().take();
         tab.pending_open.borrow_mut().take();
@@ -698,6 +715,9 @@ impl AppWindow {
         tab.set_baseline_differs(false);
         tab.update_tab_page();
         self.sync_active_tab_chrome();
+        if was_scratchpad {
+            self.set_tab_widget_tooltip_enabled(tab, true);
+        }
         tab.editor_view.grab_focus();
     }
 
@@ -1223,11 +1243,17 @@ impl AppWindow {
     fn set_tab_widget_tooltip_enabled(&self, tab: &DocumentTab, enabled: bool) {
         let root = self.tab_bar.clone().upcast::<gtk::Widget>();
         if let Some(widget) = find_tab_widget(&root, tab.page()) {
-            widget.set_has_tooltip(enabled);
+            widget.set_has_tooltip(enabled && tab.scratchpad.get().is_none());
         }
     }
 
     fn fill_open_menu(self: &Rc<Self>, entries: &[PathBuf]) {
+        let scratchpads = self
+            .open_scratchpad_row
+            .get_or_init(|| self.build_scratchpad_row());
+        if scratchpads.parent().is_some() {
+            self.open_popover.remove_child(scratchpads);
+        }
         let old_rows = std::mem::take(&mut *self.open_recent_rows.borrow_mut());
         for row in old_rows {
             if row.root.parent().is_some() {
@@ -1284,6 +1310,9 @@ impl AppWindow {
             rows.push(row);
         }
         *self.open_recent_rows.borrow_mut() = rows;
+        let _ = self
+            .open_popover
+            .add_child(scratchpads, menus::SCRATCHPADS_ID);
     }
 
     fn remove_recent_entry(self: &Rc<Self>, path: &Path, index: usize) {
@@ -1317,7 +1346,8 @@ impl AppWindow {
         let has_baseline = tab.baseline_exists(&self.store);
 
         let diff_active = tab.diff_active();
-        let suggested = save_as_suggested(has_path);
+        let is_scratchpad = tab.scratchpad.get().is_some();
+        let suggested = !is_scratchpad && save_as_suggested(has_path);
         self.diff_button.set_sensitive(review_enabled(
             has_path,
             has_baseline,
@@ -1333,7 +1363,9 @@ impl AppWindow {
             self.diff_button.remove_css_class("suggested-action");
         }
 
-        let (label, tooltip) = if !has_path {
+        let (label, tooltip) = if is_scratchpad {
+            (scratchpad_actions::SAVE_COPY_LABEL, None)
+        } else if !has_path {
             (SAVE_AS_LABEL, None)
         } else if has_baseline {
             let tooltip = (!diff_active).then_some("Compare with baseline");
@@ -1359,6 +1391,9 @@ impl AppWindow {
         tab.flags.dirty.set(self.dirty_after_edit_for(tab));
         self.update_title_for(tab);
         self.enable_review_on_edit_for(tab);
+        if tab.scratchpad.get().is_some() {
+            self.schedule_scratchpad_save(tab);
+        }
     }
 
     fn enable_review_on_edit_for(&self, tab: &DocumentTab) {
@@ -1444,7 +1479,7 @@ impl AppWindow {
     }
 
     fn dirty_after_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> bool {
-        if tab.doc.borrow().path().is_none() {
+        if tab.doc.borrow().path().is_none() && tab.scratchpad.get().is_none() {
             return tab.editor_buffer.char_count() > 0;
         }
         self.schedule_dirty_check_for(tab);
@@ -1469,7 +1504,7 @@ impl AppWindow {
     fn settle_dirty_for(&self, tab: &DocumentTab) {
         let (dirty, differs) = {
             let doc = tab.doc.borrow();
-            if doc.path().is_none() {
+            if doc.path().is_none() && tab.scratchpad.get().is_none() {
                 return;
             }
             tab.status_state.measure(
@@ -2277,6 +2312,7 @@ fn ensure_window(app: &adw::Application) -> Rc<AppWindow> {
         TrashStore::default(),
         true,
         RecentDocuments::default(),
+        crate::core::fsutil::data_home().join("based/scratchpads"),
     )
 }
 

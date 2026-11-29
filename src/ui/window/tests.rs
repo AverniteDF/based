@@ -12,6 +12,7 @@ use sourceview5::prelude::*;
 use crate::core::indent::IndentOperation;
 use crate::core::inline::ChangeKind;
 use crate::core::recent::RecentDocuments;
+use crate::core::scratchpads::Scratchpad;
 use crate::core::snapshot_store::{LinkMode, SnapshotStore};
 use crate::core::textstats::LineEnding;
 use crate::ui::status_bar::EditMode;
@@ -218,6 +219,7 @@ fn gtk_window_smoke() {
     close_tab_scenario(&app, &dir, &store);
     tab_open_and_new_scenario(&app, &dir, &store);
     recent_menu_scenario(&app, &dir, &store);
+    scratchpad_scenario(&app, &dir, &store);
     open_location_scenario(&app, &dir, &store);
     recent_trash_scenario(&app, &dir, &store);
     per_tab_diff_mode_scenario(&app, &dir, &store);
@@ -3099,23 +3101,127 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     assert!(dirty_tab.flags.dirty.get());
     window.window.destroy();
 
-    // With no recent paths the button still shows the menu, whose only item is
-    // the path row.
+    // With no recent paths the menu still shows the path row and scratchpads.
     let empty = AppWindow::with_parts(
         app,
         store.clone(),
         crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(dir.join("open-location-empty-recent")),
+        dir.join("scratchpads"),
     );
     empty.window.present();
     empty.open_button.emit_clicked();
     assert!(empty.open_popover.is_visible());
     let model = empty.open_popover.menu_model().expect("open menu model");
-    assert_eq!(model.n_items(), 1);
+    assert_eq!(model.n_items(), 2);
     assert!(empty.open_location_row.borrow().is_some());
     empty.open_popover.popdown();
     empty.window.destroy();
+}
+
+fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    let blue = Scratchpad::Blue.path(&window.scratchpad_root);
+    let red = Scratchpad::Red.path(&window.scratchpad_root);
+    assert!(!window.scratchpad_root.exists());
+
+    let click_swatch = |index| {
+        window.open_button.emit_clicked();
+        let row = window.open_scratchpad_row.get().unwrap();
+        assert!(row.is_mapped());
+        let buttons: Vec<_> = std::iter::successors(row.first_child(), gtk::Widget::next_sibling)
+            .map(|widget| widget.downcast::<gtk::Button>().unwrap())
+            .collect();
+        assert_eq!(buttons.len(), Scratchpad::ALL.len());
+        assert!(buttons.iter().all(|button| button.tooltip_text().is_none()));
+        let button: &gtk::Button = &buttons[index];
+        assert!(button.is_focusable());
+        button.emit_clicked();
+        wait_for(|| !window.open_popover.is_visible());
+    };
+
+    click_swatch(3);
+    let tab = window.active_tab();
+    assert_eq!(tab.scratchpad.get(), Some(Scratchpad::Blue));
+    assert!(tab.page().title().is_empty());
+    let tab_tooltip = tab.page().tooltip();
+    assert_eq!(tab_tooltip.as_deref().unwrap_or_default(), "");
+    assert!(tab.page().icon().is_some());
+    let root = window.tab_bar.clone().upcast::<gtk::Widget>();
+    let tab_widget = super::find_tab_widget(&root, tab.page()).unwrap();
+    assert!(!tab_widget.has_tooltip());
+    assert_eq!(window.title_label.text(), "Blue Scratchpad");
+    assert!(!tab.is_empty_untitled());
+    assert!(!window.lookup_simple_action("rename").unwrap().is_enabled());
+    window.enter_diff();
+    assert!(!tab.diff_active());
+
+    tab.flags
+        .with_inserted_line_endings(|| tab.editor_buffer.insert_at_cursor("café\r\nnotes"));
+    assert!(tab.flags.dirty.get());
+    assert!(tab.page().title().is_empty());
+    assert!(window.title_label.text().starts_with('●'));
+    wait_for(|| !tab.flags.dirty.get() && blue.exists());
+    assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes");
+    for (path, mode) in [(&window.scratchpad_root, 0o700), (&blue, 0o600)] {
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);
+    }
+
+    click_swatch(0);
+    let red_tab = window.active_tab();
+    red_tab.editor_buffer.insert_at_cursor("another note");
+    assert_eq!(window.tab_view.n_pages(), 2);
+    click_swatch(3);
+    assert!(Rc::ptr_eq(&tab, &window.active_tab()));
+    assert_eq!(window.tab_view.n_pages(), 2);
+
+    // A failed close preserves the draft and backing file. Exporting the
+    // draft produces an independent file and leaves the scratchpad open.
+    std::fs::write(&blue, "external edit").unwrap();
+    tab.editor_buffer.insert_at_cursor("!");
+    window.request_close_active_tab();
+    let error = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        error.heading().as_deref(),
+        Some("Could not save scratchpad")
+    );
+    error.close();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert!(tab.flags.dirty.get());
+    assert_eq!(std::fs::read_to_string(&blue).unwrap(), "external edit");
+    let copy = dir.join("scratchpad-copy.txt");
+    window.save_as_path_for(&tab, &copy, None);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "café\r\nnotes!");
+    assert_eq!(tab.scratchpad.get(), Some(Scratchpad::Blue));
+    assert!(tab.flags.dirty.get());
+
+    std::fs::write(&blue, "café\r\nnotes").unwrap();
+    window.request_close_active_tab();
+    assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes!");
+    assert_eq!(window.tab_view.n_pages(), 1);
+    red_tab.editor_buffer.insert_at_cursor("!");
+    window.request_close_window();
+    assert_eq!(std::fs::read_to_string(&red).unwrap(), "another note!");
+
+    let reopened = AppWindow::with_store(app, store.clone());
+    assert!(reopened.active_tab().is_empty_untitled());
+    reopened.open_scratchpad(Scratchpad::Blue);
+    assert_eq!(reopened.active_tab().current_text(), "café\r\nnotes!");
+    reopened.active_tab().editor_buffer.set_text("");
+    reopened.request_close_active_tab();
+    assert_eq!(std::fs::read_to_string(&blue).unwrap(), "");
+    assert!(reopened.active_tab().is_empty_untitled());
+    assert!(reopened.active_tab().page().icon().is_none());
+    reopened.window.destroy();
 }
 
 fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
@@ -3131,6 +3237,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
         crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(state.clone()),
+        dir.join("scratchpads"),
     );
     window.window.present();
     AppWindow::open_path(&window, &first_file);
@@ -3157,7 +3264,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     assert!(window.open_popover.is_visible());
     assert!(window.open_button.tooltip_text().is_none());
     let model = window.open_popover.menu_model().expect("open menu model");
-    assert_eq!(model.n_items(), 2);
+    assert_eq!(model.n_items(), 3);
     let label = |menu: &gio::MenuModel, index: i32| {
         menu.item_attribute_value(index, gio::MENU_ATTRIBUTE_LABEL, None)
             .and_then(|value| value.get::<String>())
@@ -3340,6 +3447,7 @@ fn recent_trash_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         crate::core::trash::TrashStore::at(dir.join("trash")),
         false,
         RecentDocuments::at(state.clone()),
+        dir.join("scratchpads"),
     );
     window.window.present();
     AppWindow::open_path(&window, &first_file);

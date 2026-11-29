@@ -22,6 +22,8 @@ never the document.
   wrap, line numbers and configurable content fonts.
 - A recent-documents menu on the header Open button, with up to ten file paths,
   lazy pruning and per-entry deletion.
+- Five color-coded **Scratchpads** in the Open menu, with autosave and text
+  that persists between launches.
 - Full-path title tooltip and a right-click title menu for copying the file name
   or full path.
 - **Per-tab Diff Mode (`F5`)**: compare the live file against a saved baseline,
@@ -76,7 +78,7 @@ versions first. To remove it:
 ./uninstall.sh
 ```
 
-Snapshots and settings under `$XDG_DATA_HOME/based` are left alone.
+Snapshots, scratchpads and settings under `$XDG_DATA_HOME/based` are left alone.
 
 Distribution builds can be made about a third smaller with stripping and fat
 LTO; see [Production builds](docs/development.md#production-builds).
@@ -92,7 +94,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 - **Ctrl+N** opens a new untitled tab (available even while another tab is in
   Diff Mode).
 - **Ctrl+O** opens the file chooser; the header Open button opens a menu with a
-  path field, **Browse…**, and up to ten recent files. Opening a file reuses an
+  path field, **Browse…**, up to ten recent files and five scratchpads. Opening a file reuses an
   untouched empty untitled tab or creates a new tab. Opening a file that is
   already open in another tab focuses that tab; reopening the active tab's own
   file reloads it from disk.

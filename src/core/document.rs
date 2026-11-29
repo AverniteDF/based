@@ -68,6 +68,13 @@ impl Document {
         self.line_ending = line_ending;
     }
 
+    /// Remember the text saved in a document's backing store.
+    pub fn record_saved_text(&mut self, text: String) {
+        self.line_ending = detect_line_ending(&text);
+        self.saved_chars = text.chars().count();
+        self.text = text;
+    }
+
     /// True when `text` is not the text last read from or written to disk.
     /// This is the "is dirty" predicate of a file-backed document. String
     /// comparison checks the length first, so differing sizes are cheap.
@@ -89,9 +96,7 @@ impl Document {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "document has no path"))?;
         ensure_save_size(&text)?;
         atomic_write(&path, &text, false)?;
-        self.line_ending = detect_line_ending(&text);
-        self.saved_chars = text.chars().count();
-        self.text = text;
+        self.record_saved_text(text);
         self.last_mtime = file_mtime(&path).ok();
         Ok(())
     }
@@ -103,9 +108,7 @@ impl Document {
         let canonical = canonical_target(path)?;
         atomic_write(&canonical, &text, false)?;
         self.path = Some(canonical.clone());
-        self.line_ending = detect_line_ending(&text);
-        self.saved_chars = text.chars().count();
-        self.text = text;
+        self.record_saved_text(text);
         self.last_mtime = file_mtime(&canonical).ok();
         Ok(())
     }
@@ -205,7 +208,7 @@ impl Document {
 }
 
 /// Refuse to create a file that the editor would refuse to open again.
-fn ensure_save_size(text: &str) -> io::Result<()> {
+pub(super) fn ensure_save_size(text: &str) -> io::Result<()> {
     if text.len() as u64 > MAX_OPEN_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

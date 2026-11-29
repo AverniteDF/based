@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added five color-coded scratchpads at the bottom of the Open File menu,
+  with swatch-only buttons and tabs. Their text is saved automatically and
+  can be reopened by color after quitting.
+
 - Added a `▲` tab title indicator for accepted changes awaiting confirmation
   in Diff Mode. It appears before the `●` for unsaved document text when both
   apply.

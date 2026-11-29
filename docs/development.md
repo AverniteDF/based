@@ -59,6 +59,7 @@ src/
     relink.rs           ranking of baselines that could be linked
     rename.rs           plan a rename or move (name or path); move a file
                         with its baseline
+    scratchpads.rs      fixed color slots and private plaintext storage
     script_state.rs     persistent Run Script selection, per-script parameter
                         drafts and sandbox overrides (`script-state`)
     scripts.rs          script metadata header parsing, discovery, CLI/env
@@ -88,6 +89,7 @@ src/
                         Baseline and Confirm
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit
+      scratchpad_actions.rs  scratchpad swatches, tab activation and autosave
       flags.rs          DocumentFlags (dirty, read-only, close, external-change,
                         inserted line endings) and scoped loading guards
       flash.rs          FlashState: generation-guarded temporary label, copy-checkmark

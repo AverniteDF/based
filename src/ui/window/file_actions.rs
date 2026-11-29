@@ -22,6 +22,7 @@ use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
 use super::diff_actions::AfterDiscardReview;
+use super::scratchpad_actions::SAVE_COPY_LABEL;
 use super::tab::DocumentTab;
 use super::{AppWindow, add_action, add_string_action, connect_button};
 
@@ -62,10 +63,11 @@ impl AppWindow {
     /// Save As and Rename or Move are unavailable while the active tab is in
     /// Diff Mode. New File and Open File remain enabled because they open tabs.
     pub(super) fn update_file_actions(&self) {
-        let enabled = !self.try_active_tab().is_some_and(|tab| tab.diff_active());
-        for name in ["save-as", "rename"] {
-            self.set_action_enabled(name, enabled);
-        }
+        let tab = self.try_active_tab();
+        let enabled = !tab.as_ref().is_some_and(|tab| tab.diff_active());
+        let is_scratchpad = tab.is_some_and(|tab| tab.scratchpad.get().is_some());
+        self.set_action_enabled("save-as", enabled);
+        self.set_action_enabled("rename", enabled && !is_scratchpad);
         self.update_open_tooltip();
     }
 
@@ -219,6 +221,16 @@ impl AppWindow {
                 return;
             }
         };
+        if document
+            .path()
+            .is_some_and(|path| self.is_scratchpad_storage(path))
+        {
+            self.show_error(
+                "Could not open file",
+                "Open scratchpads from the Open File menu.",
+            );
+            return;
+        }
 
         let active = self.try_active_tab();
         let (tab, after) = match active {
@@ -502,6 +514,17 @@ impl AppWindow {
         tab: &Rc<DocumentTab>,
         then: Option<PendingAction>,
     ) {
+        if tab.scratchpad.get().is_some() {
+            match (self.save_scratchpad(tab), then) {
+                (Ok(()), Some(action)) => self.run_pending_for(tab, action),
+                (Ok(()), None) => self.toast(ToastKind::Success, "Saved"),
+                (Err(err), Some(action)) => {
+                    self.confirm_scratchpad_close_failure(tab, action, &err);
+                }
+                (Err(err), None) => self.show_error("Could not save scratchpad", &err),
+            }
+            return;
+        }
         if tab.doc.borrow().path().is_none() {
             self.save_as_then_for(tab, then);
             return;
@@ -587,6 +610,7 @@ impl AppWindow {
             return;
         }
 
+        let scratchpad = tab.scratchpad.get();
         let initial_name = tab
             .doc
             .borrow()
@@ -594,11 +618,16 @@ impl AppWindow {
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
             .map(ToOwned::to_owned)
+            .or_else(|| scratchpad.map(|pad| format!("{}.txt", pad.name())))
             .or_else(|| tab.untitled_name.borrow().clone())
             .unwrap_or_else(|| "untitled.md".to_string());
 
         let dialog = gtk::FileDialog::builder()
-            .title("Save As")
+            .title(if scratchpad.is_some() {
+                SAVE_COPY_LABEL
+            } else {
+                "Save As"
+            })
             .modal(true)
             .initial_name(&initial_name)
             .build();
@@ -645,6 +674,14 @@ impl AppWindow {
                 return;
             }
         };
+        if self.is_scratchpad_storage(&canonical) {
+            self.cancel_pending_close(then.as_ref());
+            self.show_error(
+                "Could not save",
+                "Choose a location outside Based’s scratchpad storage.",
+            );
+            return;
+        }
         if let Some(owner) = self.tab_for_canonical_path(&canonical)
             && !Rc::ptr_eq(&owner, tab)
         {
@@ -653,6 +690,18 @@ impl AppWindow {
                 "Could not save",
                 "That file is already open in another tab.",
             );
+            return;
+        }
+
+        if tab.scratchpad.get().is_some() {
+            match Document::new().save_as(&canonical, tab.current_text()) {
+                Ok(()) => {
+                    self.refresh_explorer_if_affected(None, Some(&canonical));
+                    self.refresh_explorer_diffs();
+                    self.toast(ToastKind::Success, "Saved a copy");
+                }
+                Err(err) => self.show_error("Could not save a copy", &err.to_string()),
+            }
             return;
         }
 
@@ -781,11 +830,45 @@ impl AppWindow {
         }
     }
 
+    fn confirm_scratchpad_close_failure(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        action: PendingAction,
+        error: &str,
+    ) {
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::ask(
+            &self.window,
+            "Could not save scratchpad",
+            &format!(
+                "{error}\n\nCancel to keep the scratchpad open, or discard its unsaved edits."
+            ),
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("discard", "Discard Unsaved Changes"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "discard" {
+                    this.run_pending_for(&tab, action);
+                } else {
+                    this.cancel_pending_close(Some(&action));
+                }
+            },
+        );
+    }
+
     /// Run `action` once `tab` is saved. A clean tab runs it at once; a dirty
     /// tab shows the appropriate save prompt.
     pub(super) fn require_saved_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, action: PendingAction) {
         if !tab.flags.dirty.get() {
             self.run_pending_for(tab, action);
+            return;
+        }
+        if tab.scratchpad.get().is_some() {
+            self.save_then_for(tab, Some(action));
             return;
         }
 
@@ -864,6 +947,18 @@ impl AppWindow {
     fn continue_window_close_inner(self: &Rc<Self>) -> bool {
         for tab in self.ordered_tabs() {
             if tab.flags.dirty.get() {
+                if tab.scratchpad.get().is_some() {
+                    if let Err(err) = self.save_scratchpad(&tab) {
+                        self.tab_view.set_selected_page(tab.page());
+                        self.confirm_scratchpad_close_failure(
+                            &tab,
+                            PendingAction::CloseWindow,
+                            &err,
+                        );
+                        return false;
+                    }
+                    continue;
+                }
                 self.tab_view.set_selected_page(tab.page());
                 self.require_saved_for(&tab, PendingAction::CloseWindow);
                 return false;
@@ -911,7 +1006,7 @@ impl AppWindow {
 
     /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
     pub(super) fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        if tab.diff_active() {
+        if tab.diff_active() || tab.scratchpad.get().is_some() {
             return;
         }
         let Some(path) = tab.path_for_snapshot() else {
@@ -1005,14 +1100,23 @@ impl AppWindow {
             .and_then(|path| path.parent().map(Path::to_path_buf));
         if let Some(old) = old_path.as_deref()
             && let Ok(planned) = rename::plan(old, input)
-            && let Some(owner) = self.tab_for_canonical_path(&planned)
-            && !std::ptr::eq(tab, owner.as_ref())
         {
-            self.show_error(
-                "Could not rename or move file",
-                "That file is already open in another tab.",
-            );
-            return;
+            if self.is_scratchpad_storage(&planned) {
+                self.show_error(
+                    "Could not rename or move file",
+                    "Choose a location outside Based’s scratchpad storage.",
+                );
+                return;
+            }
+            if let Some(owner) = self.tab_for_canonical_path(&planned)
+                && !std::ptr::eq(tab, owner.as_ref())
+            {
+                self.show_error(
+                    "Could not rename or move file",
+                    "That file is already open in another tab.",
+                );
+                return;
+            }
         }
         let result = {
             let mut doc = tab.doc.borrow_mut();

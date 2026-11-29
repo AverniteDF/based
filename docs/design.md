@@ -238,6 +238,16 @@ volume is reconnected. Removing the final entry deletes the state file. Write
 failures are silent because the list is disposable, and deleting an entry never
 touches the document itself.
 
+### 4.6 Scratchpads
+
+Five fixed color IDs identify independent plaintext documents under
+`$XDG_DATA_HOME/based/scratchpads/`. Scratchpad tabs are opened on demand from
+the Open File popover and have no live document path. Their files are written
+by private atomic replacement, with no direct-write fallback. Autosave
+debounces edits per tab; closing a tab or the window flushes dirty pads and
+requires an explicit decision if a write fails. The backing files are the
+source of truth and do not have baselines. Session startup does not reopen tabs.
+
 ## 5. Key Modules
 
 ### 5.1 Standard Editor Mode

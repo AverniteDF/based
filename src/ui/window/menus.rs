@@ -10,14 +10,16 @@ use gtk::{gio, glib};
 
 use crate::ui::{about_dialog, app_dialog, display_path, find_in_files_dialog};
 
+use super::scratchpad_actions::SAVE_COPY_LABEL;
 use super::{AppWindow, add_action};
 
-pub(super) fn build_main_menu_button() -> gtk::MenuButton {
-    let menu = build_main_menu();
+pub(super) fn build_main_menu_button() -> (gtk::MenuButton, gio::Menu) {
+    let file = build_file_menu();
+    let menu = build_main_menu(&file);
     let button = gtk::MenuButton::new();
     button.set_icon_name("open-menu-symbolic");
     button.set_menu_model(Some(&menu));
-    button
+    (button, file)
 }
 
 impl AppWindow {
@@ -87,16 +89,37 @@ impl AppWindow {
     }
 }
 
-fn build_main_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-
+fn build_file_menu() -> gio::Menu {
     let file = gio::Menu::new();
     file.append(Some("New File"), Some("win.new"));
     file.append(Some("Open…"), Some("win.open"));
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
     file.append(Some("Rename or Move…"), Some("win.rename"));
-    menu.append_section(None, &file);
+    file
+}
+
+pub(super) fn update_save_as_label(file: &gio::Menu, is_scratchpad: bool) {
+    const SAVE_AS_INDEX: i32 = 3;
+    let label = if is_scratchpad {
+        SAVE_COPY_LABEL
+    } else {
+        "Save As…"
+    };
+    if file
+        .item_attribute_value(SAVE_AS_INDEX, "label", Some(glib::VariantTy::STRING))
+        .as_ref()
+        .and_then(glib::Variant::str)
+        != Some(label)
+    {
+        file.remove(SAVE_AS_INDEX);
+        file.insert(SAVE_AS_INDEX, Some(label), Some("win.save-as"));
+    }
+}
+
+fn build_main_menu(file: &gio::Menu) -> gio::Menu {
+    let menu = gio::Menu::new();
+    menu.append_section(None, file);
 
     let data = gio::Menu::new();
     data.append(Some("Manage App…"), Some("win.manage-app"));
@@ -166,6 +189,7 @@ pub(super) fn build_tab_menu(has_path: bool, close_label: Option<&str>) -> gio::
 
 /// The id used for the Open menu's path-entry row.
 pub(super) const OPEN_LOCATION_ID: &str = "open-location";
+pub(super) const SCRATCHPADS_ID: &str = "scratchpads";
 
 /// The id used for a recent entry's custom two-line row.
 pub(super) fn recent_row_id(index: usize) -> String {
@@ -173,16 +197,12 @@ pub(super) fn recent_row_id(index: usize) -> String {
 }
 
 /// The header Open button's menu: a path-entry row first, then recent paths
-/// (custom two-line rows, newest first).
+/// (custom two-line rows, newest first), with Scratchpads at the bottom.
 pub(super) fn build_open_menu(recent: &[PathBuf]) -> gio::Menu {
     let menu = gio::Menu::new();
     let location = gio::MenuItem::new(Some("Open location"), None);
     location.set_attribute_value("custom", Some(&OPEN_LOCATION_ID.to_variant()));
     menu.append_item(&location);
-
-    if recent.is_empty() {
-        return menu;
-    }
 
     let files = gio::Menu::new();
     for (index, path) in recent.iter().enumerate() {
@@ -196,7 +216,14 @@ pub(super) fn build_open_menu(recent: &[PathBuf]) -> gio::Menu {
         item.set_attribute_value("custom", Some(&recent_row_id(index).to_variant()));
         files.append_item(&item);
     }
-    menu.append_section(None, &files);
+    if !recent.is_empty() {
+        menu.append_section(None, &files);
+    }
+    let footer = gio::Menu::new();
+    let scratchpads = gio::MenuItem::new(None, None);
+    scratchpads.set_attribute_value("custom", Some(&SCRATCHPADS_ID.to_variant()));
+    footer.append_item(&scratchpads);
+    menu.append_section(None, &footer);
 
     menu
 }
@@ -625,7 +652,7 @@ mod tests {
             menu.item_attribute_value(index, gio::MENU_ATTRIBUTE_ACTION, None)
                 .and_then(|value| value.get::<String>())
         };
-        let menu = build_main_menu();
+        let menu = build_main_menu(&build_file_menu());
         let section = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(section.n_items(), 1);
         assert_eq!(action(&section, 0).as_deref(), Some("win.manage-app"));
@@ -658,7 +685,7 @@ mod tests {
             menu.item_attribute_value(index, name, None)
                 .and_then(|value| value.get::<String>())
         };
-        let menu = build_main_menu();
+        let menu = build_main_menu(&build_file_menu());
         let file = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(
             attribute(&file, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
@@ -718,7 +745,12 @@ mod tests {
                 .and_then(|value| value.get::<String>())
         };
         let empty = build_open_menu(&[]);
-        assert_eq!(empty.n_items(), 1);
+        assert_eq!(empty.n_items(), 2);
+        let footer = empty.item_link(1, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(
+            attribute(&footer, 0, "custom").as_deref(),
+            Some(SCRATCHPADS_ID)
+        );
         assert_eq!(
             attribute(
                 empty.upcast_ref::<gio::MenuModel>(),
@@ -791,12 +823,17 @@ mod tests {
             );
         }
 
-        assert_eq!(menu.n_items(), 2);
+        assert_eq!(menu.n_items(), 3);
+        let footer = menu.item_link(2, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(
+            attribute(&footer, 0, "custom").as_deref(),
+            Some(SCRATCHPADS_ID)
+        );
     }
 
     #[test]
     fn eol_conversion_is_only_in_the_status_bar_menu() {
-        let menu = build_main_menu();
+        let menu = build_main_menu(&build_file_menu());
         for section in 0..menu.n_items() {
             let section = menu.item_link(section, gio::MENU_LINK_SECTION).unwrap();
             for index in 0..section.n_items() {

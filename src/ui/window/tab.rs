@@ -15,6 +15,7 @@ use gtk::{gio, glib};
 use sourceview5::prelude::*;
 
 use crate::core::document::Document;
+use crate::core::scratchpads::Scratchpad;
 use crate::core::session::DiffSession;
 use crate::core::snapshot_store::SnapshotStore;
 use crate::ui::diff_page::DiffPage;
@@ -60,6 +61,9 @@ pub(super) struct DocumentTab {
     pub(super) search_controls: search::SearchControls,
     pub(super) word_wrap: Cell<bool>,
     pub(super) doc: RefCell<Document>,
+    pub(super) scratchpad: Cell<Option<Scratchpad>>,
+    pub(super) scratchpad_save_timer: RefCell<Option<glib::SourceId>>,
+    pub(super) scratchpad_save_failed: Cell<bool>,
     /// Optional display/suggested name for an untitled document (e.g., timestamped
     /// script output). Cleared when a real file is loaded or saved.
     pub(super) untitled_name: RefCell<Option<String>>,
@@ -152,6 +156,9 @@ impl DocumentTab {
             doc: RefCell::new(Document::new()),
             untitled_name: RefCell::new(None),
             pending_open: RefCell::new(None),
+            scratchpad: Cell::new(None),
+            scratchpad_save_timer: RefCell::new(None),
+            scratchpad_save_failed: Cell::new(false),
             baseline: RefCell::new(BaselineCache::default()),
             baseline_differs: Cell::new(false),
             flags: flags::DocumentFlags::default(),
@@ -203,7 +210,8 @@ impl DocumentTab {
     /// True when this tab holds an untouched, empty, untitled document outside
     /// Diff Mode and can be reused directly for an opened file or script output.
     pub(super) fn is_empty_untitled(&self) -> bool {
-        self.doc.borrow().path().is_none()
+        self.scratchpad.get().is_none()
+            && self.doc.borrow().path().is_none()
             && self.untitled_name.borrow().is_none()
             && self.pending_open.borrow().is_none()
             && self.editor_buffer.char_count() == 0
@@ -213,6 +221,9 @@ impl DocumentTab {
     }
 
     pub(super) fn display_name(&self) -> String {
+        if let Some(pad) = self.scratchpad.get() {
+            return pad.name().to_string();
+        }
         self.doc
             .borrow()
             .path()
@@ -227,6 +238,11 @@ impl DocumentTab {
         let Some(page) = self.page.get() else {
             return;
         };
+        if self.scratchpad.get().is_some() {
+            page.set_title("");
+            page.set_tooltip("");
+            return;
+        }
         let name = self.display_name();
         let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
             (true, true) => "▲ ●  ",
