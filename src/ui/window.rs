@@ -300,6 +300,7 @@ impl AppWindow {
             let folder_owner = explorer_owner.clone();
             let diffs_owner = explorer_owner.clone();
             let action_owner = explorer_owner.clone();
+            let popover_owner = explorer_owner.clone();
             ExplorerPanel::new(
                 trash_store.clone(),
                 recent_folders,
@@ -328,6 +329,15 @@ impl AppWindow {
                 move |action| {
                     if let Some(this) = action_owner.borrow().as_ref().and_then(Weak::upgrade) {
                         this.handle_explorer_action(action);
+                    }
+                },
+                move |popover| {
+                    if let Some(this) = popover_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        Self::connect_popover_focus(
+                            &this,
+                            popover,
+                            this.focus_action_chosen.clone(),
+                        );
                     }
                 },
             )
@@ -1099,8 +1109,12 @@ impl AppWindow {
 
     fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
-        let has_other_tabs = self.tabs.borrow().len() > 1;
-        if !has_path && !has_other_tabs {
+        let has_other_saved = self
+            .tabs
+            .borrow()
+            .iter()
+            .any(|other| other.id != tab.id && other.can_close_as_saved_tab());
+        if !has_path && !has_other_saved {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1116,12 +1130,9 @@ impl AppWindow {
         {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
-        let has_other_saved = self.tabs.borrow().iter().any(|other| {
-            other.id != tab.id && !other.flags.dirty.get() && !other.has_accepted_diff()
-        });
         self.set_action_enabled("close-other-saved-tabs", has_other_saved);
         self.tab_popover
-            .set_menu_model(Some(&menus::build_tab_menu(has_path, has_other_tabs)));
+            .set_menu_model(Some(&menus::build_tab_menu(has_path, has_other_saved)));
         self.tab_popover_tab_id.set(Some(tab.id));
         self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
@@ -1168,7 +1179,7 @@ impl AppWindow {
             .tabs
             .borrow()
             .iter()
-            .filter(|tab| tab.id != keep_id && !tab.flags.dirty.get() && !tab.has_accepted_diff())
+            .filter(|tab| tab.id != keep_id && tab.can_close_as_saved_tab())
             .cloned()
             .collect();
         let active_will_close = active_id.is_some_and(|id| to_close.iter().any(|t| t.id == id));

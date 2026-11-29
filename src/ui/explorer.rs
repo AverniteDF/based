@@ -139,6 +139,7 @@ impl ExplorerPanel {
         on_select_folder: impl Fn(&Path) + 'static,
         on_list_diffs: impl Fn(&Path) -> FolderBaselineStatus + 'static,
         on_action: impl Fn(ExplorerAction) + 'static,
+        on_folder_context_menu: impl Fn(&gtk::Popover) + 'static,
     ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-panel");
@@ -471,7 +472,7 @@ impl ExplorerPanel {
                 });
                 let on_action = this.on_action.clone();
                 let copy_path = root.clone();
-                crate::ui::popup_copy_path_menu(
+                let popover = crate::ui::build_copy_path_popover(
                     &button,
                     x,
                     y,
@@ -487,6 +488,8 @@ impl ExplorerPanel {
                     },
                     Some(("Open in Terminal", terminal)),
                 );
+                on_folder_context_menu(popover.upcast_ref());
+                popover.popup();
             });
             folder_button.add_controller(right_click);
         }

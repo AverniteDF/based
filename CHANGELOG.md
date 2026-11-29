@@ -132,6 +132,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Restored keyboard focus after closing the Folder button's context menu.
+- Hide **Close other saved tabs** when no other clean, file-backed tabs can
+  be closed, and leave untitled tabs open.
+
 - Return keyboard focus to the previous work area (active tab editor,
   Find/Replace field, Diff pane, or Folder Sidebar) when closing the **Run
   script** popover, Folder Sidebar **Search** popover, EOL conversion popover,

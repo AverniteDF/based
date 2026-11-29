@@ -98,12 +98,12 @@ fn suppress_subtree_tooltips(
     saved
 }
 
-/// Open a native right-click context menu (`Copy file name` / `Copy folder name`
+/// Build a native right-click context menu (`Copy file name` / `Copy folder name`
 /// and `Copy full path`) anchored at `(x, y)` inside `parent`. Copies the chosen
 /// text to the display clipboard and calls `on_copied`. An optional action
 /// appears in a separate section below the copy actions. Tooltips inside
 /// `parent` are suppressed while the menu is open and restored when it closes.
-pub(crate) fn popup_copy_path_menu(
+pub(crate) fn build_copy_path_popover(
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
     x: f64,
     y: f64,
@@ -111,7 +111,7 @@ pub(crate) fn popup_copy_path_menu(
     is_dir: bool,
     on_copied: impl Fn(CopyPathKind) + 'static,
     trailing_action: Option<(&str, gtk::gio::SimpleAction)>,
-) {
+) -> gtk::PopoverMenu {
     use gtk::prelude::*;
     use gtk::{gio, glib};
     use std::rc::Rc;
@@ -194,7 +194,7 @@ pub(crate) fn popup_copy_path_menu(
         });
     });
 
-    popover.popup();
+    popover
 }
 
 /// Attach a right-click `Copy file/folder name` + `Copy full path` menu to `widget`.
@@ -217,7 +217,7 @@ pub(crate) fn attach_copy_path_menu(
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let cb = on_copied.clone();
-        popup_copy_path_menu(&target, x, y, &path, is_dir, move |kind| cb(kind), None);
+        build_copy_path_popover(&target, x, y, &path, is_dir, move |kind| cb(kind), None).popup();
     });
     widget.add_controller(right_click);
 }

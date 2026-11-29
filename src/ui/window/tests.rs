@@ -196,7 +196,7 @@ fn gtk_window_smoke() {
     crate::ui::app_dialog::snapshots_tab::link_buttons_smoke(&store, &dir);
     gobject_cycles_scenario();
     transient_focus_scenario(&app, &store);
-    context_menu_focus_scenario(&app, &store);
+    context_menu_focus_scenario(&app, &dir, &store);
     trim_whitespace_scenario(&app, &store);
     gutter_selection_scenario(&app, store.clone());
     editing_scenario(&app, &dir, &store);
@@ -1804,7 +1804,7 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.window.destroy();
 }
 
-fn context_menu_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
+fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
     window.window.present();
     wait_for(|| window.window.is_mapped());
@@ -1835,6 +1835,30 @@ fn context_menu_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.
     window.open_button.grab_focus();
+    assert!(!editor_focused());
+    wait_for(editor_focused);
+
+    window.set_explorer_folder(dir);
+    let button = &window.explorer.folder_button;
+    wait_for(|| button.is_mapped());
+    let controllers = button.observe_controllers();
+    let right_click = (0..controllers.n_items())
+        .filter_map(|index| {
+            controllers
+                .item(index)?
+                .downcast::<gtk::GestureClick>()
+                .ok()
+        })
+        .find(|gesture| gesture.button() == gtk::gdk::BUTTON_SECONDARY)
+        .unwrap();
+    assert!(editor_focused());
+    right_click.emit_by_name::<()>("pressed", &[&1_i32, &8.0_f64, &8.0_f64]);
+    let folder_menu = std::iter::successors(button.first_child(), |widget| widget.next_sibling())
+        .find_map(|widget| widget.downcast::<gtk::PopoverMenu>().ok())
+        .unwrap();
+    wait_for(|| folder_menu.is_mapped());
+    folder_menu.popdown();
+    button.grab_focus();
     assert!(!editor_focused());
     wait_for(editor_focused);
     window.window.destroy();
@@ -2864,23 +2888,37 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     hide_tab_menu();
     window.set_explorer_visible(false);
 
-    // "Close other saved tabs" on tab_a closes clean other tabs (tab_untitled)
-    // while preserving tab_a and dirty tab_b.
+    // An untitled tab and a dirty saved tab don't offer anything to close.
     tab_b.editor_buffer.set_text("dirty b\n");
     assert!(tab_b.flags.dirty.get());
-    assert!(window.open_tab_menu_at(header_x, header_y));
-    wait_for(|| window.tab_popover.is_visible());
-    window
+    show_tab_menu();
+    let close_other = window
         .window
         .lookup_action("close-other-saved-tabs")
-        .unwrap()
-        .activate(None);
-    window.tab_popover.popdown();
-    wait_for(|| !window.tab_popover.is_visible());
-    assert_eq!(window.tab_view.n_pages(), 2);
+        .unwrap();
+    assert!(!close_other.is_enabled());
+    assert!(
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Close other saved tabs")
+            .is_none()
+    );
+    hide_tab_menu();
+
+    // Only the other clean, file-backed tab closes; the untitled tab stays.
+    let path_c = dir.join("tab-menu-c.md");
+    std::fs::write(&path_c, "c\n").unwrap();
+    window.tab_view.set_selected_page(tab_a.page());
+    AppWindow::open_path(&window, &path_c);
+    let tab_c = window.active_tab();
+    assert_ne!(tab_c.id, tab_a.id);
+    show_tab_menu();
+    assert!(close_other.is_enabled());
+    close_other.activate(None);
+    hide_tab_menu();
+    assert_eq!(window.tab_view.n_pages(), 3);
     assert!(window.tab_by_id(tab_a.id).is_some());
     assert!(window.tab_by_id(tab_b.id).is_some());
-    assert!(window.tab_by_id(tab_untitled.id).is_none());
+    assert!(window.tab_by_id(tab_untitled.id).is_some());
+    assert!(window.tab_by_id(tab_c.id).is_none());
 
     window.window.destroy();
 }

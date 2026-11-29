@@ -16,9 +16,10 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
-  button's checkmark with no toast), then **Close other saved tabs** (when
-  more than one tab is open, closing every other tab without unsaved edits
-  or uncommitted review changes). **Open folder in sidebar** comes last on
+  button's checkmark with no toast), then **Close other saved tabs** (shown
+  only if another file-backed tab has no unsaved edits or uncommitted review
+  changes). It closes all such tabs and leaves untitled tabs open.
+  **Open folder in sidebar** comes last on
   saved tabs and shows the clicked tab's containing folder without switching
   tabs. It is omitted when the sidebar is already visible at that exact
   folder. The menu hides that tab's tooltip while open and returns focus to
@@ -43,7 +44,8 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   subdirectory, or recent folder copies its full path), a path entry with **Browse…** (`Shift+Ctrl+O`),
   and up to ten recent folders with per-entry remove buttons). Right-clicking
   the current-folder button opens a context menu with **Copy folder name**,
-  **Copy full path**, and **Open in Terminal** for that folder.
+  **Copy full path**, and **Open in Terminal** for that folder. Closing this
+  menu returns keyboard focus to the previously focused work area.
   The top bar also has a collapse (`<`) button. The lazy-loading file tree is
   in the middle
   (automatically checking for folder changes every few seconds while open), and

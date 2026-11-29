@@ -296,6 +296,10 @@ impl DocumentTab {
             .is_some_and(DiffSession::baseline_changed)
     }
 
+    pub(super) fn can_close_as_saved_tab(&self) -> bool {
+        self.doc.borrow().path().is_some() && !self.flags.dirty.get() && !self.has_accepted_diff()
+    }
+
     /// Forget the cached baseline so the next update reads the snapshot again.
     pub(super) fn invalidate_baseline_cache(&self) {
         let mut cache = self.baseline.borrow_mut();
