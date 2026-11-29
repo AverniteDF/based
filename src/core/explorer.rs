@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -631,14 +632,46 @@ pub fn open_terminal_in(dir: &Path) -> Result<(), String> {
     let Some(bin) = resolve_terminal_binary(terminal_env.as_deref(), path_env.as_deref()) else {
         return Err("No terminal emulator found. Install one or set $TERMINAL.".to_string());
     };
-    Command::new(&bin)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    terminal_command(&bin, dir)
+        .and_then(|mut command| {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        })
         .map(|_| ())
         .map_err(|err| format!("Could not open {}: {err}", bin.display()))
+}
+
+fn terminal_command(bin: &Path, dir: &Path) -> io::Result<Command> {
+    let mut command = Command::new(bin);
+    command.current_dir(dir);
+    let resolved = bin.canonicalize();
+    if resolved
+        .as_deref()
+        .unwrap_or(bin)
+        .ends_with("garcon-terminal-handler")
+    {
+        // ChromeOS opens a host terminal, which doesn't inherit this process's
+        // working directory. Pass the path as an argument to the guest shell.
+        let directory = std::path::absolute(dir)?;
+        let directory = directory.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ChromeOS Terminal requires a UTF-8 folder path",
+            )
+        })?;
+        command.args([
+            "--",
+            "/bin/sh",
+            "-c",
+            r#"cd -- "$1" && exec "${SHELL:-/bin/sh}" -i"#,
+            "based-open-terminal",
+            directory,
+        ]);
+    }
+    Ok(command)
 }
 
 #[cfg(test)]
@@ -1139,5 +1172,29 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chromeos_terminal_gets_the_directory_as_an_argument() {
+        let dir = temp_dir("terminal-directory");
+        let folder = dir.join("folder with spaces and 'quotes'");
+        fs::create_dir(&folder).unwrap();
+        let handler = dir.join("garcon-terminal-handler");
+        fs::write(&handler, "").unwrap();
+        let alternative = dir.join("x-terminal-emulator");
+        std::os::unix::fs::symlink(&handler, &alternative).unwrap();
+
+        let command = terminal_command(&alternative, &folder).unwrap();
+        assert_eq!(command.get_program(), alternative.as_os_str());
+        assert_eq!(command.get_current_dir(), Some(folder.as_path()));
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(&args[..3], ["--", "/bin/sh", "-c"]);
+        assert_eq!(args.last(), Some(&folder.as_os_str()));
+
+        let command = terminal_command(&dir.join("xterm"), &folder).unwrap();
+        assert_eq!(command.get_current_dir(), Some(folder.as_path()));
+        assert_eq!(command.get_args().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

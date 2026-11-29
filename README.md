@@ -119,6 +119,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `F4` | Manage App… |
 | `F5` | Review Changes (Diff Mode) |
 | `F6` | Run Script… |
+| `Ctrl+T` | Open Terminal |
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |
 | `F3` / `Shift+F3` | Next / Previous match |

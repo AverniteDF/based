@@ -16,15 +16,18 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   prefix. Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
-  button's checkmark with no toast) and **Close other saved tabs** (when more
-  than one tab is open, closing every other tab without unsaved edits or
-  uncommitted review changes), hiding that tab's tooltip while the menu is
-  showing and returning focus to the active document when closed (a sole
-  untitled tab has no tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
-  reviewing); closing the sole remaining tab (saved or untitled) clears it in
-  place to a fresh empty untitled tab without tab-bar transition flicker. **Ctrl+Q** or closing the
-  window steps sequentially through each dirty tab or tab with uncommitted
-  accepted review changes.
+  button's checkmark with no toast), then **Close other saved tabs** (when
+  more than one tab is open, closing every other tab without unsaved edits
+  or uncommitted review changes). **Open folder in sidebar** comes last on
+  saved tabs and shows the clicked tab's containing folder without switching
+  tabs. It is omitted when the sidebar is already visible at that exact
+  folder. The menu hides that tab's tooltip while open and returns focus to
+  the active document when closed (a sole untitled tab has no tooltip or
+  menu). **Ctrl+W** closes only the active tab (prompting if dirty or
+  reviewing); closing the sole remaining tab clears it in place to a fresh
+  empty untitled tab without tab-bar transition flicker. **Ctrl+Q** or
+  closing the window steps sequentially through each dirty tab or tab with
+  uncommitted accepted review changes.
 - **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
   **Main Menu → Folder Sidebar** before a folder has been chosen opens an **Open
@@ -45,8 +48,8 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   hollow `△` when no files under the folder have baselines, a green `▲` when all
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
-  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, **Open Terminal**, and **Trash**
-  buttons. Clicking **Open Terminal** launches your terminal emulator (`$TERMINAL`, `x-terminal-emulator`, or an installed Linux terminal) in the current sidebar folder. Clicking **Search** opens a popover with clickable
+  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
+  buttons. Clicking **Search** opens a popover with clickable
   horizontal path breadcrumbs at the top, a sortable table (**Name**,
   **Location**, **Size**, **Modified**, always grouping folders before files)
   with a pinned `..` parent-folder row, a
@@ -106,8 +109,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   multi-item actions (**Open** when all selected items are files, **Cut**,
   **Copy**, **Restore** in Trash, and armed **Delete N items** / **Delete N
   items permanently**).
-  Right-clicking a folder adds **Open as Root**, **Find in Folder…**, **New
-  File…**, and **New Folder…**; right-clicking empty space in the list opens a
+  Right-clicking a folder adds **Open as Root**, **Open in Terminal**,
+  **Find in Folder…**, **New File…**, and **New Folder…**. **Open in Terminal**
+  uses the clicked folder. Right-clicking empty space in the list opens a
   **New File…** / **New Folder…** popover (plus **Paste** and **Collapse All**
   when applicable) for the root folder. When the sidebar list has focus,
   **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
@@ -929,6 +933,12 @@ Press **F6** or choose **Run Script…** in the main menu to run an
 executable script and open its output in Based. An empty untitled window is
 reused; otherwise output opens in a new window without modifying the current
 document. **Run Script…** remains available while Diff Mode is open.
+
+**Open Terminal** (`Ctrl+T`) is just below **Run Script…** in the main menu.
+It opens the terminal in the Folder Sidebar's current folder, or, if no
+sidebar folder is set, in the active file's folder or your home folder.
+Based uses `$TERMINAL`, `x-terminal-emulator`, or another installed Linux terminal.
+On ChromeOS, Based passes the folder to the host Terminal explicitly.
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see

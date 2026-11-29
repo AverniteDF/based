@@ -342,6 +342,23 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     window.explorer.item_popover.popdown();
     wait_for(|| !window.explorer.item_popover.is_visible());
 
+    window
+        .explorer
+        .selection_model()
+        .unwrap()
+        .select_item(0, true);
+    assert!(window.explorer.open_context_popover_for_selected());
+    wait_for(|| window.explorer.item_popover.is_visible());
+    let folder_menu = window.explorer.item_popover.child().unwrap();
+    let open_as_root = find_response_button(&folder_menu, "Open as Root").unwrap();
+    let open_in_terminal = find_response_button(&folder_menu, "Open in Terminal").unwrap();
+    assert_eq!(
+        open_as_root.next_sibling(),
+        Some(open_in_terminal.upcast::<gtk::Widget>())
+    );
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+
     // Right-clicking empty space below the rows opens the New File / New Folder popover.
     let (scroller_w, scroller_h) = window.explorer.scroller_size_for_test();
     assert!(
@@ -2799,6 +2816,54 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
         "copying the tab full path must not show a toast"
     );
 
+    let show_tab_menu = || {
+        assert!(window.open_tab_menu_for(&tab_a, header_x, header_y));
+        wait_for(|| window.tab_popover.is_visible());
+    };
+    let hide_tab_menu = || {
+        window.tab_popover.popdown();
+        wait_for(|| !window.tab_popover.is_visible());
+    };
+    let open_folder = window
+        .window
+        .lookup_action("open-tab-folder-in-sidebar")
+        .unwrap();
+    let parent = dir.canonicalize().unwrap();
+    assert!(!window.explorer.root.is_visible());
+    show_tab_menu();
+    assert!(open_folder.is_enabled());
+    open_folder.activate(None);
+    assert!(window.explorer.root.is_visible());
+    assert_eq!(
+        window.explorer.root_folder().as_deref(),
+        Some(parent.as_path())
+    );
+    assert!(!open_folder.is_enabled());
+    hide_tab_menu();
+
+    let model = window.explorer.selection_model().unwrap();
+    window.set_explorer_visible(false);
+    show_tab_menu();
+    assert!(open_folder.is_enabled());
+    open_folder.activate(None);
+    assert!(window.explorer.root.is_visible());
+    assert_eq!(window.explorer.selection_model().unwrap(), model);
+    hide_tab_menu();
+
+    let other_folder = dir.join("tab-menu-other-folder");
+    std::fs::create_dir(&other_folder).unwrap();
+    window.set_explorer_folder(&other_folder);
+    show_tab_menu();
+    assert!(open_folder.is_enabled());
+    open_folder.activate(None);
+    assert_eq!(
+        window.explorer.root_folder().as_deref(),
+        Some(parent.as_path())
+    );
+    assert_eq!(window.active_tab().id, tab_untitled.id);
+    hide_tab_menu();
+    window.set_explorer_visible(false);
+
     // "Close other saved tabs" on tab_a closes clean other tabs (tab_untitled)
     // while preserving tab_a and dirty tab_b.
     tab_b.editor_buffer.set_text("dirty b\n");
@@ -3389,7 +3454,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.set_explorer_folder(&root);
     let canonical_root = root.canonicalize().unwrap();
     assert!(window.explorer.root.is_visible());
-    assert_eq!(window.default_search_folder(), canonical_root);
+    assert_eq!(window.default_folder(), canonical_root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
     assert_eq!(window.explorer.diffs_text(), "△");
     assert!(!window.explorer.diffs_is_dirty());

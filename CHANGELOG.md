@@ -17,10 +17,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Added a trash-can button beside the selected script's title in Run Script,
   with options to move the script to Trash and keep or delete its saved presets.
 
-- Added an **Open Terminal** button (`utilities-terminal-symbolic`) to the left
-  of **Trash** in the Folder Sidebar status bar that launches a terminal
-  emulator (`$TERMINAL`, `x-terminal-emulator`, or an installed Linux terminal)
-  in the current sidebar folder.
+- Added **Open folder in sidebar** at the end of saved tabs' context menus.
+  It opens the containing folder without switching tabs and is omitted if
+  the sidebar is already open at that folder.
+- Added **Open Terminal** (`Ctrl+T`) below **Run Script…** in the main menu and
+  **Open in Terminal** below **Open as Root** in the sidebar's folder context
+  menu. Both open ChromeOS Terminal in the requested folder.
 - Added a **Search** button (`system-search-symbolic`) to
   the left of **Hidden Files** in the Folder Sidebar status bar that opens a
   sortable, filterable table popover (**Name**, **Location**, **Size**,

@@ -39,7 +39,7 @@ impl AppWindow {
             );
         });
         add_action(window, this, "find-in-files", |this| {
-            let folder = this.default_search_folder();
+            let folder = this.default_folder();
             let query = this.short_editor_selection();
             let weak = Rc::downgrade(this);
             find_in_files_dialog::present(
@@ -56,6 +56,9 @@ impl AppWindow {
         add_action(window, this, "run-script", |this| {
             this.open_run_script_dialog(None);
         });
+        add_action(window, this, "open-terminal", |this| {
+            this.open_terminal_in(&this.default_folder());
+        });
         add_action(window, this, "about", |this| {
             about_dialog::present(&this.window)
         });
@@ -66,6 +69,9 @@ impl AppWindow {
         });
         add_action(window, this, "copy-tab-full-path", |this| {
             this.copy_tab_full_path()
+        });
+        add_action(window, this, "open-tab-folder-in-sidebar", |this| {
+            this.open_tab_folder_in_sidebar()
         });
         add_action(window, this, "close-other-saved-tabs", |this| {
             this.close_other_saved_tabs()
@@ -107,6 +113,7 @@ fn build_main_menu() -> gio::Menu {
 
     let scripts = gio::Menu::new();
     scripts.append(Some("Run Script…"), Some("win.run-script"));
+    scripts.append(Some("Open Terminal"), Some("win.open-terminal"));
     menu.append_section(None, &scripts);
 
     let app = gio::Menu::new();
@@ -146,6 +153,16 @@ pub(super) fn build_tab_menu(has_path: bool, has_other_tabs: bool) -> gio::Menu 
             Some("win.close-other-saved-tabs"),
         );
         menu.append_section(None, &close);
+    }
+    if has_path {
+        let folder = gio::Menu::new();
+        let item = gio::MenuItem::new(
+            Some("Open folder in sidebar"),
+            Some("win.open-tab-folder-in-sidebar"),
+        );
+        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        folder.append_item(&item);
+        menu.append_section(None, &folder);
     }
     menu
 }
@@ -434,6 +451,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.enter-diff", &["F5"]);
     app.set_accels_for_action("win.manage-app", &["F4"]);
     app.set_accels_for_action("win.run-script", &["F6"]);
+    app.set_accels_for_action("win.open-terminal", &["<Ctrl>t"]);
     app.set_accels_for_action("win.find", &["<Ctrl>f"]);
     app.set_accels_for_action("win.find-in-files", &["<Ctrl><Shift>f"]);
     app.set_accels_for_action("win.find-next", &["F3"]);
@@ -624,8 +642,9 @@ mod tests {
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(scripts.n_items(), 1);
+        assert_eq!(scripts.n_items(), 2);
         assert_eq!(action(&scripts, 0).as_deref(), Some("win.run-script"));
+        assert_eq!(action(&scripts, 1).as_deref(), Some("win.open-terminal"));
 
         let app = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
         assert!(app.n_items() >= 3);

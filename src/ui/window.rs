@@ -767,7 +767,7 @@ impl AppWindow {
             .map(|tab| tab.buffer_text().to_string())
     }
 
-    pub(super) fn default_search_folder(&self) -> PathBuf {
+    pub(super) fn default_folder(&self) -> PathBuf {
         if let Some(root) = self.explorer.root_folder() {
             return root;
         }
@@ -831,6 +831,7 @@ impl AppWindow {
         }
         self.explorer.root.set_visible(visible);
         self.explorer.set_auto_refresh(visible);
+        self.update_tab_folder_action();
         if let Some(action) = self.lookup_simple_action("toggle-explorer") {
             action.set_state(&visible.to_variant());
         }
@@ -1122,10 +1123,36 @@ impl AppWindow {
         self.tab_popover
             .set_menu_model(Some(&menus::build_tab_menu(has_path, has_other_tabs)));
         self.tab_popover_tab_id.set(Some(tab.id));
+        self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.tab_popover.set_pointing_to(Some(&rect));
         self.tab_popover.popup();
         true
+    }
+
+    fn tab_menu_folder(&self) -> Option<PathBuf> {
+        let tab = self.tab_by_id(self.tab_popover_tab_id.get()?)?;
+        let path = tab.path_for_snapshot()?;
+        path.parent().map(Path::to_path_buf)
+    }
+
+    fn update_tab_folder_action(&self) {
+        let enabled = self.tab_menu_folder().is_some_and(|folder| {
+            !self.explorer.root.is_visible()
+                || self.explorer.root_folder().as_deref() != Some(folder.as_path())
+        });
+        self.set_action_enabled("open-tab-folder-in-sidebar", enabled);
+    }
+
+    pub(super) fn open_tab_folder_in_sidebar(&self) {
+        let Some(folder) = self.tab_menu_folder() else {
+            return;
+        };
+        if self.explorer.root_folder().as_deref() == Some(folder.as_path()) {
+            self.set_explorer_visible(true);
+        } else {
+            self.set_explorer_folder(&folder);
+        }
     }
 
     pub(super) fn close_other_saved_tabs(&self) {
