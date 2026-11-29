@@ -30,7 +30,7 @@ pub(super) enum AfterDiscardReview {
 
 fn discard_review_body(target: AfterDiscardReview) -> String {
     let action = match target {
-        AfterDiscardReview::ReturnToEditor => "return to editor",
+        AfterDiscardReview::ReturnToEditor => "return to editing",
         AfterDiscardReview::CloseTab(_) => "close this tab",
         AfterDiscardReview::CloseWindow => "continue quitting",
     };
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn discard_review_bodies_name_the_target_action() {
         for (target, action) in [
-            (AfterDiscardReview::ReturnToEditor, "return to editor"),
+            (AfterDiscardReview::ReturnToEditor, "return to editing"),
             (AfterDiscardReview::CloseTab(1), "close this tab"),
             (AfterDiscardReview::CloseWindow, "continue quitting"),
         ] {

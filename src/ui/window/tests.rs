@@ -2910,13 +2910,40 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     AppWindow::open_path(&window, &path_c);
     let tab_c = window.active_tab();
     assert_ne!(tab_c.id, tab_a.id);
+    let has_tab_menu_item =
+        |label| context_menu_model_button(window.tab_popover.upcast_ref(), label).is_some();
     show_tab_menu();
     assert!(close_other.is_enabled());
+    assert!(has_tab_menu_item("Close other saved tabs"));
+    hide_tab_menu();
+
+    // Pending review changes only affect the label when they would prevent
+    // closing an otherwise clean tab.
+    window.tab_view.set_selected_page(tab_b.page());
+    store
+        .write_for_canonical(&path_b.canonicalize().unwrap(), tab_b.doc.borrow().text())
+        .unwrap();
+    window.enter_diff();
+    window.focus_relative(1);
+    window.accept_focused();
+    assert!(tab_b.has_accepted_diff());
+    show_tab_menu();
+    assert!(has_tab_menu_item("Close other saved tabs"));
+    hide_tab_menu();
+
+    window.persist(None).unwrap();
+    assert!(!tab_b.flags.dirty.get());
+    show_tab_menu();
+    assert!(has_tab_menu_item(
+        "Close other saved tabs without unconfirmed changes"
+    ));
+    assert!(!has_tab_menu_item("Close other saved tabs"));
     close_other.activate(None);
     hide_tab_menu();
     assert_eq!(window.tab_view.n_pages(), 3);
     assert!(window.tab_by_id(tab_a.id).is_some());
     assert!(window.tab_by_id(tab_b.id).is_some());
+    assert!(tab_b.has_accepted_diff());
     assert!(window.tab_by_id(tab_untitled.id).is_some());
     assert!(window.tab_by_id(tab_c.id).is_none());
 
@@ -6749,7 +6776,7 @@ fn review_exit_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     assert!(
         dialog
             .body()
-            .contains("Accepted changes aren't confirmed yet. Discard them and return to editor?")
+            .contains("Accepted changes aren't confirmed yet. Discard them and return to editing?")
     );
     assert!(find_response_button(dialog.upcast_ref(), "Discard and End Review").is_some());
     find_response_button(dialog.upcast_ref(), "Cancel")

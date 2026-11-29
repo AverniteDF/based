@@ -138,7 +138,7 @@ pub(super) fn build_title_menu() -> gio::Menu {
 }
 
 /// Context menu for a tab header in the tab bar.
-pub(super) fn build_tab_menu(has_path: bool, has_other_saved: bool) -> gio::Menu {
+pub(super) fn build_tab_menu(has_path: bool, close_label: Option<&str>) -> gio::Menu {
     let menu = gio::Menu::new();
     if has_path {
         let copy = gio::Menu::new();
@@ -146,12 +146,9 @@ pub(super) fn build_tab_menu(has_path: bool, has_other_saved: bool) -> gio::Menu
         copy.append(Some("Copy full path"), Some("win.copy-tab-full-path"));
         menu.append_section(None, &copy);
     }
-    if has_other_saved {
+    if let Some(label) = close_label {
         let close = gio::Menu::new();
-        close.append(
-            Some("Close other saved tabs"),
-            Some("win.close-other-saved-tabs"),
-        );
+        close.append(Some(label), Some("win.close-other-saved-tabs"));
         menu.append_section(None, &close);
     }
     if has_path {

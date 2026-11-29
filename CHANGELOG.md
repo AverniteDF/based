@@ -138,7 +138,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Restored keyboard focus after closing the Folder button's context menu.
 - Hide **Close other saved tabs** when no other clean, file-backed tabs can
-  be closed, and leave untitled tabs open.
+  be closed, and leave untitled tabs open. Use **Close other saved tabs without
+  unconfirmed changes** when an otherwise clean tab is skipped because it has
+  unconfirmed accepted changes.
+- Clarified the Diff Mode discard prompt when returning to editing.
 
 - Return keyboard focus to the previous work area (active tab editor,
   Find/Replace field, Diff pane, or Folder Sidebar) when closing the **Run

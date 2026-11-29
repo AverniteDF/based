@@ -22,6 +22,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   button's checkmark with no toast), then **Close other saved tabs** (shown
   only if another file-backed tab has no unsaved edits or uncommitted review
   changes). It closes all such tabs and leaves untitled tabs open.
+  The label becomes **Close other saved tabs without unconfirmed changes** if
+  another saved tab stays open solely because it has unconfirmed accepted
+  changes.
   **Open folder in sidebar** comes last on
   saved tabs and shows the clicked tab's containing folder without switching
   tabs. It is omitted when the sidebar is already visible at that exact
@@ -526,8 +529,9 @@ do not navigate, accept, undo or change inspection.
 
 Accept All is available from the full Diff Mode toolbar. Accepting and undoing only
 change the in-memory baseline; nothing is written to disk until **Confirm**.
-When **Esc** would discard accepted changes, the prompt is **Discard accepted
-changes?** with **Cancel** and **Discard and End Review**. It does not change
+When **Esc** would discard accepted changes, **Discard accepted changes?**
+asks “Accepted changes aren't confirmed yet. Discard them and return to
+editing?” with **Cancel** and **Discard and End Review**. It does not change
 the live document or the saved baseline.
 **Confirm** saves the live document first if it has unsaved edits, then writes
 the accepted baseline in one go. Cancelling that save prompt keeps Diff Mode

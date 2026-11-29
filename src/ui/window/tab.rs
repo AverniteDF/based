@@ -301,8 +301,12 @@ impl DocumentTab {
             .is_some_and(DiffSession::baseline_changed)
     }
 
+    pub(super) fn is_clean_saved_tab(&self) -> bool {
+        !self.flags.dirty.get() && self.doc.borrow().path().is_some()
+    }
+
     pub(super) fn can_close_as_saved_tab(&self) -> bool {
-        self.doc.borrow().path().is_some() && !self.flags.dirty.get() && !self.has_accepted_diff()
+        self.is_clean_saved_tab() && !self.has_accepted_diff()
     }
 
     /// Forget the cached baseline so the next update reads the snapshot again.

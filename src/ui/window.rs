@@ -272,7 +272,7 @@ impl AppWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
-        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false)));
+        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None)));
         tab_popover.set_parent(&tab_bar);
         {
             let popover = tab_popover.clone();
@@ -1109,12 +1109,8 @@ impl AppWindow {
 
     fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
-        let has_other_saved = self
-            .tabs
-            .borrow()
-            .iter()
-            .any(|other| other.id != tab.id && other.can_close_as_saved_tab());
-        if !has_path && !has_other_saved {
+        let close_label = self.close_other_saved_tabs_label(tab.id);
+        if !has_path && close_label.is_none() {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1130,15 +1126,36 @@ impl AppWindow {
         {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
-        self.set_action_enabled("close-other-saved-tabs", has_other_saved);
+        self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
         self.tab_popover
-            .set_menu_model(Some(&menus::build_tab_menu(has_path, has_other_saved)));
+            .set_menu_model(Some(&menus::build_tab_menu(has_path, close_label)));
         self.tab_popover_tab_id.set(Some(tab.id));
         self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.tab_popover.set_pointing_to(Some(&rect));
         self.tab_popover.popup();
         true
+    }
+
+    fn close_other_saved_tabs_label(&self, keep_id: u64) -> Option<&'static str> {
+        let mut can_close = false;
+        let mut skips_pending_review = false;
+        for tab in self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.id != keep_id && tab.is_clean_saved_tab())
+        {
+            if tab.has_accepted_diff() {
+                skips_pending_review = true;
+            } else {
+                can_close = true;
+            }
+            if can_close && skips_pending_review {
+                return Some("Close other saved tabs without unconfirmed changes");
+            }
+        }
+        can_close.then_some("Close other saved tabs")
     }
 
     fn tab_menu_folder(&self) -> Option<PathBuf> {
