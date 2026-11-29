@@ -10,11 +10,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Added a Run Script sidebar context menu for installing, making executable,
-  or deleting scripts, with a red dot for non-executable scripts and a yellow
+  or deleting scripts, with a red square for non-executable scripts and a yellow
   dot for executable scripts that aren't installed.
-
-- Added **Install Script**, a bundled Run Script example that copies a chosen
-  script into the user's Based scripts folder with an optional new filename.
 
 - Added a trash-can button beside the selected script's title in Run Script,
   with options to move the script to Trash and keep or delete its saved presets.
@@ -105,6 +102,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- Replaced the info emoji in the Run Script header with a document icon for
+  the script authoring guide.
 
 - Replaced the desktop icon with a bold blue **B**.
 

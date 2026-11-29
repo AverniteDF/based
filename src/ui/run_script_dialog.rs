@@ -461,10 +461,15 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(sidebar_subtitle.text(), "alpha.sh");
-    let status_dot = file_row.last_child().unwrap();
-    assert!(status_dot.has_css_class("error"));
+    let marker = file_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(marker.has_css_class("script-not-executable"));
+    assert_eq!(marker.text(), " ■");
     assert_eq!(
-        status_dot.tooltip_text().as_deref(),
+        marker.tooltip_text().as_deref(),
         Some("Not installed and not executable")
     );
     state.open_script_context_menu(&selected_row, &script_a, 8.0, 8.0);
@@ -494,7 +499,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     assert!(!state.run_button.is_sensitive());
     make_executable.emit_clicked();
     assert!(state.run_button.is_sensitive());
-    let status_dot = state
+    let marker = state
         .sidebar_list
         .selected_row()
         .unwrap()
@@ -503,9 +508,12 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         .last_child()
         .unwrap()
         .last_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
         .unwrap();
-    assert!(status_dot.has_css_class("warning"));
-    assert_eq!(status_dot.tooltip_text().as_deref(), Some("Not installed"));
+    assert!(marker.has_css_class("script-uninstalled"));
+    assert_eq!(marker.text(), " ●");
+    assert_eq!(marker.tooltip_text().as_deref(), Some("Not installed"));
     assert!(state.running_cancel.borrow().is_none());
     let mode = fs::metadata(&script_a).unwrap().permissions().mode();
     assert_ne!(mode & 0o111, 0);
@@ -713,7 +721,7 @@ struct DialogState {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     browse_button: gtk::Button,
-    info_button: gtk::Button,
+    guide_button: gtk::Button,
     run_button: gtk::Button,
     sidebar_list: gtk::ListBox,
     form_box: gtk::Box,
@@ -769,15 +777,18 @@ impl DialogState {
         let browse_button = gtk::Button::with_label("Browse…");
         let title_label = gtk::Label::new(Some("Run Script"));
         title_label.add_css_class("title");
-        let info_button = gtk::Button::with_label("ℹ️");
-        info_button.add_css_class("flat");
-        info_button.add_css_class("circular");
-        info_button.set_valign(gtk::Align::Center);
-        info_button.set_tooltip_text(Some("Click to open the script authoring guide"));
+        let guide_button = gtk::Button::from_icon_name("text-x-generic-symbolic");
+        guide_button.add_css_class("flat");
+        guide_button.add_css_class("circular");
+        guide_button.set_valign(gtk::Align::Center);
+        guide_button.set_tooltip_text(Some("Open the script authoring guide"));
+        guide_button.update_property(&[gtk::accessible::Property::Label(
+            "Open the script authoring guide",
+        )]);
         let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         title_box.set_valign(gtk::Align::Center);
         title_box.append(&title_label);
-        title_box.append(&info_button);
+        title_box.append(&guide_button);
 
         let run_button = gtk::Button::with_label("Run");
         run_button.add_css_class("suggested-action");
@@ -899,7 +910,7 @@ impl DialogState {
             dialog,
             toasts,
             browse_button,
-            info_button,
+            guide_button,
             run_button,
             sidebar_list,
             form_box,
@@ -968,10 +979,10 @@ impl DialogState {
             });
         }
 
-        // Info button opens docs/scripts.md.
+        // The guide button opens docs/scripts.md.
         {
             let weak = Rc::downgrade(self);
-            self.info_button.connect_clicked(move |_| {
+            self.guide_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     (this.on_open_docs)();
                 }
@@ -1097,16 +1108,17 @@ impl DialogState {
                 (true, true) => None,
             };
             if let Some(status) = status {
-                let dot = gtk::Label::new(Some(" ●"));
-                dot.add_css_class("caption");
-                dot.add_css_class(if script.executable {
-                    "warning"
+                let (symbol, style) = if script.executable {
+                    (" ●", "script-uninstalled")
                 } else {
-                    "error"
-                });
-                dot.set_tooltip_text(Some(status));
-                dot.update_property(&[gtk::accessible::Property::Label(status)]);
-                file_row.append(&dot);
+                    (" ■", "script-not-executable")
+                };
+                let marker = gtk::Label::new(Some(symbol));
+                marker.add_css_class("caption");
+                marker.add_css_class(style);
+                marker.set_tooltip_text(Some(status));
+                marker.update_property(&[gtk::accessible::Property::Label(status)]);
+                file_row.append(&marker);
             }
             row.append(&title);
             row.append(&file_row);

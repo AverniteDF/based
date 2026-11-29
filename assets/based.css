@@ -109,11 +109,13 @@ popover.based-read-only-warning modelbutton {
     color: #2ec27e;
 }
 
-.status-bar .trailing-dot.trailing-dirty {
+.status-bar .trailing-dot.trailing-dirty,
+.script-uninstalled {
     color: #f5c211;
 }
 
-.status-bar .trailing-dot.trailing-blank {
+.status-bar .trailing-dot.trailing-blank,
+.script-not-executable {
     color: #e01b24;
 }
 

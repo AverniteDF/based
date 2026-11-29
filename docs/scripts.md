@@ -330,9 +330,6 @@ console.error(`Formatted ${filePath} (${spaces}-space indent)`);
 
 See the ready-to-use scripts in `examples/scripts/`:
 
-- [`examples/scripts/install-script.py`](../examples/scripts/install-script.py) —
-  copies a script into the user's Based scripts folder without overwriting an
-  existing file; see [Installing scripts](usage.md#installing-scripts).
 - [`examples/scripts/file-stats.py`](../examples/scripts/file-stats.py) — a
   compact Python template demonstrating `file`, `int`, `bool`, and `choice`
   fields with `argparse`.

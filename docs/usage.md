@@ -931,16 +931,17 @@ document. **Run Script…** remains available while Diff Mode is open.
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
-[Writing Scripts](scripts.md) or click **ℹ️** in the Run Script dialog header.
+[Writing Scripts](scripts.md) or click the document icon (**Open the script
+authoring guide**) in the Run Script dialog header.
 
 ### Discovering and choosing scripts
 
 Based scans `$XDG_DATA_HOME/based/scripts/` (normally
 `~/.local/share/based/scripts/`) each time the dialog opens, so newly added
 or edited scripts appear immediately without restarting. Click **Browse…** in
-the dialog header to pick a script elsewhere on disk. A red dot beside the
+the dialog header to pick a script elsewhere on disk. A red square beside the
 filename marks a non-executable script; a yellow dot marks an executable
-script that isn't installed. Hover over the dot to see the script's status.
+script that isn't installed. Hover over the marker to see the script's status.
 Non-executable scripts also show a warning in the right-hand pane.
 
 Right-click a script in the list to open its context menu. **Install script**
@@ -981,22 +982,10 @@ preset immediately; while running, reopening the popover shows `Running… (clic
 to cancel)` so left-clicking cancels it. Right-clicking any row opens that
 script and preset in **Run Script**.
 
-### Installing scripts
-
-In **Run Script**, select **Install Script**. Use **Browse…** under **Source
-file** to select a script with a shebang (`#!`). Leave **File name** blank to
-keep the source file's name, or enter a new filename. In **Allow Writing to
-Folder…**, select `$XDG_DATA_HOME/based/scripts/` (normally
-`~/.local/share/based/scripts/`) as the allowed writable folder.
-
-**Run** makes an executable copy there, reports the installed path, and
-refuses to overwrite an existing file. Reopen **Run Script** to see the new
-entry. Based shows the copied script's metadata `name` if set; otherwise it
-uses the installed filename without its extension.
+### Bundled scripts
 
 The repository includes these example scripts under `examples/scripts/`:
 
-- `install-script.py` — installs a script from a chosen file without running it.
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `create-archive.sh` — Bash + `tar` archive builder creating `.tar.gz`,
