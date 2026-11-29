@@ -41,8 +41,11 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   clickable horizontal path breadcrumbs,
   clickable child subdirectories (right-clicking any breadcrumb segment, child
   subdirectory, or recent folder copies its full path), a path entry with **Browse…** (`Shift+Ctrl+O`),
-  and up to ten recent folders with per-entry remove buttons) and a collapse
-  (`<`) button, the lazy-loading file tree in the middle
+  and up to ten recent folders with per-entry remove buttons). Right-clicking
+  the current-folder button opens a context menu with **Copy folder name**,
+  **Copy full path**, and **Open in Terminal** for that folder.
+  The top bar also has a collapse (`<`) button. The lazy-loading file tree is
+  in the middle
   (automatically checking for folder changes every few seconds while open), and
   a bottom status bar with a recursive baseline-diff indicator on the left (a
   hollow `△` when no files under the folder have baselines, a green `▲` when all

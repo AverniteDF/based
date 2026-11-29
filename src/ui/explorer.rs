@@ -463,6 +463,12 @@ impl ExplorerPanel {
                     return;
                 };
                 gesture.set_state(gtk::EventSequenceState::Claimed);
+                let terminal = gio::SimpleAction::new("open-terminal", None);
+                let terminal_path = root.clone();
+                let on_terminal = this.on_action.clone();
+                terminal.connect_activate(move |_, _| {
+                    on_terminal(ExplorerAction::OpenTerminal(terminal_path.clone()));
+                });
                 let on_action = this.on_action.clone();
                 let copy_path = root.clone();
                 crate::ui::popup_copy_path_menu(
@@ -479,6 +485,7 @@ impl ExplorerPanel {
                             on_action(ExplorerAction::CopyName(copy_path.clone()));
                         }
                     },
+                    Some(("Open in Terminal", terminal)),
                 );
             });
             folder_button.add_controller(right_click);

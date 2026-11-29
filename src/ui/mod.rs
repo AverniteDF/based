@@ -100,7 +100,8 @@ fn suppress_subtree_tooltips(
 
 /// Open a native right-click context menu (`Copy file name` / `Copy folder name`
 /// and `Copy full path`) anchored at `(x, y)` inside `parent`. Copies the chosen
-/// text to the display clipboard and calls `on_copied`. Any tooltips inside
+/// text to the display clipboard and calls `on_copied`. An optional action
+/// appears in a separate section below the copy actions. Tooltips inside
 /// `parent` are suppressed while the menu is open and restored when it closes.
 pub(crate) fn popup_copy_path_menu(
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
@@ -109,6 +110,7 @@ pub(crate) fn popup_copy_path_menu(
     path: &std::path::Path,
     is_dir: bool,
     on_copied: impl Fn(CopyPathKind) + 'static,
+    trailing_action: Option<(&str, gtk::gio::SimpleAction)>,
 ) {
     use gtk::prelude::*;
     use gtk::{gio, glib};
@@ -133,8 +135,10 @@ pub(crate) fn popup_copy_path_menu(
     let saved_tooltips = suppress_subtree_tooltips(parent.as_ref());
 
     let menu = gio::Menu::new();
-    menu.append(Some(name_label), Some("path.copy-name"));
-    menu.append(Some("Copy full path"), Some("path.copy-full-path"));
+    let copy = gio::Menu::new();
+    copy.append(Some(name_label), Some("path.copy-name"));
+    copy.append(Some("Copy full path"), Some("path.copy-full-path"));
+    menu.append_section(None, &copy);
 
     let actions = gio::SimpleActionGroup::new();
     let on_copied = Rc::new(on_copied);
@@ -157,6 +161,12 @@ pub(crate) fn popup_copy_path_menu(
             on_copied(CopyPathKind::FullPath);
         });
         actions.add_action(&copy_full);
+    }
+    if let Some((label, action)) = trailing_action {
+        let section = gio::Menu::new();
+        section.append(Some(label), Some(&format!("path.{}", action.name())));
+        menu.append_section(None, &section);
+        actions.add_action(&action);
     }
 
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
@@ -207,9 +217,7 @@ pub(crate) fn attach_copy_path_menu(
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let cb = on_copied.clone();
-        popup_copy_path_menu(&target, x, y, &path, is_dir, move |kind| {
-            cb(kind);
-        });
+        popup_copy_path_menu(&target, x, y, &path, is_dir, move |kind| cb(kind), None);
     });
     widget.add_controller(right_click);
 }
