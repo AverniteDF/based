@@ -472,7 +472,15 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         marker.tooltip_text().as_deref(),
         Some("Not installed and not executable")
     );
+    assert!(!state.run_button.is_sensitive());
+    let beta_row = state.sidebar_list.row_at_index(1).unwrap();
+    state.sidebar_list.select_row(Some(&beta_row));
+    if let FieldWidget::Int(ref spin) = state.controls.borrow()[0].widget {
+        spin.set_value(9.0);
+    }
     state.open_script_context_menu(&selected_row, &script_a, 8.0, 8.0);
+    assert_eq!(state.selected_index.get(), Some(1));
+    assert_eq!(state.sidebar_list.selected_row(), Some(beta_row));
     let menu = selected_row
         .last_child()
         .unwrap()
@@ -496,8 +504,11 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
             .text(),
         "Make executable"
     );
-    assert!(!state.run_button.is_sensitive());
     make_executable.emit_clicked();
+    assert_eq!(state.selected_index.get(), Some(1));
+    assert_eq!(state.controls.borrow()[0].value(), FieldValue::Int(9));
+    let alpha_row = state.sidebar_list.row_at_index(0).unwrap();
+    state.sidebar_list.select_row(Some(&alpha_row));
     assert!(state.run_button.is_sensitive());
     let marker = state
         .sidebar_list
@@ -557,11 +568,18 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
             let key = script_state::canonical_script_key(path);
             assert!(state.save_preset_from_current("Keep or delete"));
             state.toggle_preset_pin("Keep or delete");
+            if !delete_presets {
+                let beta_row = state.sidebar_list.row_at_index(1).unwrap();
+                state.sidebar_list.select_row(Some(&beta_row));
+            }
             state.trash_script(path, delete_presets.then_some(key.as_path()));
             assert!(!path.exists());
             let saved = state.state_store.load();
             assert_eq!(saved.presets_for(&key).is_some(), !delete_presets);
             assert_eq!(saved.is_pinned(&key, "Keep or delete"), !delete_presets);
+            if !delete_presets {
+                assert_eq!(state.selected_script().unwrap().path, script_b);
+            }
         }
         assert!(state.scripts.borrow().is_empty());
         assert!(state.selected_index.get().is_none());
@@ -1135,7 +1153,6 @@ impl DialogState {
                     return;
                 };
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                this.sidebar_list.select_row(Some(&row));
                 this.open_script_context_menu(&row, &path, x, y);
             });
             list_row.add_controller(right_click);
@@ -1308,10 +1325,10 @@ impl DialogState {
         self.update_run_sensitivity();
     }
 
-    fn make_selected_script_executable(self: &Rc<Self>, path: &Path) {
-        let Some(index) = self.selected_script_index(path) else {
+    fn make_script_executable(self: &Rc<Self>, path: &Path) {
+        if self.script_index(path).is_none() {
             return;
-        };
+        }
         if let Err(err) = scripts::make_executable(path) {
             self.toasts.add_toast(toast::new(
                 ToastKind::Error,
@@ -1326,18 +1343,17 @@ impl DialogState {
                 script.executable = true;
             }
         }
-        self.rebuild_sidebar(Some(index));
+        self.rebuild_sidebar(self.selected_index.get());
     }
 
-    fn selected_script_index(&self, path: &Path) -> Option<usize> {
-        self.selected_index.get().filter(|&index| {
-            self.running_cancel.borrow().is_none()
-                && self
-                    .scripts
-                    .borrow()
-                    .get(index)
-                    .is_some_and(|script| script.path == path)
-        })
+    fn script_index(&self, path: &Path) -> Option<usize> {
+        if self.running_cancel.borrow().is_some() {
+            return None;
+        }
+        self.scripts
+            .borrow()
+            .iter()
+            .position(|script| script.path == path)
     }
 
     fn open_script_context_menu(
@@ -1363,14 +1379,14 @@ impl DialogState {
         popover.popup();
     }
 
-    fn install_selected_script(self: &Rc<Self>, path: &Path) {
+    fn install_script(self: &Rc<Self>, path: &Path) {
         if let Some(name) = path.file_name() {
             self.install_script_as(path, name);
         }
     }
 
     fn install_script_as(self: &Rc<Self>, path: &Path, name: &OsStr) {
-        let Some(index) = self.selected_script_index(path) else {
+        let Some(index) = self.script_index(path) else {
             return;
         };
         let directory = scripts::scripts_directory();
@@ -1466,13 +1482,15 @@ impl DialogState {
         };
         if sidebar {
             if !scripts::is_installed(path, &scripts::scripts_directory()) {
-                add_action("Install script", Self::install_selected_script);
+                add_action("Install script", Self::install_script);
             }
             if self
-                .selected_script()
-                .is_some_and(|script| !script.executable)
+                .scripts
+                .borrow()
+                .iter()
+                .any(|script| script.path == path && !script.executable)
             {
-                add_action("Make executable", Self::make_selected_script_executable);
+                add_action("Make executable", Self::make_script_executable);
             }
         }
         let add_delete_all = || {
@@ -1544,13 +1562,12 @@ impl DialogState {
     }
 
     fn trash_script(self: &Rc<Self>, path: &Path, preset_key: Option<&Path>) {
-        let Some(index) = self.selected_script_index(path) else {
+        let Some(index) = self.script_index(path) else {
             return;
         };
 
-        if preset_key.is_none() {
-            self.capture_current_script_state();
-        }
+        let selected = self.selected_script().map(|script| script.path);
+        self.capture_current_script_state();
         let result = fs::symlink_metadata(path)
             .map_err(|err| err.to_string())
             .and_then(|metadata| {
@@ -1588,7 +1605,10 @@ impl DialogState {
                 .filter(|script| script.path.is_file())
                 .count();
             scripts.retain(|script| script.path.is_file());
-            scripts.len().checked_sub(1).map(|last| next.min(last))
+            scripts
+                .iter()
+                .position(|script| selected.as_ref() == Some(&script.path))
+                .or_else(|| scripts.len().checked_sub(1).map(|last| next.min(last)))
         };
         self.rebuild_sidebar(next);
         (self.on_pins_changed)();

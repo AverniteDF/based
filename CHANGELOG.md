@@ -131,6 +131,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Right-clicking a script in Run Script opens its context menu without
+  changing which script is selected.
+
 - Return keyboard focus to the previous work area (active tab editor,
   Find/Replace field, Diff pane, or Folder Sidebar) when closing the **Run
   script** popover, Folder Sidebar **Search** popover, EOL conversion popover,

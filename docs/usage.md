@@ -944,7 +944,8 @@ filename marks a non-executable script; a yellow dot marks an executable
 script that isn't installed. Hover over the marker to see the script's status.
 Non-executable scripts also show a warning in the right-hand pane.
 
-Right-click a script in the list to open its context menu. **Install script**
+Right-click a script in the list to open its context menu without changing
+the selected script. **Install script**
 copies a script from outside the Based scripts folder, makes the copy executable
 and selects it. If the filename is already taken, Based asks for a different
 name. **Make executable** appears for non-executable scripts and
