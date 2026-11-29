@@ -27,11 +27,18 @@ impl AppWindow {
         let window = &this.window;
         add_action(window, this, "manage-app", |this| {
             let weak = Rc::downgrade(this);
+            let behavior_window = weak.clone();
             app_dialog::present(
                 &this.window,
                 this.store.clone(),
                 this.link_target(),
                 this.persist_settings,
+                this.behavior.get(),
+                move |settings| {
+                    behavior_window
+                        .upgrade()
+                        .map_or(Ok(()), |window| window.apply_behavior(settings))
+                },
                 move || {
                     if let Some(this) = weak.upgrade() {
                         this.invalidate_all_baseline_caches();

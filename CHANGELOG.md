@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added **Manage App… → Behavior** settings for remembering open tabs and the
+  Folder Sidebar between sessions, and for changing the scratchpad autosave delay.
+
 - Added five color-coded scratchpads at the bottom of the Open File menu,
   with swatch-only buttons and tabs. Their text is saved automatically and
   can be reopened by color after quitting.

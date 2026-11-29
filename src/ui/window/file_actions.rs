@@ -166,12 +166,8 @@ impl AppWindow {
     }
 
     fn load_document_into(&self, tab: &DocumentTab, document: Document, mode: OpenMode) {
-        let recent_path = document.path().map(Path::to_path_buf);
         *tab.doc.borrow_mut() = document;
         *tab.untitled_name.borrow_mut() = None;
-        if let Some(path) = recent_path {
-            self.recent.record(&path);
-        }
         tab.flags.declined_reload_mtime.set(None);
         self.show_document_text_for(tab, mode);
         tab.reset_cursor_to_top();
@@ -183,6 +179,30 @@ impl AppWindow {
             self.update_diff_button();
             tab.editor_view.grab_focus();
         }
+    }
+
+    /// Restore a file quietly. Tab-containing files open read-only so a
+    /// session with several such files doesn't queue Convert Tabs dialogs.
+    pub(super) fn restore_file_tab(self: &Rc<Self>, path: &Path) -> Option<Rc<DocumentTab>> {
+        let document = Document::open(path).ok()?;
+        let canonical = document.path()?;
+        if self.is_scratchpad_storage(canonical) {
+            return None;
+        }
+        if let Some(tab) = self.tab_for_canonical_path(canonical) {
+            return Some(tab);
+        }
+        let mode = if tabs::contains_tab(document.text()) {
+            OpenMode::ReadOnly
+        } else {
+            OpenMode::Normal
+        };
+        let tab = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
+            _ => self.create_tab(),
+        };
+        self.load_document_into(&tab, document, mode);
+        Some(tab)
     }
 
     /// Open `path` in a tab: focus its existing tab if already open (reloading
@@ -335,6 +355,9 @@ impl AppWindow {
 
     fn finish_open_for(&self, tab: &DocumentTab, document: Document, mode: OpenMode, large: bool) {
         tab.pending_open.replace(None);
+        if let Some(path) = document.path() {
+            self.recent.record(path);
+        }
         self.load_document_into(tab, document, mode);
         if large {
             self.toast(
@@ -931,7 +954,10 @@ impl AppWindow {
 
     /// Returns true if the window can close immediately with no prompts.
     fn request_close_window_inner(self: &Rc<Self>) -> bool {
-        self.closing_window.set(true);
+        if self.closing_window.replace(true) {
+            return false;
+        }
+        self.capture_quitting_session();
         self.continue_window_close_inner()
     }
 
@@ -969,11 +995,13 @@ impl AppWindow {
                 return false;
             }
         }
+        self.save_quitting_session();
         self.allow_close.set(true);
         true
     }
 
     pub(super) fn cancel_close_window(&self) {
+        self.quitting_session.borrow_mut().take();
         self.closing_window.set(false);
     }
 

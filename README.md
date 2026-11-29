@@ -24,6 +24,8 @@ never the document.
   lazy pruning and per-entry deletion.
 - Five color-coded **Scratchpads** in the Open menu, with autosave and text
   that persists between launches.
+- Optional tab and Folder Sidebar restoration, with a configurable scratchpad
+  autosave delay in **Manage App… → Behavior**.
 - Full-path title tooltip and a right-click title menu for copying the file name
   or full path.
 - **Per-tab Diff Mode (`F5`)**: compare the live file against a saved baseline,

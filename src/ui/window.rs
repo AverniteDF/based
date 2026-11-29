@@ -18,6 +18,7 @@ macro_rules! weak_handler {
     }};
 }
 
+mod behavior;
 mod clipboard;
 mod diff_actions;
 mod editing;
@@ -44,6 +45,7 @@ use gtk::glib::variant::ToVariant;
 use gtk::{gio, glib};
 
 use crate::core::LARGE_FILE_WARNING_BYTES;
+use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
 use crate::core::pending::ExternalCheck;
 use crate::core::recent::RecentDocuments;
@@ -130,6 +132,7 @@ pub struct AppWindow {
     window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
+    paned: gtk::Paned,
     tab_bar: adw::TabBar,
     tab_view: adw::TabView,
     tab_popover: gtk::PopoverMenu,
@@ -157,6 +160,9 @@ pub struct AppWindow {
     closing_window: Cell<bool>,
     closing_tab_force: Cell<bool>,
     persist_settings: bool,
+    behavior: Cell<Behavior>,
+    behavior_dir: Option<PathBuf>,
+    quitting_session: RefCell<Option<behavior::QuittingSession>>,
     store: SnapshotStore,
     scratchpad_root: PathBuf,
     trash_store: TrashStore,
@@ -191,6 +197,7 @@ impl AppWindow {
             false,
             RecentDocuments::disabled(),
             scratchpad_root,
+            None,
         )
     }
 
@@ -201,6 +208,7 @@ impl AppWindow {
         persist_settings: bool,
         recent: RecentDocuments,
         scratchpad_root: PathBuf,
+        behavior_dir: Option<PathBuf>,
     ) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -377,10 +385,15 @@ impl AppWindow {
         toolbar_view.set_content(Some(&toast_overlay));
         window.set_content(Some(&toolbar_view));
 
+        let behavior = behavior_dir
+            .as_ref()
+            .map(|dir| Behavior::load(&dir.join("behavior")))
+            .unwrap_or_default();
         let this = Rc::new(Self {
             window: window.clone(),
             toast_overlay,
             explorer,
+            paned,
             tab_bar,
             tab_view,
             tab_popover: tab_popover.clone(),
@@ -408,6 +421,9 @@ impl AppWindow {
             closing_window: Cell::new(false),
             closing_tab_force: Cell::new(false),
             persist_settings,
+            behavior: Cell::new(behavior),
+            behavior_dir,
+            quitting_session: RefCell::new(None),
             scratchpad_root,
             store,
             trash_store,
@@ -599,6 +615,7 @@ impl AppWindow {
                     };
                     if let Some(tab) = &removed {
                         tab.cancel_scratchpad_save();
+                        this.remember_detached_tab(tab);
                     }
                     if let Some(removed_tab) = &removed
                         && this.tab_popover_tab_id.get() == Some(removed_tab.id)
@@ -2309,23 +2326,27 @@ fn add_string_action<F>(
 }
 
 /// Return the singleton window, creating it if it does not exist yet.
-fn ensure_window(app: &adw::Application) -> Rc<AppWindow> {
+fn ensure_window(app: &adw::Application, explicit_folder: bool) -> Rc<AppWindow> {
     if let Some(existing) = WINDOW.with_borrow(Clone::clone) {
         return existing;
     }
-    AppWindow::with_parts(
+    let data_dir = crate::core::fsutil::data_home().join("based");
+    let window = AppWindow::with_parts(
         app,
         SnapshotStore::default(),
         TrashStore::default(),
         true,
         RecentDocuments::default(),
-        crate::core::fsutil::data_home().join("based/scratchpads"),
-    )
+        data_dir.join("scratchpads"),
+        Some(data_dir),
+    );
+    window.restore_session(explicit_folder);
+    window
 }
 
 /// Present the existing window, or create it with one empty untitled tab.
 pub fn activate_window(app: &adw::Application) {
-    let window = ensure_window(app);
+    let window = ensure_window(app, false);
     window.window.present();
     window.restore_content_focus();
 }
@@ -2333,7 +2354,7 @@ pub fn activate_window(app: &adw::Application) {
 /// Ensure the single window exists, present it, and open each command-line path:
 /// directories open in the Explorer panel, and files open in tabs.
 pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
-    let window = ensure_window(app);
+    let window = ensure_window(app, paths.iter().any(|path| path.is_dir()));
     window.window.present();
     for path in paths {
         if path.is_dir() {

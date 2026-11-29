@@ -2,12 +2,12 @@
 
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::core::fsutil;
+use crate::core::fsutil::ReadError;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::tabs;
 use crate::ui::toast::ToastKind;
@@ -54,6 +54,29 @@ impl AppWindow {
     }
 
     pub(super) fn open_scratchpad(self: &Rc<Self>, pad: Scratchpad) {
+        match self.load_scratchpad(pad) {
+            Ok((tab, opened)) => {
+                self.tab_view.set_selected_page(tab.page());
+                self.sync_active_tab_chrome();
+                tab.editor_view.grab_focus();
+                if opened && tab.flags.read_only.get() {
+                    self.toast(
+                        ToastKind::Warning,
+                        "The scratchpad contains tab characters and was opened read-only",
+                    );
+                }
+            }
+            Err(err) => self.show_error(
+                "Could not open scratchpad",
+                &format!("{}: {err}", pad.name()),
+            ),
+        }
+    }
+
+    pub(super) fn load_scratchpad(
+        self: &Rc<Self>,
+        pad: Scratchpad,
+    ) -> Result<(Rc<DocumentTab>, bool), ReadError> {
         let existing = self
             .tabs
             .borrow()
@@ -61,21 +84,10 @@ impl AppWindow {
             .find(|tab| tab.scratchpad.get() == Some(pad))
             .cloned();
         if let Some(tab) = existing {
-            self.tab_view.set_selected_page(tab.page());
-            tab.editor_view.grab_focus();
-            return;
+            return Ok((tab, false));
         }
 
-        let text = match pad.load(&self.scratchpad_root) {
-            Ok(text) => text.unwrap_or_default(),
-            Err(err) => {
-                self.show_error(
-                    "Could not open scratchpad",
-                    &format!("{}: {err}", pad.name()),
-                );
-                return;
-            }
-        };
+        let text = pad.load(&self.scratchpad_root)?.unwrap_or_default();
         let tab = match self.try_active_tab() {
             Some(tab) if tab.is_empty_untitled() => tab,
             _ => self.create_tab(),
@@ -87,23 +99,18 @@ impl AppWindow {
         tab.doc.borrow_mut().record_saved_text(text);
         tab.reset_cursor_to_top();
         self.set_read_only_for(&tab, read_only);
-        self.tab_view.set_selected_page(tab.page());
-        self.sync_active_tab_chrome();
         self.set_tab_widget_tooltip_enabled(&tab, false);
-        tab.editor_view.grab_focus();
-        if read_only {
-            self.toast(
-                ToastKind::Warning,
-                "The scratchpad contains tab characters and was opened read-only",
-            );
-        }
+        Ok((tab, true))
     }
 
     pub(super) fn schedule_scratchpad_save(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
         tab.cancel_scratchpad_save();
+        let Some(delay) = self.behavior.get().scratchpad_autosave.delay() else {
+            return;
+        };
         let weak = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
-        let timer = glib::timeout_add_local_once(Duration::from_secs(1), move || {
+        let timer = glib::timeout_add_local_once(delay, move || {
             let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return;
             };

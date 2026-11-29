@@ -246,7 +246,18 @@ the Open File popover and have no live document path. Their files are written
 by private atomic replacement, with no direct-write fallback. Autosave
 debounces edits per tab; closing a tab or the window flushes dirty pads and
 requires an explicit decision if a write fails. The backing files are the
-source of truth and do not have baselines. Session startup does not reopen tabs.
+source of truth and do not have baselines. With **Remember open tabs** enabled,
+the session stores a scratchpad's color ID; its text still lives in its own file.
+
+### 4.7 Behavior and session layout
+
+Behavior preferences are saved immediately to `$XDG_DATA_HOME/based/behavior`.
+The opt-in layout is stored privately under `$XDG_DATA_HOME/based/session/`.
+The layout contains ordered file paths and scratchpad IDs, the active tab,
+and the sidebar folder, visibility and width, according to the two independent
+switches. It contains no document text. Quit takes a snapshot before prompts
+select or close tabs, updates identities for tabs saved during quit, and
+commits only on completed quit.
 
 ## 5. Key Modules
 

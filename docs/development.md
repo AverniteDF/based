@@ -22,6 +22,7 @@ sudo apt install build-essential pkg-config \
 src/
   core/
     appearance.rs       validated, app-written content font preferences
+    behavior.rs         session restoration and scratchpad autosave preferences
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline
@@ -66,6 +67,7 @@ src/
                         invocation building and process-group execution
     session.rs          Diff Mode session: focus, inspection, accept, accept all,
                         bounded undo (100 entries or 64 MiB)
+    session_layout.rs   ordered tab identities and sidebar layout, private persistence
     fsutil.rs           atomic replacement, private baseline writes, no-replace
                         moves, bounded UTF-8 reads and path helpers
   ui/
@@ -89,6 +91,7 @@ src/
                         Baseline and Confirm
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit
+      behavior.rs       apply Behavior and capture/restore the window layout
       scratchpad_actions.rs  scratchpad swatches, tab activation and autosave
       flags.rs          DocumentFlags (dirty, read-only, close, external-change,
                         inserted line endings) and scoped loading guards
@@ -111,6 +114,7 @@ src/
       cleanup_dialog.rs shared scaffolding of those tabs (page, rows, confirm flow)
       snapshots_tab.rs  Baseline Snapshots tab: orphan review, deletion and linking
       appearance_tab.rs theme picker and content font controls
+      behavior_tab.rs   session restoration and scratchpad autosave controls
       font_controls.rs  staged font editing, global apply and persistence
     about_dialog.rs     About dialog
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)

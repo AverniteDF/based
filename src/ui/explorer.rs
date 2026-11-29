@@ -721,6 +721,14 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn set_folder(&self, dir: &Path) -> Result<(), String> {
+        self.load_folder(dir, true)
+    }
+
+    pub(crate) fn restore_folder(&self, dir: &Path) -> Result<(), String> {
+        self.load_folder(dir, false)
+    }
+
+    fn load_folder(&self, dir: &Path, record_recent: bool) -> Result<(), String> {
         let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
 
@@ -732,13 +740,15 @@ impl ExplorerPanel {
         };
         self.folder_label.set_text(&button_text);
         *self.root_folder.borrow_mut() = Some(canonical.clone());
-        if !self.trash_store.is_inside_trash(&canonical) {
+        if record_recent && !self.trash_store.is_inside_trash(&canonical) {
             self.recent_folders.borrow().record(&canonical);
         }
 
         self.install_tree_model(listing.entries.clone());
         *self.last_snapshot.borrow_mut() = vec![(canonical, listing.entries)];
-        self.refresh_diffs();
+        if record_recent {
+            self.refresh_diffs();
+        }
         Ok(())
     }
 

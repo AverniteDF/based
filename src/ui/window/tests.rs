@@ -9,10 +9,12 @@ use gtk::gio;
 use gtk::glib::variant::ToVariant;
 use sourceview5::prelude::*;
 
+use crate::core::behavior::{Behavior, ScratchpadAutosave};
 use crate::core::indent::IndentOperation;
 use crate::core::inline::ChangeKind;
 use crate::core::recent::RecentDocuments;
 use crate::core::scratchpads::Scratchpad;
+use crate::core::session_layout::{SessionLayout, SessionTab};
 use crate::core::snapshot_store::{LinkMode, SnapshotStore};
 use crate::core::textstats::LineEnding;
 use crate::ui::status_bar::EditMode;
@@ -221,6 +223,7 @@ fn gtk_window_smoke() {
     tab_open_and_new_scenario(&app, &dir, &store);
     recent_menu_scenario(&app, &dir, &store);
     scratchpad_scenario(&app, &dir, &store);
+    behavior_session_scenario(&app, &dir, &store);
     open_location_scenario(&app, &dir, &store);
     recent_trash_scenario(&app, &dir, &store);
     per_tab_diff_mode_scenario(&app, &dir, &store);
@@ -1756,7 +1759,9 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(stack.child_by_name("snapshots").is_some());
     assert!(stack.child_by_name("languages").is_none());
     assert!(stack.child_by_name("appearance").is_some());
-    assert_eq!(stack.pages().n_items(), 2);
+    let behavior_page = stack.page(&stack.child_by_name("behavior").unwrap());
+    assert_eq!(behavior_page.title().as_deref(), Some("Behavior"));
+    assert_eq!(stack.pages().n_items(), 3);
     let page = stack.page(&stack.child_by_name("appearance").unwrap());
     assert_eq!(page.title().as_deref(), Some("Appearance"));
     assert!(page.icon_name().is_none());
@@ -3110,6 +3115,7 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
         false,
         RecentDocuments::at(dir.join("open-location-empty-recent")),
         dir.join("scratchpads"),
+        None,
     );
     empty.window.present();
     empty.open_button.emit_clicked();
@@ -3228,6 +3234,151 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     reopened.window.destroy();
 }
 
+fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let data_dir = dir.join("behavior-test");
+    let scratchpads = data_dir.join("scratchpads");
+    let session_dir = data_dir.join("session");
+    let settings_path = data_dir.join("behavior");
+    let file = dir.join("remembered.txt");
+    let with_tabs = dir.join("remembered-with-tabs.txt");
+    let missing = dir.join("remembered-missing.txt");
+    let folder = dir.join("remembered-folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&file, "last saved").unwrap();
+    std::fs::write(&with_tabs, "original text").unwrap();
+    std::fs::write(&missing, "will disappear").unwrap();
+    let make_window = || {
+        AppWindow::with_parts(
+            app,
+            store.clone(),
+            crate::core::trash::TrashStore::at(data_dir.join("trash")),
+            false,
+            RecentDocuments::disabled(),
+            scratchpads.clone(),
+            Some(data_dir.clone()),
+        )
+    };
+    let window = make_window();
+    assert_eq!(window.behavior.get(), Behavior::default());
+    window.window.present();
+    window.open_path_in_tab(&file, false);
+    let original = window.active_tab();
+    window.open_scratchpad(Scratchpad::Blue);
+    let pad = window.active_tab();
+    pad.editor_buffer.insert_at_cursor("notes");
+    assert!(pad.scratchpad_save_timer.borrow().is_some());
+
+    window
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    let settings_dialog = window.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&settings_dialog);
+    stack.set_visible_child_name("behavior");
+    let page = stack.child_by_name("behavior").unwrap();
+    let rows = widgets(&page);
+    for title in ["Remember open tabs", "Remember sidebar state"] {
+        let switch = rows
+            .iter()
+            .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+            .find(|row| row.title() == title)
+            .unwrap();
+        assert!(!switch.is_active());
+        switch.set_active(true);
+    }
+    let autosave = rows
+        .iter()
+        .find_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .unwrap();
+    assert_eq!(autosave.selected(), 0);
+    autosave.set_selected(2);
+    assert_eq!(
+        Behavior::load(&settings_path).scratchpad_autosave,
+        ScratchpadAutosave::SixtySeconds
+    );
+    autosave.set_selected(3);
+    assert!(pad.scratchpad_save_timer.borrow().is_none());
+    assert!(!Scratchpad::Blue.path(&scratchpads).exists());
+    assert!(!session_dir.exists());
+    settings_dialog.close();
+    wait_for(|| window.window.visible_dialog().is_none());
+
+    window.open_path_in_tab(&with_tabs, false);
+    window.open_path_in_tab(&missing, false);
+    window.new_tab_and_select();
+    window.set_explorer_folder(&folder);
+    window.paned.set_position(312);
+    window.set_explorer_visible(false);
+    window.tab_view.set_selected_page(pad.page());
+    original.editor_buffer.insert_at_cursor("discard this");
+    window.request_close_window();
+    let prompt = window.window.visible_dialog().unwrap();
+    find_response_button(prompt.upcast_ref(), "Discard Changes")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.allow_close.get());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "last saved");
+    let layout = SessionLayout::load(&session_dir).unwrap();
+    assert_eq!(
+        layout.tabs,
+        [
+            SessionTab::File(file.clone()),
+            SessionTab::Scratchpad(Scratchpad::Blue),
+            SessionTab::File(with_tabs.clone()),
+            SessionTab::File(missing.clone())
+        ]
+    );
+    assert_eq!(layout.active, Some(1));
+    assert_eq!(layout.sidebar.as_ref().unwrap().width, 312);
+
+    std::fs::write(&with_tabs, "literal\ttab").unwrap();
+    std::fs::remove_file(&missing).unwrap();
+    let reopened = make_window();
+    reopened.restore_session(false);
+    reopened.window.present();
+    assert_eq!(reopened.tab_view.n_pages(), 3);
+    assert_eq!(
+        reopened.active_tab().scratchpad.get(),
+        Some(Scratchpad::Blue)
+    );
+    assert_eq!(reopened.active_tab().current_text(), "notes");
+    assert!(
+        reopened
+            .tab_for_open_path(&with_tabs)
+            .unwrap()
+            .flags
+            .read_only
+            .get()
+    );
+    assert_eq!(reopened.explorer.root_folder(), Some(folder));
+    assert!(!reopened.explorer.root.is_visible());
+    assert_eq!(reopened.paned.position(), 312);
+    assert_eq!(
+        reopened.behavior.get().scratchpad_autosave,
+        ScratchpadAutosave::OnClose
+    );
+
+    reopened
+        .new_tab_and_select()
+        .editor_buffer
+        .insert_at_cursor("don't remember this draft");
+    reopened.request_close_window();
+    let prompt = reopened.window.visible_dialog().unwrap();
+    find_response_button(prompt.upcast_ref(), "Cancel")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| reopened.window.visible_dialog().is_none());
+    assert_eq!(SessionLayout::load(&session_dir).unwrap(), layout);
+    reopened.window.destroy();
+
+    let explicit_folder = make_window();
+    explicit_folder.restore_session(true);
+    assert!(explicit_folder.explorer.root_folder().is_none());
+    assert_eq!(explicit_folder.paned.position(), 312);
+    explicit_folder.window.destroy();
+}
+
 fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let state = dir.join("recent-state");
     let first_file = dir.join("recent-first.txt");
@@ -3242,6 +3393,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
         false,
         RecentDocuments::at(state.clone()),
         dir.join("scratchpads"),
+        None,
     );
     window.window.present();
     AppWindow::open_path(&window, &first_file);
@@ -3452,6 +3604,7 @@ fn recent_trash_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         false,
         RecentDocuments::at(state.clone()),
         dir.join("scratchpads"),
+        None,
     );
     window.window.present();
     AppWindow::open_path(&window, &first_file);
@@ -7242,22 +7395,22 @@ fn inspection_caret_resize_scenario(app: &adw::Application, dir: &Path, store: &
     window.window.destroy();
 }
 
+fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut result = vec![root.clone()];
+    let mut index = 0;
+    while index < result.len() {
+        let mut child = result[index].first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            result.push(widget);
+        }
+        index += 1;
+    }
+    result
+}
+
 fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     use crate::core::appearance::Appearance;
-
-    fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
-        let mut result = vec![root.clone()];
-        let mut index = 0;
-        while index < result.len() {
-            let mut child = result[index].first_child();
-            while let Some(widget) = child {
-                child = widget.next_sibling();
-                result.push(widget);
-            }
-            index += 1;
-        }
-        result
-    }
 
     let previous_theme = theme::current();
     let previous_font = theme::appearance();

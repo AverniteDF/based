@@ -1,6 +1,7 @@
-//! Manage App shell: cleanup and appearance tabs with one shared toast overlay.
+//! Manage App shell with one shared toast overlay.
 
 mod appearance_tab;
+mod behavior_tab;
 mod cleanup_dialog;
 mod font_controls;
 pub(crate) mod snapshots_tab;
@@ -8,16 +9,19 @@ pub(crate) mod snapshots_tab;
 use adw::prelude::*;
 
 use self::appearance_tab::AppearanceTab;
+use crate::core::behavior::Behavior;
 use crate::core::snapshot_store::SnapshotStore;
 use crate::core::themes;
 use crate::ui::app_dialog::snapshots_tab::{LinkTarget, SnapshotsTab};
 
-/// Build Manage App; persist appearance settings only when enabled.
+/// Build Manage App and connect its settings pages.
 pub fn present(
     parent: &adw::ApplicationWindow,
     store: SnapshotStore,
     target: Option<LinkTarget>,
     persist_settings: bool,
+    behavior: Behavior,
+    on_behavior_changed: impl Fn(Behavior) -> std::io::Result<()> + 'static,
     on_closed: impl Fn() + 'static,
 ) {
     let dialog = adw::Dialog::builder()
@@ -36,6 +40,8 @@ pub fn present(
         persist_settings,
     );
     stack.add_titled(&appearance.root, Some("appearance"), "Appearance");
+    let behavior = behavior_tab::build(&toasts, behavior, on_behavior_changed);
+    stack.add_titled(&behavior, Some("behavior"), "Behavior");
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     let header = adw::HeaderBar::new();

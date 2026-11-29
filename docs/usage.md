@@ -147,10 +147,11 @@ tab shows only the matching swatch. The window header shows a name like
 Choosing the same color again focuses its existing tab. The swatch buttons
 also work with the keyboard: Tab to one and press Space or Enter.
 
-Scratchpads save about one second after you stop editing. **Ctrl+S** saves
-immediately; closing a scratchpad tab or quitting saves any pending edits.
+By default, scratchpads save about one second after you stop editing. **Ctrl+S**
+saves immediately; closing a scratchpad tab or quitting saves any pending edits.
 Closing a tab keeps its text. After restarting Based, choose its color again
-to reopen it. To clear a scratchpad, delete its text and let the empty text
+to reopen it, or turn on **Remember open tabs** in Behavior to reopen it
+automatically. To clear a scratchpad, delete its text and let the empty text
 save. Untitled tabs still use the usual save prompt.
 
 **Save a Copy…** (**Ctrl+Shift+S**) writes the current text to an ordinary file
@@ -719,6 +720,29 @@ If the baseline already equals the live text, Review Changes briefly shows
 **No Changes** on the button and the view is not entered. An in-sync diff
 (after accepting everything) stays on screen as two identical panes with the
 navigation and accept buttons disabled.
+
+## Behavior settings
+
+Open **Manage App…** from the menu or with **F4**, then choose **Behavior**.
+Changes apply immediately and are remembered.
+
+- **Remember open tabs** (off by default): after a completed quit, reopen
+  files and scratchpads in tab order and select the previously active tab if
+  it is available. Files reopen from disk. Files containing tab characters
+  reopen read-only. Untitled drafts, undo history, and Diff Mode state are
+  not restored. Unavailable items are skipped; if no saved tab can be
+  reopened, Based starts with a fresh Untitled tab. A file opened from the
+  command line or file manager takes focus when it opens.
+- **Remember sidebar state** (off by default): restore the Folder Sidebar's
+  folder, whether it was open or collapsed, and its width. Expanded branches
+  and selection are not restored. A folder opened from the command line or
+  file manager takes precedence over the remembered folder.
+- **Scratchpad autosave**: choose **After 1 second** (default), **After 5
+  seconds**, **After 60 seconds**, or **On close or quit**. The delay runs
+  after the last edit. **Ctrl+S**, closing the scratchpad, and quitting always
+  save pending edits.
+
+Cancelling quit leaves the previous session record in place.
 
 ## Appearance settings
 
