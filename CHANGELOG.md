@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added a Run Script sidebar context menu for installing, making executable,
+  or deleting scripts, with a red dot for non-executable scripts and a yellow
+  dot for executable scripts that aren't installed.
+
 - Added **Install Script**, a bundled Run Script example that copies a chosen
   script into the user's Based scripts folder with an optional new filename.
 

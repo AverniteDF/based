@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
@@ -14,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
-use super::fsutil::data_home;
+use super::fsutil::{copy_file_noreplace, data_home};
 
 /// Metadata blocks are read from the top of the script file, bounded so large
 /// scripts do not waste I/O during discovery.
@@ -29,6 +30,35 @@ const END_MARKER: &str = "--- end-based-script ---";
 /// Default user scripts directory (`$XDG_DATA_HOME/based/scripts`).
 pub fn scripts_directory() -> PathBuf {
     data_home().join("based/scripts")
+}
+
+/// Whether this path is an entry in the installed scripts directory.
+pub fn is_installed(path: &Path, directory: &Path) -> bool {
+    path.parent().is_some_and(|parent| {
+        parent == directory
+            || parent.canonicalize().is_ok_and(|parent| {
+                directory
+                    .canonicalize()
+                    .is_ok_and(|directory| directory == parent)
+            })
+    })
+}
+
+/// Install an executable copy under a visible filename, leaving the source intact.
+pub fn install_script(source: &Path, directory: &Path, name: &OsStr) -> io::Result<PathBuf> {
+    if Path::new(name).file_name() != Some(name)
+        || name.as_encoded_bytes().starts_with(b".")
+        || name.to_string_lossy().chars().any(char::is_control)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Enter a visible file name without slashes or control characters.",
+        ));
+    }
+    fs::create_dir_all(directory)?;
+    let destination = directory.join(name);
+    copy_file_noreplace(source, &destination, 0o700)?;
+    Ok(destination)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -344,6 +374,30 @@ pub fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path)
         .map(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
         .unwrap_or(false)
+}
+
+/// Add execute permission using the same rules as `chmod +x`, including umask.
+pub fn make_executable(path: &Path) -> Result<(), String> {
+    if !fs::metadata(path).map_err(|err| err.to_string())?.is_file() {
+        return Err("The selected path is not a regular file.".into());
+    }
+    let output = Command::new("chmod")
+        .args(["+x", "--"])
+        .arg(path)
+        .output()
+        .map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(if stderr.trim().is_empty() {
+            format!("chmod failed ({})", output.status)
+        } else {
+            stderr.trim().to_owned()
+        });
+    }
+    if !is_executable_file(path) {
+        return Err("The script still has no execute permission.".into());
+    }
+    Ok(())
 }
 
 /// Inspect a single script file on disk: checks executable bit and parses its
@@ -1536,6 +1590,33 @@ print("ok")
         assert_eq!(found[0].display_name(), "Alpha");
         assert_eq!(found[1].display_name(), "Beta");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installs_executable_copies_without_replacing_existing_files() {
+        let dir = temp_dir("install");
+        let source = dir.join("source.sh");
+        let installed_dir = dir.join("installed");
+        let body =
+            b"#!/bin/sh\n# --- based-script ---\n# name = My Script\n# --- end-based-script ---\n";
+        fs::write(&source, body).unwrap();
+        assert!(!is_installed(&source, &installed_dir));
+
+        let name = OsStr::new("renamed.sh");
+        let installed = install_script(&source, &installed_dir, name).unwrap();
+        assert!(is_installed(&installed, &installed_dir));
+        assert!(is_executable_file(&installed));
+        assert!(!is_executable_file(&source));
+        assert_eq!(fs::read(&installed).unwrap(), body);
+        assert_eq!(inspect_script(&installed).display_name(), "My Script");
+
+        fs::write(&source, "#!/bin/sh\nexit 1\n").unwrap();
+        let err = install_script(&source, &installed_dir, name).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&installed).unwrap(), body);
+        assert_eq!(fs::read_dir(&installed_dir).unwrap().count(), 1);
+        assert!(install_script(&source, &installed_dir, OsStr::new("../escape")).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

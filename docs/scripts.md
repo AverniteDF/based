@@ -37,8 +37,11 @@ script must:
 2. Start with a valid shebang line (for example `#!/usr/bin/env python3`,
    `#!/usr/bin/env bash`, `#!/usr/bin/env node`, or `#!/usr/bin/env lua`).
 
-A non-executable file in the scripts folder still appears in the sidebar with a
-`(not executable)` notice and a disabled **Run** button so the cause is clear.
+A non-executable file still appears in the sidebar. Selecting it shows a
+warning in the right-hand pane and disables **Run**. Right-click its row and
+choose **Make executable** to change permissions without running
+the script. For scripts outside Based's scripts folder, **Install script**
+creates an executable copy in that folder.
 
 ---
 

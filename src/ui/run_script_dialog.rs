@@ -4,7 +4,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, TryRecvError};
@@ -345,7 +347,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         "#!/bin/sh\n# --- based-script ---\n# name = Alpha\n# [field.query]\n# type = text\n# default = init\n# [field.flag]\n# type = bool\n# default = false\n# --- end-based-script ---\necho ok\n",
     )
     .unwrap();
-    fs::set_permissions(&script_a, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&script_a, fs::Permissions::from_mode(0o640)).unwrap();
 
     let script_b = scripts_dir.join("beta.sh");
     fs::write(
@@ -451,8 +453,69 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     );
 
     state.dialog.present(Some(parent));
-    let title_row = state.form_box.first_child().unwrap();
-    let title_group = title_row.first_child().unwrap();
+    let selected_row = state.sidebar_list.selected_row().unwrap();
+    let file_row = selected_row.child().unwrap().last_child().unwrap();
+    let sidebar_subtitle = file_row
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(sidebar_subtitle.text(), "alpha.sh");
+    let status_dot = file_row.last_child().unwrap();
+    assert!(status_dot.has_css_class("error"));
+    assert_eq!(
+        status_dot.tooltip_text().as_deref(),
+        Some("Not installed and not executable")
+    );
+    state.open_script_context_menu(&selected_row, &script_a, 8.0, 8.0);
+    let menu = selected_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    let make_executable = menu
+        .child()
+        .unwrap()
+        .first_child()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert_eq!(
+        make_executable
+            .child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text(),
+        "Make executable"
+    );
+    assert!(!state.run_button.is_sensitive());
+    make_executable.emit_clicked();
+    assert!(state.run_button.is_sensitive());
+    let status_dot = state
+        .sidebar_list
+        .selected_row()
+        .unwrap()
+        .child()
+        .unwrap()
+        .last_child()
+        .unwrap()
+        .last_child()
+        .unwrap();
+    assert!(status_dot.has_css_class("warning"));
+    assert_eq!(status_dot.tooltip_text().as_deref(), Some("Not installed"));
+    assert!(state.running_cancel.borrow().is_none());
+    let mode = fs::metadata(&script_a).unwrap().permissions().mode();
+    assert_ne!(mode & 0o111, 0);
+    assert_eq!(mode & 0o666, 0o640);
+    assert_eq!(
+        state.controls.borrow()[0].value(),
+        FieldValue::Text("saved-query".into())
+    );
+
+    let title_group = state.form_box.first_child().unwrap().first_child().unwrap();
     let delete_button = title_group
         .first_child()
         .unwrap()
@@ -998,6 +1061,7 @@ impl DialogState {
             return;
         }
 
+        let directory = scripts::scripts_directory();
         for script in scripts.iter() {
             let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
             row.set_margin_top(6);
@@ -1012,8 +1076,6 @@ impl DialogState {
 
             let subtitle_text = if script.metadata.is_err() {
                 format!("{} (header error)", script.file_name())
-            } else if !script.executable {
-                format!("{} (not executable)", script.file_name())
             } else {
                 script.file_name()
             };
@@ -1023,9 +1085,49 @@ impl DialogState {
             subtitle.add_css_class("caption");
             subtitle.add_css_class("dim-label");
 
+            let file_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            file_row.append(&subtitle);
+            let status = match (
+                scripts::is_installed(&script.path, &directory),
+                script.executable,
+            ) {
+                (false, false) => Some("Not installed and not executable"),
+                (false, true) => Some("Not installed"),
+                (true, false) => Some("Not executable"),
+                (true, true) => None,
+            };
+            if let Some(status) = status {
+                let dot = gtk::Label::new(Some(" ●"));
+                dot.add_css_class("caption");
+                dot.add_css_class(if script.executable {
+                    "warning"
+                } else {
+                    "error"
+                });
+                dot.set_tooltip_text(Some(status));
+                dot.update_property(&[gtk::accessible::Property::Label(status)]);
+                file_row.append(&dot);
+            }
             row.append(&title);
-            row.append(&subtitle);
-            self.sidebar_list.append(&row);
+            row.append(&file_row);
+
+            let list_row = gtk::ListBoxRow::new();
+            list_row.set_child(Some(&row));
+            let right_click = gtk::GestureClick::new();
+            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            let weak = Rc::downgrade(self);
+            let row_ref = list_row.downgrade();
+            let path = script.path.clone();
+            right_click.connect_pressed(move |gesture, _, x, y| {
+                let (Some(this), Some(row)) = (weak.upgrade(), row_ref.upgrade()) else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                this.sidebar_list.select_row(Some(&row));
+                this.open_script_context_menu(&row, &path, x, y);
+            });
+            list_row.add_controller(right_click);
+            self.sidebar_list.append(&list_row);
         }
         let count = scripts.len();
         drop(scripts);
@@ -1194,6 +1296,122 @@ impl DialogState {
         self.update_run_sensitivity();
     }
 
+    fn make_selected_script_executable(self: &Rc<Self>, path: &Path) {
+        let Some(index) = self.selected_script_index(path) else {
+            return;
+        };
+        if let Err(err) = scripts::make_executable(path) {
+            self.toasts.add_toast(toast::new(
+                ToastKind::Error,
+                &format!("Could not make script executable: {err}"),
+            ));
+            return;
+        }
+        self.capture_current_script_state();
+        let key = script_state::canonical_script_key(path);
+        for script in self.scripts.borrow_mut().iter_mut() {
+            if script_state::canonical_script_key(&script.path) == key {
+                script.executable = true;
+            }
+        }
+        self.rebuild_sidebar(Some(index));
+    }
+
+    fn selected_script_index(&self, path: &Path) -> Option<usize> {
+        self.selected_index.get().filter(|&index| {
+            self.running_cancel.borrow().is_none()
+                && self
+                    .scripts
+                    .borrow()
+                    .get(index)
+                    .is_some_and(|script| script.path == path)
+        })
+    }
+
+    fn open_script_context_menu(
+        self: &Rc<Self>,
+        row: &gtk::ListBoxRow,
+        path: &Path,
+        x: f64,
+        y: f64,
+    ) {
+        let popover = self.script_actions_popover(path, true);
+        popover.set_has_arrow(false);
+        popover.set_parent(row);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            let parent = popover.parent();
+            glib::idle_add_local_once(move || {
+                if parent.is_some() && popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        });
+        popover.popup();
+    }
+
+    fn install_selected_script(self: &Rc<Self>, path: &Path) {
+        if let Some(name) = path.file_name() {
+            self.install_script_as(path, name);
+        }
+    }
+
+    fn install_script_as(self: &Rc<Self>, path: &Path, name: &OsStr) {
+        let Some(index) = self.selected_script_index(path) else {
+            return;
+        };
+        let directory = scripts::scripts_directory();
+        if scripts::is_installed(path, &directory) {
+            return;
+        }
+        match scripts::install_script(path, &directory, name) {
+            Ok(destination) => {
+                self.capture_current_script_state();
+                self.scripts.borrow_mut()[index] = scripts::inspect_script(&destination);
+                self.rebuild_sidebar(Some(index));
+                (self.on_pins_changed)();
+                self.toasts
+                    .add_toast(toast::new(ToastKind::Success, "Script installed"));
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                self.prompt_install_name(path, name);
+            }
+            Err(err) => {
+                self.toasts.add_toast(toast::new(
+                    ToastKind::Error,
+                    &format!("Could not install script: {err}"),
+                ));
+            }
+        }
+    }
+
+    fn prompt_install_name(self: &Rc<Self>, path: &Path, name: &OsStr) {
+        let dialog = dialogs::build(
+            "Choose a different file name",
+            "A file with this name already exists in the Based scripts folder.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::suggested("install", "Install"),
+            ],
+            "install",
+            "cancel",
+        );
+        let entry = gtk::Entry::new();
+        entry.set_text(&name.to_string_lossy());
+        entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&entry));
+        let weak = Rc::downgrade(self);
+        let path = path.to_path_buf();
+        dialogs::choose(&dialog, &self.dialog, move |response| {
+            if response == "install"
+                && let Some(this) = weak.upgrade()
+            {
+                this.install_script_as(&path, OsStr::new(entry.text().trim()));
+            }
+        });
+    }
+
     fn script_delete_button(self: &Rc<Self>, path: &Path) -> gtk::MenuButton {
         let button = gtk::MenuButton::builder()
             .icon_name("user-trash-symbolic")
@@ -1202,7 +1420,11 @@ impl DialogState {
         button.update_property(&[gtk::accessible::Property::Label("Delete script")]);
         button.add_css_class("flat");
         button.add_css_class("script-delete");
+        button.set_popover(Some(&self.script_actions_popover(path, false)));
+        button
+    }
 
+    fn script_actions_popover(self: &Rc<Self>, path: &Path, sidebar: bool) -> gtk::Popover {
         let popover = gtk::Popover::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.set_margin_top(8);
@@ -1210,18 +1432,13 @@ impl DialogState {
         content.set_margin_start(8);
         content.set_margin_end(8);
 
-        let delete_all = gtk::Button::new();
-        let delete_only = gtk::Button::new();
-        let delete_all_label = gtk::Label::new(Some("Delete script and presets"));
-        let delete_only_label = gtk::Label::new(Some("Delete script"));
-        for (choice, label, delete_presets) in [
-            (&delete_all, &delete_all_label, true),
-            (&delete_only, &delete_only_label, false),
-        ] {
+        let add_action = |text, action: fn(&Rc<Self>, &Path)| {
+            let choice = gtk::Button::new();
+            let label = gtk::Label::new(Some(text));
             label.set_xalign(0.0);
-            choice.set_child(Some(label));
+            choice.set_child(Some(&label));
             choice.add_css_class("flat");
-            content.append(choice);
+            content.append(&choice);
             let weak = Rc::downgrade(self);
             let popover = popover.downgrade();
             let path = path.to_path_buf();
@@ -1230,18 +1447,42 @@ impl DialogState {
                     popover.popdown();
                 }
                 if let Some(this) = weak.upgrade() {
-                    if delete_presets {
-                        this.confirm_delete_script_and_presets(&path);
-                    } else {
-                        this.trash_script(&path, None);
-                    }
+                    action(&this, &path);
                 }
             });
+            (choice, label)
+        };
+        if sidebar {
+            if !scripts::is_installed(path, &scripts::scripts_directory()) {
+                add_action("Install script", Self::install_selected_script);
+            }
+            if self
+                .selected_script()
+                .is_some_and(|script| !script.executable)
+            {
+                add_action("Make executable", Self::make_selected_script_executable);
+            }
         }
+        let add_delete_all = || {
+            add_action(
+                "Delete script and presets",
+                Self::confirm_delete_script_and_presets,
+            )
+            .0
+        };
+        let add_delete_only =
+            || add_action("Delete script", |this, path| this.trash_script(path, None)).1;
+        let (delete_all, delete_only_label) = if sidebar {
+            let delete_only = add_delete_only();
+            (add_delete_all(), delete_only)
+        } else {
+            (add_delete_all(), add_delete_only())
+        };
 
         let weak = Rc::downgrade(self);
-        let key = script_state::canonical_script_key(path);
+        let path = path.to_path_buf();
         popover.connect_show(move |_| {
+            let key = script_state::canonical_script_key(&path);
             let has_presets = weak
                 .upgrade()
                 .is_some_and(|this| this.saved_state.borrow().presets_for(&key).is_some());
@@ -1253,8 +1494,7 @@ impl DialogState {
             });
         });
         popover.set_child(Some(&content));
-        button.set_popover(Some(&popover));
-        button
+        popover
     }
 
     fn confirm_delete_script_and_presets(self: &Rc<Self>, path: &Path) {
@@ -1292,18 +1532,9 @@ impl DialogState {
     }
 
     fn trash_script(self: &Rc<Self>, path: &Path, preset_key: Option<&Path>) {
-        let Some(index) = self.selected_index.get() else {
+        let Some(index) = self.selected_script_index(path) else {
             return;
         };
-        if self.running_cancel.borrow().is_some()
-            || !self
-                .scripts
-                .borrow()
-                .get(index)
-                .is_some_and(|script| script.path == path)
-        {
-            return;
-        }
 
         if preset_key.is_none() {
             self.capture_current_script_state();

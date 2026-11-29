@@ -938,7 +938,16 @@ parameter passing, sandboxing details and language examples), see
 Based scans `$XDG_DATA_HOME/based/scripts/` (normally
 `~/.local/share/based/scripts/`) each time the dialog opens, so newly added
 or edited scripts appear immediately without restarting. Click **Browse…** in
-the dialog header to pick any executable script elsewhere on disk.
+the dialog header to pick a script elsewhere on disk. A red dot beside the
+filename marks a non-executable script; a yellow dot marks an executable
+script that isn't installed. Hover over the dot to see the script's status.
+Non-executable scripts also show a warning in the right-hand pane.
+
+Right-click a script in the list to open its context menu. **Install script**
+copies a script from outside the Based scripts folder, makes the copy executable
+and selects it. If the filename is already taken, Based asks for a different
+name. **Make executable** appears for non-executable scripts and
+changes the selected file's permissions without running it.
 
 The last-selected script, each script's parameter drafts, any overridden
 sandbox mode, and the chosen writable folder are saved automatically when
@@ -954,8 +963,8 @@ again deletes the preset, and closing the popover or arming another row disarms
 it), or choose **Reset to Defaults**. **No Sandbox** still asks for
 confirmation before every run even when remembered or loaded from a preset.
 
-The trash-can button immediately after the selected script's title in the
-right-hand pane opens a popover. **Delete script** moves the file to Trash.
+The row context menu and the trash-can button beside the title in the right-hand
+pane offer the same delete actions. **Delete script** moves the file to Trash.
 If the script has saved presets, the popover instead offers **Delete script
 only** and **Delete script and presets**. The first keeps saved presets and
 pins so they become available again when the script is restored to the same

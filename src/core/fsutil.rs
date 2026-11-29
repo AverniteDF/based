@@ -389,6 +389,46 @@ fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Copy a regular file and publish it atomically without replacing the destination.
+pub fn copy_file_noreplace(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
+    let mut source = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(from)?;
+    if !source.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+
+    let parent = parent_dir(to).unwrap_or_else(|| Path::new("."));
+    let (staged, mut file) = loop {
+        let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let staged = parent.join(format!(".based-{}-{nonce}.tmp", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)
+        {
+            Ok(file) => break (staged, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let result = io::copy(&mut source, &mut file)
+        .and_then(|_| file.set_permissions(fs::Permissions::from_mode(mode)))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| rename_noreplace(&staged, to));
+    if result.is_ok() {
+        sync_parent_dir(parent);
+    } else {
+        let _ = fs::remove_file(staged);
+    }
+    result
+}
+
 pub struct CopiedFile {
     pub source_mtime: Option<SystemTime>,
     pub destination_mtime: Option<SystemTime>,
