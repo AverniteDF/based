@@ -28,11 +28,11 @@ impl Scratchpad {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Red => "Red Scratchpad",
-            Self::Amber => "Amber Scratchpad",
-            Self::Green => "Green Scratchpad",
-            Self::Blue => "Blue Scratchpad",
-            Self::Violet => "Violet Scratchpad",
+            Self::Red => "Red Tab",
+            Self::Amber => "Amber Tab",
+            Self::Green => "Green Tab",
+            Self::Blue => "Blue Tab",
+            Self::Violet => "Violet Tab",
         }
     }
 

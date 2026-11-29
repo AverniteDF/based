@@ -22,7 +22,7 @@ use crate::ui::toast::ToastKind;
 use super::file_actions::save_action_label;
 use super::{
     AppWindow, CREATE_LABEL, REVIEW_LABEL, SAVE_AS_LABEL, initialize, review_enabled,
-    save_as_suggested, title_markup, title_text,
+    save_as_suggested, title_marker, title_markup, title_text,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -46,29 +46,30 @@ fn untitled_save_prompt_offers_save_as() {
 
 #[test]
 fn window_title_puts_the_dirty_marker_first() {
-    assert_eq!(title_text("notes.md", false, false), "notes.md");
-    assert_eq!(title_text("notes.md", true, false), "●  notes.md");
-    assert_eq!(title_text("Untitled", false, false), "Untitled");
+    assert_eq!(title_text("notes.md", None, false), "notes.md");
+    assert_eq!(title_text("notes.md", Some('●'), false), "●  notes.md");
+    assert_eq!(title_text("Untitled", None, false), "Untitled");
+    assert_eq!(title_text("notes.txt", None, true), "notes.txt (Read-Only)");
     assert_eq!(
-        title_text("notes.txt", false, true),
-        "notes.txt (Read-Only)"
-    );
-    assert_eq!(
-        title_text("notes.txt", true, true),
+        title_text("notes.txt", Some('●'), true),
         "●  notes.txt (Read-Only)"
     );
 }
 
 #[test]
 fn header_title_scales_the_dirty_marker_and_escapes_the_name() {
-    assert_eq!(title_markup("notes.md", false, false), "notes.md");
+    assert_eq!(title_markup("notes.md", None, false), "notes.md");
     assert_eq!(
-        title_markup("notes.md", true, false),
+        title_markup("notes.md", Some('●'), false),
         "<span size=\"80%\" rise=\"1.5pt\">●</span>  notes.md"
     );
     assert_eq!(
-        title_markup("a&b.md", true, true),
+        title_markup("a&b.md", Some('●'), true),
         "<span size=\"80%\" rise=\"1.5pt\">●</span>  a&amp;b.md (Read-Only)"
+    );
+    assert_eq!(
+        title_markup("Red Tab", title_marker(false, true), false),
+        "<span size=\"80%\" rise=\"1.5pt\">○</span>  Red Tab"
     );
 }
 
@@ -3154,7 +3155,8 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     let root = window.tab_bar.clone().upcast::<gtk::Widget>();
     let tab_widget = super::find_tab_widget(&root, tab.page()).unwrap();
     assert!(!tab_widget.has_tooltip());
-    assert_eq!(window.title_label.text(), "Blue Scratchpad");
+    assert_eq!(window.title_label.text(), "○  Blue Tab");
+    assert_eq!(window.window.title().as_deref(), Some("○  Blue Tab"));
     assert!(!tab.is_empty_untitled());
     assert!(!window.lookup_simple_action("rename").unwrap().is_enabled());
     window.enter_diff();
@@ -3164,8 +3166,10 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
         .with_inserted_line_endings(|| tab.editor_buffer.insert_at_cursor("café\r\nnotes"));
     assert!(tab.flags.dirty.get());
     assert!(tab.page().title().is_empty());
-    assert!(window.title_label.text().starts_with('●'));
+    assert_eq!(window.title_label.text(), "●  Blue Tab");
+    assert_eq!(window.window.title().as_deref(), Some("●  Blue Tab"));
     wait_for(|| !tab.flags.dirty.get() && blue.exists());
+    assert_eq!(window.title_label.text(), "○  Blue Tab");
     assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes");
     for (path, mode) in [(&window.scratchpad_root, 0o700), (&blue, 0o600)] {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);

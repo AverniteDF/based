@@ -142,10 +142,10 @@ Look for the bold blue **B** icon in your desktop's app launcher.
 
 The **Open File** header button has a row of five color swatches below Recent
 Files. Choose red, amber, green, blue, or violet to open its scratchpad. The
-tab shows only the matching swatch; the window header shows the name and any
-unsaved indicator. Choosing the same color again focuses its existing tab.
-The swatch buttons also work with the keyboard: Tab to one and press Space or
-Enter.
+tab shows only the matching swatch. The window header shows a name like
+**Red Tab**, preceded by `○` when saved or `●` when there are unsaved edits.
+Choosing the same color again focuses its existing tab. The swatch buttons
+also work with the keyboard: Tab to one and press Space or Enter.
 
 Scratchpads save about one second after you stop editing. **Ctrl+S** saves
 immediately; closing a scratchpad tab or quitting saves any pending edits.
@@ -154,11 +154,12 @@ to reopen it. To clear a scratchpad, delete its text and let the empty text
 save. Untitled tabs still use the usual save prompt.
 
 **Save a Copy…** (**Ctrl+Shift+S**) writes the current text to an ordinary file
-and leaves the scratchpad open. Scratchpads don't appear in Recent Files and
-don't support Rename or Move or Diff Mode. If saving fails, the scratchpad
-keeps its unsaved indicator and your edits. If a save fails while closing,
-**Cancel** keeps the tab open so you can retry or save a copy; **Discard Unsaved
-Changes** closes it and leaves the last saved text on disk.
+and leaves the scratchpad open. It suggests a name like `Red Tab.txt`.
+Scratchpads don't appear in Recent Files and don't support Rename or Move or
+Diff Mode. If saving fails, the scratchpad keeps its unsaved indicator and
+your edits. If a save fails while closing, **Cancel** keeps the tab open so you
+can retry or save a copy; **Discard Unsaved Changes** closes it and leaves the
+last saved text on disk.
 
 Scratchpads are local to your Based installation and stored as private UTF-8
 files under `$XDG_DATA_HOME/based/scratchpads/` (normally

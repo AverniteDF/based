@@ -67,22 +67,27 @@ const CREATE_LABEL: &str = "Create Baseline";
 const SAVE_AS_LABEL: &str = "Save As";
 const NO_CHANGES_LABEL: &str = "No Changes";
 
-/// Compose the window/tab title: an optional dirty marker, the file name and an
-/// optional read-only suffix.
-fn title_text(name: &str, dirty: bool, read_only: bool) -> String {
-    let dot = if dirty { "●  " } else { "" };
+fn title_marker(dirty: bool, is_scratchpad: bool) -> Option<char> {
+    match (dirty, is_scratchpad) {
+        (true, _) => Some('●'),
+        (false, true) => Some('○'),
+        (false, false) => None,
+    }
+}
+
+/// Compose the window title with an optional save marker and read-only suffix.
+fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
+    let dot = marker.map_or_else(String::new, |dot| format!("{dot}  "));
     let read_only = if read_only { " (Read-Only)" } else { "" };
     format!("{dot}{name}{read_only}")
 }
 
-/// Markup for the header title. The dirty dot is scaled down, and the file name
+/// Markup for the header title. The save marker is scaled down, and the name
 /// is escaped because the label is populated with markup.
-fn title_markup(name: &str, dirty: bool, read_only: bool) -> String {
-    let dot = if dirty {
-        "<span size=\"80%\" rise=\"1.5pt\">●</span>  "
-    } else {
-        ""
-    };
+fn title_markup(name: &str, marker: Option<char>, read_only: bool) -> String {
+    let dot = marker.map_or_else(String::new, |dot| {
+        format!("<span size=\"80%\" rise=\"1.5pt\">{dot}</span>  ")
+    });
     let read_only = if read_only { " (Read-Only)" } else { "" };
     let escaped = glib::markup_escape_text(name);
     format!("{dot}{}{read_only}", escaped.as_str())
@@ -1423,6 +1428,7 @@ impl AppWindow {
         }
         let path = tab.doc.borrow().path().map(Path::to_path_buf);
         let name = tab.display_name();
+        let is_scratchpad = tab.scratchpad.get().is_some();
         let is_dirty = tab.flags.dirty.get();
         let is_ro = tab.flags.read_only.get();
         if is_dirty {
@@ -1430,8 +1436,9 @@ impl AppWindow {
         } else {
             self.window.remove_css_class(theme::DIRTY_CLASS);
         }
+        let marker = title_marker(is_dirty, is_scratchpad);
         self.title_label
-            .set_markup(&title_markup(&name, is_dirty, is_ro));
+            .set_markup(&title_markup(&name, marker, is_ro));
         if let Some(parent) = path.as_deref().and_then(Path::parent) {
             let dir = menus::display_directory(parent, &glib::home_dir());
             self.subtitle_label.set_text(&dir);
@@ -1442,7 +1449,7 @@ impl AppWindow {
         }
         self.update_title_tooltip();
         self.window
-            .set_title(Some(&title_text(&name, is_dirty, is_ro)));
+            .set_title(Some(&title_text(&name, marker, is_ro)));
         self.explorer.set_active_file(path.as_deref());
 
         let has_path = path.is_some();
