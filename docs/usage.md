@@ -162,10 +162,12 @@ your edits. If a save fails while closing, **Cancel** keeps the tab open so you
 can retry or save a copy; **Discard Unsaved Changes** closes it and leaves the
 last saved text on disk.
 
-Scratchpads are local to your Based installation and stored as private UTF-8
-files under `$XDG_DATA_HOME/based/scratchpads/` (normally
-`~/.local/share/based/scratchpads/`). The usual 16 MiB limit applies. Use the
-swatch buttons to open them.
+Scratchpads are local to your Based installation and stored under
+`$XDG_DATA_HOME/based/scratchpads/` (normally `~/.local/share/based/scratchpads/`).
+Based writes small edits to a private journal and periodically folds them into
+the UTF-8 `.txt` checkpoint. Keep both files together when backing up a
+scratchpad, or use **Save a Copy…** for a standalone text file with the latest
+edits. The usual 16 MiB limit applies.
 
 ## Using the editor
 

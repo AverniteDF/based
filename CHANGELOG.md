@@ -117,6 +117,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Scratchpads append small edits to a private journal instead of rewriting
+  the whole note on every save.
+
 - Scratchpad titles now read **Red Tab**, **Blue Tab**, and so on, with
   a hollow or filled save indicator. **Save a Copy…** suggests
   the matching `.txt` filename.

@@ -3183,7 +3183,9 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
 
     click_swatch(0);
     let red_tab = window.active_tab();
-    red_tab.editor_buffer.insert_at_cursor("another note");
+    let red_base = "another note\n".repeat(32);
+    red_tab.editor_buffer.insert_at_cursor(&red_base);
+    window.save_then_for(&red_tab, None);
     assert_eq!(window.tab_view.n_pages(), 2);
     click_swatch(3);
     assert!(Rc::ptr_eq(&tab, &window.active_tab()));
@@ -3219,11 +3221,20 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes!");
     assert_eq!(window.tab_view.n_pages(), 1);
     red_tab.editor_buffer.insert_at_cursor("!");
+    wait_for(|| !red_tab.flags.dirty.get());
+    assert_eq!(std::fs::read_to_string(&red).unwrap(), red_base);
+    assert!(red.with_extension("journal").exists());
+    red_tab.editor_buffer.insert_at_cursor("?");
     window.request_close_window();
-    assert_eq!(std::fs::read_to_string(&red).unwrap(), "another note!");
 
     let reopened = AppWindow::with_store(app, store.clone());
     assert!(reopened.active_tab().is_empty_untitled());
+    reopened.open_scratchpad(Scratchpad::Red);
+    assert_eq!(
+        reopened.active_tab().current_text(),
+        format!("{red_base}!?")
+    );
+    reopened.request_close_active_tab();
     reopened.open_scratchpad(Scratchpad::Blue);
     assert_eq!(reopened.active_tab().current_text(), "café\r\nnotes!");
     reopened.active_tab().editor_buffer.set_text("");

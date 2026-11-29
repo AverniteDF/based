@@ -20,6 +20,7 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 libc = "0.2"
 sourceview5 = { version = "0.11", features = ["v5_16"] }
 similar = { version = "3.2", features = ["unicode"] }
+sha2 = "0.10.9"
 
 [profile.release]
 lto = "thin"

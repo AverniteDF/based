@@ -29,7 +29,7 @@ pub fn atomic_write(path: &Path, contents: &str, create_parent: bool) -> io::Res
         fs::create_dir_all(parent)?;
     }
 
-    replace(path, contents, WriteMode::Ordinary)
+    replace(path, contents.as_bytes(), WriteMode::Ordinary)
 }
 
 #[derive(Clone, Copy)]
@@ -38,26 +38,47 @@ enum WriteMode {
     Private { replace: bool },
 }
 
-/// Write a baseline without ever exposing it using the process's default mode.
+/// Atomically write private text without a direct-write fallback.
 pub fn write_private(root: &Path, path: &Path, contents: &str, overwrite: bool) -> io::Result<()> {
+    write_private_bytes(root, path, contents.as_bytes(), overwrite)
+}
+
+pub(super) fn write_private_bytes(
+    root: &Path,
+    path: &Path,
+    contents: &[u8],
+    overwrite: bool,
+) -> io::Result<()> {
+    create_private_directory(root)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent_dir(path).unwrap_or(root))?;
+    replace(path, contents, WriteMode::Private { replace: overwrite })
+}
+
+pub(super) fn open_directory(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+pub(super) fn create_private_directory(root: &Path) -> io::Result<fs::File> {
     if let Some(parent) = parent_dir(root) {
         fs::create_dir_all(parent)?;
     }
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true).mode(0o700);
     builder.create(root)?;
-    let directory = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(root)?;
+    let directory = open_directory(root)?;
     if directory.metadata()?.permissions().mode() & 0o077 != 0 {
         directory.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
-    builder.create(parent_dir(path).unwrap_or(root))?;
-    replace(path, contents, WriteMode::Private { replace: overwrite })
+    Ok(directory)
 }
 
-fn replace(path: &Path, contents: &str, mode: WriteMode) -> io::Result<()> {
+fn replace(path: &Path, contents: &[u8], mode: WriteMode) -> io::Result<()> {
     let parent = parent_dir(path).unwrap_or_else(|| Path::new("."));
     let existing_permissions = match mode {
         WriteMode::Ordinary => fs::metadata(path).ok().map(|meta| meta.permissions()),
@@ -101,9 +122,7 @@ fn replace(path: &Path, contents: &str, mode: WriteMode) -> io::Result<()> {
             }
         };
 
-        let written = file
-            .write_all(contents.as_bytes())
-            .and_then(|()| file.sync_all());
+        let written = file.write_all(contents).and_then(|()| file.sync_all());
         if let Err(err) = written {
             drop(file);
             let _ = fs::remove_file(&temp_path);
@@ -194,7 +213,7 @@ fn sync_parent_dir(parent: &Path) {
     let _ = fs::File::open(parent).and_then(|directory| directory.sync_all());
 }
 
-fn direct_write(path: &Path, contents: &str) -> io::Result<()> {
+fn direct_write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -208,7 +227,7 @@ fn direct_write(path: &Path, contents: &str) -> io::Result<()> {
         ));
     }
     file.set_len(0)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.sync_all()
 }
 

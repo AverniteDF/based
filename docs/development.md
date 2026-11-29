@@ -60,7 +60,8 @@ src/
     relink.rs           ranking of baselines that could be linked
     rename.rs           plan a rename or move (name or path); move a file
                         with its baseline
-    scratchpads.rs      fixed color slots and private plaintext storage
+    scratchpads.rs      fixed color slots, private checkpoints and journal compaction
+    scratchpads/journal.rs  bounded UTF-8 edit records and crash recovery
     script_state.rs     persistent Run Script selection, per-script parameter
                         drafts and sandbox overrides (`script-state`)
     scripts.rs          script metadata header parsing, discovery, CLI/env

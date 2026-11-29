@@ -242,12 +242,20 @@ touches the document itself.
 
 Five fixed color IDs identify independent plaintext documents under
 `$XDG_DATA_HOME/based/scratchpads/`. Scratchpad tabs are opened on demand from
-the Open File popover and have no live document path. Their files are written
-by private atomic replacement, with no direct-write fallback. Autosave
+the Open File popover and have no live document path or baseline. Autosave
 debounces edits per tab; closing a tab or the window flushes dirty pads and
-requires an explicit decision if a write fails. The backing files are the
-source of truth and do not have baselines. With **Remember open tabs** enabled,
-the session stores a scratchpad's color ID; its text still lives in its own file.
+requires an explicit decision if a write fails. With **Remember open tabs**
+enabled, the session stores a scratchpad's color ID.
+
+Each pad has a private UTF-8 checkpoint and optionally an append-only journal.
+Small changes append a checksummed UTF-8 range replacement computed from the
+common prefix and suffix. Large changes, or a journal that would exceed
+256 KiB or 64 edits, write a fresh checkpoint by private atomic replacement.
+A journal identifies its checkpoint by SHA-256. Compaction syncs a marker
+with the new checkpoint hash before replacing the checkpoint, so recovery can
+tell which version was installed. Replay drops an incomplete final record
+and refuses a mismatched checkpoint. The checkpoint and journal together are
+the source of truth.
 
 ### 4.7 Behavior and session layout
 
