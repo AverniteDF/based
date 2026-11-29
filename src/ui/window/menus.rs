@@ -128,10 +128,6 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append_section(None, file);
 
-    let data = gio::Menu::new();
-    data.append(Some("Manage App…"), Some("win.manage-app"));
-    menu.append_section(None, &data);
-
     let tools = gio::Menu::new();
     tools.append(Some("Find…"), Some("win.find"));
     tools.append(Some("Find in Files…"), Some("win.find-in-files"));
@@ -140,6 +136,10 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
     tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
     menu.append_section(None, &tools);
+
+    let data = gio::Menu::new();
+    data.append(Some("Manage App…"), Some("win.manage-app"));
+    menu.append_section(None, &data);
 
     let scripts = gio::Menu::new();
     scripts.append(Some("Run Script…"), Some("win.run-script"));
@@ -660,7 +660,7 @@ mod tests {
                 .and_then(|value| value.get::<String>())
         };
         let menu = build_main_menu(&build_file_menu());
-        let section = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
+        let section = menu.item_link(2, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(section.n_items(), 1);
         assert_eq!(action(&section, 0).as_deref(), Some("win.manage-app"));
         assert!(section.item_link(0, gio::MENU_LINK_SUBMENU).is_none());
@@ -669,7 +669,7 @@ mod tests {
             action(mode.upcast_ref::<gio::MenuModel>(), 0).as_deref(),
             Some("win.read-only")
         );
-        let tools = menu.item_link(2, gio::MENU_LINK_SECTION).unwrap();
+        let tools = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();

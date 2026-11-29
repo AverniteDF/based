@@ -8,8 +8,8 @@ use super::fsutil;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ScratchpadAutosave {
-    #[default]
     OneSecond,
+    #[default]
     FiveSeconds,
     SixtySeconds,
     OnClose,

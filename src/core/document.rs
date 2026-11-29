@@ -7,8 +7,7 @@ use std::time::SystemTime;
 
 use super::MAX_OPEN_BYTES;
 use super::fsutil::{
-    ReadError, atomic_write, canonical_target, file_mtime, move_file, read_utf8_limited,
-    read_utf8_limited_with_mtime,
+    ReadError, atomic_write, canonical_target, file_mtime, move_file, read_utf8_limited_with_mtime,
 };
 use super::textstats::{LineEnding, detect_line_ending};
 
@@ -160,21 +159,39 @@ impl Document {
         Ok(())
     }
 
-    /// Returns true when the file on disk has changed since this document was
-    /// read or last saved.
     #[cfg(test)]
-    pub fn externally_modified(&self) -> bool {
-        matches!(self.disk_change(), DiskChange::Modified(_))
+    pub fn disk_timestamp_changed(&self) -> bool {
+        self.disk_mtime()
+            .is_some_and(|time| Some(time) != self.last_mtime)
     }
 
-    pub fn disk_change(&self) -> DiskChange {
+    /// Use the timestamp as a fast path. When it changes, only acknowledge
+    /// a new timestamp after verifying the file still contains the saved text.
+    pub fn disk_change(&mut self) -> DiskChange {
         let Some(path) = &self.path else {
             return DiskChange::Unchanged;
         };
-        match file_mtime(path) {
-            Ok(time) if Some(time) == self.last_mtime => DiskChange::Unchanged,
-            Ok(time) => DiskChange::Modified(time),
-            Err(err) => DiskChange::Unavailable(err),
+        let time = match file_mtime(path) {
+            Ok(time) if Some(time) == self.last_mtime => return DiskChange::Unchanged,
+            Ok(time) => time,
+            Err(err) => return DiskChange::Unavailable(err),
+        };
+        // A file larger than the saved text cannot be identical.
+        match read_utf8_limited_with_mtime(path, self.text.len() as u64) {
+            Ok((text, observed)) if text == self.text => match file_mtime(path) {
+                Ok(current) if current == observed => {
+                    self.adopt_disk_mtime(observed);
+                    DiskChange::Unchanged
+                }
+                Ok(current) => DiskChange::Modified(current),
+                Err(err) => DiskChange::Unavailable(err),
+            },
+            Ok((_, observed)) => DiskChange::Modified(observed),
+            Err(ReadError::Io(err)) => DiskChange::Unavailable(err),
+            Err(ReadError::NotRegularFile) => {
+                DiskChange::Unavailable(io::Error::other("not a regular file"))
+            }
+            Err(_) => DiskChange::Modified(time),
         }
     }
 
@@ -182,28 +199,24 @@ impl Document {
         self.path.as_deref().and_then(|path| file_mtime(path).ok())
     }
 
-    /// Adopt the file's current modification time without replacing the text.
-    /// Used when an explicit reload finds identical disk content: the document
-    /// stays exactly as it is, but a later focus check must not report the
-    /// same modification again.
-    pub fn adopt_disk_mtime(&mut self) -> io::Result<()> {
-        let path = self
-            .path
-            .as_deref()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        self.last_mtime = Some(file_mtime(path)?);
-        Ok(())
+    /// Remember the timestamp of the text already verified to be identical.
+    pub fn adopt_disk_mtime(&mut self, observed: SystemTime) {
+        self.last_mtime = Some(observed);
     }
 
     /// Read the file as it is on disk right now, without changing this
     /// document. Used to inspect an external change before deciding whether
     /// to reload it.
     pub fn read_disk(&self) -> Result<String, ReadError> {
+        self.read_disk_with_mtime().map(|(text, _)| text)
+    }
+
+    pub fn read_disk_with_mtime(&self) -> Result<(String, SystemTime), ReadError> {
         let path = self
             .path
             .as_deref()
             .ok_or_else(|| ReadError::Io(io::Error::from(io::ErrorKind::NotFound)))?;
-        read_utf8_limited(path, MAX_OPEN_BYTES)
+        read_utf8_limited_with_mtime(path, MAX_OPEN_BYTES)
     }
 }
 
@@ -276,15 +289,18 @@ mod tests {
     }
 
     #[test]
-    fn adopting_disk_mtime_silences_an_identical_change() {
+    fn disk_change_adopts_the_timestamp_of_identical_text() {
         let dir = test_dir();
         let path = dir.join("same.md");
         fs::write(&path, "same\n").unwrap();
         let mut doc = Document::open(&path).unwrap();
-        doc.set_last_mtime(None);
-        assert!(doc.externally_modified());
-        doc.adopt_disk_mtime().unwrap();
-        assert!(!doc.externally_modified());
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert!(doc.disk_timestamp_changed());
+        assert!(matches!(doc.disk_change(), DiskChange::Unchanged));
+        assert!(!doc.disk_timestamp_changed());
         assert_eq!(doc.text(), "same\n");
         let _ = fs::remove_dir_all(dir);
     }
@@ -311,6 +327,8 @@ mod tests {
             source_mtime: destination_mtime,
             destination_mtime,
         });
+        assert!(doc.disk_timestamp_changed());
+        fs::write(&path, "other\n").unwrap();
         assert!(matches!(doc.disk_change(), DiskChange::Modified(_)));
 
         fs::remove_file(&path).unwrap();

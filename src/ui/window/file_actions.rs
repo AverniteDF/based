@@ -457,13 +457,10 @@ impl AppWindow {
             return;
         }
 
-        let disk = tab.doc.borrow().read_disk();
+        let disk = tab.doc.borrow().read_disk_with_mtime();
         match disk {
-            Ok(text) if text == tab.current_text() => {
-                if let Err(err) = tab.doc.borrow_mut().adopt_disk_mtime() {
-                    self.show_error("Could not reload file", &err.to_string());
-                    return;
-                }
+            Ok((text, observed)) if text == tab.current_text() => {
+                tab.doc.borrow_mut().adopt_disk_mtime(observed);
                 self.toast(
                     ToastKind::Info,
                     "Document is identical with its file on disk",
@@ -540,7 +537,7 @@ impl AppWindow {
         if tab.scratchpad.get().is_some() {
             match (self.save_scratchpad(tab), then) {
                 (Ok(()), Some(action)) => self.run_pending_for(tab, action),
-                (Ok(()), None) => self.toast(ToastKind::Success, "Saved"),
+                (Ok(()), None) => {}
                 (Err(err), Some(action)) => {
                     self.confirm_scratchpad_close_failure(tab, action, &err);
                 }
@@ -553,7 +550,7 @@ impl AppWindow {
             return;
         }
 
-        let change = tab.doc.borrow().disk_change();
+        let change = tab.doc.borrow_mut().disk_change();
         match change {
             DiskChange::Unchanged => self.save_now_for(tab, then),
             DiskChange::Modified(time) => self.confirm_overwrite_save_for(tab, time, then),
@@ -570,7 +567,6 @@ impl AppWindow {
     fn save_now_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, then: Option<PendingAction>) {
         match self.persist_for(tab, None) {
             Ok(()) => {
-                self.toast(ToastKind::Success, "Saved");
                 if tab.diff_active() {
                     self.update_diff_timestamps_for(tab);
                 }
@@ -610,7 +606,7 @@ impl AppWindow {
         dialogs::choose(&dialog, &self.window, move |response| {
             tab.flags.external_dialog_open.set(false);
             if response == "overwrite" {
-                let current = tab.doc.borrow().disk_change();
+                let current = tab.doc.borrow_mut().disk_change();
                 if matches!(current, DiskChange::Modified(time) if time == observed)
                     || matches!(current, DiskChange::Unchanged)
                 {
@@ -740,7 +736,6 @@ impl AppWindow {
                     previous.as_deref(),
                     tab.path_for_snapshot().as_deref(),
                 );
-                self.toast(ToastKind::Success, "Saved");
                 self.finish_save_as_for(tab, previous, then);
             }
             Err(err) => {
@@ -1207,7 +1202,7 @@ impl AppWindow {
             return;
         }
 
-        let change = tab.doc.borrow().disk_change();
+        let change = tab.doc.borrow_mut().disk_change();
         let disk_mtime = match change {
             DiskChange::Modified(time) => time,
             DiskChange::Unchanged => {

@@ -117,6 +117,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Successful Save and Save As actions no longer show a **Saved** toast.
+- Scratchpad autosave defaults to five seconds, preserving saved preferences.
+- Moved **Manage App…** into its own section immediately above **Run Script…**.
+
 - Scratchpads append small edits to a private journal instead of rewriting
   the whole note on every save.
 
@@ -149,6 +153,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Files (active tab's folder → open Folder Sidebar root → home).
 
 ### Fixed
+
+- A changed file timestamp no longer triggers **File changed on disk** when
+  the file still contains exactly the last saved text.
 
 - Restored keyboard focus after closing the Folder button's context menu.
 - Hide **Close other saved tabs** when no other clean, file-backed tabs can

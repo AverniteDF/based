@@ -2303,11 +2303,29 @@ fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     use std::time::SystemTime;
 
+    use crate::core::pending::ExternalCheck;
+
     let path = dir.join("save-external.txt");
     std::fs::write(&path, "disk one\n").unwrap();
     let window = AppWindow::with_store(app, store.clone());
     AppWindow::open_path(&window, &path);
-    window.set_editor_text("local edit\n");
+    window.active_tab().editor_buffer.set_text("local edit\n");
+    // A timestamp-only change is harmless even when the editor has a draft.
+    let file = std::fs::File::open(&path).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    window.check_external(ExternalCheck::Focus);
+    assert!(window.window.visible_dialog().is_none());
+    assert!(window.active_tab().flags.dirty.get());
+    assert!(!window.active_tab().doc.borrow().disk_timestamp_changed());
+    file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+    window.last_toast.borrow_mut().take();
+    window.save_then(None);
+    assert!(window.window.visible_dialog().is_none());
+    assert!(window.last_toast.borrow().is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit\n");
+
+    window.set_editor_text("keep another draft\n");
     std::fs::write(&path, "disk two\n").unwrap();
     window
         .active_tab()
@@ -2338,7 +2356,7 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
     wait_for(|| window.window.visible_dialog().is_none());
     assert!(!window.active_tab().flags.external_dialog_open.get());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "disk two\n");
-    assert!(window.active_tab().doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().disk_timestamp_changed());
 
     // Save As to the current path must use the same overwrite guard.
     window.save_as_path(&path, None);
@@ -2358,8 +2376,11 @@ fn save_external_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
         .unwrap()
         .emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit\n");
-    assert!(!window.active_tab().doc.borrow().externally_modified());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "keep another draft\n"
+    );
+    assert!(!window.active_tab().doc.borrow().disk_timestamp_changed());
 
     std::fs::remove_file(&path).unwrap();
     window.set_editor_text("draft after removal\n");
@@ -3131,6 +3152,12 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     use std::os::unix::fs::PermissionsExt;
 
     let window = AppWindow::with_store(app, store.clone());
+    window
+        .apply_behavior(Behavior {
+            scratchpad_autosave: ScratchpadAutosave::OneSecond,
+            ..Behavior::default()
+        })
+        .unwrap();
     window.window.present();
     let blue = Scratchpad::Blue.path(&window.scratchpad_root);
     let red = Scratchpad::Red.path(&window.scratchpad_root);
@@ -3185,7 +3212,9 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     let red_tab = window.active_tab();
     let red_base = "another note\n".repeat(32);
     red_tab.editor_buffer.insert_at_cursor(&red_base);
+    window.last_toast.borrow_mut().take();
     window.save_then_for(&red_tab, None);
+    assert!(window.last_toast.borrow().is_none());
     assert_eq!(window.tab_view.n_pages(), 2);
     click_swatch(3);
     assert!(Rc::ptr_eq(&tab, &window.active_tab()));
@@ -3302,7 +3331,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         .iter()
         .find_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
         .unwrap();
-    assert_eq!(autosave.selected(), 0);
+    assert_eq!(autosave.selected(), 1);
     autosave.set_selected(2);
     assert_eq!(
         Behavior::load(&settings_path).scratchpad_autosave,
@@ -4064,7 +4093,7 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
     assert_eq!(window.current_text(), live);
-    assert!(window.active_tab().doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().disk_timestamp_changed());
 
     // The same disk change must prompt again after Keep, without a new write.
     window.check_external(ExternalCheck::Focus);
@@ -4125,7 +4154,7 @@ fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &
     wait_for(|| !window.active_tab().flags.external_dialog_open.get());
     assert!(window.diff_active());
     assert_eq!(window.current_text(), disk);
-    assert!(window.active_tab().doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().disk_timestamp_changed());
     window.window.destroy();
 }
 
@@ -5502,10 +5531,10 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 
     // A changed mtime with identical text is acknowledged without replacing the buffer.
     window.active_tab().doc.borrow_mut().set_last_mtime(None);
-    assert!(window.active_tab().doc.borrow().externally_modified());
+    assert!(window.active_tab().doc.borrow().disk_timestamp_changed());
     AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
     assert_eq!(window.current_text(), before_text);
-    assert!(!window.active_tab().doc.borrow().externally_modified());
+    assert!(!window.active_tab().doc.borrow().disk_timestamp_changed());
 
     // Unsaved edits require confirmation. Cancel keeps them.
     {
@@ -5621,6 +5650,7 @@ fn save_as_duplicate_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
 
     // A path with no other owner saves normally.
     let fresh = dir.join("save-as-fresh.txt");
+    window.last_toast.borrow_mut().take();
     window.save_as_path(&fresh, None);
     let canonical = fresh.canonicalize().unwrap();
     assert_eq!(
@@ -5628,7 +5658,7 @@ fn save_as_duplicate_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
         Some(canonical.as_path())
     );
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "draft\n");
-    assert_toast(&window, ToastKind::Success, "Saved");
+    assert!(window.last_toast.borrow().is_none());
 
     window.window.destroy();
 }

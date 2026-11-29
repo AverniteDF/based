@@ -147,7 +147,7 @@ tab shows only the matching swatch. The window header shows a name like
 Choosing the same color again focuses its existing tab. The swatch buttons
 also work with the keyboard: Tab to one and press Space or Enter.
 
-By default, scratchpads save about one second after you stop editing. **Ctrl+S**
+By default, scratchpads save about five seconds after you stop editing. **Ctrl+S**
 saves immediately; closing a scratchpad tab or quitting saves any pending edits.
 Closing a tab keeps its text. After restarting Based, choose its color again
 to reopen it, or turn on **Remember open tabs** in Behavior to reopen it
@@ -268,7 +268,8 @@ notes for details and workarounds.
   menu. The current window and document are left alone. New Window remains
   available in Diff Mode, so another file can be opened without disturbing the
   review.
-- Save with **Ctrl+S**, Save As with **Ctrl+Shift+S**. Save As is unavailable
+- Save with **Ctrl+S**, Save As with **Ctrl+Shift+S**. Successful saves clear
+  the unsaved indicator without showing a toast. Save As is unavailable
   while Diff Mode is showing, as are New File, Open File and Rename or Move;
   finish or close the review first. When a file that has a baseline is saved
   under a new path, Based offers to copy the baseline to the new file
@@ -493,17 +494,19 @@ notes for details and workarounds.
   once and is remembered. Editor and diff text (and their line numbers) are
   slightly larger than the rest of the interface and use JetBrains Mono when it is
   installed, falling back to the system monospace font (see Appearance settings).
-- On window focus, and before entering Diff Mode, Based compares the file's
-  modification time with the last read and offers to reload or keep the
-  in-memory draft. Reloading follows the no-tab policy described above.
+- On window focus and before entering Diff Mode, a new modification timestamp
+  triggers a comparison with the last saved text. If the bytes are identical,
+  Based remembers the timestamp without prompting. Otherwise, it offers to
+  reload or keep the in-memory draft. Reloading follows the no-tab policy
+  described above.
   The focus check also works in Diff Mode. Reloading returns to the editor
   and discards unconfirmed review changes, without changing the saved baseline.
   The dialog requires **Reload from Disk** or **Keep Current Text**; Esc and
   other dismissal attempts do not close it. Keeping the current text leaves the
   review untouched and continues any pending action, but does not acknowledge
   the disk change, so the warning can return on the next check. Saving with
-  **Ctrl+S** also checks the modification time and asks before overwriting a
-  file that changed on disk. If the file is missing or unavailable, **Could
+  **Ctrl+S** makes the same check and asks before overwriting a file whose
+  contents changed on disk. If the file is missing or unavailable, **Could
   not save** leaves the draft intact; use **Save As** to save to a different
   path, leaving Diff Mode first if needed.
 - Quit with **Ctrl+Q** or **Quit** in the main menu. Every window is handled at
@@ -725,7 +728,8 @@ navigation and accept buttons disabled.
 
 ## Behavior settings
 
-Open **Manage App…** from the menu or with **F4**, then choose **Behavior**.
+Open **Manage App…** (just above **Run Script…** in the main menu) or press
+**F4**, then choose **Behavior**.
 Changes apply immediately and are remembered.
 
 - **Remember open tabs** (off by default): after a completed quit, reopen
@@ -739,8 +743,8 @@ Changes apply immediately and are remembered.
   folder, whether it was open or collapsed, and its width. Expanded branches
   and selection are not restored. A folder opened from the command line or
   file manager takes precedence over the remembered folder.
-- **Scratchpad autosave**: choose **After 1 second** (default), **After 5
-  seconds**, **After 60 seconds**, or **On close or quit**. The delay runs
+- **Scratchpad autosave**: choose **After 1 second**, **After 5 seconds**
+  (default), **After 60 seconds**, or **On close or quit**. The delay runs
   after the last edit. **Ctrl+S**, closing the scratchpad, and quitting always
   save pending edits.
 
