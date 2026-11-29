@@ -104,8 +104,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- Replaced the desktop icon with a bold blue **B** and displayed it in
-  **About Based** above the refreshed title and version layout.
+- Replaced the desktop icon with a bold blue **B**.
+- Refreshed the **About Based** title and version layout.
 
 - Renamed the sidebar to **Folder Sidebar**, removed the duplicate main-menu
   Open Folder item, blended its background against the document background, and

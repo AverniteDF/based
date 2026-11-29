@@ -412,9 +412,9 @@ notes for details and workarounds.
    instead), or indents each selected non-blank line by one space.
    **Shift+Tab** removes one leading space from the selected lines (or the
    current line when nothing is selected).
-- **About Based** (menu) shows the Based icon above the **Based** title and
-  **Text Editor** subtitle. Click the blue version pill to copy the version
-  number. Below it are a short description, the release date, the copyright
+- **About Based** (menu) shows the **Based** title and **Text Editor**
+  subtitle. Click the blue version pill to copy the version number.
+  Below it are a short description, the release date, the copyright
   line and the no-warranty / MIT License notice.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
   attached to the editor or Diff Mode buffers, so Markdown headings, emphasis,

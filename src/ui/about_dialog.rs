@@ -21,10 +21,6 @@ pub fn present(parent: &adw::ApplicationWindow) {
 }
 
 fn build_dialog() -> adw::Dialog {
-    let icon = gtk::Image::from_icon_name(crate::APP_ID);
-    icon.set_pixel_size(96);
-    icon.set_halign(gtk::Align::Center);
-
     let name = gtk::Label::new(Some(APP_NAME));
     name.add_css_class("about-app-name");
     let subtitle = gtk::Label::new(Some("Text Editor"));
@@ -79,7 +75,6 @@ fn build_dialog() -> adw::Dialog {
     content.set_margin_end(24);
     content.set_margin_top(0);
     content.set_margin_bottom(24);
-    content.append(&icon);
     content.append(&branding);
     content.append(&version);
     content.append(&description);
