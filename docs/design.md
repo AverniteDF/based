@@ -388,8 +388,8 @@ This is the core of correctness, so it is specified precisely:
 - The final-newline case is handled explicitly. A file that gains or loses a trailing newline produces a hunk on the last line, and accepting it must reproduce the exact bytes of `D`.
 - Blank lines are interchangeable diff anchors. Consecutive deletion-only and insertion-only hunks separated only by unchanged blank lines are coalesced into one hunk when both sides contain non-blank changed content, so a replacement split around a blank line is accepted as one change. Paragraph replacements and blank-only insert or delete runs remain separate.
 - Accepting all hunks must leave `S` byte-identical to `D`. A deterministic property test covers this: for random pairs of texts, accepting every hunk in any order, re-diffing between each, ends with `S == D`.
-- **Accept All** sets `S` to the exact bytes of `D` without reconstructing them from a fresh diff. It snapshots the prior state as one undo step.
-- The undo stack holds full prior copies of `S` and is bounded to 100 entries or 64 MiB of retained baseline bytes, whichever comes first. The newest snapshot is always kept.
+- **Accept All** sets `S` to the exact bytes of `D` without reconstructing them from a fresh diff. It remains one undo step.
+- Review undo keeps a reversible baseline splice, the exact prior diff changes, and review focus and progress. Diff undo entries retain the changed middle of each diff vector and reverse any baseline line shift in the unchanged suffix. Undo restores the prior diff without re-diffing. The stack retains up to 64 MiB per review session, evicting oldest entries first; the newest entry is always kept.
 
 ### 5.5 Create Baseline (No Snapshot)
 

@@ -558,6 +558,9 @@ restores the previous count. The Confirm count is independent of the number
 of pending hunks, which can change when re-diffing regroups them. A replacement
 split around an unchanged blank line is shown as one hunk when both sides
 contain changed text; otherwise blank-separated changes remain separate.
+Each review keeps up to 64 MiB of undo data in memory, with no fixed step
+count. Older steps are dropped as the budget fills; the newest step is always
+kept.
 For an untitled document the header button reads **Save As** and opens the
 file chooser, while `F5` does nothing until the document has been saved once.
 

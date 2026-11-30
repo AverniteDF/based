@@ -13,6 +13,9 @@ use similar::{Algorithm, ChangeTag, DiffOp, TextDiffConfig};
 use super::textlines;
 use super::textstats::LineEnding;
 
+mod undo;
+pub(crate) use undo::DiffUndo;
+
 /// Byte boundaries of GTK logical lines, including the end of the text.
 /// Unlike borrowed line slices, this index can be retained by a review session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,12 +150,6 @@ pub struct DiffResult {
 impl DiffResult {
     pub fn is_empty(&self) -> bool {
         self.hunks.is_empty()
-    }
-
-    pub(crate) fn byte_size(&self) -> usize {
-        self.hunks.capacity() * size_of::<Hunk>()
-            + (self.baseline_inline.capacity() + self.live_inline.capacity())
-                * size_of::<InlineSpan>()
     }
 }
 

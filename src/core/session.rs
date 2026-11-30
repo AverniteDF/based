@@ -7,14 +7,11 @@
 
 use std::ops::Range;
 
-use super::diff::{self, DiffResult, Hunk, LineIndex};
+use super::diff::{self, DiffResult, DiffUndo, Hunk, LineIndex};
 use super::inline::{self, InlineChange};
 use super::undo::UndoStack;
 
-/// Undo history is bounded by both entry count and retained baseline bytes.
-/// At the 16 MiB document cap this keeps four full-size undo steps, while
-/// ordinary documents retain the full 100-entry history.
-const MAX_UNDO_ENTRIES: usize = 100;
+/// Bound retained review edits and diff data, independently of editor history.
 const MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -32,21 +29,40 @@ pub struct DiffSession {
     inline_revision: Option<u64>,
     inline_focus: Option<usize>,
     remembered_inline: Option<InlineChange>,
-    undo: UndoStack<SessionSnapshot>,
+    undo: UndoStack<ReviewUndo>,
     accepted_hunks: usize,
     original_baseline: String,
     content_revision: u64,
 }
 
 #[derive(Debug)]
-struct SessionSnapshot {
-    baseline: String,
-    diff: DiffResult,
+struct ReviewUndo {
+    baseline: BaselineUndo,
+    diff: DiffUndo,
     focus: Option<usize>,
     inspection_region: Option<Hunk>,
     accepted_hunks: usize,
     inline_focus: Option<usize>,
     edit: LineEdit,
+}
+
+#[derive(Debug)]
+struct BaselineUndo {
+    replace: Range<usize>,
+    previous: Box<str>,
+}
+
+impl BaselineUndo {
+    fn new(before: String, removed: Range<usize>, after_len: usize) -> Self {
+        let inserted_len = after_len - (before.len() - removed.len());
+        let replace = removed.start..removed.start + inserted_len;
+        let previous = if removed == (0..before.len()) {
+            before.into_boxed_str()
+        } else {
+            before[removed].into()
+        };
+        Self { replace, previous }
+    }
 }
 
 /// Line-aligned splice from the previous revision. The unchanged prefix and
@@ -68,10 +84,10 @@ impl LineEdit {
     }
 }
 
-fn new_undo() -> UndoStack<SessionSnapshot> {
-    UndoStack::new(MAX_UNDO_ENTRIES, MAX_UNDO_BYTES, |snapshot| {
-        snapshot.baseline.len() + snapshot.diff.byte_size()
-    })
+impl ReviewUndo {
+    fn bytes(&self) -> usize {
+        size_of::<Self>() + self.baseline.previous.len() + self.diff.heap_bytes()
+    }
 }
 
 impl DiffSession {
@@ -95,7 +111,7 @@ impl DiffSession {
             inline_revision: None,
             inline_focus: None,
             remembered_inline: None,
-            undo: new_undo(),
+            undo: UndoStack::new(MAX_UNDO_BYTES, ReviewUndo::bytes),
             accepted_hunks: 0,
             content_revision: 0,
         }
@@ -220,7 +236,7 @@ impl DiffSession {
     pub fn mark_committed(&mut self) {
         self.original_baseline.clone_from(&self.baseline);
         self.accepted_hunks = 0;
-        self.undo = new_undo();
+        self.undo = UndoStack::new(MAX_UNDO_BYTES, ReviewUndo::bytes);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -297,7 +313,7 @@ impl DiffSession {
         } else {
             diff::diff_indexed(&after, &self.live, &self.baseline_lines, &self.live_lines)
         };
-        self.commit_baseline(after, edit, next_diff, Some(index));
+        self.commit_baseline(after, old, edit, next_diff);
         self.accepted_hunks += 1;
         self.focus = if self.diff.hunks.is_empty() {
             self.inspecting = false;
@@ -318,7 +334,7 @@ impl DiffSession {
         let region = pinned.map(|hunk| self.live_lines.bytes(hunk.new_start..hunk.new_end()));
         let old_baseline_len = self.baseline_lines.len();
         let after = inline::apply(&self.baseline, &self.live, &change)?;
-        self.replace_baseline(after, change.old.clone(), self.focus);
+        self.replace_baseline(after, change.old.clone());
         self.accepted_hunks += 1;
         if self.diff.is_empty() {
             self.inspecting = false;
@@ -380,13 +396,22 @@ impl DiffSession {
     /// Accept every pending hunk as a single undoable step. Returns false
     /// (changing nothing) when nothing is pending.
     pub fn accept_all(&mut self) -> bool {
-        if self.diff.is_empty() {
+        let Some((first, rest)) = self.diff.hunks.split_first() else {
             return false;
-        }
+        };
+        let last = rest.last().unwrap_or(first);
+        let old = self.baseline_lines.bytes(first.old_start..last.old_end());
+        let new = self.live_lines.bytes(first.new_start..last.new_end());
+        let removed = if self.baseline[..old.start] == self.live[..new.start]
+            && self.baseline[old.end..] == self.live[new.end..]
+        {
+            old
+        } else {
+            0..self.baseline.len()
+        };
         // The end state is exactly the live text, regardless of how the diff
-        // was grouped. Individual accepts still exercise hunk application.
+        // was grouped. Checked common edges only shrink the undo payload.
         let after = self.live.clone();
-        let focus = self.focus;
         let pending = self.diff.hunks.len();
         let edit = LineEdit {
             start: 0,
@@ -394,7 +419,7 @@ impl DiffSession {
             new_end: self.live_lines.len(),
         };
         self.baseline_lines = self.live_lines.clone();
-        self.commit_baseline(after, edit, DiffResult::default(), focus);
+        self.commit_baseline(after, removed, edit, DiffResult::default());
         self.accepted_hunks += pending;
         self.focus = None;
         self.inspecting = false;
@@ -413,13 +438,14 @@ impl DiffSession {
         };
         let restored_focus = previous.focus;
         let edit = previous.edit.reversed();
+        self.baseline
+            .replace_range(previous.baseline.replace, &previous.baseline.previous);
         let new_end = self
             .baseline_lines
-            .splice(edit.start..edit.old_end, &previous.baseline);
+            .splice(edit.start..edit.old_end, &self.baseline);
         debug_assert_eq!(new_end, edit.new_end);
-        self.baseline = previous.baseline;
         self.baseline_edit = Some(edit);
-        self.diff = previous.diff;
+        previous.diff.restore(&mut self.diff);
         self.content_revision = self.content_revision.wrapping_add(1);
         self.accepted_hunks = previous.accepted_hunks;
         let count = self.diff.hunks.len();
@@ -457,11 +483,11 @@ impl DiffSession {
 
     /// Swap in a new baseline, remembering the old one (and the focus to
     /// restore) for undo, then re-diff.
-    fn replace_baseline(&mut self, after: String, removed: Range<usize>, focus: Option<usize>) {
-        let edit = self.splice_baseline_lines(&after, removed);
+    fn replace_baseline(&mut self, after: String, removed: Range<usize>) {
+        let edit = self.splice_baseline_lines(&after, removed.clone());
         let next_diff =
             diff::diff_indexed(&after, &self.live, &self.baseline_lines, &self.live_lines);
-        self.commit_baseline(after, edit, next_diff, focus);
+        self.commit_baseline(after, removed, edit, next_diff);
     }
 
     fn splice_baseline_lines(&mut self, after: &str, removed: Range<usize>) -> LineEdit {
@@ -480,17 +506,21 @@ impl DiffSession {
     fn commit_baseline(
         &mut self,
         after: String,
+        removed: Range<usize>,
         edit: LineEdit,
         next_diff: DiffResult,
-        focus: Option<usize>,
     ) {
         self.baseline_edit = Some(edit);
         let before = std::mem::replace(&mut self.baseline, after);
         let previous_diff = std::mem::replace(&mut self.diff, next_diff);
-        self.undo.push(SessionSnapshot {
-            baseline: before,
-            diff: previous_diff,
-            focus,
+        self.undo.push(ReviewUndo {
+            baseline: BaselineUndo::new(before, removed, self.baseline.len()),
+            diff: DiffUndo::between(
+                previous_diff,
+                &self.diff,
+                edit.new_end as isize - edit.old_end as isize,
+            ),
+            focus: self.focus,
             inspection_region: self.inspection_region,
             accepted_hunks: self.accepted_hunks,
             inline_focus: self.inline_focus,
@@ -677,6 +707,8 @@ mod tests {
 
         // Accepting the middle line makes it equal and splits the hunk.
         session.focus_relative(1);
+        let before_diff = session.diff().clone();
+        let before_selection = session.selected_inline().cloned();
         assert_eq!(
             &live[session.selected_inline().unwrap().new.clone()],
             "TWO2"
@@ -701,6 +733,10 @@ mod tests {
             &live[session.selected_inline().unwrap().new.clone()],
             "THREE"
         );
+        assert!(session.undo());
+        assert_eq!(session.baseline(), old);
+        assert_eq!(session.diff(), &before_diff);
+        assert_eq!(session.selected_inline(), before_selection.as_ref());
     }
 
     #[test]
@@ -913,18 +949,25 @@ mod tests {
 
     #[test]
     fn accept_all_is_one_undo_step() {
-        let live = "a\nB\nc\nd\nE\n";
-        let mut session = DiffSession::new("a\nb\nc\nd\ne\n".into(), live.into());
+        let old = "a\nb\nc\nd\ne\nz\n";
+        let live = "a\nB\nc\nd\nE\nz\n";
+        let mut session = DiffSession::new(old.into(), live.into());
         assert_eq!(session.diff().hunks.len(), 2);
+        let before_diff = session.diff().clone();
 
         assert!(session.accept_all());
+        assert_eq!(
+            &*session.undo.peek().unwrap().baseline.previous,
+            "b\nc\nd\ne\n"
+        );
         assert_eq!(session.baseline(), live);
         assert!(session.diff().is_empty());
         assert_eq!(session.accepted_hunks(), 2);
         assert!(!session.accept_all());
 
         assert!(session.undo());
-        assert_eq!(session.baseline(), "a\nb\nc\nd\ne\n");
+        assert_eq!(session.baseline(), old);
+        assert_eq!(session.diff(), &before_diff);
         assert_eq!(session.accepted_hunks(), 0);
         assert!(!session.can_undo());
     }
@@ -1242,22 +1285,54 @@ mod tests {
     }
 
     #[test]
+    fn small_accepts_keep_hundreds_of_exact_undos_in_a_large_baseline() {
+        use std::fmt::Write as _;
+
+        let count = 240;
+        let prefix = format!("{}\n", "x".repeat(384 * 1024));
+        let mut baseline = prefix.clone();
+        let mut live = prefix;
+        for i in 0..count {
+            writeln!(baseline, "old {i}\nanchor {i}").unwrap();
+            writeln!(live, "new {i}\nextra {i}\nanchor {i}").unwrap();
+        }
+        let mut session = DiffSession::new(baseline.clone(), live.clone());
+        session.focus_relative(1);
+        let mut previous_diffs = Vec::new();
+        for accepted in 1..=count {
+            previous_diffs.push(session.diff().clone());
+            assert_eq!(session.accept_focused(), Ok(true));
+            assert_eq!(session.accepted_hunks(), accepted);
+            assert!(session.undo.peek().unwrap().bytes() < 1024);
+        }
+        assert_eq!(session.baseline(), live);
+        for (accepted, diff) in previous_diffs.into_iter().enumerate().rev() {
+            assert!(session.undo());
+            assert_eq!(session.accepted_hunks(), accepted);
+            assert_eq!(session.diff(), &diff);
+            assert_eq!(session.focus(), Some(0));
+        }
+        assert_eq!(session.baseline(), baseline);
+        assert_eq!(session.baseline_lines, LineIndex::new(&baseline));
+        assert!(!session.can_undo());
+        assert!(!session.baseline_changed());
+    }
+
+    #[test]
     fn progress_survives_bounded_undo_history() {
-        let baseline: String = (0..105).map(|i| format!("old {i}\nanchor {i}\n")).collect();
+        let baseline: String = (0..5).map(|i| format!("old {i}\nanchor {i}\n")).collect();
         let live = baseline.replace("old", "new");
         let mut session = DiffSession::new(baseline, live);
+        session.undo = UndoStack::new(1, ReviewUndo::bytes);
         session.focus_relative(1);
-        for count in 1..=105 {
+        for count in 1..=5 {
             assert_eq!(session.accept_focused(), Ok(true));
             assert_eq!(session.accepted_hunks(), count);
         }
-        for count in (5..105).rev() {
-            assert!(session.undo());
-            assert_eq!(session.accepted_hunks(), count);
-            assert_eq!(session.focus(), Some(0));
-        }
+        assert!(session.undo());
         assert!(!session.undo());
         assert!(session.baseline_changed());
-        assert_eq!(session.accepted_hunks(), 5);
+        assert_eq!(session.accepted_hunks(), 4);
+        assert_eq!(session.focus(), Some(0));
     }
 }

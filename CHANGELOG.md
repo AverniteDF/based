@@ -126,6 +126,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Review Changes stores compact undo steps and retains as many as fit in its
+  memory budget, replacing the fixed 100-step limit.
+
 - Editor Undo and Redo now use per-tab edit groups and a shared in-memory
   budget. Saving retains history, and replay restores the cursor and selection.
 

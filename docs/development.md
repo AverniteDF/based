@@ -70,7 +70,8 @@ src/
     scripts/form.rs     form schema, normalization, rule evaluation and path checks
     scripts/rules.rs    bounded, typed expressions for Run Script forms
     session.rs          Diff Mode session: focus, inspection, accept, accept all,
-                        bounded undo (100 entries or 64 MiB)
+                        reversible baseline undo (64 MiB)
+    diff/undo.rs        exact inverse of diff updates for Review Changes undo
     session_layout.rs   ordered tab identities and sidebar layout, private persistence
     fsutil.rs           atomic replacement, private baseline writes, no-replace
                         moves, bounded UTF-8 reads and path helpers
