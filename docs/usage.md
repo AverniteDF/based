@@ -1072,6 +1072,13 @@ The repository includes these example scripts under `examples/scripts/`:
 
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
+- `coding-project-report.py` — prepares a Markdown prompt for a project review.
+  Select project files, one or more focuses, and a **Change Latitude** from
+  **Strict Backwards Compatibility** to **Radical Redesign**. Add project
+  constraints if relevant. **Product Goals** appears when **Propose New
+  Features, Enrichment, and Further Development** is checked. Prompt Packer
+  must be in the same folder; the bundled installer installs both. The script
+  opens the prompt in Based without contacting a model.
 - `create-archive.sh` — Bash + `tar` archive builder creating `.tar.gz`,
   `.tar.xz`, or `.tar` archives of selected files and folders inside a chosen
   writable directory, with optional `strftime` / `{sec}` timestamping, glob
@@ -1126,12 +1133,22 @@ fields.
 ```
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
-`writable-dir` or `none`; default `read-only`) and `output_ext` (default `txt`).
+`writable-dir` or `none`; default `read-only`), `output_ext` (default `txt`),
+and `form_version` (default `1`).
+
+Script authors can [group fields, define stable slider values, and add form
+rules](scripts.md#sections-labeled-options-and-validation). Rules update the
+form immediately, without starting the script. Errors block Run and pinned
+launches; warnings are advisory. Hidden and disabled fields keep their draft
+values but are omitted from the run.
+Section headings and labels above controls have extra spacing to make the form
+easier to scan. Labels directly below a separator use the regular spacing.
 
 Each `[field.<id>]` section defines one input widget in declaration order:
 
 - `type` (required): `text`, `multiline`, `int`, `bool`, `choice`, `slider`
-  (stepped scale over discrete `options`), `file`, `dir`, `paths` (multi-path
+  (stepped scale with its current value displayed below the track), `file`,
+  `dir`, `paths` (multi-path
   picker with a path entry — press **Enter** to add an existing file or folder,
   expanding `~` and resolving relative paths from the current document's folder,
   open Folder Sidebar root, or home; trying to add a path already in the list
@@ -1146,10 +1163,10 @@ Each `[field.<id>]` section defines one input widget in declaration order:
 - `arg` (CLI flag such as `--prompt`, `-x`, `--verbose`, or `--key=`) or
   `positional = true` (mutually exclusive). Flags are passed first, followed by
   positional values; empty optional values are omitted.
-- `options` (required for `choice` and `slider`, separated by `|` or `,`), and
-  `min` / `max` (integer bounds for `int`).
+- `options` (for `choice` and `slider`, separated by `|` or `,`, or declared
+  in explicit option sections), and `min` / `max` (integer bounds for `int`).
 
-Every field value is also passed via `BASED_INPUT_<UPPER_ID>` (with `-`
+Every active field value is also passed via `BASED_INPUT_<UPPER_ID>` (with `-`
 replaced by `_`; `1`/`0` for `bool`, newline-joined for `list`/`paths`),
 alongside `BASED_CURRENT_FILE`, `BASED_CURRENT_DIR`, `BASED_SANDBOX`,
 and `BASED_WRITABLE_DIR` (when applicable).

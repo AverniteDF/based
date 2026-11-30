@@ -96,6 +96,7 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
+| `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
 ---
 
@@ -117,8 +118,8 @@ order.
 | `multiline` | Word-wrapped multi-line text box | Trimmed string | `default`, `placeholder` |
 | `int` | Integer spin button | Base-10 integer string | `default`, `min`, `max` |
 | `bool` | Checkbox | Flag only when checked (`1` / `0` in env) | `default` (`true`/`false`/`1`/`0`) |
-| `choice` | Dropdown menu | Selected option string | `options` (required), `default` |
-| `slider` | Stepped horizontal scale with tick marks and live value readout | Selected option string | `options` (required), `default` |
+| `choice` | Dropdown menu | Selected option value | `options` or explicit option sections, `default` |
+| `slider` | Stepped horizontal scale with tick marks and a live value readout below the track | Selected option value | `options` or explicit option sections, `default` |
 | `file` | Text entry + **Browse…** file picker | Trimmed path string | `default`, `placeholder` |
 | `dir` | Text entry + **Browse…** folder picker | Trimmed path string | `default`, `placeholder` |
 | `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green; right-click a row for **Copy file/folder name** and **Copy full path**) plus **+ File…** and **+ Folder…** | List of absolute paths | *(none)* |
@@ -130,15 +131,17 @@ order.
 | --- | --- | --- |
 | `type` | Yes | One of the ten field types above |
 | `label` | No | Human-readable label (defaults to `<id>`) |
-| `default` | No | Initial widget value. For `int`, must parse as an integer; for `bool`, `true`/`false`/`1`/`0`; for `choice` and `slider`, must match an entry in `options` (otherwise defaults to the first option) |
+| `default` | No | Initial widget value. For `int`, must parse as an integer; for `bool`, `true`/`false`/`1`/`0`; for `choice` and `slider`, must be a declared value. If omitted, the first option is selected. |
 | `placeholder` | No | Hint text for `text`, `multiline`, `file`, `dir`, and `list` |
 | `help` | No | Dimmed caption rendered below the control |
 | `required` | No | `true` or `false` (default `false`). When `true`, **Run** stays disabled until the field has a non-empty value |
 | `arg` | No | CLI flag to pass this field (for example `--prompt`, `-x`, `--verbose`, or `--format=`). Mutually exclusive with `positional = true` |
 | `positional` | No | `true` or `false` (default `false`). Appends value(s) as positional CLI arguments after all flags. Mutually exclusive with `arg` |
 | `writable` | No (`dir`) | `true` or `false` (default `false`). Marks a `dir` field as an output directory so Run Script verifies before launching that a non-empty value exists and stays inside the allowed writable folder |
-| `options` | For `choice` & `slider` | Discrete choices separated by bare pipe characters (see example below), or by commas if no pipe is present. Duplicate entries are ignored |
+| `options` | For `choice` & `slider` without explicit option sections | Discrete choices separated by bare pipe characters (see example below), or by commas if no pipe is present. Duplicate entries are ignored |
 | `min` / `max` | No (`int`) | Optional integer lower/upper bounds (`min` must be `<= max`) |
+| `visible_when` / `enabled_when` | No | Boolean expressions controlling whether the field is shown or editable (default `true`) |
+| `required_when` | No | Boolean expression that can make an active field required (default `false`); a static `required = true` takes precedence |
 
 Example `options` lines (use bare `|` characters, or `,` if no `|` is present):
 
@@ -147,11 +150,90 @@ options = low | medium | high
 options = 2, 4, 8
 ```
 
+### Sections, labeled options, and validation
+
+`[section.<id>]` groups subsequent fields until the next section. Fields
+before the first section appear ungrouped. Sections accept `label` (defaults to
+the ID) and `help`. To separate a choice or slider's stable value from its
+display label, use `[field.<id>.option.<value>]` sections after the field
+instead of `options`. Values have 1–64 ASCII letters, digits, hyphens, or
+underscores. The widget uses `label`; defaults, expressions, presets, and
+script inputs use the value. Deleting a selected value from a schema makes the
+saved selection invalid until the user picks another.
+
+```ini
+[section.focus]
+label = Focus
+
+[field.features]
+type = bool
+label = Propose new features
+
+[field.bugs]
+type = bool
+label = Find bugs
+default = true
+
+[field.goals]
+type = multiline
+label = Product Goals
+visible_when = checked("features")
+
+[field.latitude]
+type = slider
+default = incremental
+
+[field.latitude.option.incremental]
+label = Incremental Improvement
+
+[field.latitude.option.redesign]
+label = Radical Redesign
+
+[rule.select_focus]
+assert = checked("features") || checked("bugs")
+target = section.focus
+message = Select at least one focus.
+```
+
+Add the script's comment prefix to each line. A `[rule.<id>]` needs a boolean
+`assert` and a plain-text `message`. An optional `when` guards the assertion.
+`target` may be `field.<id>` or `section.<id>`; omit it for a form-wide
+message. `severity = warning` shows a message without blocking Run, while
+`severity = error` (the default) blocks launch. Field-targeted rules are
+skipped while their field is inactive. An unchecked checkbox counts as a
+present value: use `checked()` to require a checked box.
+
+Expressions support `true`, `false`, signed 64-bit integer literals, quoted
+strings (with `\"` and `\\` escapes), `null`, and the following helpers:
+
+| Expression | Result |
+| --- | --- |
+| `value("id")` | A scalar field's typed value or `null` if inactive or invalid |
+| `checked("id")` | Whether a boolean field is active and checked |
+| `empty("id")` | Whether a field is absent or empty; `false` and `0` are present |
+| `count("id")` | Number of items in an active `list` or `paths` field, otherwise zero |
+
+Use parentheses, then `!`, integer comparisons (`<`, `<=`, `>`, `>=`),
+equality (`==`, `!=`), `&&`, and `||` in that precedence order. `&&` and `||`
+short-circuit. Equality compares matching types or `null`; an ordering
+comparison involving `null` is false. Helpers require literal field IDs.
+Include parentheses to separate comparisons; chains like `1 < value("n") < 3`
+are invalid. Circular visibility and enablement dependencies are also invalid.
+Limits: 128 fields, 128 rules, 512 additional section/option/rule headers, and
+128 parser steps and 24 levels of expression nesting per expression.
+
+Based evaluates the rules locally, including when running pinned presets.
+Hidden or disabled fields retain their drafts but do not participate in the
+form or get passed to the executable. Expressions cannot change answers, read
+files, or execute commands. File, folder, and multi-path inputs are checked
+and resolved to absolute paths before launch. Scripts should still validate
+their inputs when invoked directly.
+
 ---
 
 ## 4. Parameter Passing
 
-When the user clicks **Run**, `based` passes field values through CLI
+When the user clicks **Run**, `based` passes active field values through CLI
 arguments (according to `arg` / `positional`) **and** through environment
 variables.
 

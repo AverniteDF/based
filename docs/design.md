@@ -316,6 +316,7 @@ commits only on completed quit.
 - Files are opened individually. There is no required “project folder”. An optional file-tree sidebar can be added later.
 - **Find in Files** snapshots dirty buffers at search start and searches files on a worker thread. The matcher checks cancellation within lines, stops collecting after the result limit, and stores a bounded preview for each hit. Results retain the original query, match options and coordinates. The jump checks the target editor's current line before selecting anything, after any Convert Tabs prompt for a newly opened file. A stale result leaves the search dialog open with a refresh message. The dialog does not navigate a target while it is in Diff Mode.
 - **Run Script** collects bounded output from nonblocking pipes on a worker thread. A process group is terminated on cancellation or output overflow; inherited pipes cannot block completion. Unsandboxed runs require explicit confirmation. Bubblewrap modes restrict direct filesystem writes, not reads or access to host networking and session services.
+- **Run Script forms** use a GTK-free evaluator shared by the dialog and pinned presets. Based evaluates typed header rules against form values without executing the script. Hidden and disabled fields keep their drafts but are absent from validation and launch inputs.
 
 ### 5.2 Diff Mode (Review Changes)
 

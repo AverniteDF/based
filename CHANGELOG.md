@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Run Script forms can group fields, display labeled slider values, and use
+  live rules to show, enable, require, or validate fields. Pinned presets use
+  the same validation. The bundled **Coding Project Report** script uses these
+  features to prepare a Markdown review prompt for selected project files.
+  Section headings and field labels have extra spacing for easier scanning.
+
 - Added **Manage App… → Behavior** settings for remembering open tabs and the
   Folder Sidebar between sessions, and for changing the scratchpad autosave delay.
 
@@ -157,6 +163,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Files (active tab's folder → open Folder Sidebar root → home).
 
 ### Fixed
+
+- Run Script sliders display their current value below the track so changing
+  values no longer resizes the track while dragging.
 
 - A changed file timestamp no longer triggers **File changed on disk** when
   the file still contains exactly the last saved text.

@@ -66,6 +66,8 @@ src/
                         drafts and sandbox overrides (`script-state`)
     scripts.rs          script metadata header parsing, discovery, CLI/env
                         invocation building and process-group execution
+    scripts/form.rs     form schema, normalization, rule evaluation and path checks
+    scripts/rules.rs    bounded, typed expressions for Run Script forms
     session.rs          Diff Mode session: focus, inspection, accept, accept all,
                         bounded undo (100 entries or 64 MiB)
     session_layout.rs   ordered tab identities and sidebar layout, private persistence

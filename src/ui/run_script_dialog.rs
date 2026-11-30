@@ -21,9 +21,12 @@ use crate::core::recent::RecentDocuments;
 use crate::core::script_state::{
     self, SavedFieldValue, ScriptDialogState, ScriptParams, ScriptStateStore,
 };
+#[cfg(test)]
+use crate::core::scripts::FieldValue;
 use crate::core::scripts::{
-    self, CancelHandle, DiscoveredScript, FieldSpec, FieldType, FieldValue, InvocationContext,
-    SandboxDefault, SandboxMode, ScriptMetadata, ScriptOutput, ScriptRunError,
+    self, CancelHandle, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget,
+    InvocationContext, SandboxDefault, SandboxMode, ScriptMetadata, ScriptOutput, ScriptRunError,
+    resolve_existing_path,
 };
 use crate::ui::dialogs::{self, Response};
 use crate::ui::display_path;
@@ -71,7 +74,7 @@ pub fn present_with_preset(
 
 /// Run a pinned `(script_path, preset_name)` immediately without opening the
 /// Run Script dialog. Shows a confirmation dialog if the preset uses
-/// `No Sandbox`, validates `dir` / `writable` fields, runs asynchronously, and
+/// `No Sandbox`, validates the form and its active paths, runs asynchronously, and
 /// delivers stdout via `on_output`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_pinned_preset(
@@ -103,8 +106,11 @@ pub fn run_pinned_preset(
     }
     let meta = match inspected.metadata {
         Ok(meta) => meta,
-        Err(_) => {
-            on_toast(ToastKind::Warning, "Pinned script has a header error");
+        Err(error) => {
+            on_toast(
+                ToastKind::Warning,
+                &format!("Pinned script has a header error: {error}"),
+            );
             return;
         }
     };
@@ -147,58 +153,56 @@ pub fn run_pinned_preset(
         }
     };
 
-    let home = glib::home_dir();
-    let mut values = Vec::with_capacity(meta.fields.len());
-    for spec in &meta.fields {
-        let val = resolve_saved_field_value(spec, params.fields.get(&spec.id));
-        if spec.required && val.is_empty() {
-            on_toast(
-                ToastKind::Warning,
-                &format!(
-                    "Preset \"{preset_name}\" is missing required field \"{}\"",
-                    spec.label
-                ),
-            );
-            return;
-        }
-        if spec.field_type == FieldType::Dir
-            && let FieldValue::Text(ref raw) = val
-            && !raw.is_empty()
-        {
-            let Some(resolved) = explorer::resolve_folder_input(raw, &initial_folder, &home) else {
-                on_toast(ToastKind::Warning, "Folder does not exist");
-                return;
-            };
-            if spec.writable {
-                match &sandbox {
-                    SandboxMode::ReadOnly => {
-                        on_toast(
-                            ToastKind::Warning,
-                            "Switch sandbox from Read-Only to write to this folder",
-                        );
-                        return;
-                    }
-                    SandboxMode::WritableDir(allowed) => {
-                        if !dir_within_writable_root(&resolved, allowed) {
-                            on_toast(
-                                ToastKind::Warning,
-                                "Destination folder must be inside the allowed writable folder",
-                            );
-                            return;
-                        }
-                    }
-                    SandboxMode::None => {}
-                }
-            }
-        }
-        values.push((spec.id.clone(), val));
+    let mut form = scripts::evaluate(&meta, |id| params.fields.get(id).cloned());
+    if let Some(error) = form.first_error() {
+        on_toast(
+            ToastKind::Warning,
+            &format!(
+                "Preset “{preset_name}”: {} Right-click the preset to edit it.",
+                error.message
+            ),
+        );
+        return;
     }
+    if let Err(error) = scripts::validate_paths(
+        &meta,
+        &mut form.values,
+        &initial_folder,
+        &glib::home_dir(),
+        &sandbox,
+    ) {
+        on_toast(
+            ToastKind::Warning,
+            &format!(
+                "Preset “{preset_name}”: {} Right-click the preset to edit it.",
+                error.message
+            ),
+        );
+        return;
+    }
+    if let Some(warning) = form.diagnostics.first() {
+        on_toast(
+            ToastKind::Warning,
+            &format!("Preset “{preset_name}”: {}", warning.message),
+        );
+    }
+    let values = form.values;
 
     let parent_clone = parent.clone();
     let on_started = Rc::new(on_started);
     let on_finished = Rc::new(on_finished);
     let on_output = Rc::new(on_output);
     let launch = Rc::new(move || {
+        if matches!(sandbox, SandboxMode::None) {
+            let inspected = scripts::inspect_script(&script_path);
+            if !inspected.executable || inspected.metadata.as_ref() != Ok(&meta) {
+                on_toast(
+                    ToastKind::Warning,
+                    "The pinned script changed. Launch the preset again.",
+                );
+                return;
+            }
+        }
         let context = InvocationContext {
             current_file: current_file.clone(),
             current_dir: current_dir.clone(),
@@ -280,55 +284,6 @@ pub fn run_pinned_preset(
     }
 }
 
-fn resolve_saved_field_value(spec: &FieldSpec, saved: Option<&SavedFieldValue>) -> FieldValue {
-    let saved_text = match saved {
-        Some(SavedFieldValue::Text(s)) => Some(s.as_str()),
-        _ => None,
-    };
-    match spec.field_type {
-        FieldType::Text | FieldType::Multiline | FieldType::File | FieldType::Dir => {
-            FieldValue::Text(
-                saved_text
-                    .or(spec.default.as_deref())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string(),
-            )
-        }
-        FieldType::Int => {
-            let lo = spec.min.unwrap_or(i32::MIN as i64);
-            let hi = spec.max.unwrap_or(i32::MAX as i64);
-            let val = saved_text
-                .and_then(|s| s.parse::<i64>().ok())
-                .map(|n| n.clamp(lo, hi))
-                .unwrap_or_else(|| default_int_value(spec));
-            FieldValue::Int(val)
-        }
-        FieldType::Bool => {
-            let active = match saved_text {
-                Some("true" | "1") => true,
-                Some("false" | "0") => false,
-                _ => default_bool_value(spec),
-            };
-            FieldValue::Bool(active)
-        }
-        FieldType::Choice | FieldType::Slider => {
-            let idx = saved_text
-                .and_then(|val| spec.options.iter().position(|o| o == val))
-                .unwrap_or_else(|| default_option_index(spec, &spec.options));
-            FieldValue::Text(spec.options.get(idx).cloned().unwrap_or_default())
-        }
-        FieldType::Paths => match saved {
-            Some(SavedFieldValue::List(items)) => FieldValue::List(items.clone()),
-            _ => FieldValue::List(Vec::new()),
-        },
-        FieldType::List => {
-            let raw = saved_text.or(spec.default.as_deref()).unwrap_or("");
-            FieldValue::List(scripts::parse_list_items(raw))
-        }
-    }
-}
-
 #[cfg(test)]
 pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> bool + use<> {
     use std::fs;
@@ -352,7 +307,35 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     let script_b = scripts_dir.join("beta.sh");
     fs::write(
         &script_b,
-        "#!/bin/sh\n# --- based-script ---\n# name = Beta\n# [field.count]\n# type = int\n# default = 5\n# min = 1\n# max = 20\n# --- end-based-script ---\necho ok\n",
+        r#"#!/bin/sh
+# --- based-script ---
+# name = Beta
+# [field.count]
+# type = int
+# default = 5
+# min = 1
+# max = 20
+# [section.details]
+# label = Details
+# [field.more]
+# type = bool
+# [field.notes]
+# type = text
+# visible_when = checked("more")
+# [field.latitude]
+# type = slider
+# [field.latitude.option.strict]
+# label = Strict Compatibility
+# [field.latitude.option.radical]
+# label = Radical Redesign
+# [rule.note_required]
+# assert = !empty("notes")
+# when = checked("more")
+# target = section.details
+# message = Fill in the notes.
+# --- end-based-script ---
+echo ok
+"#,
     )
     .unwrap();
     fs::set_permissions(&script_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -387,6 +370,50 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         state1.sidebar_list.select_row(Some(&row));
     }
     assert_eq!(state1.selected_index.get(), Some(1));
+    {
+        let controls = state1.controls.borrow();
+        let FieldWidget::Bool(ref check) = controls[1].widget else {
+            panic!("missing controlling checkbox");
+        };
+        let FieldWidget::Text(ref notes) = controls[2].widget else {
+            panic!("missing conditional notes field");
+        };
+        assert!(!controls[2].container.is_visible());
+        assert_eq!(controls[0].container.margin_top(), 0);
+        assert_eq!(controls[1].container.parent().unwrap().margin_top(), 8);
+        assert!(state1.run_button.is_sensitive());
+        check.set_active(true);
+        assert!(controls[2].container.is_visible());
+        assert_eq!(controls[2].container.margin_top(), 6);
+        assert!(!state1.run_button.is_sensitive());
+        assert_eq!(
+            state1.diagnostics.borrow()[&FormTarget::Section("details".into())].text(),
+            "Fill in the notes."
+        );
+        notes.set_text("Retained draft");
+        assert!(state1.run_button.is_sensitive());
+        check.set_active(false);
+        assert!(!controls[2].container.is_visible());
+        assert_eq!(notes.text(), "Retained draft");
+        let (_, preset) = state1.snapshot_current_script_params(true).unwrap();
+        assert_eq!(
+            preset.fields.get("latitude"),
+            Some(&SavedFieldValue::Text("strict".into()))
+        );
+        let FieldWidget::Slider { scale, .. } = &controls[3].widget else {
+            panic!("missing latitude slider");
+        };
+        assert_eq!(scale.parent(), Some(controls[3].container.clone().upcast()));
+        let readout = scale
+            .next_sibling()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert_eq!(readout.text(), "Strict Compatibility");
+        scale.set_value(1.0);
+        assert_eq!(readout.text(), "Radical Redesign");
+        scale.set_value(0.0);
+    }
     {
         let controls = state1.controls.borrow();
         if let FieldWidget::Int(ref spin) = controls[0].widget {
@@ -615,50 +642,21 @@ enum FieldWidget {
 struct FieldControl {
     spec: FieldSpec,
     widget: FieldWidget,
+    container: gtk::Box,
+    invalid_saved: Rc<RefCell<Option<SavedFieldValue>>>,
+    touched: Rc<Cell<bool>>,
 }
 
 impl FieldControl {
+    #[cfg(test)]
     fn value(&self) -> FieldValue {
-        match &self.widget {
-            FieldWidget::Text(entry) | FieldWidget::PathEntry(entry) => {
-                FieldValue::Text(entry.text().as_str().trim().to_string())
-            }
-            FieldWidget::Multiline(buffer) => {
-                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
-                FieldValue::Text(text.as_str().trim().to_string())
-            }
-            FieldWidget::Int(spin) => FieldValue::Int(spin.value_as_int() as i64),
-            FieldWidget::Bool(check) => FieldValue::Bool(check.is_active()),
-            FieldWidget::Choice { dropdown, options } => {
-                let idx = dropdown.selected() as usize;
-                let chosen = options.get(idx).cloned().unwrap_or_default();
-                FieldValue::Text(chosen)
-            }
-            FieldWidget::Slider { scale, options } => {
-                let max_idx = options.len().saturating_sub(1);
-                let idx = (scale.value().round().max(0.0) as usize).min(max_idx);
-                let chosen = options.get(idx).cloned().unwrap_or_default();
-                FieldValue::Text(chosen)
-            }
-            FieldWidget::Paths(paths) => FieldValue::List(
-                paths
-                    .borrow()
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect(),
-            ),
-            FieldWidget::List(buffer) => {
-                let raw = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
-                FieldValue::List(scripts::parse_list_items(raw.as_str()))
-            }
-        }
-    }
-
-    fn is_satisfied(&self) -> bool {
-        !self.spec.required || !self.value().is_empty()
+        scripts::normalize(&self.spec, Some(self.raw_saved_value())).unwrap()
     }
 
     fn raw_saved_value(&self) -> SavedFieldValue {
+        if let Some(value) = self.invalid_saved.borrow().as_ref() {
+            return value.clone();
+        }
         match &self.widget {
             FieldWidget::Text(entry) | FieldWidget::PathEntry(entry) => {
                 SavedFieldValue::Text(entry.text().to_string())
@@ -667,9 +665,7 @@ impl FieldControl {
                 let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
                 SavedFieldValue::Text(text.to_string())
             }
-            FieldWidget::Int(spin) => {
-                SavedFieldValue::Text((spin.value_as_int() as i64).to_string())
-            }
+            FieldWidget::Int(spin) => SavedFieldValue::Text(spin.text().to_string()),
             FieldWidget::Bool(check) => {
                 SavedFieldValue::Text(if check.is_active() { "true" } else { "false" }.to_string())
             }
@@ -678,9 +674,7 @@ impl FieldControl {
                 SavedFieldValue::Text(options.get(idx).cloned().unwrap_or_default())
             }
             FieldWidget::Slider { scale, options } => {
-                let max_idx = options.len().saturating_sub(1);
-                let idx = (scale.value().round().max(0.0) as usize).min(max_idx);
-                SavedFieldValue::Text(options.get(idx).cloned().unwrap_or_default())
+                SavedFieldValue::Text(slider_option(scale, options).cloned().unwrap_or_default())
             }
             FieldWidget::Paths(paths) => SavedFieldValue::List(
                 paths
@@ -693,7 +687,13 @@ impl FieldControl {
     }
 
     fn is_default(&self) -> bool {
+        if self.invalid_saved.borrow().is_some() {
+            return false;
+        }
         match &self.widget {
+            FieldWidget::Text(entry) if self.spec.field_type == FieldType::Int => {
+                entry.text().parse::<i64>().ok() == Some(scripts::default_int(&self.spec))
+            }
             FieldWidget::Text(entry) | FieldWidget::PathEntry(entry) => {
                 entry.text().as_str() == self.spec.default.as_deref().unwrap_or("")
             }
@@ -701,29 +701,25 @@ impl FieldControl {
                 let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
                 text.as_str() == self.spec.default.as_deref().unwrap_or("")
             }
-            FieldWidget::Int(spin) => (spin.value_as_int() as i64) == default_int_value(&self.spec),
+            FieldWidget::Int(spin) => {
+                spin.text().parse::<i64>().ok() == Some(scripts::default_int(&self.spec))
+            }
             FieldWidget::Bool(check) => check.is_active() == default_bool_value(&self.spec),
             FieldWidget::Choice { dropdown, options } => {
                 dropdown.selected() as usize == default_option_index(&self.spec, options)
             }
             FieldWidget::Slider { scale, options } => {
-                let max_idx = options.len().saturating_sub(1);
-                let idx = (scale.value().round().max(0.0) as usize).min(max_idx);
-                idx == default_option_index(&self.spec, options)
+                slider_option(scale, options)
+                    == options.get(default_option_index(&self.spec, options))
             }
             FieldWidget::Paths(paths) => paths.borrow().is_empty(),
         }
     }
 }
 
-fn default_int_value(spec: &FieldSpec) -> i64 {
-    let lo = spec.min.unwrap_or(i32::MIN as i64);
-    let hi = spec.max.unwrap_or(i32::MAX as i64);
-    spec.default
-        .as_deref()
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0)
-        .clamp(lo, hi)
+fn slider_option<'a, T>(scale: &gtk::Scale, options: &'a [T]) -> Option<&'a T> {
+    let index = usize::try_from(scale.value().round() as i64).ok()?;
+    options.get(index.min(options.len().saturating_sub(1)))
 }
 
 fn default_bool_value(spec: &FieldSpec) -> bool {
@@ -761,6 +757,7 @@ struct DialogState {
     scripts: RefCell<Vec<DiscoveredScript>>,
     selected_index: Cell<Option<usize>>,
     controls: RefCell<Vec<FieldControl>>,
+    diagnostics: RefCell<HashMap<FormTarget, gtk::Label>>,
     presets_button: RefCell<Option<gtk::MenuButton>>,
     state_store: ScriptStateStore,
     saved_state: RefCell<ScriptDialogState>,
@@ -950,6 +947,7 @@ impl DialogState {
             scripts: RefCell::new(Vec::new()),
             selected_index: Cell::new(None),
             controls: RefCell::new(Vec::new()),
+            diagnostics: RefCell::new(HashMap::new()),
             presets_button: RefCell::new(None),
             state_store,
             saved_state: RefCell::new(saved_state),
@@ -1176,6 +1174,7 @@ impl DialogState {
 
     fn clear_form(&self) {
         self.controls.borrow_mut().clear();
+        self.diagnostics.borrow_mut().clear();
         *self.presets_button.borrow_mut() = None;
         while let Some(child) = self.form_box.first_child() {
             self.form_box.remove(&child);
@@ -1305,10 +1304,9 @@ impl DialogState {
                         .set_visible(sandbox_idx == SANDBOX_WRITABLE);
                 }
 
-                if meta.fields.is_empty() {
-                    let none_label = gtk::Label::new(Some(
-                        "This script defines no input fields. Click Run to execute it.",
-                    ));
+                self.add_diagnostic_label(FormTarget::Form, &self.form_box);
+                if meta.fields.is_empty() && meta.sections.is_empty() {
+                    let none_label = gtk::Label::new(Some("This script defines no input fields."));
                     none_label.set_xalign(0.0);
                     none_label.set_wrap(true);
                     none_label.add_css_class("dim-label");
@@ -1317,10 +1315,48 @@ impl DialogState {
                     self.form_box
                         .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
                     let mut controls = Vec::with_capacity(meta.fields.len());
-                    for spec in &meta.fields {
-                        let saved = saved_params.as_ref().and_then(|p| p.fields.get(&spec.id));
-                        let control = self.build_field_row(spec, saved);
-                        controls.push(control);
+                    for section in std::iter::once(None).chain(meta.sections.iter().map(Some)) {
+                        let group = if let Some(section) = section {
+                            let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
+                            group.set_margin_top(8);
+                            let heading = gtk::Label::new(Some(&section.label));
+                            heading.set_xalign(0.0);
+                            heading.set_wrap(true);
+                            heading.add_css_class("title-4");
+                            group.append(&heading);
+                            if let Some(help) = &section.help {
+                                let caption = gtk::Label::new(Some(help));
+                                caption.set_xalign(0.0);
+                                caption.set_wrap(true);
+                                caption.add_css_class("dim-label");
+                                group.append(&caption);
+                            }
+                            self.form_box.append(&group);
+                            group
+                        } else {
+                            self.form_box.clone()
+                        };
+                        let section_id = section.map(|section| section.id.as_str());
+                        for spec in meta
+                            .fields
+                            .iter()
+                            .filter(|field| field.section.as_deref() == section_id)
+                        {
+                            let saved = saved_params.as_ref().and_then(|p| p.fields.get(&spec.id));
+                            let control = self.build_field_row(spec, saved);
+                            self.add_diagnostic_label(
+                                FormTarget::Field(spec.id.clone()),
+                                &control.container,
+                            );
+                            group.append(&control.container);
+                            controls.push(control);
+                        }
+                        if let Some(section) = section {
+                            self.add_diagnostic_label(
+                                FormTarget::Section(section.id.clone()),
+                                &group,
+                            );
+                        }
                     }
                     *self.controls.borrow_mut() = controls;
                 }
@@ -1654,6 +1690,23 @@ impl DialogState {
         saved: Option<&SavedFieldValue>,
     ) -> FieldControl {
         let container = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let invalid_saved =
+            Rc::new(RefCell::new(saved.cloned().filter(|value| {
+                scripts::normalize(spec, Some(value.clone())).is_err()
+            })));
+        let touched = Rc::new(Cell::new(saved.is_some()));
+        let weak = Rc::downgrade(self);
+        let changed = {
+            let invalid_saved = invalid_saved.clone();
+            let touched = touched.clone();
+            move || {
+                invalid_saved.borrow_mut().take();
+                touched.set(true);
+                if let Some(this) = weak.upgrade() {
+                    this.update_run_sensitivity();
+                }
+            }
+        };
 
         if spec.field_type != FieldType::Bool {
             let label_text = if spec.required {
@@ -1672,21 +1725,33 @@ impl DialogState {
             _ => None,
         };
 
-        let widget = match spec.field_type {
+        // GtkSpinButton stores a double; use text for ranges where it cannot
+        // represent every integer exactly.
+        const EXACT_SPIN_LIMIT: i64 = 1 << 53;
+        let widget_type = match spec.field_type {
+            FieldType::Int
+                if scripts::int_min(spec) < -EXACT_SPIN_LIMIT
+                    || scripts::int_max(spec) > EXACT_SPIN_LIMIT =>
+            {
+                FieldType::Text
+            }
+            other => other,
+        };
+        let widget = match widget_type {
             FieldType::Text => {
                 let entry = gtk::Entry::new();
-                if let Some(val) = saved_text.or(spec.default.as_deref()) {
+                if spec.field_type == FieldType::Int {
+                    entry.set_input_purpose(gtk::InputPurpose::Number);
+                    let value = saved_text
+                        .map_or_else(|| scripts::default_int(spec).to_string(), str::to_owned);
+                    entry.set_text(&value);
+                } else if let Some(val) = saved_text.or(spec.default.as_deref()) {
                     entry.set_text(val);
                 }
                 if let Some(ref ph) = spec.placeholder {
                     entry.set_placeholder_text(Some(ph));
                 }
-                let weak = Rc::downgrade(self);
-                entry.connect_changed(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update_run_sensitivity();
-                    }
-                });
+                entry.connect_changed(move |_| changed());
                 container.append(&entry);
                 FieldWidget::Text(entry)
             }
@@ -1711,12 +1776,7 @@ impl DialogState {
                     .child(&view)
                     .build();
                 scroll.add_css_class("script-text-frame");
-                let weak = Rc::downgrade(self);
-                buffer.connect_changed(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update_run_sensitivity();
-                    }
-                });
+                buffer.connect_changed(move |_| changed());
                 container.append(&scroll);
                 if let Some(ref ph) = spec.placeholder {
                     let ph_label = gtk::Label::new(Some(ph));
@@ -1733,16 +1793,22 @@ impl DialogState {
                 }
             }
             FieldType::Int => {
-                let lo = spec.min.unwrap_or(i32::MIN as i64);
-                let hi = spec.max.unwrap_or(i32::MAX as i64);
+                let lo = scripts::int_min(spec);
+                let hi = scripts::int_max(spec);
                 let initial = saved_text
                     .and_then(|s| s.parse::<i64>().ok())
                     .map(|n| n.clamp(lo, hi))
-                    .unwrap_or_else(|| default_int_value(spec))
+                    .unwrap_or_else(|| scripts::default_int(spec))
                     as f64;
                 let adj = gtk::Adjustment::new(initial, lo as f64, hi as f64, 1.0, 10.0, 0.0);
                 let spin = gtk::SpinButton::new(Some(&adj), 1.0, 0);
                 spin.set_halign(gtk::Align::Start);
+                if invalid_saved.borrow().is_some()
+                    && let Some(text) = saved_text
+                {
+                    spin.set_text(text);
+                }
+                spin.connect_changed(move |_| changed());
                 crate::ui::disable_scroll_wheel(&spin);
                 container.append(&spin);
                 FieldWidget::Int(spin)
@@ -1756,19 +1822,27 @@ impl DialogState {
                     _ => default_bool_value(spec),
                 };
                 check.set_active(active);
+                check.set_inconsistent(invalid_saved.borrow().is_some());
+                check.connect_toggled(move |check| {
+                    check.set_inconsistent(false);
+                    changed();
+                });
                 container.append(&check);
                 FieldWidget::Bool(check)
             }
             FieldType::Choice => {
-                let refs: Vec<&str> = spec.options.iter().map(String::as_str).collect();
+                let refs: Vec<&str> = spec.option_labels.iter().map(String::as_str).collect();
                 let dropdown = gtk::DropDown::from_strings(&refs);
                 dropdown.set_halign(gtk::Align::Start);
                 let initial = saved_text
                     .and_then(|val| spec.options.iter().position(|o| o == val))
                     .unwrap_or_else(|| default_option_index(spec, &spec.options));
-                if !spec.options.is_empty() {
-                    dropdown.set_selected(initial as u32);
-                }
+                dropdown.set_selected(if invalid_saved.borrow().is_some() {
+                    gtk::INVALID_LIST_POSITION
+                } else {
+                    initial as u32
+                });
+                dropdown.connect_selected_notify(move |_| changed());
                 container.append(&dropdown);
                 FieldWidget::Choice {
                     dropdown,
@@ -1776,15 +1850,15 @@ impl DialogState {
                 }
             }
             FieldType::Slider => {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                 let max_idx = spec.options.len().saturating_sub(1);
+                let stale = invalid_saved.borrow().is_some();
                 let initial = saved_text
                     .and_then(|val| spec.options.iter().position(|o| o == val))
                     .unwrap_or_else(|| default_option_index(spec, &spec.options))
                     .min(max_idx);
                 let scale = gtk::Scale::with_range(
                     gtk::Orientation::Horizontal,
-                    0.0,
+                    if stale { -1.0 } else { 0.0 },
                     max_idx.max(1) as f64,
                     1.0,
                 );
@@ -1794,33 +1868,47 @@ impl DialogState {
                 scale.set_round_digits(0);
                 scale.adjustment().set_page_increment(1.0);
                 crate::ui::disable_scroll_wheel(&scale);
-                if max_idx == 0 {
+                if max_idx == 0 && !stale {
                     scale.set_sensitive(false);
                 } else {
                     for i in 0..=max_idx {
                         scale.add_mark(i as f64, gtk::PositionType::Bottom, None);
                     }
                 }
-                scale.set_value(initial as f64);
+                scale.set_value(if stale { -1.0 } else { initial as f64 });
 
-                let value_label = gtk::Label::new(spec.options.get(initial).map(String::as_str));
-                value_label.set_width_chars(6);
-                value_label.set_xalign(1.0);
+                let options_for_label = spec.option_labels.clone();
+                let value_label = gtk::Label::new(Some(
+                    slider_option(&scale, &options_for_label)
+                        .map_or("Select an option", String::as_str),
+                ));
+                value_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                value_label.set_xalign(0.0);
+                value_label.set_tooltip_text(Some(&value_label.text()));
                 value_label.add_css_class("script-slider-value");
+                scale.update_property(&[
+                    gtk::accessible::Property::Label(&spec.label),
+                    gtk::accessible::Property::ValueText(&value_label.text()),
+                ]);
 
-                let options_for_label = spec.options.clone();
                 let label_ref = value_label.clone();
                 scale.connect_value_changed(move |scale| {
-                    let idx = (scale.value().round().max(0.0) as usize)
-                        .min(options_for_label.len().saturating_sub(1));
-                    if let Some(text) = options_for_label.get(idx) {
-                        label_ref.set_text(text);
+                    let label = slider_option(scale, &options_for_label);
+                    if label.is_some() && scale.adjustment().lower() < 0.0 {
+                        scale.adjustment().set_lower(0.0);
+                        if max_idx == 0 {
+                            scale.set_sensitive(false);
+                        }
                     }
+                    let text = label.map_or("Select an option", String::as_str);
+                    label_ref.set_text(text);
+                    label_ref.set_tooltip_text(Some(text));
+                    scale.update_property(&[gtk::accessible::Property::ValueText(text)]);
+                    changed();
                 });
 
-                row.append(&scale);
-                row.append(&value_label);
-                container.append(&row);
+                container.append(&scale);
+                container.append(&value_label);
                 FieldWidget::Slider {
                     scale,
                     options: spec.options.clone(),
@@ -1836,12 +1924,7 @@ impl DialogState {
                 if let Some(ref ph) = spec.placeholder {
                     entry.set_placeholder_text(Some(ph));
                 }
-                let weak = Rc::downgrade(self);
-                entry.connect_changed(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update_run_sensitivity();
-                    }
-                });
+                entry.connect_changed(move |_| changed());
 
                 let browse = gtk::Button::with_label("Browse…");
                 let is_dir = spec.field_type == FieldType::Dir;
@@ -1959,10 +2042,12 @@ impl DialogState {
             container.append(&caption);
         }
 
-        self.form_box.append(&container);
         FieldControl {
             spec: spec.clone(),
             widget,
+            container,
+            invalid_saved,
+            touched,
         }
     }
 
@@ -1988,6 +2073,16 @@ impl DialogState {
             return;
         }
         self.rebuild_paths_list(paths, list);
+        self.paths_changed(paths);
+    }
+
+    fn paths_changed(&self, paths: &Rc<RefCell<Vec<PathBuf>>>) {
+        if let Some(control) = self.controls.borrow().iter().find(|control| {
+            matches!(&control.widget, FieldWidget::Paths(field) if Rc::ptr_eq(field, paths))
+        }) {
+            control.invalid_saved.borrow_mut().take();
+            control.touched.set(true);
+        }
         self.update_run_sensitivity();
     }
 
@@ -2047,7 +2142,7 @@ impl DialogState {
                         paths_ref.borrow_mut().remove(idx);
                     }
                     this.rebuild_paths_list(&paths_ref, &list_ref);
-                    this.update_run_sensitivity();
+                    this.paths_changed(&paths_ref);
                 }
             });
 
@@ -2417,7 +2512,7 @@ impl DialogState {
         }
     }
 
-    fn snapshot_current_script_params(&self) -> Option<(PathBuf, ScriptParams)> {
+    fn snapshot_current_script_params(&self, for_preset: bool) -> Option<(PathBuf, ScriptParams)> {
         let script = self.selected_script()?;
         let Ok(meta) = &script.metadata else {
             return None;
@@ -2439,7 +2534,13 @@ impl DialogState {
         }
 
         for control in self.controls.borrow().iter() {
-            if !control.is_default() {
+            if !control.is_default()
+                || (for_preset
+                    && matches!(
+                        control.spec.field_type,
+                        FieldType::Choice | FieldType::Slider
+                    ))
+            {
                 params
                     .fields
                     .insert(control.spec.id.clone(), control.raw_saved_value());
@@ -2450,7 +2551,7 @@ impl DialogState {
     }
 
     fn capture_current_script_state(&self) {
-        if let Some((key, mut params)) = self.snapshot_current_script_params() {
+        if let Some((key, mut params)) = self.snapshot_current_script_params(false) {
             // The allowed writable folder is persisted as a standalone
             // per-user value in `ScriptDialogState::writable_dir` rather than
             // per-script draft state (presets still capture their own).
@@ -2482,7 +2583,7 @@ impl DialogState {
         }
 
         // Saved presets for the currently selected script.
-        let snapshot = self.snapshot_current_script_params();
+        let snapshot = self.snapshot_current_script_params(true);
         let presets: Vec<(String, ScriptParams)> = snapshot
             .as_ref()
             .and_then(|(key, _)| {
@@ -2727,7 +2828,7 @@ impl DialogState {
     }
 
     fn save_preset_from_current(&self, raw_name: &str) -> bool {
-        let Some((key, params)) = self.snapshot_current_script_params() else {
+        let Some((key, params)) = self.snapshot_current_script_params(true) else {
             return false;
         };
         let display_name = raw_name.trim().to_string();
@@ -2838,16 +2939,114 @@ impl DialogState {
             self.run_button.set_sensitive(true);
             return;
         }
-        let runnable = self.selected_script().is_some_and(|script| {
-            script.executable
-                && script.metadata.is_ok()
-                && self
-                    .controls
-                    .borrow()
-                    .iter()
-                    .all(FieldControl::is_satisfied)
-        });
-        self.run_button.set_sensitive(runnable);
+        let scripts = self.scripts.borrow();
+        let Some(script) = self
+            .selected_index
+            .get()
+            .and_then(|index| scripts.get(index))
+        else {
+            self.run_button.set_sensitive(false);
+            return;
+        };
+        let Ok(metadata) = &script.metadata else {
+            self.run_button.set_sensitive(false);
+            return;
+        };
+        let form = self.evaluate_form(metadata);
+        let controls = self.controls.borrow();
+        let focus = self.form_box.root().and_then(|root| root.focus());
+        let mut displaced = None;
+        for (index, (control, state)) in controls.iter().zip(&form.fields).enumerate() {
+            if (!state.visible || !state.enabled)
+                && focus
+                    .as_ref()
+                    .is_some_and(|widget| widget.is_ancestor(&control.container))
+            {
+                displaced = Some(index);
+            }
+            control.container.set_visible(state.visible);
+            control.container.set_sensitive(state.enabled);
+            if state.visible && control.spec.field_type != FieldType::Bool {
+                let previous = std::iter::successors(control.container.prev_sibling(), |widget| {
+                    widget.prev_sibling()
+                })
+                .find(|widget| widget.is_visible());
+                // The separator already gives the first visible field a break.
+                let follows_separator =
+                    previous.is_some_and(|widget| widget.is::<gtk::Separator>());
+                control
+                    .container
+                    .set_margin_top(if follows_separator { 0 } else { 6 });
+            }
+        }
+        if let Some(index) = displaced {
+            let candidates = controls
+                .iter()
+                .skip(index + 1)
+                .chain(controls[..index].iter().rev());
+            if !candidates
+                .filter(|control| {
+                    control.container.is_visible() && control.container.is_sensitive()
+                })
+                .any(|control| {
+                    control
+                        .container
+                        .child_focus(gtk::DirectionType::TabForward)
+                })
+            {
+                self.sidebar_list
+                    .child_focus(gtk::DirectionType::TabForward);
+            }
+        }
+        let mut messages: HashMap<&FormTarget, Vec<String>> = HashMap::new();
+        let labels = self.diagnostics.borrow();
+        for diagnostic in &form.diagnostics {
+            let untouched = diagnostic.missing_required
+                && matches!(&diagnostic.target, FormTarget::Field(id)
+                    if controls.iter().any(|control| control.spec.id == *id && !control.touched.get()));
+            let target = if !untouched && labels.contains_key(&diagnostic.target) {
+                &diagnostic.target
+            } else {
+                &FormTarget::Form
+            };
+            let text = if diagnostic.warning {
+                format!("Warning: {}", diagnostic.message)
+            } else {
+                diagnostic.message.clone()
+            };
+            messages.entry(target).or_default().push(text);
+        }
+        for (target, label) in labels.iter() {
+            let text = messages
+                .get(target)
+                .map(|messages| messages.join("\n"))
+                .unwrap_or_default();
+            if label.text() != text {
+                label.set_text(&text);
+            }
+            label.set_visible(!text.is_empty());
+        }
+        self.run_button
+            .set_sensitive(script.executable && form.first_error().is_none());
+    }
+
+    fn add_diagnostic_label(&self, target: FormTarget, container: &gtk::Box) {
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.set_visible(false);
+        container.append(&label);
+        self.diagnostics.borrow_mut().insert(target, label);
+    }
+
+    fn evaluate_form(&self, metadata: &ScriptMetadata) -> FormEvaluation {
+        let controls = self.controls.borrow();
+        scripts::evaluate(metadata, |id| {
+            controls
+                .iter()
+                .find(|control| control.spec.id == id)
+                .map(FieldControl::raw_saved_value)
+        })
     }
 
     fn selected_script(&self) -> Option<DiscoveredScript> {
@@ -2907,23 +3106,63 @@ impl DialogState {
         let Ok(meta): Result<ScriptMetadata, _> = script.metadata.clone() else {
             return;
         };
+        let inspected = scripts::inspect_script(&script.path);
+        if inspected.metadata != script.metadata || inspected.executable != script.executable {
+            if let Some(index) = self.selected_index.get() {
+                self.capture_current_script_state();
+                self.selected_index.set(None);
+                self.scripts.borrow_mut()[index] = inspected;
+                self.select_script(Some(index));
+            }
+            self.toasts.add_toast(toast::new(
+                ToastKind::Warning,
+                "The script header or executable status changed. Review the form before running.",
+            ));
+            return;
+        }
+        if !script.executable {
+            return;
+        }
+        let mut form = self.evaluate_form(&meta);
+        if form.first_error().is_some() {
+            self.update_run_sensitivity();
+            return;
+        }
+        let sandbox = self.selected_sandbox();
+        if let Err(error) = scripts::validate_paths(
+            &meta,
+            &mut form.values,
+            &self.initial_folder(),
+            &glib::home_dir(),
+            &sandbox,
+        ) {
+            if let FormTarget::Field(id) = error.target
+                && let Some(FieldControl {
+                    widget: FieldWidget::PathEntry(entry),
+                    ..
+                }) = self
+                    .controls
+                    .borrow()
+                    .iter()
+                    .find(|control| control.spec.id == id)
+            {
+                self.reject_field_entry(entry, &error.message);
+            } else {
+                self.toasts
+                    .add_toast(toast::new(ToastKind::Warning, &error.message));
+            }
+            return;
+        }
 
         self.capture_current_script_state();
         self.flush_state();
 
-        let values: Vec<(String, FieldValue)> = self
-            .controls
-            .borrow()
-            .iter()
-            .map(|c| (c.spec.id.clone(), c.value()))
-            .collect();
-
         let context = InvocationContext {
             current_file: self.current_file.clone(),
             current_dir: self.current_dir.clone(),
-            sandbox: self.selected_sandbox(),
+            sandbox,
         };
-        let (args, env_vars) = scripts::build_invocation(&meta, &values, &context);
+        let (args, env_vars) = scripts::build_invocation(&meta, &form.values, &context);
         let cancel = CancelHandle::new();
         self.set_running(Some(cancel.clone()));
 
@@ -2956,7 +3195,7 @@ impl DialogState {
         });
     }
 
-    fn validate_fields_before_run(&self) -> bool {
+    fn validate_writable_sandbox(&self) -> bool {
         if self.bwrap_ok && self.sandbox_dropdown.selected() == SANDBOX_WRITABLE {
             let reason = match self.effective_writable_dir() {
                 None => Some("Choose an allowed writable folder first"),
@@ -2977,47 +3216,6 @@ impl DialogState {
                 return false;
             }
         }
-        let base_dir = self.initial_folder();
-        let home = glib::home_dir();
-        let sandbox = self.selected_sandbox();
-        for control in self.controls.borrow().iter() {
-            let FieldWidget::PathEntry(ref entry) = control.widget else {
-                continue;
-            };
-            if control.spec.field_type != FieldType::Dir {
-                continue;
-            }
-            let raw = entry.text();
-            if raw.trim().is_empty() {
-                continue;
-            }
-            let Some(resolved) = explorer::resolve_folder_input(raw.as_str(), &base_dir, &home)
-            else {
-                self.reject_field_entry(entry, "Folder does not exist");
-                return false;
-            };
-            if control.spec.writable {
-                match &sandbox {
-                    SandboxMode::ReadOnly => {
-                        self.reject_field_entry(
-                            entry,
-                            "Switch sandbox from Read-Only to write to this folder",
-                        );
-                        return false;
-                    }
-                    SandboxMode::WritableDir(allowed) => {
-                        if !dir_within_writable_root(&resolved, allowed) {
-                            self.reject_field_entry(
-                                entry,
-                                "Destination folder must be inside the allowed writable folder",
-                            );
-                            return false;
-                        }
-                    }
-                    SandboxMode::None => {}
-                }
-            }
-        }
         true
     }
 
@@ -3031,7 +3229,7 @@ impl DialogState {
     }
 
     fn request_run(self: &Rc<Self>) {
-        if !self.validate_fields_before_run() {
+        if !self.validate_writable_sandbox() {
             return;
         }
         if !matches!(self.selected_sandbox(), SandboxMode::None) {
@@ -3111,49 +3309,6 @@ fn flash_entry_error(entry: &gtk::Entry, flash_gen: &Rc<Cell<u64>>) {
             entry.remove_css_class("based-open-location-error");
         }
     });
-}
-
-/// Check whether `dir` is equal to or inside `allowed_root` after canonicalization.
-fn dir_within_writable_root(dir: &Path, allowed_root: &Path) -> bool {
-    let Ok(dir_canon) = std::fs::canonicalize(dir) else {
-        return false;
-    };
-    let Ok(allowed_canon) = std::fs::canonicalize(allowed_root) else {
-        return false;
-    };
-    dir_canon.starts_with(&allowed_canon)
-}
-
-/// Resolve a user-entered file or folder path relative to `base_dir`, expanding
-/// a leading `~` or `~/` to `home`. Returns `None` for blank input or when the
-/// resolved path does not exist on disk.
-fn resolve_existing_path(input: &str, base_dir: &Path, home: &Path) -> Option<PathBuf> {
-    let trimmed = input.trim();
-    let trimmed = trimmed
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|rest| rest.strip_suffix('\''))
-        })
-        .unwrap_or(trimmed);
-    if trimmed.is_empty() || trimmed.contains('\0') {
-        return None;
-    }
-    let expanded = if trimmed == "~" {
-        home.to_path_buf()
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        home.join(rest)
-    } else {
-        let path = PathBuf::from(trimmed);
-        if path.is_absolute() {
-            path
-        } else {
-            base_dir.join(path)
-        }
-    };
-    std::fs::canonicalize(&expanded).ok()
 }
 
 #[cfg(test)]

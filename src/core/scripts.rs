@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -131,6 +131,8 @@ pub struct FieldSpec {
     pub positional: bool,
     pub writable: bool,
     pub options: Vec<String>,
+    pub option_labels: Vec<String>,
+    pub section: Option<String>,
     pub min: Option<i64>,
     pub max: Option<i64>,
 }
@@ -142,7 +144,16 @@ pub struct ScriptMetadata {
     pub sandbox: SandboxDefault,
     pub output_ext: String,
     pub fields: Vec<FieldSpec>,
+    pub sections: Vec<FormSection>,
+    form: form::Form,
 }
+
+mod form;
+mod rules;
+pub use form::{
+    FormEvaluation, FormSection, FormTarget, default_int, evaluate, int_max, int_min, normalize,
+    resolve_existing_path, validate_paths,
+};
 
 #[derive(Clone, Debug)]
 pub struct DiscoveredScript {
@@ -415,7 +426,16 @@ pub fn inspect_script(path: &Path) -> DiscoveredScript {
 }
 
 fn read_header_prefix(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
+    let mut file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
     let mut buf = Vec::new();
     file.by_ref()
         .take(MAX_HEADER_BYTES as u64)
@@ -513,6 +533,8 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             sandbox: SandboxDefault::ReadOnly,
             output_ext: "txt".to_string(),
             fields: Vec::new(),
+            sections: Vec::new(),
+            form: form::Form::default(),
         });
     };
 
@@ -521,6 +543,10 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
     let mut field_maps: BTreeMap<String, (usize, BTreeMap<String, String>)> = BTreeMap::new();
     let mut field_env_keys = BTreeSet::new();
     let mut current_field: Option<String> = None;
+    let mut current_section = None;
+    let mut field_sections = BTreeMap::new();
+    let mut extra = form::HeaderBlocks::default();
+    let mut in_extra = false;
     let mut closed = false;
 
     for (index, raw_line) in lines {
@@ -541,11 +567,20 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         }
         if let Some(section) = content.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let section = section.trim();
-            let Some(id) = section.strip_prefix("field.") else {
-                return Err(format!(
-                    "line {line_no}: unknown section `[{section}]` (expected `[field.<id>]`)"
-                ));
+            let field = section
+                .strip_prefix("field.")
+                .filter(|id| !id.contains('.'));
+            let Some(id) = field else {
+                if let Some(id) = extra.start(section, line_no, current_field.as_deref())? {
+                    current_section = Some(id);
+                }
+                if !section.starts_with("field.") {
+                    current_field = None;
+                }
+                in_extra = true;
+                continue;
             };
+            in_extra = false;
             validate_field_id(id, line_no)?;
             if field_maps.contains_key(id) {
                 return Err(format!("line {line_no}: duplicate field id `{id}`"));
@@ -557,6 +592,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 ));
             }
             field_order.push(id.to_string());
+            field_sections.insert(id.to_string(), current_section.clone());
             field_maps.insert(id.to_string(), (line_no, BTreeMap::new()));
             current_field = Some(id.to_string());
             continue;
@@ -576,7 +612,9 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             ));
         }
 
-        if let Some(ref field_id) = current_field {
+        if in_extra {
+            extra.insert(key, value, line_no)?;
+        } else if let Some(ref field_id) = current_field {
             const FIELD_KEYS: &[&str] = &[
                 "label",
                 "type",
@@ -590,6 +628,9 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "options",
                 "min",
                 "max",
+                "visible_when",
+                "enabled_when",
+                "required_when",
             ];
             if !FIELD_KEYS.contains(&key) {
                 return Err(format!(
@@ -602,8 +643,15 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                     "line {line_no}: duplicate key `{key}` in [field.{field_id}]"
                 ));
             }
+            extra.condition_line(field_id, key, line_no);
         } else {
-            const HEADER_KEYS: &[&str] = &["name", "description", "sandbox", "output_ext"];
+            const HEADER_KEYS: &[&str] = &[
+                "name",
+                "description",
+                "sandbox",
+                "output_ext",
+                "form_version",
+            ];
             if !HEADER_KEYS.contains(&key) {
                 return Err(format!("line {line_no}: unknown header key `{key}`"));
             }
@@ -612,6 +660,11 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 .is_some()
             {
                 return Err(format!("line {line_no}: duplicate header key `{key}`"));
+            }
+            if key == "form_version" && value != "1" {
+                return Err(format!(
+                    "line {line_no}: unsupported form version `{value}`"
+                ));
             }
         }
     }
@@ -650,6 +703,10 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
     };
 
     let mut fields = Vec::with_capacity(field_order.len());
+    let mut conditions = Vec::with_capacity(field_order.len());
+    if field_order.len() > 128 {
+        return Err(format!("line {start_line}: form exceeds 128 fields"));
+    }
     for id in field_order {
         let (section_line, map) = field_maps.remove(&id).unwrap();
         let field_type = match map.get("type") {
@@ -682,6 +739,13 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         }
         let min = parse_i64_opt(map.get("min"), "min", section_line, &id)?;
         let max = parse_i64_opt(map.get("max"), "max", section_line, &id)?;
+        if field_type == FieldType::Int
+            && min.unwrap_or(i32::MIN as i64) > max.unwrap_or(i32::MAX as i64)
+        {
+            return Err(format!(
+                "line {section_line} ([field.{id}]): invalid integer range"
+            ));
+        }
         if let (Some(lo), Some(hi)) = (min, max)
             && lo > hi
         {
@@ -689,10 +753,22 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "line {section_line} ([field.{id}]): `min` ({lo}) is greater than `max` ({hi})"
             ));
         }
-        let options = match map.get("options") {
+        let mut options = match map.get("options") {
             Some(raw) => parse_options(raw),
             None => Vec::new(),
         };
+        let mut option_labels = options.clone();
+        let explicit_options = extra.options(&id)?;
+        if !explicit_options.is_empty() {
+            if map.contains_key("options")
+                || !matches!(field_type, FieldType::Choice | FieldType::Slider)
+            {
+                return Err(format!(
+                    "line {section_line}: explicit options require a choice or slider without `options` shorthand"
+                ));
+            }
+            (options, option_labels) = explicit_options.into_iter().unzip();
+        }
         if matches!(field_type, FieldType::Choice | FieldType::Slider) && options.is_empty() {
             return Err(format!(
                 "line {section_line} ([field.{id}]): `{}` field requires non-empty `options`",
@@ -704,6 +780,14 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             ));
         }
         let default = map.get("default").cloned();
+        if matches!(field_type, FieldType::Choice | FieldType::Slider)
+            && let Some(value) = &default
+            && !options.contains(value)
+        {
+            return Err(format!(
+                "line {section_line} ([field.{id}]): unknown default option `{value}`"
+            ));
+        }
         if field_type == FieldType::Int
             && let Some(ref def) = default
             && !def.is_empty()
@@ -722,6 +806,8 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             ));
         }
 
+        let section = field_sections.remove(&id).flatten();
+        conditions.push(extra.conditions(&id, &map));
         fields.push(FieldSpec {
             id,
             label,
@@ -734,17 +820,22 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             positional,
             writable,
             options,
+            option_labels,
+            section,
             min,
             max,
         });
     }
 
+    let (sections, form) = extra.compile(&fields, conditions)?;
     Ok(ScriptMetadata {
         name,
         description,
         sandbox,
         output_ext,
         fields,
+        sections,
+        form,
     })
 }
 
@@ -864,7 +955,13 @@ pub fn build_invocation(
             FieldValue::List(items) => {
                 let cleaned: Vec<String> = items
                     .iter()
-                    .map(|s| s.trim())
+                    .map(|s| {
+                        if field.field_type == FieldType::Paths {
+                            s.as_str()
+                        } else {
+                            s.trim()
+                        }
+                    })
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned)
                     .collect();
@@ -989,6 +1086,21 @@ pub fn build_command(
         && dir.is_dir()
     {
         cmd.current_dir(dir);
+    }
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"BASED_INPUT_")
+            || matches!(
+                key.to_str(),
+                Some(
+                    "BASED_CURRENT_FILE"
+                        | "BASED_CURRENT_DIR"
+                        | "BASED_SANDBOX"
+                        | "BASED_WRITABLE_DIR"
+                )
+            )
+        {
+            cmd.env_remove(key);
+        }
     }
     for (k, v) in env_vars {
         cmd.env(k, v);
