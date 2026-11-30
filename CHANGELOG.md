@@ -126,6 +126,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Run Script warnings show inline filename pills that copy missing dependency
+  names and a `chmod +x` pill that makes the script executable.
+
 - The last-edit timer clears after a successful save and returns on the next edit.
 - Pinned script rows show green **Running…**, red **cancel**, and undimmed yellow
   **Cancelling…** in the **Run script** popover.

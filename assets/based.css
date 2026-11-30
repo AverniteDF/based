@@ -154,6 +154,17 @@ tabbar tabbox.single-tab tab:selected {
     font-variant-numeric: tabular-nums;
 }
 
+button.pill.script-warning-pill {
+    padding: 3px 10px;
+    min-height: 0;
+    font-family: monospace;
+    font-weight: normal;
+}
+
+.script-warning-row > flowboxchild {
+    padding: 0;
+}
+
 list.boxed-list > row.script-path-row {
     outline: 2px solid transparent;
     outline-offset: -2px;

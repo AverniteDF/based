@@ -1028,6 +1028,9 @@ Non-executable scripts also show a warning in the right-hand pane.
 A red hollow circle with the tooltip **Missing dependency** marks a script
 that requires a file Based can't read or find. The right-hand pane names the
 missing files in red and disables **Run**. Pinned presets are also blocked.
+Click a filename pill to copy the name, or hover over it for placement
+instructions. Clicking the `chmod +x` pill makes
+the script executable without running it, just like **Make executable**.
 After restoring the files beside the script, reselect it or reopen Run Script.
 
 Right-click a script in the list to select it and open its context menu.

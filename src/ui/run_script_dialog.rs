@@ -318,6 +318,52 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     fs::create_dir_all(&scripts_dir).unwrap();
     let state_path = temp_root.join("script-state");
 
+    let warning_pill = |form: &gtk::Box, warning: &str, index: i32, value: &str| {
+        let pills = std::iter::successors(form.first_child(), |widget| widget.next_sibling())
+            .filter_map(|widget| widget.downcast::<gtk::FlowBox>().ok())
+            .find(|row| {
+                row.child_at_index(0)
+                    .and_then(|item| item.child())
+                    .and_then(|widget| widget.downcast::<gtk::Label>().ok())
+                    .is_some_and(|label| label.has_css_class("error") && label.text() == warning)
+            })
+            .unwrap();
+        let pill = pills
+            .child_at_index(index + 1)
+            .unwrap()
+            .child()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap();
+        assert!(pill.has_css_class("pill"));
+        assert_eq!(
+            pill.child()
+                .unwrap()
+                .downcast::<gtk::Label>()
+                .unwrap()
+                .text(),
+            value
+        );
+        if index == 0 {
+            let (_, width, _, _) = pills.measure(gtk::Orientation::Horizontal, -1);
+            let (_, height, _, _) = pills.measure(gtk::Orientation::Vertical, width);
+            pills.allocate(width, height, -1, None);
+            let label = pills
+                .child_at_index(0)
+                .unwrap()
+                .child()
+                .unwrap()
+                .downcast::<gtk::Label>()
+                .unwrap();
+            let text_end =
+                label.compute_bounds(&pills).unwrap().x() + label.layout().pixel_size().0 as f32;
+            let pill_start = pill.compute_bounds(&pills).unwrap().x();
+            let space = label.create_pango_layout(Some(" ")).pixel_size().0;
+            assert_eq!((pill_start - text_end).round() as i32, space);
+        }
+        pill
+    };
+
     let script_a = scripts_dir.join("alpha.sh");
     fs::write(
         &script_a,
@@ -333,7 +379,9 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
 # --- based-script ---
 # name = Beta
 # [dependency.support]
-# file = .support.txt
+# file = .support<&>.txt
+# [dependency.extra]
+# file = .extra.txt
 # [field.count]
 # type = int
 # default = 5
@@ -378,10 +426,15 @@ echo ok
     state1.load_scripts_from(&scripts_dir);
     assert_eq!(state1.selected_index.get(), Some(0));
     assert!(!state1.dependency_markers.borrow()[0].is_visible());
-    let marker = state1.dependency_markers.borrow()[1].clone();
-    assert!(marker.is_visible());
-    assert_eq!(marker.text(), " ○");
-    assert_eq!(marker.tooltip_text().as_deref(), Some("Missing dependency"));
+    {
+        let markers = state1.dependency_markers.borrow();
+        assert!(markers[1].is_visible());
+        assert_eq!(markers[1].text(), " ○");
+        assert_eq!(
+            markers[1].tooltip_text().as_deref(),
+            Some("Missing dependency")
+        );
+    }
     assert!(!state1.has_non_default_state());
     {
         let controls = state1.controls.borrow();
@@ -393,6 +446,31 @@ echo ok
         }
     }
     assert!(state1.has_non_default_state());
+    let chmod_pill = warning_pill(
+        &state1.form_box,
+        "The script is not executable. Use this command:",
+        0,
+        "chmod +x",
+    );
+    assert_eq!(
+        chmod_pill
+            .cursor()
+            .and_then(|cursor| cursor.name())
+            .as_deref(),
+        Some("pointer")
+    );
+    assert!(chmod_pill.tooltip_text().is_none());
+    chmod_pill.emit_clicked();
+    assert_ne!(
+        fs::metadata(&script_a).unwrap().permissions().mode() & 0o111,
+        0
+    );
+    assert!(state1.run_button.is_sensitive());
+    assert!(state1.running_cancel.borrow().is_none());
+    assert_eq!(
+        state1.controls.borrow()[0].value(),
+        FieldValue::Text("saved-query".into())
+    );
 
     // Switch to Beta and modify its int field.
     if let Some(row) = state1.sidebar_list.row_at_index(1) {
@@ -400,19 +478,27 @@ echo ok
     }
     assert_eq!(state1.selected_index.get(), Some(1));
     assert!(!state1.run_button.is_sensitive());
-    assert!(
-        std::iter::successors(state1.form_box.first_child(), |widget| widget
-            .next_sibling())
-        .any(|widget| {
-            widget.has_css_class("error")
-                && widget
-                    .downcast::<gtk::Label>()
-                    .is_ok_and(|label| label.text().contains("Missing dependency: “.support.txt”"))
-        })
-    );
-    fs::write(scripts_dir.join(".support.txt"), "available").unwrap();
+    for (index, name) in [".support<&>.txt", ".extra.txt"].into_iter().enumerate() {
+        let pill = warning_pill(
+            &state1.form_box,
+            "Missing dependencies:",
+            index as i32,
+            name,
+        );
+        assert_eq!(
+            pill.tooltip_text().as_deref(),
+            Some("Place this file in the same folder as the script")
+        );
+        pill.emit_clicked();
+        let copied = glib::MainContext::default()
+            .block_on(parent.clipboard().read_text_future())
+            .unwrap();
+        assert_eq!(copied.as_deref(), Some(name));
+    }
+    fs::write(scripts_dir.join(".support<&>.txt"), "available").unwrap();
+    fs::write(scripts_dir.join(".extra.txt"), "available").unwrap();
     state1.select_script(Some(1));
-    assert!(!marker.is_visible());
+    assert!(!state1.dependency_markers.borrow()[1].is_visible());
     {
         let controls = state1.controls.borrow();
         let FieldWidget::Bool(ref check) = controls[1].widget else {
@@ -466,6 +552,8 @@ echo ok
     state1.capture_current_script_state();
     state1.flush_state();
     drop(state1);
+    // Reset the fixture so the second session can test the context-menu action too.
+    fs::set_permissions(&script_a, fs::Permissions::from_mode(0o640)).unwrap();
 
     // Second session: Beta should be selected with count=12, and switching to Alpha restores its edits.
     let state = Rc::new(DialogState::new(
@@ -1321,31 +1409,44 @@ impl DialogState {
         self.form_box.append(&path_label);
 
         if !script.executable {
-            let warn = gtk::Label::new(Some(
-                "This script is not executable. Run `chmod +x` on it before running.",
-            ));
-            warn.set_xalign(0.0);
-            warn.set_wrap(true);
-            warn.add_css_class("error");
-            self.form_box.append(&warn);
+            let pill = Self::script_pill("chmod +x", "Make executable (chmod +x)");
+            pill.set_cursor_from_name(Some("pointer"));
+            let weak = Rc::downgrade(self);
+            let path = script.path.clone();
+            pill.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.make_script_executable(&path);
+                }
+            });
+            self.append_script_error("The script is not executable. Use this command:", &[pill]);
         }
-        if let Some(message) = missing_dependency_message(&script.missing_dependencies) {
-            let warn = gtk::Label::new(Some(&message));
-            warn.set_xalign(0.0);
-            warn.set_wrap(true);
-            warn.set_selectable(true);
-            warn.add_css_class("error");
-            self.form_box.append(&warn);
+        if !script.missing_dependencies.is_empty() {
+            let toasts = self.toasts.downgrade();
+            let pills: Vec<_> = script
+                .missing_dependencies
+                .iter()
+                .map(|file| {
+                    let pill = Self::script_pill(file, &format!("Copy {file}"));
+                    pill.set_tooltip_text(Some("Place this file in the same folder as the script"));
+                    let toasts = toasts.clone();
+                    let file = file.clone();
+                    pill.connect_clicked(move |button| {
+                        button.clipboard().set_text(&file);
+                        if let Some(toasts) = toasts.upgrade() {
+                            let toast = toast::new(ToastKind::Success, "Copied to clipboard");
+                            toast.set_timeout(2);
+                            toasts.add_toast(toast);
+                        }
+                    });
+                    pill
+                })
+                .collect();
+            self.append_script_error("Missing dependencies:", &pills);
         }
 
         match &script.metadata {
             Err(err) => {
-                let diag = gtk::Label::new(Some(&format!("Metadata header error:\n{err}")));
-                diag.set_xalign(0.0);
-                diag.set_wrap(true);
-                diag.set_selectable(true);
-                diag.add_css_class("error");
-                self.form_box.append(&diag);
+                self.append_script_error(&format!("Metadata header error:\n{err}"), &[]);
             }
             Ok(meta) => {
                 if !meta.description.is_empty() {
@@ -1435,6 +1536,51 @@ impl DialogState {
         }
 
         self.update_run_sensitivity();
+    }
+
+    fn script_pill(value: &str, action: &str) -> gtk::Button {
+        let text = gtk::Label::new(Some(value));
+        text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        text.set_max_width_chars(48);
+        let button = gtk::Button::builder()
+            .child(&text)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .build();
+        button.add_css_class("pill");
+        button.add_css_class("script-warning-pill");
+        button.update_property(&[gtk::accessible::Property::Label(action)]);
+        button
+    }
+
+    fn append_script_error(&self, message: &str, pills: &[gtk::Button]) {
+        let label = gtk::Label::new(Some(message));
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.add_css_class("error");
+        if pills.is_empty() {
+            label.set_selectable(true);
+            self.form_box.append(&label);
+            return;
+        }
+
+        let row = gtk::FlowBox::new();
+        row.add_css_class("script-warning-row");
+        row.set_halign(gtk::Align::Start);
+        row.set_selection_mode(gtk::SelectionMode::None);
+        row.set_activate_on_single_click(false);
+        row.set_row_spacing(4);
+        let (space_width, _) = label.create_pango_layout(Some(" ")).pixel_size();
+        row.set_column_spacing(space_width as u32);
+        let items = std::iter::once(label.upcast_ref())
+            .chain(pills.iter().map(|pill| pill.upcast_ref::<gtk::Widget>()));
+        for widget in items {
+            let item = gtk::FlowBoxChild::new();
+            item.set_focusable(false);
+            item.set_child(Some(widget));
+            row.append(&item);
+        }
+        self.form_box.append(&row);
     }
 
     fn make_script_executable(self: &Rc<Self>, path: &Path) {
