@@ -98,6 +98,7 @@ enum BlockKind {
     Section(String),
     Option { field: String, value: String },
     Rule,
+    Dependency,
 }
 
 type RawConditions = [Option<(usize, String)>; 3];
@@ -112,7 +113,7 @@ impl HeaderBlocks {
     ) -> Result<Option<String>, String> {
         if self.blocks.len() >= 512 {
             return Err(format!(
-                "line {line}: form exceeds 512 section, option, and rule headers"
+                "line {line}: script exceeds 512 section, option, rule, and dependency headers"
             ));
         }
         if self.blocks.iter().any(|block| block.name == name) {
@@ -126,6 +127,9 @@ impl HeaderBlocks {
         } else if let Some(id) = name.strip_prefix("rule.") {
             validate_field_id(id, line)?;
             BlockKind::Rule
+        } else if let Some(id) = name.strip_prefix("dependency.") {
+            validate_field_id(id, line)?;
+            BlockKind::Dependency
         } else if let Some((field, value)) = name
             .strip_prefix("field.")
             .and_then(|name| name.split_once(".option."))
@@ -163,6 +167,7 @@ impl HeaderBlocks {
             BlockKind::Section(_) => &["label", "help"],
             BlockKind::Option { .. } => &["label"],
             BlockKind::Rule => &["assert", "message", "when", "target", "severity"],
+            BlockKind::Dependency => &["file"],
         };
         if !allowed.contains(&key) {
             return Err(format!(
@@ -211,6 +216,27 @@ impl HeaderBlocks {
             }
         }
         Ok(options)
+    }
+
+    pub(super) fn dependencies(&self) -> Result<Vec<String>, String> {
+        let mut files = Vec::new();
+        for block in self
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.kind, BlockKind::Dependency))
+        {
+            let (line, file) = block.required("file")?;
+            if file.contains('/') || matches!(file.as_str(), "." | "..") {
+                return Err(format!(
+                    "line {line}: dependency `file` must be a sibling filename"
+                ));
+            }
+            if files.contains(file) {
+                return Err(format!("line {line}: duplicate dependency file `{file}`"));
+            }
+            files.push(file.clone());
+        }
+        Ok(files)
     }
 
     pub(super) fn compile(

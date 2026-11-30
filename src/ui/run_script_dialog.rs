@@ -40,6 +40,19 @@ type OutputCallback = Box<dyn Fn(String, ScriptOutput)>;
 type OpenDocsCallback = Box<dyn Fn()>;
 type PinsChangedCallback = Box<dyn Fn()>;
 
+fn missing_dependency_message(files: &[String]) -> Option<String> {
+    match files {
+        [] => None,
+        [file] => Some(format!(
+            "Missing dependency: “{file}”. Place it in the same folder as this script."
+        )),
+        _ => Some(format!(
+            "Missing dependencies: “{}”. Place them in the same folder as this script.",
+            files.join("”, “")
+        )),
+    }
+}
+
 /// Present the Run Script dialog over `parent`, optionally selecting a specific
 /// `(script_path, preset_name)` pair immediately.
 pub fn present_with_preset(
@@ -102,6 +115,10 @@ pub fn run_pinned_preset(
     let inspected = scripts::inspect_script(&script_path);
     if !inspected.executable {
         on_toast(ToastKind::Warning, "Pinned script is not executable");
+        return;
+    }
+    if let Some(message) = missing_dependency_message(&inspected.missing_dependencies) {
+        on_toast(ToastKind::Warning, &message);
         return;
     }
     let meta = match inspected.metadata {
@@ -202,6 +219,11 @@ pub fn run_pinned_preset(
                 );
                 return;
             }
+        }
+        if let Some(message) = missing_dependency_message(&meta.missing_dependencies(&script_path))
+        {
+            on_toast(ToastKind::Warning, &message);
+            return;
         }
         let context = InvocationContext {
             current_file: current_file.clone(),
@@ -310,6 +332,8 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         r#"#!/bin/sh
 # --- based-script ---
 # name = Beta
+# [dependency.support]
+# file = .support.txt
 # [field.count]
 # type = int
 # default = 5
@@ -353,6 +377,11 @@ echo ok
     state1.wire_signals();
     state1.load_scripts_from(&scripts_dir);
     assert_eq!(state1.selected_index.get(), Some(0));
+    assert!(!state1.dependency_markers.borrow()[0].is_visible());
+    let marker = state1.dependency_markers.borrow()[1].clone();
+    assert!(marker.is_visible());
+    assert_eq!(marker.text(), " ○");
+    assert_eq!(marker.tooltip_text().as_deref(), Some("Missing dependency"));
     assert!(!state1.has_non_default_state());
     {
         let controls = state1.controls.borrow();
@@ -370,6 +399,20 @@ echo ok
         state1.sidebar_list.select_row(Some(&row));
     }
     assert_eq!(state1.selected_index.get(), Some(1));
+    assert!(!state1.run_button.is_sensitive());
+    assert!(
+        std::iter::successors(state1.form_box.first_child(), |widget| widget
+            .next_sibling())
+        .any(|widget| {
+            widget.has_css_class("error")
+                && widget
+                    .downcast::<gtk::Label>()
+                    .is_ok_and(|label| label.text().contains("Missing dependency: “.support.txt”"))
+        })
+    );
+    fs::write(scripts_dir.join(".support.txt"), "available").unwrap();
+    state1.select_script(Some(1));
+    assert!(!marker.is_visible());
     {
         let controls = state1.controls.borrow();
         let FieldWidget::Bool(ref check) = controls[1].widget else {
@@ -488,8 +531,8 @@ echo ok
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(sidebar_subtitle.text(), "alpha.sh");
-    let marker = file_row
-        .last_child()
+    let marker = sidebar_subtitle
+        .next_sibling()
         .unwrap()
         .downcast::<gtk::Label>()
         .unwrap();
@@ -550,7 +593,9 @@ echo ok
         .unwrap()
         .last_child()
         .unwrap()
-        .last_child()
+        .first_child()
+        .unwrap()
+        .next_sibling()
         .unwrap()
         .downcast::<gtk::Label>()
         .unwrap();
@@ -743,6 +788,7 @@ struct DialogState {
     guide_button: gtk::Button,
     run_button: gtk::Button,
     sidebar_list: gtk::ListBox,
+    dependency_markers: RefCell<Vec<gtk::Label>>,
     form_box: gtk::Box,
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
@@ -933,6 +979,7 @@ impl DialogState {
             guide_button,
             run_button,
             sidebar_list,
+            dependency_markers: RefCell::new(Vec::new()),
             form_box,
             sandbox_dropdown,
             writable_dir_button,
@@ -1080,12 +1127,13 @@ impl DialogState {
 
     fn rebuild_sidebar(self: &Rc<Self>, select_idx: Option<usize>) {
         self.rebuilding_sidebar.set(true);
+        self.dependency_markers.borrow_mut().clear();
         self.selected_index.set(None);
         while let Some(child) = self.sidebar_list.first_child() {
             self.sidebar_list.remove(&child);
         }
 
-        let scripts = self.scripts.borrow();
+        let mut scripts = self.scripts.borrow_mut();
         if scripts.is_empty() {
             drop(scripts);
             self.rebuilding_sidebar.set(false);
@@ -1094,7 +1142,8 @@ impl DialogState {
         }
 
         let directory = scripts::scripts_directory();
-        for script in scripts.iter() {
+        for script in scripts.iter_mut() {
+            script.refresh_dependencies();
             let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
             row.set_margin_top(6);
             row.set_margin_bottom(6);
@@ -1141,6 +1190,14 @@ impl DialogState {
                 marker.update_property(&[gtk::accessible::Property::Label(status)]);
                 file_row.append(&marker);
             }
+            let dependency = gtk::Label::new(Some(" ○"));
+            dependency.add_css_class("caption");
+            dependency.add_css_class("script-missing-dependency");
+            dependency.set_tooltip_text(Some("Missing dependency"));
+            dependency.update_property(&[gtk::accessible::Property::Label("Missing dependency")]);
+            dependency.set_visible(!script.missing_dependencies.is_empty());
+            file_row.append(&dependency);
+            self.dependency_markers.borrow_mut().push(dependency);
             row.append(&title);
             row.append(&file_row);
 
@@ -1200,14 +1257,20 @@ impl DialogState {
         };
 
         let script = {
-            let scripts = self.scripts.borrow();
-            scripts.get(idx).cloned()
+            let mut scripts = self.scripts.borrow_mut();
+            scripts.get_mut(idx).map(|script| {
+                script.refresh_dependencies();
+                script.clone()
+            })
         };
         let Some(script) = script else {
             self.show_empty_state();
             self.update_run_sensitivity();
             return;
         };
+        if let Some(marker) = self.dependency_markers.borrow().get(idx) {
+            marker.set_visible(!script.missing_dependencies.is_empty());
+        }
 
         let key = script_state::canonical_script_key(&script.path);
         self.saved_state.borrow_mut().selected_script = Some(key.clone());
@@ -1263,6 +1326,14 @@ impl DialogState {
             ));
             warn.set_xalign(0.0);
             warn.set_wrap(true);
+            warn.add_css_class("error");
+            self.form_box.append(&warn);
+        }
+        if let Some(message) = missing_dependency_message(&script.missing_dependencies) {
+            let warn = gtk::Label::new(Some(&message));
+            warn.set_xalign(0.0);
+            warn.set_wrap(true);
+            warn.set_selectable(true);
             warn.add_css_class("error");
             self.form_box.append(&warn);
         }
@@ -3026,8 +3097,11 @@ impl DialogState {
             }
             label.set_visible(!text.is_empty());
         }
-        self.run_button
-            .set_sensitive(script.executable && form.first_error().is_none());
+        self.run_button.set_sensitive(
+            script.executable
+                && script.missing_dependencies.is_empty()
+                && form.first_error().is_none(),
+        );
     }
 
     fn add_diagnostic_label(&self, target: FormTarget, container: &gtk::Box) {
@@ -3121,6 +3195,10 @@ impl DialogState {
             return;
         }
         if !script.executable {
+            return;
+        }
+        if !inspected.missing_dependencies.is_empty() {
+            self.select_script(self.selected_index.get());
             return;
         }
         let mut form = self.evaluate_form(&meta);

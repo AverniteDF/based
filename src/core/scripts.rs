@@ -145,7 +145,27 @@ pub struct ScriptMetadata {
     pub output_ext: String,
     pub fields: Vec<FieldSpec>,
     pub sections: Vec<FormSection>,
+    dependencies: Vec<String>,
     form: form::Form,
+}
+
+impl ScriptMetadata {
+    pub fn missing_dependencies(&self, script_path: &Path) -> Vec<String> {
+        if self.dependencies.is_empty() {
+            return Vec::new();
+        }
+        let Ok(script_path) = script_path.canonicalize() else {
+            return self.dependencies.clone();
+        };
+        self.dependencies
+            .iter()
+            .filter(|file| {
+                let path = script_path.with_file_name(file);
+                !path.is_file() || open_regular_file(&path).is_err()
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 mod form;
@@ -160,9 +180,17 @@ pub struct DiscoveredScript {
     pub path: PathBuf,
     pub executable: bool,
     pub metadata: Result<ScriptMetadata, String>,
+    pub missing_dependencies: Vec<String>,
 }
 
 impl DiscoveredScript {
+    pub fn refresh_dependencies(&mut self) {
+        self.missing_dependencies = self.metadata.as_ref().map_or_else(
+            |_| Vec::new(),
+            |metadata| metadata.missing_dependencies(&self.path),
+        );
+    }
+
     pub fn display_name(&self) -> String {
         match &self.metadata {
             Ok(meta) => meta.name.clone(),
@@ -418,17 +446,20 @@ pub fn inspect_script(path: &Path) -> DiscoveredScript {
     let metadata = read_header_prefix(path)
         .map_err(|err| err.to_string())
         .and_then(|text| parse_metadata(&text, path));
-    DiscoveredScript {
+    let mut script = DiscoveredScript {
         path: path.to_path_buf(),
         executable,
         metadata,
-    }
+        missing_dependencies: Vec::new(),
+    };
+    script.refresh_dependencies();
+    script
 }
 
-fn read_header_prefix(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::options()
+fn open_regular_file(path: &Path) -> io::Result<fs::File> {
+    let file = fs::File::options()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
@@ -436,6 +467,11 @@ fn read_header_prefix(path: &Path) -> io::Result<String> {
             "not a regular file",
         ));
     }
+    Ok(file)
+}
+
+fn read_header_prefix(path: &Path) -> io::Result<String> {
+    let mut file = open_regular_file(path)?;
     let mut buf = Vec::new();
     file.by_ref()
         .take(MAX_HEADER_BYTES as u64)
@@ -534,6 +570,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             output_ext: "txt".to_string(),
             fields: Vec::new(),
             sections: Vec::new(),
+            dependencies: Vec::new(),
             form: form::Form::default(),
         });
     };
@@ -827,6 +864,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         });
     }
 
+    let dependencies = extra.dependencies()?;
     let (sections, form) = extra.compile(&fields, conditions)?;
     Ok(ScriptMetadata {
         name,
@@ -835,6 +873,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         output_ext,
         fields,
         sections,
+        dependencies,
         form,
     })
 }
@@ -1732,6 +1771,38 @@ print("ok")
     }
 
     #[test]
+    fn dependencies_use_the_resolved_script_folder_and_require_readable_files() {
+        let dir = temp_dir("script-dependencies");
+        let bundle = dir.join("bundle");
+        fs::create_dir(&bundle).unwrap();
+        let script = bundle.join("report.py");
+        let source = "# --- based-script ---\n# [dependency.packer]\n# file = packer.py\n# [dependency.config]\n# file = report.conf\n# --- end-based-script ---\n";
+        fs::write(&script, source).unwrap();
+        let alias = dir.join("report.py");
+        std::os::unix::fs::symlink(&script, &alias).unwrap();
+        fs::write(dir.join("packer.py"), "wrong folder").unwrap();
+        fs::create_dir(bundle.join("report.conf")).unwrap();
+
+        let mut script = inspect_script(&alias);
+        assert_eq!(script.missing_dependencies, ["packer.py", "report.conf"]);
+        let packer = bundle.join("packer.py");
+        fs::write(&packer, "").unwrap();
+        fs::set_permissions(&packer, fs::Permissions::from_mode(0o600)).unwrap();
+        script.refresh_dependencies();
+        assert_eq!(script.missing_dependencies, ["report.conf"]);
+
+        for name in ["../packer.py", "/packer.py", "sub/packer.py", "..", "."] {
+            let invalid = source.replace("file = packer.py", &format!("file = {name}"));
+            assert!(
+                parse_metadata(&invalid, &alias)
+                    .unwrap_err()
+                    .contains("sibling filename")
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn shipped_example_scripts_parse_cleanly() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/scripts");
         let (found, diags) = discover(&root);
@@ -1752,6 +1823,7 @@ print("ok")
                 .as_ref()
                 .unwrap_or_else(|err| panic!("{} failed to parse: {err}", script.path.display()));
             assert!(!meta.fields.is_empty());
+            assert!(script.missing_dependencies.is_empty());
         }
     }
 

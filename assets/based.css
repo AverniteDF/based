@@ -121,7 +121,8 @@ popover.based-read-only-warning modelbutton {
 }
 
 .status-bar .trailing-dot.trailing-blank,
-.script-not-executable {
+.script-not-executable,
+.script-missing-dependency {
     color: #e01b24;
 }
 

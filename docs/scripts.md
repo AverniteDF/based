@@ -98,6 +98,26 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
+### File dependencies
+
+Declare each required sibling file in its own `[dependency.<id>]` block:
+
+```python
+# [dependency.prompt_packer]
+# file = prompt-packer.py
+```
+
+The ID follows the same naming rules as a field ID. `file` must be a single
+filename with no slash, and cannot be `.` or `..`. Based checks for a readable
+regular file beside the script after resolving any symlink to the script.
+The dependency file itself need not be executable. Dependencies can be declared
+independently of fields and form rules.
+
+Missing dependencies are listed in Run Script and block regular and pinned
+launches. Based checks on discovery, selection, and launch, without running the
+script or its dependencies. **Install script** copies only the selected script.
+Keep runtime checks for terminal use and in case a file disappears after launch.
+
 ---
 
 ## 3. Input Fields (`[field.<id>]`)
@@ -219,7 +239,7 @@ short-circuit. Equality compares matching types or `null`; an ordering
 comparison involving `null` is false. Helpers require literal field IDs.
 Include parentheses to separate comparisons; chains like `1 < value("n") < 3`
 are invalid. Circular visibility and enablement dependencies are also invalid.
-Limits: 128 fields, 128 rules, 512 additional section/option/rule headers, and
+Limits: 128 fields, 128 rules, 512 additional section/option/rule/dependency headers, and
 128 parser steps and 24 levels of expression nesting per expression.
 
 Based evaluates the rules locally, including when running pinned presets.

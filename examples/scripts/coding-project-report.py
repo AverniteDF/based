@@ -5,6 +5,9 @@
 # sandbox = read-only
 # output_ext = md
 #
+# [dependency.prompt_packer]
+# file = prompt-packer.py
+#
 # [field.paths]
 # label = Files and Folders
 # type = paths

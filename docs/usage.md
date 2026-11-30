@@ -1025,11 +1025,16 @@ the dialog header to pick a script elsewhere on disk. A red square beside the
 filename marks a non-executable script; a yellow dot marks an executable
 script that isn't installed. Hover over the marker to see the script's status.
 Non-executable scripts also show a warning in the right-hand pane.
+A red hollow circle with the tooltip **Missing dependency** marks a script
+that requires a file Based can't read or find. The right-hand pane names the
+missing files in red and disables **Run**. Pinned presets are also blocked.
+After restoring the files beside the script, reselect it or reopen Run Script.
 
 Right-click a script in the list to select it and open its context menu.
 **Install script**
 copies a script from outside the Based scripts folder, makes the copy executable
-and selects it. If the filename is already taken, Based asks for a different
+and selects it. Dependencies must be copied separately. If the filename is
+already taken, Based asks for a different
 name. **Make executable** appears for non-executable scripts and
 changes the selected file's permissions without running it.
 

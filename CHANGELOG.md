@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Run Script recognizes declared sibling file dependencies, marks missing
+  files in the script list, and blocks affected scripts and pinned presets.
+
 - Run Script forms can group fields, display labeled slider values, and use
   live rules to show, enable, require, or validate fields. Pinned presets use
   the same validation. The bundled **Coding Project Report** script uses these
