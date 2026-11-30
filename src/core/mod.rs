@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod behavior;
 pub mod diff;
 pub mod document;
+pub mod edit_history;
 pub mod elapsed;
 pub mod eol;
 pub mod explorer;

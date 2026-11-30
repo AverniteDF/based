@@ -32,6 +32,7 @@ src/
     snapshot_store.rs   canonical path mapping, private atomic writes, scan,
                         link (move/copy) and baseline move
     undo.rs             generic bounded in-memory undo stack (`UndoStack<T>`)
+    edit_history.rs     reversible editor edit groups and shared RAM budget
     textstats.rs        status-bar numbers: byte and character counts, line count,
                         line-ending style, trailing-whitespace and non-empty
                         blank-line flags, cursor line/column/byte position,

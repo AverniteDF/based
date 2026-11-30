@@ -217,6 +217,7 @@ fn gtk_window_smoke() {
     save_as_duplicate_scenario(&app, &dir, &store);
     plain_text_scenario(&app, &dir, &store);
     document_state_scenario(&app, &dir, &store);
+    editor_history_scenario(&app, &dir, &store);
     save_external_scenario(&app, &dir, &store);
     quit_sequential_tabs_scenario(&app, &dir, &store);
     close_tab_scenario(&app, &dir, &store);
@@ -1973,7 +1974,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         ToastKind::Success,
         "3 leading whitespace characters were removed",
     );
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), " a\n  b\n");
 
     // Whole-document trailing trim, success toast and one undo step.
@@ -1990,7 +1991,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         ToastKind::Success,
         "2 trailing whitespace characters were removed",
     );
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a \nb \n");
 
     // Singular wording for each side.
@@ -2002,7 +2003,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         ToastKind::Success,
         "1 leading whitespace character was removed",
     );
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), " a\n");
 
     window.set_editor_text("a \n");
@@ -2013,7 +2014,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         ToastKind::Success,
         "1 trailing whitespace character was removed",
     );
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a \n");
 
     // Blank lines can be removed entirely.
@@ -2026,7 +2027,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     blank_remove.activate(None);
     assert_eq!(window.current_text(), "a\n b\nc\n");
     assert_toast(&window, ToastKind::Success, "3 blank lines were removed");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a\n\n \n b\n\nc\n");
 
     // Blank lines can be stripped instead.
@@ -2042,7 +2043,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         ToastKind::Success,
         "2 blank lines were stripped of 4 whitespace characters",
     );
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a\n   \n \nb\n");
 
     // Empty blank lines enable removal but not stripping.
@@ -2066,7 +2067,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     close_editor_context_menu(&window);
     leading.activate(None);
     assert_eq!(window.current_text(), "a \n b \n c \n");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), " a \n b \n c \n");
 
     buffer.select_range(
@@ -2095,7 +2096,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     );
     blank_remove.activate(None);
     assert_eq!(window.current_text(), "a\nb\n\nc\n");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a\n\nb\n\nc\n");
 
     // …and blank-line stripping.
@@ -2239,6 +2240,83 @@ fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     window.window.destroy();
 }
 
+fn undo_editor(window: &AppWindow) {
+    window
+        .active_tab()
+        .editor_view
+        .activate_action("text.undo", None)
+        .unwrap();
+}
+
+fn editor_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    let first = window.active_tab();
+    let buffer = &first.editor_buffer;
+    let type_text = |text: &str| {
+        buffer.begin_user_action();
+        buffer.insert_at_cursor(text);
+        buffer.end_user_action();
+    };
+    type_text("é");
+    type_text("猫");
+
+    let second = window.new_tab_and_select();
+    second.editor_buffer.insert_at_cursor("other tab");
+    undo_editor(&window);
+    assert!(second.current_text().is_empty());
+    assert_eq!(first.current_text(), "é猫");
+    window.tab_view.set_selected_page(first.page());
+    undo_editor(&window);
+    assert!(first.current_text().is_empty());
+    first
+        .editor_view
+        .activate_action("text.redo", None)
+        .unwrap();
+    assert_eq!(first.current_text(), "é猫");
+
+    // Keep the orientation of both selections across a grouped replacement.
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    first.begin_editor_action();
+    buffer.delete_selection(true, true);
+    buffer.insert_at_cursor("x");
+    buffer.select_range(&buffer.end_iter(), &buffer.start_iter());
+    buffer.end_user_action();
+    undo_editor(&window);
+    assert_eq!(first.current_text(), "é猫");
+    assert_eq!(buffer.cursor_position(), 0);
+    assert_eq!(first.selection_offsets(), Some((0, 2)));
+    first
+        .editor_view
+        .activate_action("text.redo", None)
+        .unwrap();
+    assert_eq!(first.current_text(), "x");
+    assert_eq!(buffer.cursor_position(), 1);
+    assert_eq!(first.selection_offsets(), Some((0, 1)));
+
+    // Saving retains both directions, and a new edit after Undo forks redo.
+    undo_editor(&window);
+    window
+        .persist_for(&first, Some(&dir.join("history.md")))
+        .unwrap();
+    assert_eq!(first.editor_history_availability(), (true, true));
+    buffer.place_cursor(&buffer.end_iter());
+    type_text("!");
+    assert_eq!(first.editor_history_availability(), (true, false));
+    buffer.place_cursor(&buffer.start_iter());
+    buffer.place_cursor(&buffer.end_iter());
+    type_text("?");
+    undo_editor(&window);
+    assert_eq!(first.current_text(), "é猫!");
+    undo_editor(&window);
+    assert_eq!(first.current_text(), "é猫");
+    window.settle_dirty();
+    assert!(!first.flags.dirty.get());
+
+    first.set_editor_text("different text");
+    assert_eq!(first.editor_history_availability(), (false, false));
+    window.window.destroy();
+}
+
 fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
 
@@ -2274,7 +2352,7 @@ fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.active_tab().editor_buffer.insert_at_cursor("y");
     window.settle_dirty();
     assert!(window.active_tab().flags.dirty.get());
-    window.active_tab().editor_buffer.undo();
+    undo_editor(&window);
     window.settle_dirty();
     assert!(!window.active_tab().flags.dirty.get());
 
@@ -2292,7 +2370,7 @@ fn document_state_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
 
     // The actual idle callback coalesces edits and clears the pending flag.
     window.active_tab().editor_buffer.insert_at_cursor("z");
-    window.active_tab().editor_buffer.undo();
+    undo_editor(&window);
     assert!(window.active_tab().flags.dirty.get());
     assert!(window.active_tab().flags.dirty_check_pending.get());
     let context = gtk::glib::MainContext::default();
@@ -3833,7 +3911,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert_eq!(window.active_tab().id, tab1.id);
     assert_eq!(window.current_text(), "");
     assert!(window.active_tab().path_for_snapshot().is_none());
-    assert!(!window.active_tab().editor_buffer.can_undo());
+    assert!(!window.active_tab().editor_history_availability().0);
     assert_eq!(window.diff_button.label().as_deref(), Some(SAVE_AS_LABEL));
 
     // Closing the sole untitled tab keeps the same tab in place: a no-op when
@@ -3854,7 +3932,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert_eq!(window.active_tab().id, sole_id);
     assert_eq!(window.current_text(), "");
     assert!(!window.active_tab().flags.dirty.get());
-    assert!(!window.active_tab().editor_buffer.can_undo());
+    assert!(!window.active_tab().editor_history_availability().0);
     window.window.destroy();
 }
 
@@ -4490,13 +4568,13 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     one.activate(None);
     assert_eq!(editor.current_text(), "dog cat CAT\né 猫 é\n");
     assert_eq!(editor.selection_offsets(), Some((4, 7)));
-    buffer.undo();
+    undo_editor(&editor);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
 
     // Replace All is one undo step, case-insensitive by default.
     all.activate(None);
     assert_eq!(editor.current_text(), "dog dog dog\né 猫 é\n");
-    buffer.undo();
+    undo_editor(&editor);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
     editor
         .active_tab()
@@ -4505,7 +4583,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .set_active(true);
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat dog CAT\né 猫 é\n");
-    buffer.undo();
+    undo_editor(&editor);
 
     // Character offsets, tab conversion and replacement containing the query.
     editor.active_tab().search_entry.set_text("é");
@@ -4516,14 +4594,14 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .set_text("é\t猫");
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 猫 é 猫\n");
-    buffer.undo();
+    undo_editor(&editor);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
 
     // Empty replacement deletes; a non-match selection is never replaced.
     editor.active_tab().search_controls.replacement.set_text("");
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\n 猫 \n");
-    buffer.undo();
+    undo_editor(&editor);
     buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(3));
     one.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
@@ -4539,7 +4617,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .set_text("x");
     all.activate(None);
     assert_eq!(editor.current_text(), "x x aaaa\r\n");
-    buffer.undo();
+    undo_editor(&editor);
     editor.active_tab().search_entry.set_text("aa");
     editor
         .active_tab()
@@ -4548,7 +4626,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .set_text("aaa");
     all.activate(None);
     assert_eq!(editor.current_text(), ".* .* aaaaaa\r\n");
-    buffer.undo();
+    undo_editor(&editor);
     editor.active_tab().search_entry.set_text("missing");
     editor.active_tab().flags.dirty.set(false);
     all.activate(None);
@@ -4973,10 +5051,10 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     assert_eq!(unlock.active_tab().editor_buffer.cursor_position(), 2);
     assert!(unlock.active_tab().flags.dirty.get());
     assert!(
-        !unlock.active_tab().editor_buffer.can_undo(),
+        !unlock.active_tab().editor_history_availability().0,
         "the unlock conversion must not add an undo step"
     );
-    unlock.active_tab().editor_buffer.undo();
+    undo_editor(&unlock);
     assert_eq!(unlock.current_text(), "a b\n");
     assert!(
         unlock.last_toast.borrow().is_none(),
@@ -4989,13 +5067,17 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     editor.set_editor_text("a\nb\r\nc\n");
     editor.convert_line_endings(LineEnding::CrLf);
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
-    editor.active_tab().editor_buffer.undo();
+    undo_editor(&editor);
     assert_eq!(editor.current_text(), "a\nb\r\nc\n");
     assert_eq!(
         editor.active_tab().doc.borrow().line_ending(),
         LineEnding::Mixed
     );
-    editor.active_tab().editor_buffer.redo();
+    editor
+        .active_tab()
+        .editor_view
+        .activate_action("text.redo", None)
+        .unwrap();
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
     assert_eq!(
         editor.active_tab().doc.borrow().line_ending(),
@@ -5009,7 +5091,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
         .set_line_ending(LineEnding::CrLf);
     editor.convert_line_endings(LineEnding::Lf);
     assert_eq!(editor.current_text(), "a\nb\nc\n");
-    editor.active_tab().editor_buffer.undo();
+    undo_editor(&editor);
     assert_eq!(editor.current_text(), "a\r\nb\r\nc\r\n");
     assert_eq!(
         editor.active_tab().doc.borrow().line_ending(),
@@ -5080,7 +5162,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     assert_eq!(ibuf.text(&start, &end, true).as_str(), "X\nY\n");
     assert_eq!(ibuf.cursor_position(), end.offset());
     assert!(inserter.active_tab().flags.dirty.get());
-    ibuf.undo();
+    undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "a\nb\n");
 
     // A document with no line breaks keeps the inserted file's endings.
@@ -5089,7 +5171,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     std::fs::write(&source, "X\r\nY\r\n").unwrap();
     inserter.insert_file(&source);
     assert_eq!(inserter.current_text(), "abcX\r\nY\r\n");
-    ibuf.undo();
+    undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "abc");
 
     inserter.set_editor_text("keep SELECTED keep\n");
@@ -5101,7 +5183,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     assert_eq!((start.offset(), end.offset()), (5, 8));
     assert_eq!(ibuf.text(&start, &end, true).as_str(), "é 猫");
     assert_eq!(ibuf.cursor_position(), end.offset());
-    ibuf.undo();
+    undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "keep SELECTED keep\n");
 
     // Insert Path's File… inserts the chosen absolute path like a paste,
@@ -5114,7 +5196,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let (start, end) = ibuf.selection_bounds().unwrap();
     assert_eq!(ibuf.text(&start, &end, true).as_str(), path_text);
     assert!(inserter.active_tab().flags.dirty.get());
-    ibuf.undo();
+    undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "keep SELECTED keep\n");
 
     // The same insertion works unchanged for a directory path.
@@ -5123,7 +5205,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     inserter.insert_path(dir);
     let dir_text = dir.display().to_string();
     assert_eq!(inserter.current_text(), format!("keep{dir_text}"));
-    ibuf.undo();
+    undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "keep");
 
     let insert_path_action = inserter.window.lookup_action("insert-path").unwrap();
@@ -5323,7 +5405,6 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
 
 fn indentation_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
-    let buffer = window.active_tab().editor_buffer.clone();
     let increase = window
         .window
         .lookup_action("indent-increase-include-empty")
@@ -5341,21 +5422,21 @@ fn indentation_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     window.set_editor_text("a\n  b\n");
     increase.activate(None);
     assert_eq!(window.current_text(), " a\n   b\n ");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a\n  b\n");
 
     // A multi-line operation is one undo step.
     window.set_editor_text("a\n b\nc");
     increase.activate(None);
     assert_eq!(window.current_text(), " a\n  b\n c");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), "a\n b\nc");
 
     // Decrease ignores the terminating line.
     window.set_editor_text(" a\n b\n");
     decrease.activate(None);
     assert_eq!(window.current_text(), "a\nb\n");
-    buffer.undo();
+    undo_editor(&window);
     assert_eq!(window.current_text(), " a\n b\n");
 
     // A deliberate middle empty line still blocks it.
@@ -7578,7 +7659,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(dark_check.is_active());
     assert_eq!(first.current_text(), "keep this draft and undo history");
     assert!(first.active_tab().flags.dirty.get());
-    assert!(first.active_tab().editor_buffer.can_undo());
+    assert!(first.active_tab().editor_history_availability().0);
     assert_eq!(
         theme::catalog()
             .iter()

@@ -467,10 +467,20 @@ notes for details and workarounds.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
   attached to the editor or Diff Mode buffers, so Markdown headings, emphasis,
   code spans and list markers appear literally, and a `.rs`, `.md` or
-  extensionless file is styled the same way. GtkSourceView still provides undo,
-  line numbers, current-line highlighting and bracket matching. Find uses the
+  extensionless file is styled the same way. GtkSourceView provides line
+  numbers, current-line highlighting and bracket matching. Find uses the
   buffer's normal selection colours. Theme schemes supply the text, selection,
   gutter, current-line and review colours.
+- **Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z` or `Ctrl+Y`) also appear in
+  the editor context menu. Nearby typing and deletions in the same direction
+  can share an undo step; cursor moves and pauses start a new step. Paste,
+  Replace All, and other editor commands undo as a unit. Undo and Redo restore
+  the cursor and selection, and a new edit after Undo drops the redo tail.
+  Each tab keeps its own history when you switch tabs or save. Open tabs share
+  a 64 MiB history budget; when it fills, older steps in less recently edited
+  or undone tabs are dropped first. An edit group that cannot fit resets that
+  tab's history. Closing the tab or reloading different text clears its
+  history. Based never writes editor undo history to disk.
 - A document with unsaved changes shows a slightly raised `●` at 80% size
   followed by two spaces before its name in the title until it is saved or
   reverted.

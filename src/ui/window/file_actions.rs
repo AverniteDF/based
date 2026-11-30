@@ -512,6 +512,7 @@ impl AppWindow {
         match result {
             Ok(()) => {
                 drop(doc);
+                tab.break_editor_group();
                 if path.is_some()
                     && let Some(saved) = tab.path_for_snapshot()
                 {

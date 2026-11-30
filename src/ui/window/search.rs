@@ -477,10 +477,12 @@ impl AppWindow {
         });
         if matched.is_some() {
             let replacement = tabs::convert_tabs(&tab.search_controls.replacement.text());
-            buffer.begin_user_action();
+            tab.begin_editor_action();
             buffer.delete_selection(true, true);
             buffer.insert_at_cursor(&replacement);
+            find_next_for(&tab);
             buffer.end_user_action();
+            return;
         }
         find_next_for(&tab);
     }
@@ -505,7 +507,7 @@ impl AppWindow {
             iter = end;
         }
         if !matches.is_empty() {
-            buffer.begin_user_action();
+            tab.begin_editor_action();
             for &(start, end) in matches.iter().rev() {
                 let mut start = buffer.iter_at_offset(start);
                 let mut end = buffer.iter_at_offset(end);

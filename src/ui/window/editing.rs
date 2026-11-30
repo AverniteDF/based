@@ -199,33 +199,6 @@ impl AppWindow {
                 });
         }
 
-        // Bypass the insert filter while GtkTextBuffer replays an undo or redo
-        // step, then re-sync the document's preferred line ending.
-        for signal in ["undo", "redo"] {
-            let weak_tab = Rc::downgrade(tab);
-            tab.editor_buffer.connect_closure(
-                signal,
-                false,
-                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
-                    if let Some(tab) = weak_tab.upgrade() {
-                        tab.flags.in_undo_redo.set(true);
-                    }
-                }),
-            );
-            let weak_tab = Rc::downgrade(tab);
-            tab.editor_buffer.connect_closure(
-                signal,
-                true,
-                glib::closure_local!(move |_buffer: sourceview5::Buffer| {
-                    if let Some(tab) = weak_tab.upgrade() {
-                        tab.flags.in_undo_redo.set(false);
-                        let ending = textstats::detect_line_ending(&tab.current_text());
-                        tab.doc.borrow_mut().set_line_ending(ending);
-                    }
-                }),
-            );
-        }
-
         // No-tab policy: the editor's Tab key never inserts a tab character.
         let tab_keys = gtk::EventControllerKey::new();
         tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -330,6 +303,7 @@ impl AppWindow {
 
     /// Sync window-level word-wrap, read-only and edit actions to `tab`.
     pub(super) fn sync_editing_actions_for(&self, tab: &DocumentTab) {
+        tab.sync_editor_history_actions();
         let in_editor = !tab.diff_active();
         let read_only = tab.flags.read_only.get();
         if let Some(action) = self.lookup_simple_action("word-wrap") {
@@ -377,7 +351,7 @@ impl AppWindow {
 
     fn insert_space_at_cursor_for(&self, tab: &DocumentTab) {
         let buffer = &tab.editor_buffer;
-        buffer.begin_user_action();
+        tab.begin_editor_action();
         if tab.editor_view.overwrites() {
             let mut start = buffer.iter_at_mark(&buffer.get_insert());
             if !start.ends_line() {
@@ -415,7 +389,7 @@ impl AppWindow {
                     line..=line
                 });
 
-            buffer.begin_user_action();
+            tab.begin_editor_action();
             for line in lines {
                 self.shift_line_for(tab, line, outdent);
             }
@@ -479,17 +453,16 @@ impl AppWindow {
         let (line, column) = (cursor.line(), cursor.line_offset());
 
         tab.doc.borrow_mut().set_line_ending(target);
-        buffer.begin_user_action();
+        tab.begin_editor_action();
         let mut start = buffer.start_iter();
         let mut end = buffer.end_iter();
         buffer.delete(&mut start, &mut end);
         buffer.insert(&mut start, &converted);
-        buffer.end_user_action();
-
         let restored = buffer
             .iter_at_line_offset(line, column)
             .unwrap_or_else(|| buffer.end_iter());
         buffer.place_cursor(&restored);
+        buffer.end_user_action();
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
         self.toast(
             ToastKind::Success,
@@ -516,7 +489,7 @@ impl AppWindow {
         }
 
         let buffer = &tab.editor_buffer;
-        buffer.begin_user_action();
+        tab.begin_editor_action();
         for change in &changes {
             let Some(mut start) = buffer.iter_at_line(change.line as i32) else {
                 continue;
@@ -593,7 +566,7 @@ impl AppWindow {
         let count = lines.len();
 
         let buffer = &tab.editor_buffer;
-        buffer.begin_user_action();
+        tab.begin_editor_action();
         for line in lines.iter().rev() {
             let Some(mut start) = buffer.iter_at_line(*line as i32) else {
                 continue;
@@ -929,7 +902,7 @@ fn target_lines_for(tab: &DocumentTab, text: &str) -> Option<RangeInclusive<usiz
 
 fn apply_trim_changes_for(tab: &DocumentTab, changes: &[whitespace::TrimChange]) {
     let buffer = &tab.editor_buffer;
-    buffer.begin_user_action();
+    tab.begin_editor_action();
     for change in changes.iter().rev() {
         let Some(mut start) = buffer.iter_at_line_offset(change.line as i32, change.start as i32)
         else {
@@ -945,7 +918,7 @@ fn apply_trim_changes_for(tab: &DocumentTab, changes: &[whitespace::TrimChange])
 fn insert_text_like_paste_for(tab: &DocumentTab, text: &str) {
     let buffer = &tab.editor_buffer;
     let insert_mark = {
-        buffer.begin_user_action();
+        tab.begin_editor_action();
         buffer.delete_selection(true, true);
         let insert_mark = buffer.get_insert();
         let start_offset = buffer.iter_at_mark(&insert_mark).offset();

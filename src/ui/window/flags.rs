@@ -16,7 +16,7 @@ pub(super) struct DocumentFlags {
     /// Keep the line endings already chosen by Add Text from File instead of
     /// normalizing them again in the generic insert filter.
     pub(super) keep_inserted_line_endings: Cell<bool>,
-    /// True while GtkTextBuffer is replaying an undo or redo step, so the
+    /// True while the editor replays an undo or redo step, so the
     /// insert filter does not rewrite restored text or line endings.
     pub(super) in_undo_redo: Cell<bool>,
     loading: Cell<bool>,
@@ -25,6 +25,18 @@ pub(super) struct DocumentFlags {
 impl DocumentFlags {
     pub(super) fn is_loading(&self) -> bool {
         self.loading.get()
+    }
+
+    pub(super) fn with_undo_redo<R>(&self, replay: impl FnOnce() -> R) -> R {
+        struct Guard<'a>(&'a Cell<bool>);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        self.in_undo_redo.set(true);
+        let _guard = Guard(&self.in_undo_redo);
+        replay()
     }
 
     /// Restore the loading flag even if the closure panics.

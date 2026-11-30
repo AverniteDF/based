@@ -15,6 +15,7 @@ use gtk::{gio, glib};
 use sourceview5::prelude::*;
 
 use crate::core::document::Document;
+use crate::core::edit_history::HistoryPool;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::session::DiffSession;
 use crate::core::snapshot_store::SnapshotStore;
@@ -23,7 +24,7 @@ use crate::ui::gutter_selection;
 use crate::ui::status_bar::{EditMode, StatusBar};
 use crate::ui::theme;
 
-use super::{flags, menus, search, status};
+use super::{flags, history, menus, search, status};
 
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -76,6 +77,7 @@ pub(super) struct DocumentTab {
     pub(super) baseline_differs: Cell<bool>,
     /// Dirty, read-only, external-change and loading flags.
     pub(super) flags: flags::DocumentFlags,
+    pub(super) history: history::EditorHistory,
     /// Lazily instantiated Diff Mode view for this tab.
     pub(super) diff: RefCell<Option<Rc<DiffPage>>>,
     pub(super) diff_state: RefCell<Option<DiffSession>>,
@@ -83,9 +85,9 @@ pub(super) struct DocumentTab {
 }
 
 impl DocumentTab {
-    pub(super) fn new() -> Rc<Self> {
+    pub(super) fn new(pool: Rc<RefCell<HistoryPool>>) -> Rc<Self> {
         let editor_buffer = make_editor_buffer();
-        let editor_view = sourceview5::View::with_buffer(&editor_buffer);
+        let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
         editor_view.set_monospace(true);
         editor_view.set_show_line_numbers(true);
@@ -162,6 +164,7 @@ impl DocumentTab {
             baseline: RefCell::new(BaselineCache::default()),
             baseline_differs: Cell::new(false),
             flags: flags::DocumentFlags::default(),
+            history: history::EditorHistory::new(pool),
             diff: RefCell::new(None),
             diff_state: RefCell::new(None),
             last_copy_view,
@@ -385,11 +388,11 @@ impl DocumentTab {
 
     /// Replace the whole buffer without marking the document dirty.
     pub(super) fn set_editor_text(&self, text: &str) {
+        self.history.clear(self.id);
         self.flags.with_programmatic_load(|| {
-            self.editor_buffer.set_enable_undo(false);
             self.editor_buffer.set_text(text);
-            self.editor_buffer.set_enable_undo(true);
         });
+        self.sync_editor_history_actions();
     }
 
     /// Place the cursor and scroll position at the start of the buffer.
@@ -401,9 +404,16 @@ impl DocumentTab {
     }
 }
 
+impl Drop for DocumentTab {
+    fn drop(&mut self) {
+        self.history.clear(self.id);
+    }
+}
+
 fn make_editor_buffer() -> sourceview5::Buffer {
     // Based renders every document as plain text: no language is attached.
     let buffer = sourceview5::Buffer::new(None);
+    buffer.set_enable_undo(false);
     buffer.set_highlight_syntax(false);
     theme::apply_scheme(&buffer);
     buffer

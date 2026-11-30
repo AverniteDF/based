@@ -27,6 +27,7 @@ mod file_actions;
 mod flags;
 mod flash;
 mod focus;
+mod history;
 mod menus;
 mod scratchpad_actions;
 mod search;
@@ -139,6 +140,7 @@ pub struct AppWindow {
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
     active_tab_id: Cell<u64>,
     new_button: gtk::Button,
     open_button: gtk::Button,
@@ -435,6 +437,7 @@ impl AppWindow {
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
             tabs: RefCell::new(Vec::new()),
+            edit_history: Rc::default(),
             active_tab_id: Cell::new(0),
             new_button: new_button.clone(),
             open_button: open_button.clone(),
@@ -503,7 +506,7 @@ impl AppWindow {
     /// Create a new empty untitled tab, wire its per-tab signals, and append it
     /// to `tab_view`.
     fn create_tab(self: &Rc<Self>) -> Rc<DocumentTab> {
-        let tab = DocumentTab::new();
+        let tab = DocumentTab::new(self.edit_history.clone());
         let page = self.tab_view.append(&tab.stack);
         tab.set_page(page);
         self.tabs.borrow_mut().push(tab.clone());
@@ -577,6 +580,7 @@ impl AppWindow {
         }
 
         Self::connect_tab_editing(self, tab);
+        history::connect(tab);
         Self::connect_tab_search(self, tab);
         Self::connect_tab_copy_signals(self, tab);
         Self::watch_editor_context_menu(self, tab);
@@ -651,6 +655,7 @@ impl AppWindow {
                     };
                     if let Some(tab) = &removed {
                         tab.cancel_scratchpad_save();
+                        tab.history.clear(tab.id);
                         this.remember_detached_tab(tab);
                     }
                     if let Some(removed_tab) = &removed

@@ -126,6 +126,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Editor Undo and Redo now use per-tab edit groups and a shared in-memory
+  budget. Saving retains history, and replay restores the cursor and selection.
+
 - Run Script warnings show inline filename pills that copy missing dependency
   names and a `chmod +x` pill that makes the script executable.
 
