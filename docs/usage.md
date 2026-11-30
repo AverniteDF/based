@@ -410,7 +410,12 @@ notes for details and workarounds.
   switch the indicator to it and click. If two or more are available, holding
   Alt opens a popover listing all applicable finds in priority order, each
   with its indicator symbol. Clicking a row runs the find and leaves the
-  popover open. Release Alt to close it. All four finds work in read-only
+  popover open. Release Alt to close an Alt-opened popover.
+  If at least two finds are available, right-click the indicator to open the
+  same menu without holding Alt. Click rows as often as needed; press Esc,
+  click outside, or right-click the indicator again to close it. Both menus
+  close when you switch tabs or leave the window, and the indicator’s
+  tooltip is hidden while the menu is open. All four finds work in read-only
   documents and do nothing in Diff Mode.
   When the document has a baseline that differs from its live content, a
   yellow `▲` appears to the left of the whitespace indicator with the
@@ -729,6 +734,9 @@ navigation and accept buttons disabled.
 Open **Manage App…** (just above **Run Script…** in the main menu) or press
 **F4**, then choose **Behavior**.
 Changes apply immediately and are remembered.
+**Restore Defaults** at the bottom resets and saves the Behavior settings
+together. It is disabled when the settings are already at their defaults.
+**Close** dismisses Manage App.
 
 - **Remember open tabs** (off by default): after a completed quit, reopen
   files and scratchpads in tab order and select the previously active tab if
@@ -919,7 +927,9 @@ number from 6 to 48 pt. Defaults are `JetBrains Mono, monospace` and 12 pt.
 **Restore Defaults** at the bottom left immediately restores **Based Dark**
 and the default font family and size for all windows, and remembers both settings.
 It also resets this dialog's font fields, discarding unapplied edits; font drafts
-in other open Appearance dialogs are left alone. There is no confirmation, and
+in other open Appearance dialogs are left alone. The button is disabled when
+the applied theme, font, and this dialog’s font fields are already at their
+defaults. There is no confirmation, and
 installed user themes are not removed. If a setting cannot be saved, it still
 applies for this session and a warning is shown.
 

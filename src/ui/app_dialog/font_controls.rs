@@ -24,6 +24,35 @@ impl FontControls {
         // Also replace any uncommitted spin-button text when the value is unchanged.
         self.size.set_text(&defaults.font_size_pt().to_string());
     }
+
+    /// Report whether the draft fields are at defaults, including uncommitted text.
+    pub(super) fn observe_defaults(
+        &self,
+        update: impl Fn(bool) -> bool + 'static,
+    ) -> Rc<dyn Fn() -> bool> {
+        let family = self.family.downgrade();
+        let size = self.size.downgrade();
+        let check: Rc<dyn Fn() -> bool> = Rc::new(move || {
+            let (Some(family), Some(size)) = (family.upgrade(), size.upgrade()) else {
+                return false;
+            };
+            let defaults = Appearance::default();
+            update(
+                family.text() == defaults.font_family()
+                    && size.text() == defaults.font_size_pt().to_string(),
+            )
+        });
+        let refresh = check.clone();
+        self.family.connect_changed(move |_| {
+            refresh();
+        });
+        let refresh = check.clone();
+        self.size.connect_changed(move |_| {
+            refresh();
+        });
+        check();
+        check
+    }
 }
 
 pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {

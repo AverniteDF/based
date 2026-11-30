@@ -9,6 +9,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Right-click the whitespace indicator to open its find menu when two or
+  more actions are available. The indicator tooltip is hidden while the
+  menu is open.
+
+- **Behavior** has a **Restore Defaults** and **Close** footer. In both
+  **Behavior** and **Appearance**, **Restore Defaults** is disabled when
+  the tab is already at its defaults.
+
 - The editor’s whitespace indicator uses a red or yellow `◪` for mixed
   indentation or whitespace and retains `■` for the other states. Hold Alt
   to reveal the next find, or to list all available finds when at least two

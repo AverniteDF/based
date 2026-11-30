@@ -160,8 +160,9 @@ scenarios on the same GTK thread with a temporary snapshot store. It covers
 literal tab insertion, save/reload, Diff Mode and session restoration,
 editing preferences, read-only mode, Find/Replace,
 EOL conversion, all four indentation
-operations, the whitespace indicator (including direct Alt switching, the
-Alt popover, and the find actions), leading/trailing and blank-line
+operations, the whitespace indicator (including direct Alt switching,
+popover opening and dismissal, and the find actions), settings defaults,
+leading/trailing and blank-line
 trim, Word Wrap,
 the Insert Path submenu and Add Text from File insertion with selection,
 baseline moves, links and copies, and the Diff

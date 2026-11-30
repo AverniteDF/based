@@ -707,6 +707,7 @@ impl AppWindow {
         if let Some(prev) = self.tab_by_id(prev_id) {
             prev.status_state.cancel_timer();
             prev.status.set_alt_held(false);
+            prev.status.dismiss_whitespace_popover();
         }
 
         let Some(tab) = self.try_active_tab() else {

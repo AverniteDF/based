@@ -52,16 +52,7 @@ impl CleanupPage {
         delete_button.add_css_class("destructive-action");
         delete_button.set_sensitive(false);
         let close_button = gtk::Button::with_label("Close");
-        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        bottom.set_margin_start(12);
-        bottom.set_margin_end(12);
-        bottom.set_margin_top(8);
-        bottom.set_margin_bottom(8);
-        bottom.append(&delete_button);
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-        bottom.append(&spacer);
-        bottom.append(&close_button);
+        let bottom = page_footer(&delete_button, &close_button);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&content);
         root.append(&bottom);
@@ -75,12 +66,7 @@ impl CleanupPage {
     }
 
     pub fn connect_close(&self, dialog: &adw::Dialog) {
-        let weak = dialog.downgrade();
-        self.close_button.connect_clicked(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                let _ = dialog.close();
-            }
-        });
+        connect_close_button(&self.close_button, dialog);
     }
 
     pub fn clear(&self) {
@@ -153,6 +139,29 @@ impl CleanupPage {
             },
         );
     }
+}
+
+pub(super) fn page_footer(action: &gtk::Button, close: &gtk::Button) -> gtk::Box {
+    let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    bottom.set_margin_start(12);
+    bottom.set_margin_end(12);
+    bottom.set_margin_top(8);
+    bottom.set_margin_bottom(8);
+    bottom.append(action);
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    bottom.append(&spacer);
+    bottom.append(close);
+    bottom
+}
+
+pub(super) fn connect_close_button(button: &gtk::Button, dialog: &adw::Dialog) {
+    let weak = dialog.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(dialog) = weak.upgrade() {
+            let _ = dialog.close();
+        }
+    });
 }
 
 fn update_delete_button(button: &gtk::Button, checks: &Checks) {

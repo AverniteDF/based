@@ -259,6 +259,9 @@ the source of truth.
 Behavior preferences are saved immediately to `$XDG_DATA_HOME/based/behavior`.
 Auto Indentation, Tab Width, Spaces per Indent, and Indentation Character
 are global editing preferences.
+The Behavior footer restores all Behavior defaults in one application and
+save. Both Behavior and Appearance disable **Restore Defaults** at their
+defaults; Appearance also accounts for the current dialog's font drafts.
 The opt-in layout is stored privately under `$XDG_DATA_HOME/based/session/`.
 The layout contains ordered file paths and scratchpad IDs, the active tab,
 and the sidebar folder, visibility and width, according to the two independent
@@ -319,9 +322,12 @@ commits only on completed quit.
   line (red `■`), or trailing whitespace (yellow `■`). The green `■` is inert.
   With one buried action, Alt switches the indicator to it; with at least two,
   Alt opens a non-modal popover anchored to the indicator showing all applicable
-  finds with their symbols. Clicking a row runs the find without dismissing the
-  popover. Releasing Alt, switching tabs, or deactivating the window closes
-  it. All four actions are available in read-only editors and
+  finds with their symbols. Right-click can open the same popover when at
+  least two finds apply; that mode stays open on Alt release and closes on
+  an outside click or another right-click. Clicking a row runs the find
+  without dismissing either mode. Escape, switching tabs, and window
+  deactivation close the popover. The indicator tooltip is suppressed while
+  the popover is visible. All four actions are available in read-only editors and
   select the next applicable range, focus the editor, and wrap. The cached
   `core::textstats` measurement determines which conditions are present;
   `core::whitespace` supplies the ranges. Diff Mode has no indicator.

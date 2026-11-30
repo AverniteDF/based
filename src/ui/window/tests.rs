@@ -3453,6 +3453,8 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     stack.set_visible_child_name("behavior");
     let page = stack.child_by_name("behavior").unwrap();
     let rows = widgets(&page);
+    let restore = find_response_button(&page, "Restore Defaults").unwrap();
+    assert!(!restore.is_sensitive());
     for title in ["Remember open tabs", "Remember sidebar state"] {
         let switch = rows
             .iter()
@@ -3525,7 +3527,8 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert!(pad.scratchpad_save_timer.borrow().is_none());
     assert!(!Scratchpad::Blue.path(&scratchpads).exists());
     assert!(!session_dir.exists());
-    settings_dialog.close();
+    assert!(restore.is_sensitive());
+    find_response_button(&page, "Close").unwrap().emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
 
     window.open_path_in_tab(&with_tabs, false);
@@ -3606,6 +3609,40 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     explicit_folder.restore_session(true);
     assert!(explicit_folder.explorer.root_folder().is_none());
     assert_eq!(explicit_folder.paned.position(), 312);
+    explicit_folder
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    let dialog = explicit_folder.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&dialog);
+    stack.set_visible_child_name("behavior");
+    let page = stack.child_by_name("behavior").unwrap();
+    let restore = find_response_button(&page, "Restore Defaults").unwrap();
+    assert!(restore.is_sensitive());
+    restore.emit_clicked();
+    assert!(!restore.is_sensitive());
+    assert_eq!(explicit_folder.behavior.get(), Behavior::default());
+    assert_eq!(Behavior::load(&settings_path), Behavior::default());
+    assert_eq!(SessionLayout::load(&session_dir).unwrap(), layout);
+    assert!(explicit_folder.active_tab().editor_view.is_auto_indent());
+    assert_eq!(explicit_folder.active_tab().editor_view.tab_width(), 2);
+    find_response_button(&page, "Close").unwrap().emit_clicked();
+    wait_for(|| explicit_folder.window.visible_dialog().is_none());
+    explicit_folder
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    let dialog = explicit_folder.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&dialog);
+    stack.set_visible_child_name("behavior");
+    let page = stack.child_by_name("behavior").unwrap();
+    assert!(
+        !find_response_button(&page, "Restore Defaults")
+            .unwrap()
+            .is_sensitive()
+    );
     explicit_folder.window.destroy();
 }
 
@@ -5329,10 +5366,15 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
 }
 
 fn click_trailing_dot(dot: &gtk::Label) {
+    click_status_indicator(dot, gtk::gdk::BUTTON_PRIMARY);
+}
+
+fn click_status_indicator(dot: &gtk::Label, button: u32) {
     let controllers = dot.observe_controllers();
     let gesture = (0..controllers.n_items())
         .filter_map(|index| controllers.item(index))
-        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .filter_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .find(|gesture| gesture.button() == button)
         .expect("the dot has a click controller");
     let args: [&dyn gtk::glib::value::ToValue; 3] = [&1i32, &0f64, &0f64];
     gesture.emit_by_name::<()>("released", &args);
@@ -5362,6 +5404,8 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!press(Key::Alt_L));
     assert!(!menu.get_visible());
     release(Key::Alt_L);
+    click_status_indicator(indicator, gtk::gdk::BUTTON_SECONDARY);
+    assert!(!menu.get_visible());
 
     // One buried action switches the indicator without opening the popover.
     window.set_editor_text("\t é \tgo");
@@ -5370,6 +5414,46 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         indicator.tooltip_text().as_deref(),
         Some("Find mixed indentation")
     );
+    // Right-click can show even a single buried find, and Alt release keeps
+    // this menu open. Escape, outside click, and a second right-click close it.
+    let right_click = || click_status_indicator(indicator, gtk::gdk::BUTTON_SECONDARY);
+    right_click();
+    assert!(menu.get_visible());
+    assert!(!indicator.has_tooltip());
+    let visible_actions = || {
+        widgets(&menu.clone().upcast())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .filter(|row| row.get_visible())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible_actions().len(), 2);
+    visible_actions()[1].emit_clicked();
+    assert!(menu.get_visible());
+    assert!(!press(Key::Alt_L));
+    release(Key::Alt_L);
+    assert!(menu.get_visible());
+    assert!(!indicator.has_tooltip());
+    assert!(press(Key::Escape));
+    assert!(!menu.get_visible());
+    assert!(indicator.has_tooltip());
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed indentation")
+    );
+    right_click();
+    right_click();
+    assert!(!menu.get_visible());
+    right_click();
+    let controllers = window.window.observe_controllers();
+    let outside = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .filter_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .find(|gesture| gesture.name().as_deref() == Some("based-whitespace-outside-click"))
+        .unwrap();
+    outside.emit_by_name::<()>("pressed", &[&1i32, &5f64, &5f64]);
+    assert!(!menu.get_visible());
+    assert!(indicator.has_tooltip());
     let buffer = &original.editor_buffer;
     buffer.place_cursor(&buffer.start_iter());
     click_trailing_dot(indicator);
@@ -5398,6 +5482,7 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!press(Key::Alt_R));
     release(Key::Alt_L);
     assert!(menu.get_visible());
+    assert!(!indicator.has_tooltip());
     let rows: Vec<_> = widgets(&menu.clone().upcast())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
@@ -5437,6 +5522,7 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(original.current_text(), text);
     release(Key::Alt_R);
     assert!(!menu.get_visible());
+    assert!(indicator.has_tooltip());
     assert!(!press(Key::Alt_L));
     assert!(menu.get_visible());
     release(Key::Alt_L);
@@ -7844,7 +7930,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
         (dialog, family, size, restore, page)
     };
     let (dialog, family, size, restore, _) = form(&first);
-    let (other_dialog, other_family, other_size, _, other_page) = form(&second);
+    let (other_dialog, other_family, other_size, other_restore, other_page) = form(&second);
     family.set_text("unapplied draft");
     // Uncommitted text must reset even when the adjustment already equals 12.
     size.set_value(12.0);
@@ -7859,8 +7945,14 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(family.text(), Appearance::default().font_family());
     assert_eq!(size.value_as_int(), 12);
     assert_eq!(size.text(), "12");
+    assert!(!restore.is_sensitive());
+    size.set_text("15");
+    assert!(restore.is_sensitive());
+    size.set_text("12");
+    assert!(!restore.is_sensitive());
     assert_eq!(other_family.text(), "another independent draft");
     assert_eq!(other_size.value_as_int(), 18);
+    assert!(other_restore.is_sensitive());
     let dark_row = widgets(&other_page)
         .into_iter()
         .filter_map(|w| w.downcast::<adw::ActionRow>().ok())

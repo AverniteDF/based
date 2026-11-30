@@ -40,7 +40,7 @@ pub fn present(
         persist_settings,
     );
     stack.add_titled(&appearance.root, Some("appearance"), "Appearance");
-    let behavior = behavior_tab::build(&toasts, behavior, on_behavior_changed);
+    let behavior = behavior_tab::build(&dialog, &toasts, behavior, on_behavior_changed);
     stack.add_titled(&behavior, Some("behavior"), "Behavior");
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));

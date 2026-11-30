@@ -96,6 +96,8 @@ struct WhitespaceIndicator {
     popover: gtk::Popover,
     rows: [gtk::Button; 4],
     current: Rc<Cell<Option<WhitespaceFind>>>,
+    available: Rc<Cell<usize>>,
+    opened_by_right_click: Rc<Cell<bool>>,
 }
 
 impl WhitespaceIndicator {
@@ -136,6 +138,8 @@ impl WhitespaceIndicator {
             row
         });
         let current = Rc::new(Cell::new(None::<WhitespaceFind>));
+        let available = Rc::new(Cell::new(0));
+        let opened_by_right_click = Rc::new(Cell::new(false));
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let active = current.clone();
@@ -149,6 +153,39 @@ impl WhitespaceIndicator {
             }
         });
         label.add_controller(click);
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        let weak = popover.downgrade();
+        let count = available.clone();
+        let pinned = opened_by_right_click.clone();
+        right_click.connect_released(move |gesture, _, _, _| {
+            if count.get() >= 2
+                && let Some(popover) = weak.upgrade()
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if pinned.replace(true) {
+                    pinned.set(false);
+                    popover.popdown();
+                } else {
+                    popover.popup();
+                }
+            }
+        });
+        label.add_controller(right_click);
+        let weak_label = label.downgrade();
+        let pinned = opened_by_right_click.clone();
+        popover.connect_visible_notify(move |popover| {
+            let open = popover.get_visible();
+            if !open {
+                pinned.set(false);
+            }
+            if let Some(label) = weak_label.upgrade() {
+                label.set_has_tooltip(!open);
+                if open {
+                    label.trigger_tooltip_query();
+                }
+            }
+        });
         let weak = popover.downgrade();
         label.connect_unmap(move |_| {
             if let Some(popover) = weak.upgrade() {
@@ -166,20 +203,29 @@ impl WhitespaceIndicator {
             popover,
             rows,
             current,
+            available,
+            opened_by_right_click,
         }
     }
 
     fn refresh(&self, stats: Option<TextStats>, alt: bool) {
         let applicable =
             WhitespaceFind::PRIORITY.map(|find| stats.is_some_and(|stats| find.present(stats)));
+        let count = applicable.into_iter().filter(|&present| present).count();
+        self.available.set(count);
+        for (row, present) in self.rows.iter().zip(applicable) {
+            row.set_visible(present);
+        }
         let mut finds = WhitespaceFind::PRIORITY
             .into_iter()
             .zip(applicable)
             .filter_map(|(find, available)| available.then_some(find));
         let primary = finds.next();
         let secondary = finds.next();
-        let multiple_buried = finds.next().is_some();
-        let show_menu = alt && multiple_buried && self.label.is_mapped();
+        let multiple_buried = count >= 3;
+        let show_menu = ((alt && multiple_buried)
+            || (self.opened_by_right_click.get() && count >= 2))
+            && self.label.is_mapped();
         let next = if alt && !multiple_buried {
             secondary.or(primary)
         } else {
@@ -196,12 +242,10 @@ impl WhitespaceIndicator {
             self.label.add_css_class(class);
             self.label.set_text(glyph);
             self.label.set_tooltip_text(Some(title));
+            self.label.set_has_tooltip(!self.popover.get_visible());
             self.label.set_cursor_from_name(next.map(|_| "pointer"));
         }
         if show_menu {
-            for (row, present) in self.rows.iter().zip(applicable) {
-                row.set_visible(present);
-            }
             if !self.popover.get_visible() {
                 self.popover.popup();
             }
@@ -422,6 +466,43 @@ impl StatusBar {
             && let Some(indicator) = &self.whitespace
         {
             indicator.refresh(self.last_stats.get(), held);
+        }
+    }
+
+    pub(super) fn dismiss_whitespace_popover(&self) -> bool {
+        if let Some(indicator) = &self.whitespace
+            && indicator.popover.get_visible()
+        {
+            indicator.popover.popdown();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn dismiss_whitespace_popover_on_outside_click(
+        &self,
+        gesture: &gtk::GestureClick,
+        x: f64,
+        y: f64,
+    ) {
+        let Some(indicator) = self
+            .whitespace
+            .as_ref()
+            .filter(|indicator| indicator.opened_by_right_click.get())
+        else {
+            return;
+        };
+        let surface = gesture.current_event().and_then(|event| event.surface());
+        let target = gesture
+            .widget()
+            .and_then(|widget| widget.pick(x, y, gtk::PickFlags::DEFAULT));
+        if !surface.is_some_and(|surface| indicator.popover.surface() == Some(surface))
+            && !target.is_some_and(|widget| {
+                &widget == indicator.label.upcast_ref::<gtk::Widget>()
+                    || widget.is_ancestor(&indicator.popover)
+            })
+        {
+            indicator.popover.popdown();
         }
     }
 

@@ -146,6 +146,13 @@ impl AppWindow {
         let weak = Rc::downgrade(this);
         keys.connect_key_pressed(move |_, key, _, _| {
             if let Some(this) = weak.upgrade() {
+                if key == gdk::Key::Escape
+                    && this
+                        .try_active_tab()
+                        .is_some_and(|tab| tab.status.dismiss_whitespace_popover())
+                {
+                    return glib::Propagation::Stop;
+                }
                 this.update_indicator_alt_key(key, true);
             }
             glib::Propagation::Proceed
@@ -165,10 +172,26 @@ impl AppWindow {
                 this.alt_keys.set((false, false));
                 if let Some(tab) = this.try_active_tab() {
                     tab.status.set_alt_held(false);
+                    tab.status.dismiss_whitespace_popover();
                 }
             }
         });
         this.window.add_controller(keys);
+
+        let outside = gtk::GestureClick::new();
+        outside.set_name(Some("based-whitespace-outside-click"));
+        outside.set_button(0);
+        outside.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        outside.connect_pressed(move |gesture, _, x, y| {
+            if let Some(this) = weak.upgrade()
+                && let Some(tab) = this.try_active_tab()
+            {
+                tab.status
+                    .dismiss_whitespace_popover_on_outside_click(gesture, x, y);
+            }
+        });
+        this.window.add_controller(outside);
     }
 
     fn update_indicator_alt_key(&self, key: gdk::Key, pressed: bool) {

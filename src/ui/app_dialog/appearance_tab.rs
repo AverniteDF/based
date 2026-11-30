@@ -30,11 +30,25 @@ impl AppearanceTab {
         let restore = &page.delete_button;
         restore.set_label("Restore Defaults");
         restore.remove_css_class("destructive-action");
-        restore.set_sensitive(true);
         page.connect_close(dialog);
 
         let fonts = super::font_controls::build(toasts, persist_font);
         page.list.append(&fonts.root);
+        let weak_restore = restore.downgrade();
+        let refresh = fonts.observe_defaults(move |fields_default| {
+            let Some(restore) = weak_restore.upgrade() else {
+                return false;
+            };
+            restore.set_sensitive(
+                !fields_default
+                    || theme::current().id != "dark"
+                    || theme::appearance() != Appearance::default(),
+            );
+            true
+        });
+        let refresh_theme = refresh.clone();
+        theme::on_change(move || refresh_theme());
+        theme::on_appearance(move || refresh());
         let weak_toasts = toasts.downgrade();
         let restore_path = state_path.clone();
         restore.connect_clicked(move |_| {

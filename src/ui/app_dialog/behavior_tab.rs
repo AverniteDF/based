@@ -9,12 +9,22 @@ use crate::core::behavior::{Behavior, MAX_SPACES_PER_INDENT, MAX_TAB_WIDTH, Scra
 use crate::core::indent::IndentStyle;
 use crate::ui::toast::{self, ToastKind};
 
+use super::cleanup_dialog::{connect_close_button, page_footer};
+
 pub(super) fn build(
+    dialog: &adw::Dialog,
     toasts: &adw::ToastOverlay,
     initial: Behavior,
     on_change: impl Fn(Behavior) -> std::io::Result<()> + 'static,
-) -> adw::PreferencesPage {
+) -> gtk::Box {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let page = adw::PreferencesPage::new();
+    page.set_vexpand(true);
+    root.append(&page);
+    let restore = gtk::Button::with_label("Restore Defaults");
+    let close = gtk::Button::with_label("Close");
+    connect_close_button(&close, dialog);
+    root.append(&page_footer(&restore, &close));
     let session = adw::PreferencesGroup::builder().title("Session").build();
     page.add(&session);
 
@@ -86,21 +96,65 @@ pub(super) fn build(
         .build();
     scratchpads.add(&autosave);
 
-    let current = Cell::new(initial);
+    let current = Rc::new(Cell::new(initial));
+    let resetting = Rc::new(Cell::new(false));
+    let refresh_restore = {
+        let current = current.clone();
+        let restore = restore.downgrade();
+        let spaces = spaces_per_indent.downgrade();
+        let width = tab_width.downgrade();
+        Rc::new(move || {
+            if let (Some(restore), Some(spaces), Some(width)) =
+                (restore.upgrade(), spaces.upgrade(), width.upgrade())
+            {
+                let defaults = Behavior::default();
+                restore.set_sensitive(
+                    current.get() != defaults
+                        || spaces.text() != defaults.spaces_per_indent.to_string()
+                        || width.text() != defaults.tab_width.to_string(),
+                );
+            }
+        })
+    };
+    refresh_restore();
+    let refresh = refresh_restore.clone();
+    spaces_per_indent.connect_changed(move |_| refresh());
+    let refresh = refresh_restore.clone();
+    tab_width.connect_changed(move |_| refresh());
+
     let toasts = toasts.downgrade();
-    let apply = Rc::new(move |change: &dyn Fn(&mut Behavior)| {
-        let mut settings = current.get();
-        change(&mut settings);
-        current.set(settings);
-        if let Err(err) = on_change(settings)
-            && let Some(toasts) = toasts.upgrade()
-        {
-            toasts.add_toast(toast::new(
+    let save = Rc::new(move |settings, restored| {
+        let notice = match on_change(settings) {
+            Err(err) => Some(toast::new(
                 ToastKind::Warning,
                 &format!("Could not remember Behavior settings: {err}"),
-            ));
+            )),
+            Ok(()) if restored => {
+                Some(toast::new(ToastKind::Success, "Behavior defaults restored"))
+            }
+            Ok(()) => None,
+        };
+        if let (Some(toasts), Some(notice)) = (toasts.upgrade(), notice) {
+            toasts.add_toast(notice);
         }
     });
+    let apply = {
+        let current = current.clone();
+        let resetting = resetting.clone();
+        let refresh_restore = refresh_restore.clone();
+        let save = save.clone();
+        Rc::new(move |change: &dyn Fn(&mut Behavior)| {
+            if resetting.get() {
+                return;
+            }
+            let mut settings = current.get();
+            change(&mut settings);
+            if current.replace(settings) != settings {
+                save(settings, false);
+            }
+            refresh_restore();
+        })
+    };
     let change = apply.clone();
     tabs.connect_active_notify(move |row| {
         change(&|settings| settings.remember_tabs = row.is_active());
@@ -133,5 +187,29 @@ pub(super) fn build(
             apply(&|settings| settings.scratchpad_autosave = *option);
         }
     });
-    page
+    restore.connect_clicked(move |_| {
+        let defaults = Behavior::default();
+        resetting.set(true);
+        tabs.set_active(defaults.remember_tabs);
+        sidebar.set_active(defaults.remember_sidebar);
+        auto_indent.set_active(defaults.auto_indentation);
+        indentation_character.set_selected(u32::from(
+            defaults.indentation_character == IndentStyle::Tabs,
+        ));
+        spaces_per_indent.set_value(f64::from(defaults.spaces_per_indent));
+        spaces_per_indent.set_text(&defaults.spaces_per_indent.to_string());
+        tab_width.set_value(f64::from(defaults.tab_width));
+        tab_width.set_text(&defaults.tab_width.to_string());
+        autosave.set_selected(
+            ScratchpadAutosave::OPTIONS
+                .iter()
+                .position(|option| *option == defaults.scratchpad_autosave)
+                .expect("every autosave option is listed") as u32,
+        );
+        current.set(defaults);
+        resetting.set(false);
+        refresh_restore();
+        save(defaults, true);
+    });
+    root
 }
