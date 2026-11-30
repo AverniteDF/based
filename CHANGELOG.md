@@ -126,6 +126,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Right-click the status-bar script gear or spinner to open **Run Script**.
+  Missing dependencies now use a thicker red ring.
+
 - Review Changes stores compact undo steps and retains as many as fit in its
   memory budget, replacing the fixed 100-step limit.
 

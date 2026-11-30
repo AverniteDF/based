@@ -1038,7 +1038,7 @@ the dialog header to pick a script elsewhere on disk. A red square beside the
 filename marks a non-executable script; a yellow dot marks an executable
 script that isn't installed. Hover over the marker to see the script's status.
 Non-executable scripts also show a warning in the right-hand pane.
-A red hollow circle with the tooltip **Missing dependency** marks a script
+A thick red ring with the tooltip **Missing dependency** marks a script
 that requires a file Based can't read or find. The right-hand pane names the
 missing files in red and disables **Run**. Pinned presets are also blocked.
 Click a filename pill to copy the name, or hover over it for placement
@@ -1079,7 +1079,8 @@ unavailable while the dialog is running a script.
 When at least one preset is pinned, a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),
 swapping to an animated spinner while one or more pinned scripts are running.
-Clicking it opens a popover listing all pinned script-preset pairs with a live
+Right-clicking it opens the **Run Script** dialog, just like `F6`. Left-clicking
+it opens a popover listing all pinned script-preset pairs with a live
 **Filter** input at the bottom (press **Enter** to launch the first match or
 **Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
 preset immediately; while running, reopening the popover shows green

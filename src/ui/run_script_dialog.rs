@@ -429,7 +429,8 @@ echo ok
     {
         let markers = state1.dependency_markers.borrow();
         assert!(markers[1].is_visible());
-        assert_eq!(markers[1].text(), " ○");
+        assert!(markers[1].has_css_class("script-missing-dependency"));
+        assert_eq!(markers[1].accessible_role(), gtk::AccessibleRole::Img);
         assert_eq!(
             markers[1].tooltip_text().as_deref(),
             Some("Missing dependency")
@@ -876,7 +877,7 @@ struct DialogState {
     guide_button: gtk::Button,
     run_button: gtk::Button,
     sidebar_list: gtk::ListBox,
-    dependency_markers: RefCell<Vec<gtk::Label>>,
+    dependency_markers: RefCell<Vec<gtk::Box>>,
     form_box: gtk::Box,
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
@@ -1278,8 +1279,11 @@ impl DialogState {
                 marker.update_property(&[gtk::accessible::Property::Label(status)]);
                 file_row.append(&marker);
             }
-            let dependency = gtk::Label::new(Some(" ○"));
-            dependency.add_css_class("caption");
+            let dependency = gtk::Box::builder()
+                .accessible_role(gtk::AccessibleRole::Img)
+                .margin_start(4)
+                .valign(gtk::Align::Center)
+                .build();
             dependency.add_css_class("script-missing-dependency");
             dependency.set_tooltip_text(Some("Missing dependency"));
             dependency.update_property(&[gtk::accessible::Property::Label("Missing dependency")]);

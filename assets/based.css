@@ -126,6 +126,13 @@ popover.based-read-only-warning modelbutton {
     color: #e01b24;
 }
 
+.script-missing-dependency {
+    min-width: 5px;
+    min-height: 5px;
+    border: 2px solid currentColor;
+    border-radius: 999px;
+}
+
 .diff-pane-divider {
     border-left: 1px solid alpha(currentColor, 0.2);
 }

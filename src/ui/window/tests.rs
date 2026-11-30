@@ -3392,6 +3392,37 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &SnapshotStore) 
     wait_for(|| status.visible_child_name().as_deref() == Some("idle"));
     assert!(row_btn.is_sensitive());
     assert!(!row_btn.has_css_class("based-script-cancelling"));
+
+    // Exercise the same action as F6 without reading or writing the user's
+    // installed scripts or Run Script state.
+    window.window.remove_action("run-script");
+    let action = gio::SimpleAction::new("run-script", None);
+    let opened = Rc::new(std::cell::Cell::new(0));
+    let activations = opened.clone();
+    action.connect_activate(move |_, _| activations.set(activations.get() + 1));
+    window.window.add_action(&action);
+
+    let tab = window.active_tab();
+    tab.status.set_pinned_scripts_visible(true);
+    let gear = tab.status.scripts_button().unwrap();
+    let controllers = gear.observe_controllers();
+    let right_click = (0..controllers.n_items())
+        .filter_map(|index| {
+            controllers
+                .item(index)?
+                .downcast::<gtk::GestureClick>()
+                .ok()
+        })
+        .find(|gesture| gesture.button() == gtk::gdk::BUTTON_SECONDARY)
+        .unwrap();
+    gear.emit_clicked();
+    assert_eq!(opened.get(), 0, "left-click must not invoke Run Script");
+    right_click.emit_by_name::<()>("pressed", &[&1i32, &4.0f64, &4.0f64]);
+    assert_eq!(opened.get(), 1);
+    tab.status.set_pinned_scripts_running(true);
+    right_click.emit_by_name::<()>("pressed", &[&1i32, &4.0f64, &4.0f64]);
+    assert_eq!(opened.get(), 2);
+
     window.window.destroy();
 }
 

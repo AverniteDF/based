@@ -577,6 +577,15 @@ impl AppWindow {
                     this.open_pinned_scripts_popover(btn);
                 }
             });
+            let right_click = gtk::GestureClick::new();
+            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            right_click.connect_pressed(|gesture, _, _, _| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(button) = gesture.widget() {
+                    let _ = button.activate_action("win.run-script", None);
+                }
+            });
+            scripts_btn.add_controller(right_click);
         }
 
         Self::connect_tab_editing(self, tab);
