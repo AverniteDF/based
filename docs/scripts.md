@@ -332,27 +332,25 @@ They are not an isolation boundary for untrusted scripts.
   **Cancel** (or closing the dialog) terminates the script process group.
   A background process that holds an output pipe open does not delay
   completion indefinitely; keep output-producing jobs in the foreground.
-- **`stdout` → editor window (on exit status `0`):**
+- **`stdout` → editor tab (on exit status `0`):**
   - Must be valid UTF-8, contain no NUL bytes, and not exceed **16 MiB**
     (matching `based`'s document limit). Exceeding 16 MiB stops the script
     and reports an error.
   - Output above **1 MiB** opens with a warning toast that Diff Mode may be
     slow.
-  - If the invoking window is empty and untitled (outside Diff Mode), it is
-    reused in place; otherwise a new editor window is opened. The output opens
+  - If the active tab is empty and untitled (outside Diff Mode), it is
+    reused in place; otherwise a new tab is opened. The output opens
     editable with a timestamped unsaved title
     (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`), pre-filled in **Save As**. Closing a
-    non-empty output window without saving prompts **Save changes?** like any
+    non-empty output tab without saving prompts **Save changes?** like any
     other unsaved document.
-  - If `stdout` contains tab characters, the window opens **Read-Only (`RO`)**
-    to uphold `based`'s no-tab policy without mutating output; unlocking
-    **Read Only** triggers the normal **Convert Tabs** prompt.
+  - Literal tabs in `stdout` are preserved in the editable output.
 - **`stderr`:**
   - Captured up to **256 KiB** (further bytes are drained and truncated with
     `… (stderr truncated)` so the child never blocks on a full pipe).
   - On exit status `0`, the **first non-empty line** of `stderr` (up to 140
-     characters) is shown as an info toast in the output window unless a
-     large-output or tab warning takes precedence. Emit a concise one-line
+     characters) is shown as an info toast unless a
+     large-output warning takes precedence. Emit a concise one-line
      summary on `stderr` if you want status feedback in the UI.
   - On any non-zero exit status, the **Run Script** dialog stays open and shows
     an error dialog containing the exit code and captured `stderr` so the user

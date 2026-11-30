@@ -92,7 +92,7 @@ impl MatchQuery {
 pub struct LineHit {
     /// 0-based character offset of the match on the raw line.
     pub column_char: usize,
-    /// Bounded snippet around this match, with tabs displayed as spaces.
+    /// Bounded snippet around this match, with tabs displayed as arrows.
     pub preview: String,
     /// Byte range `(start, end)` of the visible match within `preview`.
     pub byte_range: (usize, usize),
@@ -283,12 +283,12 @@ fn make_preview(line: &str, hit: RawHit) -> LineHit {
     if start > 0 {
         preview.push('…');
     }
-    // Replacing a tab with a space preserves byte offsets.
-    let byte_range = (
-        preview.len() + hit.start - start,
-        preview.len() + hit.end.min(end) - start,
-    );
-    preview.push_str(&line[start..end].replace('\t', " "));
+    let match_end = hit.end.min(end);
+    preview.push_str(&line[start..hit.start].replace('\t', "→"));
+    let preview_match_start = preview.len();
+    preview.push_str(&line[hit.start..match_end].replace('\t', "→"));
+    let byte_range = (preview_match_start, preview.len());
+    preview.push_str(&line[match_end..end].replace('\t', "→"));
     if end < line.len() {
         preview.push('…');
     }
@@ -542,6 +542,22 @@ mod tests {
         assert_eq!(matcher.scan_line(&line, 3).unwrap().len(), 3);
         cancel.store(true, Ordering::Relaxed);
         assert!(matcher.scan_line(&line, 3).is_none());
+    }
+
+    #[test]
+    fn preview_marks_tabs_and_keeps_the_match_range_aligned() {
+        let hit = make_preview(
+            "\té\tcat\tafter",
+            RawHit {
+                column: 2,
+                start: "\té".len(),
+                end: "\té\tcat".len(),
+            },
+        );
+        let (start, end) = hit.byte_range;
+        assert_eq!(hit.column_char, 2);
+        assert_eq!(hit.preview, "→é→cat→after");
+        assert_eq!(&hit.preview[start..end], "→cat");
     }
 
     #[test]

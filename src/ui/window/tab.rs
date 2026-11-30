@@ -14,8 +14,10 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use sourceview5::prelude::*;
 
+use crate::core::behavior::Behavior;
 use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
+use crate::core::indent::IndentStyle;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::session::DiffSession;
 use crate::core::snapshot_store::SnapshotStore;
@@ -68,9 +70,6 @@ pub(super) struct DocumentTab {
     /// Optional display/suggested name for an untitled document (e.g., timestamped
     /// script output). Cleared when a real file is loaded or saved.
     pub(super) untitled_name: RefCell<Option<String>>,
-    /// Canonical path reserved while the asynchronous Convert Tabs prompt is
-    /// open, before the document itself is loaded into `doc`.
-    pub(super) pending_open: RefCell<Option<PathBuf>>,
     /// Cached baseline text of this tab's document.
     pub(super) baseline: RefCell<BaselineCache>,
     /// Whether the editor text currently differs from that baseline.
@@ -85,7 +84,7 @@ pub(super) struct DocumentTab {
 }
 
 impl DocumentTab {
-    pub(super) fn new(pool: Rc<RefCell<HistoryPool>>) -> Rc<Self> {
+    pub(super) fn new(pool: Rc<RefCell<HistoryPool>>, behavior: Behavior) -> Rc<Self> {
         let editor_buffer = make_editor_buffer();
         let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
@@ -93,12 +92,13 @@ impl DocumentTab {
         editor_view.set_show_line_numbers(true);
         gutter_selection::install_line_selection(&editor_view);
         editor_view.set_highlight_current_line(true);
-        editor_view.set_auto_indent(true);
-        // No-tab policy: the Tab key is handled by `press_tab`. The tab width
-        // only matters for displaying read-only files that still hold tabs.
-        editor_view.set_insert_spaces_instead_of_tabs(true);
+        editor_view.set_auto_indent(behavior.auto_indentation);
+        // The Tab key is handled by `press_tab_for`.
+        editor_view.set_insert_spaces_instead_of_tabs(
+            behavior.indentation_character == IndentStyle::Spaces,
+        );
         editor_view.set_indent_on_tab(false);
-        editor_view.set_tab_width(4);
+        editor_view.set_tab_width(behavior.tab_width);
         editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
         editor_view.set_extra_menu(Some(&menus::build_context_menu()));
         editor_view.set_left_margin(8);
@@ -117,10 +117,6 @@ impl DocumentTab {
         status.set_ending_menu(&menus::build_eol_menu());
         status.set_mode_menu(&menus::build_mode_menu());
         status.set_baseline_diff_action("win.enter-diff");
-        status.set_dot_actions(
-            "win.find-next-trailing-whitespace",
-            "win.find-next-non-empty-blank-line",
-        );
 
         let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);
 
@@ -157,7 +153,6 @@ impl DocumentTab {
             word_wrap: Cell::new(true),
             doc: RefCell::new(Document::new()),
             untitled_name: RefCell::new(None),
-            pending_open: RefCell::new(None),
             scratchpad: Cell::new(None),
             scratchpad_save_timer: RefCell::new(None),
             scratchpad_save_failed: Cell::new(false),
@@ -203,20 +198,12 @@ impl DocumentTab {
         self.doc.borrow().path().map(Path::to_path_buf)
     }
 
-    /// True when this tab owns `canonical`, either as its loaded document
-    /// or as a path reserved for a pending Convert Tabs prompt.
-    pub(super) fn owns_open_path(&self, canonical: &Path) -> bool {
-        self.doc.borrow().path() == Some(canonical)
-            || self.pending_open.borrow().as_deref() == Some(canonical)
-    }
-
     /// True when this tab holds an untouched, empty, untitled document outside
     /// Diff Mode and can be reused directly for an opened file or script output.
     pub(super) fn is_empty_untitled(&self) -> bool {
         self.scratchpad.get().is_none()
             && self.doc.borrow().path().is_none()
             && self.untitled_name.borrow().is_none()
-            && self.pending_open.borrow().is_none()
             && self.editor_buffer.char_count() == 0
             && !self.flags.dirty.get()
             && !self.flags.read_only.get()

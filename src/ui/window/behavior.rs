@@ -3,8 +3,10 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use sourceview5::prelude::*;
 
 use crate::core::behavior::Behavior;
+use crate::core::indent::IndentStyle;
 use crate::core::session_layout::{SessionLayout, SessionTab, SidebarLayout};
 use crate::ui::toast::ToastKind;
 
@@ -26,11 +28,26 @@ fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
 impl AppWindow {
     pub(super) fn apply_behavior(self: &Rc<Self>, settings: Behavior) -> std::io::Result<()> {
         let previous = self.behavior.replace(settings);
-        if previous.scratchpad_autosave != settings.scratchpad_autosave {
-            for tab in self.tabs.borrow().iter() {
-                if tab.scratchpad.get().is_some() && tab.flags.dirty.get() {
-                    self.schedule_scratchpad_save(tab);
+        for tab in self.tabs.borrow().iter() {
+            if previous.indentation_character != settings.indentation_character {
+                tab.editor_view.set_insert_spaces_instead_of_tabs(
+                    settings.indentation_character == IndentStyle::Spaces,
+                );
+            }
+            if previous.auto_indentation != settings.auto_indentation {
+                tab.editor_view.set_auto_indent(settings.auto_indentation);
+            }
+            if previous.tab_width != settings.tab_width {
+                tab.editor_view.set_tab_width(settings.tab_width);
+                if let Some(diff) = tab.diff_page() {
+                    diff.set_tab_width(settings.tab_width);
                 }
+            }
+            if previous.scratchpad_autosave != settings.scratchpad_autosave
+                && tab.scratchpad.get().is_some()
+                && tab.flags.dirty.get()
+            {
+                self.schedule_scratchpad_save(tab);
             }
         }
         if let Some(dir) = &self.behavior_dir {
@@ -65,9 +82,7 @@ impl AppWindow {
             for (index, identity) in layout.tabs.into_iter().enumerate() {
                 let tab = match identity {
                     SessionTab::File(path) => self.restore_file_tab(&path),
-                    SessionTab::Scratchpad(pad) => {
-                        self.load_scratchpad(pad).ok().map(|(tab, _)| tab)
-                    }
+                    SessionTab::Scratchpad(pad) => self.load_scratchpad(pad).ok(),
                 };
                 if let Some(tab) = tab {
                     let page = tab.page();

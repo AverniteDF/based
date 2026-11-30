@@ -46,6 +46,8 @@ pub struct TextStats {
     /// True when any line's content is non-empty and contains only ASCII
     /// spaces and tabs.
     pub has_non_empty_blank_line: bool,
+    pub has_mixed_whitespace: bool,
+    pub has_mixed_indentation: bool,
 }
 
 impl TextStats {
@@ -253,6 +255,8 @@ pub fn text_stats(text: &str) -> TextStats {
     let mut other = 0usize;
     let mut has_trailing_whitespace = false;
     let mut has_non_empty_blank_line = false;
+    let mut has_mixed_whitespace = false;
+    let mut has_mixed_indentation = false;
 
     let mut line_start = 0usize;
     while line_start < bytes.len() {
@@ -262,6 +266,7 @@ pub fn text_stats(text: &str) -> TextStats {
 
         if !content.is_empty() {
             let mut all_blank = true;
+            let mut previous = 0;
             for &byte in content {
                 if (byte & 0xC0) != 0x80 {
                     chars += 1;
@@ -269,6 +274,13 @@ pub fn text_stats(text: &str) -> TextStats {
                 if byte != b' ' && byte != b'\t' {
                     all_blank = false;
                 }
+                if (!has_mixed_whitespace || (all_blank && !has_mixed_indentation))
+                    && super::whitespace::is_mixed_pair(previous, byte)
+                {
+                    has_mixed_whitespace = true;
+                    has_mixed_indentation |= all_blank;
+                }
+                previous = byte;
             }
             if matches!(content.last(), Some(b' ' | b'\t')) {
                 has_trailing_whitespace = true;
@@ -304,6 +316,8 @@ pub fn text_stats(text: &str) -> TextStats {
         line_ending: classify_line_ending(lf, crlf, other),
         has_trailing_whitespace,
         has_non_empty_blank_line,
+        has_mixed_whitespace,
+        has_mixed_indentation,
     }
 }
 
@@ -592,6 +606,8 @@ mod tests {
             "a\r\nb\t\r\n",
             "é🦀\u{2029}  \nlast",
             "a\rb\n\t \n",
+            "é\t \tfoo \u{a0}\t\r\n\tbar\t \n",
+            "a \t b\n\t é",
             "\n\n",
         ] {
             let stats = text_stats(sample);
@@ -611,6 +627,16 @@ mod tests {
             assert_eq!(
                 stats.has_non_empty_blank_line,
                 whitespace::has_non_empty_blank_line(sample),
+                "{sample:?}"
+            );
+            assert_eq!(
+                stats.has_mixed_whitespace,
+                whitespace::next_mixed(sample, 0, false).is_some(),
+                "{sample:?}"
+            );
+            assert_eq!(
+                stats.has_mixed_indentation,
+                whitespace::next_mixed(sample, 0, true).is_some(),
                 "{sample:?}"
             );
         }

@@ -23,7 +23,7 @@ fn gtk_accept_benchmark() {
             writeln!(live, "{line:05} {context}{suffix}").unwrap();
         }
         let bytes = live.len();
-        let page = DiffPage::new();
+        let page = DiffPage::new(crate::core::behavior::DEFAULT_TAB_WIDTH);
         let mut session = DiffSession::new(baseline, live);
         session.focus_relative(1);
         for _ in 0..session.diff().hunks.len() / 2 {

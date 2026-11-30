@@ -1,46 +1,78 @@
 //! Indentation editing, free of any toolkit types.
 //!
-//! Indentation means the run of ASCII space characters at the start of a line.
-//! Tabs and other whitespace are not indentation. Blank and whitespace-only
-//! lines are treated literally: their leading spaces count. Lines are numbered
-//! exactly as GtkTextBuffer numbers them, including the empty line after a
-//! trailing break.
-//!
-//! Increase adds one space to every target line, including truly empty ones.
-//! Decrease requires every participating line to have at least one leading
-//! space and silently changes nothing otherwise. It ignores the empty line
-//! after a terminating line break, so a normal newline-terminated file does not
-//! block the operation; other empty lines still participate.
+//! A line's ASCII space or tab prefix determines its indentation style.
+//! Mixed prefixes are ambiguous and are never rewritten by these commands.
 
 use std::ops::RangeInclusive;
 
-use super::textlines;
+use super::{textlines, whitespace};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndentStyle {
+    Spaces,
+    Tabs,
+}
+
+impl IndentStyle {
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Spaces => "space",
+            Self::Tabs => "tab",
+        }
+    }
+
+    pub fn from_setting(value: &str) -> Option<Self> {
+        match value {
+            "space" => Some(Self::Spaces),
+            "tab" => Some(Self::Tabs),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, spaces: usize) -> usize {
+        match self {
+            Self::Spaces => spaces,
+            Self::Tabs => 1,
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Spaces => " ",
+            Self::Tabs => "\t",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentOperation {
     IncreaseIncludeEmpty,
+    IncreaseSkipEmpty,
     DecreaseNoFlattening,
+    DecreaseIfIndented,
     Double,
     Halve,
 }
 
 impl IndentOperation {
-    /// Toast shown when every target line has zero indentation. Increase and
-    /// Decrease never fail, so they have no message.
+    /// Toast shown when a scaling operation finds no indentation.
     pub fn nothing_message(self) -> Option<&'static str> {
         match self {
             IndentOperation::Double => Some("No indentation to double"),
             IndentOperation::Halve => Some("No indentation to halve"),
-            IndentOperation::IncreaseIncludeEmpty | IndentOperation::DecreaseNoFlattening => None,
+            _ => None,
         }
     }
 
-    /// The new leading-space count for a line with `old` spaces, or `None` when
+    /// The new indentation count for a line, or `None` when
     /// the line does not change.
-    fn changed(self, old: usize) -> Option<usize> {
+    fn changed(self, old: usize, step: usize) -> Option<usize> {
         match self {
-            IndentOperation::IncreaseIncludeEmpty => Some(old + 1),
-            IndentOperation::DecreaseNoFlattening => (old > 0).then(|| old - 1),
+            IndentOperation::IncreaseIncludeEmpty | IndentOperation::IncreaseSkipEmpty => {
+                Some(old + step)
+            }
+            IndentOperation::DecreaseNoFlattening => old.checked_sub(step),
+            IndentOperation::DecreaseIfIndented => (old > 0).then(|| old.saturating_sub(step)),
             IndentOperation::Double => (old > 0).then_some(old * 2),
             IndentOperation::Halve => (old > 0).then_some(old / 2),
         }
@@ -51,9 +83,14 @@ impl IndentOperation {
 pub enum IndentError {
     /// Every target line has zero indentation.
     NothingToScale,
-    /// Halving is impossible: `line` (1-based) has an odd number of leading
-    /// spaces. It is the first such line.
-    OddIndent { line: usize },
+    /// Halving is impossible: the first odd prefix is on `line` (1-based).
+    OddIndent {
+        line: usize,
+        style: IndentStyle,
+    },
+    MixedIndent {
+        line: usize,
+    },
 }
 
 impl IndentError {
@@ -63,88 +100,104 @@ impl IndentError {
             IndentError::NothingToScale => {
                 operation.nothing_message().unwrap_or_default().to_string()
             }
-            IndentError::OddIndent { line } => {
-                format!("Cannot halve indentation: line {line} has an odd number of leading spaces")
+            IndentError::OddIndent { line, style } => {
+                let units = match style {
+                    IndentStyle::Spaces => "spaces",
+                    IndentStyle::Tabs => "tabs",
+                };
+                format!(
+                    "Cannot halve indentation: line {line} has an odd number of leading {units}"
+                )
+            }
+            IndentError::MixedIndent { line } => {
+                format!("Cannot edit indentation: line {line} starts with both spaces and tabs")
             }
         }
     }
 }
 
 /// One line whose indentation changes. `line` is 0-based; `old` and `new` are
-/// counts of leading spaces.
+/// counts of the same leading indentation character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndentChange {
     pub line: usize,
     pub old: usize,
     pub new: usize,
+    pub style: IndentStyle,
 }
 
-/// Number of leading ASCII space characters.
-pub fn leading_spaces(line: &str) -> usize {
-    line.bytes().take_while(|&byte| byte == b' ').count()
+fn prefix_style(
+    prefix: &[u8],
+    default: IndentStyle,
+    line: usize,
+) -> Result<IndentStyle, IndentError> {
+    let Some((&first, rest)) = prefix.split_first() else {
+        return Ok(default);
+    };
+    if rest.iter().any(|&byte| byte != first) {
+        return Err(IndentError::MixedIndent { line: line + 1 });
+    }
+    Ok(if first == b'\t' {
+        IndentStyle::Tabs
+    } else {
+        IndentStyle::Spaces
+    })
 }
 
 /// Work out the indentation changes for `operation`. `lines` is a 0-based,
 /// inclusive range of target lines, or `None` for the whole text. Only lines
 /// that actually change are returned.
 ///
-/// Increase and Decrease never fail. Double and Halve are all-or-nothing and
-/// return `NothingToScale` or `OddIndent` without a change list.
+/// The default style applies only to lines without indentation.
 pub fn plan(
     text: &str,
     operation: IndentOperation,
     lines: Option<RangeInclusive<usize>>,
+    default: IndentStyle,
+    spaces_per_indent: usize,
 ) -> Result<Vec<IndentChange>, IndentError> {
-    let text_lines = textlines::split_all(text);
-    let last_line = text_lines.len().saturating_sub(1);
-    let ignore_terminating_line =
-        operation == IndentOperation::DecreaseNoFlattening && textlines::ends_with_break(text);
-
-    let targets: Vec<(usize, usize)> = text_lines
-        .into_iter()
+    let strict_decrease = operation == IndentOperation::DecreaseNoFlattening;
+    let mut changes = Vec::new();
+    let mut blocked = false;
+    let targets = textlines::iter_all(text)
         .enumerate()
-        .filter(|(index, _)| lines.as_ref().is_none_or(|range| range.contains(index)))
-        .filter(|(index, _)| !(ignore_terminating_line && *index == last_line))
-        .map(|(index, line)| (index, leading_spaces(line)))
-        .collect();
-
-    // Decrease only works when every participating line can lose a space. It
-    // fails silently, without a toast.
-    if operation == IndentOperation::DecreaseNoFlattening
-        && targets.iter().any(|&(_, spaces)| spaces == 0)
-    {
-        return Ok(Vec::new());
-    }
-
-    match operation {
-        IndentOperation::Double | IndentOperation::Halve => {
-            if targets.iter().all(|&(_, spaces)| spaces == 0) {
-                return Err(IndentError::NothingToScale);
-            }
-
-            if operation == IndentOperation::Halve
-                && let Some(&(index, _)) = targets.iter().find(|&&(_, spaces)| spaces % 2 == 1)
-            {
-                return Err(IndentError::OddIndent { line: index + 1 });
-            }
-
-            Ok(changes(targets, operation))
+        .filter(|(index, _)| lines.as_ref().is_none_or(|range| range.contains(index)));
+    for (line, raw) in targets {
+        let content = textlines::content(raw);
+        // Only the synthetic line after a final break is ignored by strict Decrease.
+        if (strict_decrease && raw.is_empty() && !text.is_empty())
+            || (operation == IndentOperation::IncreaseSkipEmpty && content.is_empty())
+        {
+            continue;
         }
-        IndentOperation::IncreaseIncludeEmpty | IndentOperation::DecreaseNoFlattening => {
-            Ok(changes(targets, operation))
+        let old = whitespace::leading_len(content);
+        let style = prefix_style(&content.as_bytes()[..old], default, line)?;
+        let step = style.step(spaces_per_indent);
+        if strict_decrease && old < step {
+            blocked = true;
+        }
+        if operation == IndentOperation::Halve && !old.is_multiple_of(2) {
+            return Err(IndentError::OddIndent {
+                line: line + 1,
+                style,
+            });
+        }
+        if let Some(new) = operation.changed(old, step) {
+            changes.push(IndentChange {
+                line,
+                old,
+                new,
+                style,
+            });
         }
     }
-}
-
-fn changes(targets: Vec<(usize, usize)>, operation: IndentOperation) -> Vec<IndentChange> {
-    targets
-        .into_iter()
-        .filter_map(|(line, old)| {
-            operation
-                .changed(old)
-                .map(|new| IndentChange { line, old, new })
-        })
-        .collect()
+    if blocked {
+        changes.clear();
+    }
+    if changes.is_empty() && operation.nothing_message().is_some() {
+        return Err(IndentError::NothingToScale);
+    }
+    Ok(changes)
 }
 
 #[cfg(test)]
@@ -157,7 +210,7 @@ mod tests {
         for (index, line) in textlines::split_all(text).into_iter().enumerate() {
             match changes.iter().find(|c| c.line == index) {
                 Some(change) => {
-                    out.push_str(&" ".repeat(change.new));
+                    out.push_str(&change.style.unit().repeat(change.new));
                     out.push_str(&line[change.old..]);
                 }
                 None => out.push_str(line),
@@ -170,15 +223,12 @@ mod tests {
         apply(text, &plan(text, operation, lines).unwrap())
     }
 
-    #[test]
-    fn counts_ascii_spaces_only() {
-        assert_eq!(leading_spaces(""), 0);
-        assert_eq!(leading_spaces("abc"), 0);
-        assert_eq!(leading_spaces("   abc"), 3);
-        assert_eq!(leading_spaces("   "), 3);
-        assert_eq!(leading_spaces("\t  x"), 0);
-        assert_eq!(leading_spaces(" \t x"), 1);
-        assert_eq!(leading_spaces("\u{a0} x"), 0);
+    fn plan(
+        text: &str,
+        operation: IndentOperation,
+        lines: Option<RangeInclusive<usize>>,
+    ) -> Result<Vec<IndentChange>, IndentError> {
+        super::plan(text, operation, lines, IndentStyle::Spaces, 1)
     }
 
     #[test]
@@ -235,7 +285,8 @@ mod tests {
             Ok(vec![IndentChange {
                 line: 0,
                 old: 2,
-                new: 1
+                new: 1,
+                style: IndentStyle::Spaces
             }])
         );
         // A selection that includes only the terminating empty line does
@@ -274,7 +325,8 @@ mod tests {
             Ok(vec![IndentChange {
                 line: 0,
                 old: 0,
-                new: 1
+                new: 1,
+                style: IndentStyle::Spaces
             }])
         );
         assert_eq!(
@@ -283,12 +335,14 @@ mod tests {
                 IndentChange {
                     line: 0,
                     old: 0,
-                    new: 1
+                    new: 1,
+                    style: IndentStyle::Spaces
                 },
                 IndentChange {
                     line: 1,
                     old: 0,
-                    new: 1
+                    new: 1,
+                    style: IndentStyle::Spaces
                 }
             ])
         );
@@ -351,10 +405,17 @@ mod tests {
     fn halve_reports_first_odd_line_one_based() {
         assert_eq!(
             plan("  a\n   b\n c\n", IndentOperation::Halve, None),
-            Err(IndentError::OddIndent { line: 2 })
+            Err(IndentError::OddIndent {
+                line: 2,
+                style: IndentStyle::Spaces
+            })
         );
         assert_eq!(
-            IndentError::OddIndent { line: 2 }.message(IndentOperation::Halve),
+            IndentError::OddIndent {
+                line: 2,
+                style: IndentStyle::Spaces
+            }
+            .message(IndentOperation::Halve),
             "Cannot halve indentation: line 2 has an odd number of leading spaces"
         );
         assert_eq!(
@@ -372,7 +433,10 @@ mod tests {
         // A whitespace-only line with an odd number of spaces blocks Halve.
         assert_eq!(
             plan("    a\n   \n", IndentOperation::Halve, None),
-            Err(IndentError::OddIndent { line: 2 })
+            Err(IndentError::OddIndent {
+                line: 2,
+                style: IndentStyle::Spaces
+            })
         );
         // An empty line is zero indentation and is left alone.
         assert_eq!(
@@ -419,7 +483,8 @@ mod tests {
             vec![IndentChange {
                 line: 1,
                 old: 2,
-                new: 4
+                new: 4,
+                style: IndentStyle::Spaces
             }]
         );
     }
@@ -429,5 +494,69 @@ mod tests {
         let text = "a\n    b\n        c\n  d\n";
         let halved = run(text, IndentOperation::Halve, None);
         assert_eq!(run(&halved, IndentOperation::Double, None), text);
+    }
+
+    #[test]
+    fn tabs_and_spaces_keep_their_own_style() {
+        use IndentOperation::*;
+        let text = "\té\t猫\r\n  prose\r\nplain";
+        assert_eq!(run(text, Double, None), "\t\té\t猫\r\n    prose\r\nplain");
+        assert_eq!(
+            run(text, IncreaseSkipEmpty, None),
+            "\t\té\t猫\r\n   prose\r\n plain"
+        );
+        assert_eq!(
+            run(text, DecreaseIfIndented, None),
+            "é\t猫\r\n prose\r\nplain"
+        );
+        assert_eq!(
+            run(text, DecreaseNoFlattening, Some(0..=1)),
+            "é\t猫\r\n prose\r\nplain"
+        );
+        assert_eq!(
+            plan(text, Halve, None),
+            Err(IndentError::OddIndent {
+                line: 1,
+                style: IndentStyle::Tabs
+            })
+        );
+        assert_eq!(run("\t\tline\n", Halve, None), "\tline\n");
+        let changes = super::plan(text, IncreaseIncludeEmpty, None, IndentStyle::Tabs, 1).unwrap();
+        assert_eq!(apply(text, &changes), "\t\té\t猫\r\n   prose\r\n\tplain");
+    }
+
+    #[test]
+    fn space_steps_and_tab_steps_are_independent() {
+        use IndentOperation::*;
+        let text = "  one\n\ttwo\n three\n";
+        let step = |operation| super::plan(text, operation, None, IndentStyle::Spaces, 2).unwrap();
+        assert_eq!(
+            apply(text, &step(IncreaseSkipEmpty)),
+            "    one\n\t\ttwo\n   three\n"
+        );
+        assert!(step(DecreaseNoFlattening).is_empty());
+        assert_eq!(apply(text, &step(DecreaseIfIndented)), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn mixed_prefix_refuses_the_whole_command() {
+        use IndentOperation::*;
+        for operation in [
+            IncreaseIncludeEmpty,
+            IncreaseSkipEmpty,
+            DecreaseNoFlattening,
+            DecreaseIfIndented,
+            Double,
+            Halve,
+        ] {
+            assert_eq!(
+                plan("\t\tone\n \ttwo", operation, None),
+                Err(IndentError::MixedIndent { line: 2 })
+            );
+        }
+        assert_eq!(
+            run("\t\tone\n \ttwo", Double, Some(0..=0)),
+            "\t\t\t\tone\n \ttwo"
+        );
     }
 }

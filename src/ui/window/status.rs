@@ -138,29 +138,22 @@ impl StatusState {
 }
 
 impl AppWindow {
-    /// Track the Alt key so a red status dot can show the yellow trailing
-    /// state while it is held.
+    /// Track both Alt keys for the active editor's whitespace indicator.
     pub(super) fn connect_alt_indicator(this: &Rc<Self>) {
         let keys = gtk::EventControllerKey::new();
         keys.set_name(Some("based-alt-indicator"));
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(this);
         keys.connect_key_pressed(move |_, key, _, _| {
-            if matches!(key, gdk::Key::Alt_L | gdk::Key::Alt_R)
-                && let Some(this) = weak.upgrade()
-                && let Some(tab) = this.try_active_tab()
-            {
-                tab.status.set_alt_held(true);
+            if let Some(this) = weak.upgrade() {
+                this.update_indicator_alt_key(key, true);
             }
             glib::Propagation::Proceed
         });
         let weak = Rc::downgrade(this);
         keys.connect_key_released(move |_, key, _, _| {
-            if matches!(key, gdk::Key::Alt_L | gdk::Key::Alt_R)
-                && let Some(this) = weak.upgrade()
-                && let Some(tab) = this.try_active_tab()
-            {
-                tab.status.set_alt_held(false);
+            if let Some(this) = weak.upgrade() {
+                this.update_indicator_alt_key(key, false);
             }
         });
         // A release can be delivered to another window after Alt+Tab.
@@ -169,12 +162,28 @@ impl AppWindow {
             if !window.is_active()
                 && let Some(this) = weak.upgrade()
             {
-                for tab in this.tabs.borrow().iter() {
+                this.alt_keys.set((false, false));
+                if let Some(tab) = this.try_active_tab() {
                     tab.status.set_alt_held(false);
                 }
             }
         });
         this.window.add_controller(keys);
+    }
+
+    fn update_indicator_alt_key(&self, key: gdk::Key, pressed: bool) {
+        let (mut left, mut right) = self.alt_keys.get();
+        match key {
+            gdk::Key::Alt_L => left = pressed,
+            gdk::Key::Alt_R => right = pressed,
+            _ => return,
+        }
+        let previous = self.alt_keys.replace((left, right));
+        if (previous.0 || previous.1) != (left || right)
+            && let Some(tab) = self.try_active_tab()
+        {
+            tab.status.set_alt_held(left || right);
+        }
     }
 
     /// Background windows have no periodic elapsed-time wakeups.
@@ -244,6 +253,8 @@ impl AppWindow {
                 "find-next-non-empty-blank-line",
                 stats.has_non_empty_blank_line,
             );
+            self.set_action_enabled("find-next-mixed-whitespace", stats.has_mixed_whitespace);
+            self.set_action_enabled("find-next-mixed-indentation", stats.has_mixed_indentation);
         }
         self.update_last_edit_for(tab);
     }

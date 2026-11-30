@@ -204,13 +204,7 @@ impl Document {
         self.last_mtime = Some(observed);
     }
 
-    /// Read the file as it is on disk right now, without changing this
-    /// document. Used to inspect an external change before deciding whether
-    /// to reload it.
-    pub fn read_disk(&self) -> Result<String, ReadError> {
-        self.read_disk_with_mtime().map(|(text, _)| text)
-    }
-
+    /// Read the file and its timestamp without changing this document.
     pub fn read_disk_with_mtime(&self) -> Result<(String, SystemTime), ReadError> {
         let path = self
             .path
@@ -282,9 +276,9 @@ mod tests {
         fs::write(&path, "old\n").unwrap();
         let doc = Document::open(&path).unwrap();
         fs::write(&path, "new\n").unwrap();
-        assert_eq!(doc.read_disk().unwrap(), "new\n");
+        assert_eq!(doc.read_disk_with_mtime().unwrap().0, "new\n");
         assert_eq!(doc.text(), "old\n");
-        assert!(Document::new().read_disk().is_err());
+        assert!(Document::new().read_disk_with_mtime().is_err());
         let _ = fs::remove_dir_all(dir);
     }
 

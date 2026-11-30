@@ -9,7 +9,6 @@ use gtk::{gio, glib};
 use crate::core::fsutil;
 use crate::core::fsutil::ReadError;
 use crate::core::scratchpads::Scratchpad;
-use crate::core::tabs;
 use crate::ui::toast::ToastKind;
 
 use super::{AppWindow, DocumentTab};
@@ -55,16 +54,10 @@ impl AppWindow {
 
     pub(super) fn open_scratchpad(self: &Rc<Self>, pad: Scratchpad) {
         match self.load_scratchpad(pad) {
-            Ok((tab, opened)) => {
+            Ok(tab) => {
                 self.tab_view.set_selected_page(tab.page());
                 self.sync_active_tab_chrome();
                 tab.editor_view.grab_focus();
-                if opened && tab.flags.read_only.get() {
-                    self.toast(
-                        ToastKind::Warning,
-                        "The scratchpad contains tab characters and was opened read-only",
-                    );
-                }
             }
             Err(err) => self.show_error(
                 "Could not open scratchpad",
@@ -76,7 +69,7 @@ impl AppWindow {
     pub(super) fn load_scratchpad(
         self: &Rc<Self>,
         pad: Scratchpad,
-    ) -> Result<(Rc<DocumentTab>, bool), ReadError> {
+    ) -> Result<Rc<DocumentTab>, ReadError> {
         let existing = self
             .tabs
             .borrow()
@@ -84,7 +77,7 @@ impl AppWindow {
             .find(|tab| tab.scratchpad.get() == Some(pad))
             .cloned();
         if let Some(tab) = existing {
-            return Ok((tab, false));
+            return Ok(tab);
         }
 
         let text = pad.load(&self.scratchpad_root)?.unwrap_or_default();
@@ -94,13 +87,12 @@ impl AppWindow {
         };
         tab.scratchpad.set(Some(pad));
         tab.page().set_icon(Some(&swatch_icon(pad)));
-        let read_only = tabs::contains_tab(&text);
         tab.set_editor_text(&text);
         tab.doc.borrow_mut().record_saved_text(text);
         tab.reset_cursor_to_top();
-        self.set_read_only_for(&tab, read_only);
+        self.set_read_only_for(&tab, false);
         self.set_tab_widget_tooltip_enabled(&tab, false);
-        Ok((tab, true))
+        Ok(tab)
     }
 
     pub(super) fn schedule_scratchpad_save(self: &Rc<Self>, tab: &Rc<DocumentTab>) {

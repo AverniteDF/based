@@ -27,7 +27,6 @@ pub mod scripts;
 pub mod session;
 pub mod session_layout;
 pub mod snapshot_store;
-pub mod tabs;
 pub mod textlines;
 pub mod textstats;
 pub mod themes;

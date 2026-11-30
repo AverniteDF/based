@@ -1,4 +1,4 @@
-//! Editing behaviour of the main window: the no-tab paste filter, the Tab
+//! Editing behaviour of the main window: inserted line endings, the Tab
 //! key, indentation editing, trailing-whitespace find and trim, EOL
 //! conversion, word wrap and the read-only state.
 
@@ -11,9 +11,8 @@ use gtk::glib::variant::ToVariant;
 use gtk::{gdk, gio, glib};
 
 use crate::core::eol;
-use crate::core::indent::{self, IndentError, IndentOperation};
+use crate::core::indent::{self, IndentOperation};
 use crate::core::insert::{self, InsertError};
-use crate::core::tabs;
 use crate::core::textlines;
 use crate::core::textstats::{self, LineEnding};
 use crate::core::whitespace;
@@ -90,7 +89,6 @@ impl AppWindow {
         });
         window.add_action(&word_wrap);
 
-        // Only set_read_only_for changes the state, including after a refused unlock.
         let read_only_action =
             gio::SimpleAction::new_stateful("read-only", None, &false.to_variant());
         let weak = Rc::downgrade(this);
@@ -101,7 +99,10 @@ impl AppWindow {
                 return;
             };
             let tab = this.active_tab();
-            this.request_read_only_for(&tab, wanted);
+            if !tab.diff_active() {
+                tab.editor_view.grab_focus();
+                this.set_read_only_for(&tab, wanted);
+            }
         });
         window.add_action(&read_only_action);
 
@@ -128,6 +129,12 @@ impl AppWindow {
         });
         add_action(window, this, "find-next-non-empty-blank-line", |this| {
             this.find_next_non_empty_blank_line()
+        });
+        add_action(window, this, "find-next-mixed-whitespace", |this| {
+            this.select_next_whitespace(|text, from| whitespace::next_mixed(text, from, false));
+        });
+        add_action(window, this, "find-next-mixed-indentation", |this| {
+            this.select_next_whitespace(|text, from| whitespace::next_mixed(text, from, true));
         });
         add_action(window, this, "trim-leading-whitespace", |this| {
             this.trim_leading_whitespace()
@@ -160,13 +167,12 @@ impl AppWindow {
     pub(super) fn connect_tab_editing(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         Self::connect_read_only_feedback(this, tab);
 
-        // No-tab policy and line-ending consistency.
+        // Keep inserted line endings consistent with the document.
         {
-            let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
             tab.editor_buffer
                 .connect_insert_text(move |buffer, iter, text| {
-                    let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    let Some(tab) = weak_tab.upgrade() else {
                         return;
                     };
                     if tab.flags.is_loading() || tab.flags.in_undo_redo.get() {
@@ -176,31 +182,22 @@ impl AppWindow {
                     let convert_breaks = target != LineEnding::Mixed
                         && !tab.flags.keep_inserted_line_endings.get()
                         && textlines::has_break(text);
-                    let convert_tabs = tabs::contains_tab(text);
-                    if !convert_breaks && !convert_tabs {
+                    if !convert_breaks {
                         return;
                     }
 
-                    let mut converted = text.to_string();
-                    if convert_tabs {
-                        converted = tabs::convert_tabs(&converted);
-                    }
-                    if convert_breaks {
-                        converted = eol::convert_line_endings(&converted, target);
-                    }
+                    let converted = eol::convert_line_endings(text, target);
                     if converted == text {
                         return;
                     }
                     buffer.stop_signal_emission_by_name("insert-text");
                     buffer.insert(iter, &converted);
-                    if convert_tabs {
-                        this.toast(ToastKind::Info, "Tabs were converted to spaces");
-                    }
                 });
         }
 
-        // No-tab policy: the editor's Tab key never inserts a tab character.
+        // Keep the Tab and Shift+Tab selection semantics independent of GTK defaults.
         let tab_keys = gtk::EventControllerKey::new();
+        tab_keys.set_name(Some("based-tab-editing-keys"));
         tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
             let weak = Rc::downgrade(this);
@@ -349,7 +346,7 @@ impl AppWindow {
         }
     }
 
-    fn insert_space_at_cursor_for(&self, tab: &DocumentTab) {
+    fn insert_indent_at_cursor_for(&self, tab: &DocumentTab) {
         let buffer = &tab.editor_buffer;
         tab.begin_editor_action();
         if tab.editor_view.overwrites() {
@@ -360,7 +357,13 @@ impl AppWindow {
                 buffer.delete(&mut start, &mut end);
             }
         }
-        buffer.insert_at_cursor(" ");
+        let behavior = self.behavior.get();
+        let style = behavior.indentation_character;
+        buffer.insert_at_cursor(
+            &style
+                .unit()
+                .repeat(style.step(behavior.spaces_per_indent as usize)),
+        );
         buffer.end_user_action();
     }
 
@@ -375,7 +378,7 @@ impl AppWindow {
         let selection = tab.selection_offsets();
 
         if selection.is_none() && !outdent {
-            self.insert_space_at_cursor_for(tab);
+            self.insert_indent_at_cursor_for(tab);
         } else {
             let text = tab.current_text();
             let lines = selection
@@ -389,30 +392,15 @@ impl AppWindow {
                     line..=line
                 });
 
-            tab.begin_editor_action();
-            for line in lines {
-                self.shift_line_for(tab, line, outdent);
-            }
-            buffer.end_user_action();
+            let operation = if outdent {
+                IndentOperation::DecreaseIfIndented
+            } else {
+                IndentOperation::IncreaseSkipEmpty
+            };
+            self.apply_indentation_for(tab, &text, operation, Some(lines));
         }
 
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
-    }
-
-    fn shift_line_for(&self, tab: &DocumentTab, line: usize, outdent: bool) {
-        let buffer = &tab.editor_buffer;
-        let Some(mut start) = buffer.iter_at_line(line as i32) else {
-            return;
-        };
-        if outdent {
-            if start.char() == ' ' {
-                let mut end = start;
-                end.forward_char();
-                buffer.delete(&mut start, &mut end);
-            }
-        } else if !start.ends_line() {
-            buffer.insert(&mut start, " ");
-        }
     }
 
     pub(super) fn convert_line_endings(&self, target: LineEnding) {
@@ -477,9 +465,27 @@ impl AppWindow {
         }
 
         let text = tab.current_text();
-        let changes = match indent::plan(&text, operation, target_lines_for(&tab, &text)) {
+        self.apply_indentation_for(&tab, &text, operation, target_lines_for(&tab, &text));
+    }
+
+    fn apply_indentation_for(
+        &self,
+        tab: &DocumentTab,
+        text: &str,
+        operation: IndentOperation,
+        lines: Option<RangeInclusive<usize>>,
+    ) {
+        let behavior = self.behavior.get();
+        let style = behavior.indentation_character;
+        let changes = match indent::plan(
+            text,
+            operation,
+            lines,
+            style,
+            behavior.spaces_per_indent as usize,
+        ) {
             Ok(changes) => changes,
-            Err(err @ (IndentError::NothingToScale | IndentError::OddIndent { .. })) => {
+            Err(err) => {
                 self.toast(ToastKind::Warning, &err.message(operation));
                 return;
             }
@@ -495,7 +501,10 @@ impl AppWindow {
                 continue;
             };
             if change.new > change.old {
-                buffer.insert(&mut start, &" ".repeat(change.new - change.old));
+                buffer.insert(
+                    &mut start,
+                    &change.style.unit().repeat(change.new - change.old),
+                );
             } else {
                 let mut end = start;
                 end.forward_chars((change.old - change.new) as i32);

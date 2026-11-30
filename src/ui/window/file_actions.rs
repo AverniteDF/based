@@ -1,6 +1,6 @@
 //! File handling of the main window: new tab, open in tab (with duplicate-tab
 //! focusing and same-tab reload), save with an external-change overwrite guard,
-//! save as (with baseline carry-over), rename or move, the Convert Tabs prompt,
+//! save as (with baseline carry-over), rename or move,
 //! external-change handling, save-then-continue flow and sequential tab/window
 //! close confirmation.
 
@@ -14,10 +14,9 @@ use gtk::{gio, glib};
 use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::document::{DiskChange, Document};
 use crate::core::fsutil;
-use crate::core::pending::{AfterOpen, ExternalCheck, PendingAction};
+use crate::core::pending::{ExternalCheck, PendingAction};
 use crate::core::rename::{self, BaselineMove, RenameError};
 use crate::core::snapshot_store::LinkMode;
-use crate::core::tabs;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
@@ -25,33 +24,6 @@ use super::diff_actions::AfterDiscardReview;
 use super::scratchpad_actions::SAVE_COPY_LABEL;
 use super::tab::DocumentTab;
 use super::{AppWindow, add_action, add_string_action, connect_button};
-
-/// How a freshly opened file is presented under the no-tab policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OpenMode {
-    /// Editable, text exactly as on disk.
-    Normal,
-    /// Tabs were converted to spaces, so the buffer differs from disk and
-    /// the document starts out dirty.
-    ConvertedTabs,
-    /// Tabs left intact and the editor locked.
-    ReadOnly,
-}
-
-/// Keep viewing the original text as the safe, default choice on open/reload.
-pub(super) fn convert_tabs_dialog() -> adw::AlertDialog {
-    dialogs::build(
-        "Convert Tabs",
-        "The target file contains tab characters. Convert them to spaces?",
-        &[
-            Response::new("cancel", "Cancel"),
-            Response::destructive("yes", "Yes"),
-            Response::suggested("no", "No (Read Only)"),
-        ],
-        "no",
-        "cancel",
-    )
-}
 
 /// Label for the save action in the unsaved-changes prompt. An untitled
 /// document can only be saved through the file chooser, which is Save As.
@@ -144,32 +116,20 @@ impl AppWindow {
         }
     }
 
-    /// Put `tab`'s document text into its editor under `mode`.
-    fn show_document_text_for(&self, tab: &DocumentTab, mode: OpenMode) {
-        tab.status.dismiss_read_only_warning();
-        let mut text = tab.doc.borrow().text().to_string();
-        let mut mode = mode;
-        if mode == OpenMode::Normal && tabs::contains_tab(&text) {
-            mode = OpenMode::ReadOnly;
-            self.toast(
-                ToastKind::Warning,
-                "The file gained tab characters while loading, so it was opened read-only",
-            );
-        }
-        if mode == OpenMode::ConvertedTabs {
-            text = tabs::convert_tabs(&text);
-        }
+    /// Put the saved text into the editor verbatim.
+    fn show_document_text_for(&self, tab: &DocumentTab) {
         self.clear_edit_for(tab);
+        // Setting the buffer emits signals that can borrow the document.
+        let text = tab.doc.borrow().text().to_owned();
         tab.set_editor_text(&text);
-        tab.flags.dirty.set(mode == OpenMode::ConvertedTabs);
-        self.set_read_only_for(tab, mode == OpenMode::ReadOnly);
+        tab.flags.dirty.set(false);
     }
 
-    fn load_document_into(&self, tab: &DocumentTab, document: Document, mode: OpenMode) {
+    fn load_document_into(&self, tab: &DocumentTab, document: Document) {
         *tab.doc.borrow_mut() = document;
         *tab.untitled_name.borrow_mut() = None;
-        tab.flags.declined_reload_mtime.set(None);
-        self.show_document_text_for(tab, mode);
+        self.show_document_text_for(tab);
+        self.set_read_only_for(tab, false);
         tab.reset_cursor_to_top();
         tab.stack.set_visible_child_name("editor");
         *tab.diff_state.borrow_mut() = None;
@@ -181,8 +141,7 @@ impl AppWindow {
         }
     }
 
-    /// Restore a file quietly. Tab-containing files open read-only so a
-    /// session with several such files doesn't queue Convert Tabs dialogs.
+    /// Restore a file quietly.
     pub(super) fn restore_file_tab(self: &Rc<Self>, path: &Path) -> Option<Rc<DocumentTab>> {
         let document = Document::open(path).ok()?;
         let canonical = document.path()?;
@@ -192,16 +151,11 @@ impl AppWindow {
         if let Some(tab) = self.tab_for_canonical_path(canonical) {
             return Some(tab);
         }
-        let mode = if tabs::contains_tab(document.text()) {
-            OpenMode::ReadOnly
-        } else {
-            OpenMode::Normal
-        };
         let tab = match self.try_active_tab() {
             Some(tab) if tab.is_empty_untitled() => tab,
             _ => self.create_tab(),
         };
-        self.load_document_into(&tab, document, mode);
+        self.load_document_into(&tab, document);
         Some(tab)
     }
 
@@ -252,119 +206,26 @@ impl AppWindow {
             return;
         }
 
-        let active = self.try_active_tab();
-        let (tab, after) = match active {
-            Some(tab) if tab.is_empty_untitled() => (tab, AfterOpen::Stay),
+        let tab = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
             _ => {
                 let tab = self.create_tab();
                 self.tab_view.set_selected_page(tab.page());
-                let id = tab.id;
-                (tab, AfterOpen::CloseTabOnCancel(id))
+                tab
             }
         };
-        Self::open_document_into_tab(self, &tab, document, path, after, on_loaded);
-    }
-
-    /// Load an already-read `document` into `tab`, prompting for Convert Tabs
-    /// when needed.
-    fn open_document_into_tab(
-        this: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
-        document: Document,
-        path: &Path,
-        after: AfterOpen,
-        on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
-    ) {
-        let large = std::fs::metadata(path)
-            .map(|meta| meta.len() > LARGE_FILE_WARNING_BYTES)
-            .unwrap_or(false);
-
-        if !tabs::contains_tab(document.text()) {
-            this.finish_open_for(tab, document, OpenMode::Normal, large);
-            on_loaded(this, tab);
-            return;
-        }
-
+        let large = document.text().len() as u64 > LARGE_FILE_WARNING_BYTES;
         if let Some(canonical) = document.path() {
-            tab.pending_open.replace(Some(canonical.to_path_buf()));
+            self.recent.record(canonical);
         }
-        let opener = this.clone();
-        let target_tab = tab.clone();
-        this.prompt_convert_tabs(move |mode| match mode {
-            Some(mode) => {
-                opener.finish_open_for(&target_tab, document, mode, large);
-                on_loaded(&opener, &target_tab);
-            }
-            None => opener.abort_open_for(&target_tab, after),
-        });
-    }
-
-    fn abort_open_for(&self, tab: &DocumentTab, after: AfterOpen) {
-        tab.pending_open.replace(None);
-        match after {
-            AfterOpen::Stay => {}
-            AfterOpen::CloseTabOnCancel(id) => {
-                self.close_tab_by_id_immediately(id);
-            }
-        }
-    }
-
-    /// Ask what to do with a file that contains tab characters.
-    fn prompt_convert_tabs(&self, on_choice: impl FnOnce(Option<OpenMode>) + 'static) {
-        dialogs::choose(&convert_tabs_dialog(), &self.window, move |response| {
-            on_choice(match response {
-                "yes" => Some(OpenMode::ConvertedTabs),
-                "no" => Some(OpenMode::ReadOnly),
-                _ => None,
-            })
-        });
-    }
-
-    /// Lock immediately; unlocking tabs requires conversion under the no-tab policy.
-    pub(super) fn request_read_only_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, read_only: bool) {
-        tab.editor_view.grab_focus();
-        if tab.diff_active() || read_only == tab.flags.read_only.get() {
-            return;
-        }
-        if read_only {
-            self.set_read_only_for(tab, true);
-            return;
-        }
-        if !tabs::contains_tab(&tab.current_text()) {
-            self.set_read_only_for(tab, false);
-            return;
-        }
-        let this = self.clone();
-        let tab = tab.clone();
-        self.prompt_convert_tabs(move |mode| {
-            if mode == Some(OpenMode::ConvertedTabs) {
-                this.convert_buffer_tabs_for(&tab);
-                this.set_read_only_for(&tab, false);
-            }
-        });
-    }
-
-    fn convert_buffer_tabs_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        let buffer = &tab.editor_buffer;
-        let offset = buffer.cursor_position();
-        let converted = tabs::convert_tabs(&tab.current_text());
-        tab.set_editor_text(&converted);
-        buffer.place_cursor(&buffer.iter_at_offset(offset));
-        self.record_user_edit_for(tab);
-    }
-
-    fn finish_open_for(&self, tab: &DocumentTab, document: Document, mode: OpenMode, large: bool) {
-        tab.pending_open.replace(None);
-        if let Some(path) = document.path() {
-            self.recent.record(path);
-        }
-        self.load_document_into(tab, document, mode);
+        self.load_document_into(&tab, document);
         if large {
             self.toast(
                 ToastKind::Warning,
                 "Large file: diffing runs in-process and may be slow",
             );
         }
+        on_loaded(self, &tab);
     }
 
     pub(super) fn request_open_dialog(self: &Rc<Self>) {
@@ -1023,12 +884,6 @@ impl AppWindow {
         self.closing_tab_force.set(prev);
     }
 
-    pub(super) fn close_tab_by_id_immediately(&self, id: u64) {
-        if let Some(tab) = self.tab_by_id(id) {
-            self.close_tab_immediately(&tab);
-        }
-    }
-
     /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
     pub(super) fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
         if tab.diff_active() || tab.scratchpad.get().is_some() {
@@ -1205,8 +1060,8 @@ impl AppWindow {
         }
 
         let change = tab.doc.borrow_mut().disk_change();
-        let disk_mtime = match change {
-            DiskChange::Modified(time) => time,
+        match change {
+            DiskChange::Modified(_) => {}
             DiskChange::Unchanged => {
                 self.run_after_check_for(tab, after);
                 return;
@@ -1216,10 +1071,6 @@ impl AppWindow {
                 self.run_after_check_for(tab, after);
                 return;
             }
-        };
-        if Some(disk_mtime) == tab.flags.declined_reload_mtime.get() {
-            self.run_after_check_for(tab, after);
-            return;
         }
 
         let dirty = tab.flags.dirty.get();
@@ -1273,36 +1124,6 @@ impl AppWindow {
     }
 
     fn reload_from_disk_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
-        let disk = tab.doc.borrow().read_disk();
-        match disk {
-            Err(err) => {
-                tab.flags.external_dialog_open.set(false);
-                self.show_error("Could not reload file", &err.to_string());
-            }
-            Ok(text) if !tabs::contains_tab(&text) => {
-                self.finish_reload_for(tab, OpenMode::Normal, after);
-            }
-            Ok(_) => {
-                let this = self.clone();
-                let target_tab = tab.clone();
-                let declined_mtime = tab.doc.borrow().disk_mtime();
-                self.prompt_convert_tabs(move |mode| match mode {
-                    Some(mode) => this.finish_reload_for(&target_tab, mode, after),
-                    None => {
-                        target_tab.flags.declined_reload_mtime.set(declined_mtime);
-                        target_tab.flags.external_dialog_open.set(false);
-                    }
-                });
-            }
-        }
-    }
-
-    fn finish_reload_for(
-        self: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
-        mode: OpenMode,
-        after: ExternalCheck,
-    ) {
         tab.flags.external_dialog_open.set(false);
         let reloaded = tab.doc.borrow_mut().reload();
         if let Err(err) = reloaded {
@@ -1313,7 +1134,7 @@ impl AppWindow {
             *tab.diff_state.borrow_mut() = None;
             tab.stack.set_visible_child_name("editor");
         }
-        self.show_document_text_for(tab, mode);
+        self.show_document_text_for(tab);
         tab.reset_cursor_to_top();
         if tab.doc.borrow().text().len() as u64 > LARGE_FILE_WARNING_BYTES {
             self.toast(

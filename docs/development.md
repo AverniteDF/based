@@ -22,7 +22,7 @@ sudo apt install build-essential pkg-config \
 src/
   core/
     appearance.rs       validated, app-written content font preferences
-    behavior.rs         session restoration and scratchpad autosave preferences
+    behavior.rs         editing, session restoration and scratchpad autosave preferences
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline
@@ -38,13 +38,12 @@ src/
                         blank-line flags, cursor line/column/byte position,
                         selection size, thousands separators
     elapsed.rs          last-edit status text and its refresh schedule
-    tabs.rs             no-tab policy helpers: tab detection and conversion
     textlines.rs        GTK-compatible line breaks, splitting and byte offsets
     eol.rs              line-ending conversion (LF / CRLF, including lone CR/U+2029)
     find_in_files.rs    optionally recursive UTF-8 literal search with glob filters,
                         cancellable matching and bounded hit previews
-    indent.rs           indentation editing: increase including empty lines,
-                        strict decrease, double and halve
+    indent.rs           per-line space/tab indentation edits:
+                        increase, decrease, double, halve and keyboard variants
     whitespace.rs       leading/trailing ASCII space/tab detection, non-empty
                         blank-line detection, the next wrapped trailing or
                         blank-line run, leading/trailing trim plans, and
@@ -53,9 +52,8 @@ src/
                         with the same diff deadline as `diff.rs`
     insert.rs           preparing a file's text for insertion: size limits,
                         BOM, line-ending matching
-    pending.rs          PendingAction: actions that wait for a save, including
-                        OpenPath(PathBuf); ExternalCheck and AfterOpen: what
-                        follows an external-change check or an aborted open
+    pending.rs          PendingAction: actions that wait for a save;
+                        ExternalCheck: what follows an external-change check
     recent.rs           bounded recent-document paths, line state and lazy
                         existence pruning
     relink.rs           ranking of baselines that could be linked
@@ -82,15 +80,12 @@ src/
       tab.rs            DocumentTab: per-tab editor, search bar, status bar,
                         document/baseline state and lazy DiffPage
       clipboard.rs      header Copy Selected Text button and focused-pane tracking
-      editing.rs        insert filter for tabs and document line endings, Tab
+      editing.rs        insert filter for document line endings, Tab
                         key, indentation editing, trailing-whitespace find and trim,
                         EOL conversion, file insertion, word wrap, read-only state
-      file_actions.rs   new file (including Shift-click to a new window) and
-                        open (chooser or recent path first, post-chooser save
-                        prompt), save (with external-change overwrite guard),
-                        save as, rename or move, Convert Tabs prompt,
-                        external-change handling, save-then-continue and the
-                        Quit continuation after a save prompt
+      file_actions.rs   open and reload, including canonical-path deduplication,
+                        save with external-change protection, Save As, rename
+                        or move, and save/close continuations
       diff_actions.rs   Diff Mode wiring: applies session results to the
                         snapshot store and the UI, Diff Mode keys, Create
                         Baseline and Confirm
@@ -142,7 +137,7 @@ The `core` modules, including the Diff Mode session logic, have no GTK
 dependency and are unit-tested headlessly. The
 primary invariant — accepting every hunk, in any order, leaves the baseline
 byte-identical to the live text — is covered by a deterministic property test
-with random texts, CRLF, LF, lone CR and U+2029 endings.
+with random texts, literal tabs, and CRLF, LF, lone CR and U+2029 endings.
 
 Full diffing and inspection inline refinement each use a one-second time budget. A timed-out diff
 is still valid; it may be less minimal, but every hunk range remains usable.
@@ -162,9 +157,11 @@ cargo test
 
 One ignored UI smoke test runs the editing, file-action and Diff Mode
 scenarios on the same GTK thread with a temporary snapshot store. It covers
-tab handling, read-only mode, Find/Replace, EOL conversion, all four indentation
-operations, the trailing-whitespace and non-empty-blank-line dot states
-(including the Alt override and both finds), leading/trailing and blank-line
+literal tab insertion, save/reload, Diff Mode and session restoration,
+editing preferences, read-only mode, Find/Replace,
+EOL conversion, all four indentation
+operations, the whitespace indicator (including direct Alt switching, the
+Alt popover, and the find actions), leading/trailing and blank-line
 trim, Word Wrap,
 the Insert Path submenu and Add Text from File insertion with selection,
 baseline moves, links and copies, and the Diff

@@ -9,6 +9,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- The editor’s whitespace indicator uses a red or yellow `◪` for mixed
+  indentation or whitespace and retains `■` for the other states. Hold Alt
+  to reveal the next find, or to list all available finds when at least two
+  are hidden. Each row shows its indicator symbol, and the popover stays
+  open after a find while Alt is held.
+
+- **Manage App… → Behavior** now offers **Auto Indentation**, **Indentation
+  Character**, **Spaces per Indent**, and **Tab Width**. Insertion and display
+  widths are independent and both default to two.
+
 - Run Script recognizes declared sibling file dependencies, marks missing
   files in the script list, and blocks affected scripts and pinned presets.
 
@@ -125,6 +135,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- Files, scratchpads, script output, pasted and dropped text, and replacements
+  preserve literal tabs. **Edit Indentation** preserves each line’s
+  indentation style.
 
 - Right-click the status-bar script gear or spinner to open **Run Script**.
   Missing dependencies now use a thicker red ring.

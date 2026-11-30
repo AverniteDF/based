@@ -1,10 +1,15 @@
-//! User preferences for session restoration and scratchpad autosave.
+//! User preferences for editing, session restoration and scratchpad autosave.
 
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use super::fsutil;
+use super::indent::IndentStyle;
+
+pub const DEFAULT_TAB_WIDTH: u32 = 2;
+pub const MAX_TAB_WIDTH: u32 = 32;
+pub const MAX_SPACES_PER_INDENT: u32 = 32;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ScratchpadAutosave {
@@ -34,11 +39,29 @@ impl ScratchpadAutosave {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Behavior {
     pub remember_tabs: bool,
     pub remember_sidebar: bool,
+    pub auto_indentation: bool,
+    pub indentation_character: IndentStyle,
+    pub spaces_per_indent: u32,
+    pub tab_width: u32,
     pub scratchpad_autosave: ScratchpadAutosave,
+}
+
+impl Default for Behavior {
+    fn default() -> Self {
+        Self {
+            remember_tabs: false,
+            remember_sidebar: false,
+            auto_indentation: true,
+            indentation_character: IndentStyle::Spaces,
+            spaces_per_indent: 2,
+            tab_width: DEFAULT_TAB_WIDTH,
+            scratchpad_autosave: ScratchpadAutosave::default(),
+        }
+    }
 }
 
 impl Behavior {
@@ -59,6 +82,30 @@ impl Behavior {
                         settings.remember_sidebar = value;
                     }
                 }
+                Some(("auto-indentation", value)) => {
+                    if let Ok(value) = value.parse() {
+                        settings.auto_indentation = value;
+                    }
+                }
+                Some(("tab-width", value)) => {
+                    if let Ok(value) = value.parse()
+                        && (1..=MAX_TAB_WIDTH).contains(&value)
+                    {
+                        settings.tab_width = value;
+                    }
+                }
+                Some(("indentation-character", value)) => {
+                    if let Some(style) = IndentStyle::from_setting(value) {
+                        settings.indentation_character = style;
+                    }
+                }
+                Some(("spaces-per-indent", value)) => {
+                    if let Ok(value) = value.parse()
+                        && (1..=MAX_SPACES_PER_INDENT).contains(&value)
+                    {
+                        settings.spaces_per_indent = value;
+                    }
+                }
                 Some(("scratchpad-autosave", value)) => {
                     if let Ok(seconds) = value.parse::<u64>()
                         && let Some(option) =
@@ -77,9 +124,13 @@ impl Behavior {
 
     pub fn save(self, path: &Path) -> io::Result<()> {
         let text = format!(
-            "remember-tabs={}\nremember-sidebar={}\nscratchpad-autosave={}\n",
+            "remember-tabs={}\nremember-sidebar={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
             self.remember_tabs,
             self.remember_sidebar,
+            self.auto_indentation,
+            self.tab_width,
+            self.indentation_character.setting(),
+            self.spaces_per_indent,
             self.scratchpad_autosave
                 .delay()
                 .map_or(0, |delay| delay.as_secs()),

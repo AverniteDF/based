@@ -820,13 +820,6 @@ impl AppWindow {
                 "Leave Diff Mode on open files before deleting them.".into(),
             ));
         }
-        if let Some(canon) = canonical.as_deref()
-            && self.has_pending_open_under(canon, is_dir)
-        {
-            return Err(Some(
-                "Finish the open prompt before deleting this item.".into(),
-            ));
-        }
         if let Err(err) = gio::File::for_path(path).trash(None::<&gio::Cancellable>) {
             return Err(Some(err.to_string()));
         }
@@ -898,15 +891,6 @@ impl AppWindow {
             );
             return;
         }
-        if let Some(canon) = canonical.as_deref()
-            && self.has_pending_open_under(canon, is_dir)
-        {
-            self.show_error(
-                "Could not move to Trash",
-                "Finish the open prompt before deleting this item.",
-            );
-            return;
-        }
 
         if let Err(err) = gio::File::for_path(path).trash(None::<&gio::Cancellable>) {
             self.show_error("Could not move to Trash", &err.to_string());
@@ -973,11 +957,6 @@ impl AppWindow {
                 "Leave Diff Mode on open files inside this folder before {verb} it."
             ));
         }
-        if self.has_pending_open_under(&canonical, true) {
-            return Some(format!(
-                "Finish the open prompt for files inside this folder before {verb} it."
-            ));
-        }
         None
     }
 
@@ -991,17 +970,5 @@ impl AppWindow {
             })
             .cloned()
             .collect()
-    }
-
-    fn has_pending_open_under(&self, canonical: &Path, is_dir: bool) -> bool {
-        self.tabs.borrow().iter().any(|tab| {
-            tab.pending_open.borrow().as_deref().is_some_and(|pending| {
-                if is_dir {
-                    pending.starts_with(canonical)
-                } else {
-                    pending == canonical
-                }
-            })
-        })
     }
 }

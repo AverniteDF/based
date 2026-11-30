@@ -36,23 +36,178 @@ impl Drop for ModeMenu {
     }
 }
 
-/// What the editor status dot is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DotState {
-    Clean,
-    Trailing,
+enum WhitespaceFind {
+    MixedIndentation,
+    MixedWhitespace,
     Blank,
+    Trailing,
 }
 
-/// Red (non-empty blank line) takes precedence unless Alt is held while
-/// trailing whitespace also exists.
-fn dot_state(trailing: bool, blank: bool, alt: bool) -> DotState {
-    if blank && !(trailing && alt) {
-        DotState::Blank
-    } else if trailing {
-        DotState::Trailing
-    } else {
-        DotState::Clean
+impl WhitespaceFind {
+    const PRIORITY: [Self; 4] = [
+        Self::MixedIndentation,
+        Self::MixedWhitespace,
+        Self::Blank,
+        Self::Trailing,
+    ];
+
+    fn present(self, stats: TextStats) -> bool {
+        match self {
+            Self::MixedIndentation => stats.has_mixed_indentation,
+            Self::MixedWhitespace => stats.has_mixed_whitespace,
+            Self::Blank => stats.has_non_empty_blank_line,
+            Self::Trailing => stats.has_trailing_whitespace,
+        }
+    }
+
+    fn details(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::MixedIndentation => (
+                "◪",
+                "trailing-blank",
+                "Find mixed indentation",
+                "win.find-next-mixed-indentation",
+            ),
+            Self::MixedWhitespace => (
+                "◪",
+                "trailing-dirty",
+                "Find mixed whitespace",
+                "win.find-next-mixed-whitespace",
+            ),
+            Self::Blank => (
+                "■",
+                "trailing-blank",
+                "Find non-empty blank line",
+                "win.find-next-non-empty-blank-line",
+            ),
+            Self::Trailing => (
+                "■",
+                "trailing-dirty",
+                "Find trailing whitespace",
+                "win.find-next-trailing-whitespace",
+            ),
+        }
+    }
+}
+
+struct WhitespaceIndicator {
+    label: gtk::Label,
+    popover: gtk::Popover,
+    rows: [gtk::Button; 4],
+    current: Rc<Cell<Option<WhitespaceFind>>>,
+}
+
+impl WhitespaceIndicator {
+    fn new() -> Self {
+        let label = field("■");
+        label.add_css_class("trailing-dot");
+        label.add_css_class("trailing-clean");
+        label.set_tooltip_text(Some("No whitespace issues"));
+
+        let popover = gtk::Popover::new();
+        popover.set_parent(&label);
+        popover.set_autohide(false);
+        popover.set_can_focus(false);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        popover.set_child(Some(&list));
+        let glyph_width = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        let rows = WhitespaceFind::PRIORITY.map(|find| {
+            let (glyph, color, title, action) = find.details();
+            let symbol = gtk::Label::new(Some(glyph));
+            symbol.add_css_class("whitespace-find-glyph");
+            symbol.add_css_class(color);
+            glyph_width.add_widget(&symbol);
+            let text = gtk::Label::new(Some(title));
+            text.set_xalign(0.0);
+            text.set_hexpand(true);
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            content.append(&symbol);
+            content.append(&text);
+
+            let row = gtk::Button::new();
+            row.add_css_class("flat");
+            row.add_css_class("whitespace-find-row");
+            row.set_child(Some(&content));
+            row.set_focus_on_click(false);
+            row.set_action_name(Some(action));
+            row.update_property(&[gtk::accessible::Property::Label(title)]);
+            list.append(&row);
+            row
+        });
+        let current = Rc::new(Cell::new(None::<WhitespaceFind>));
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        let active = current.clone();
+        let weak = popover.downgrade();
+        click.connect_released(move |gesture, _, _, _| {
+            if weak.upgrade().is_some_and(|menu| menu.get_visible()) {
+                return;
+            }
+            if let (Some(label), Some(find)) = (gesture.widget(), active.get()) {
+                let _ = label.activate_action(find.details().3, None);
+            }
+        });
+        label.add_controller(click);
+        let weak = popover.downgrade();
+        label.connect_unmap(move |_| {
+            if let Some(popover) = weak.upgrade() {
+                popover.popdown();
+            }
+        });
+        let weak = popover.downgrade();
+        label.connect_destroy(move |_| {
+            if let Some(popover) = weak.upgrade() {
+                popover.unparent();
+            }
+        });
+        Self {
+            label,
+            popover,
+            rows,
+            current,
+        }
+    }
+
+    fn refresh(&self, stats: Option<TextStats>, alt: bool) {
+        let applicable =
+            WhitespaceFind::PRIORITY.map(|find| stats.is_some_and(|stats| find.present(stats)));
+        let mut finds = WhitespaceFind::PRIORITY
+            .into_iter()
+            .zip(applicable)
+            .filter_map(|(find, available)| available.then_some(find));
+        let primary = finds.next();
+        let secondary = finds.next();
+        let multiple_buried = finds.next().is_some();
+        let show_menu = alt && multiple_buried && self.label.is_mapped();
+        let next = if alt && !multiple_buried {
+            secondary.or(primary)
+        } else {
+            primary
+        };
+        if self.current.replace(next) != next {
+            let (glyph, class, title, _) = next.map_or(
+                ("■", "trailing-clean", "No whitespace issues", ""),
+                WhitespaceFind::details,
+            );
+            for old in ["trailing-clean", "trailing-dirty", "trailing-blank"] {
+                self.label.remove_css_class(old);
+            }
+            self.label.add_css_class(class);
+            self.label.set_text(glyph);
+            self.label.set_tooltip_text(Some(title));
+            self.label.set_cursor_from_name(next.map(|_| "pointer"));
+        }
+        if show_menu {
+            for (row, present) in self.rows.iter().zip(applicable) {
+                row.set_visible(present);
+            }
+            if !self.popover.get_visible() {
+                self.popover.popup();
+            }
+        } else if self.popover.get_visible() {
+            self.popover.popdown();
+        }
     }
 }
 
@@ -61,7 +216,7 @@ fn dot_state(trailing: bool, blank: bool, alt: bool) -> DotState {
 pub enum EditMode {
     Insert,
     Overwrite,
-    /// The document was opened read-only (for example, it contains tabs).
+    /// The document is read-only.
     ReadOnly,
 }
 
@@ -97,10 +252,7 @@ pub struct StatusBar {
     /// that differs from its live content, clickable to enter Diff Mode.
     baseline_diff: Option<gtk::Label>,
     baseline_diff_spacer: Option<gtk::Label>,
-    /// Editor bar only: green when clean, yellow for trailing whitespace and
-    /// red for non-empty blank lines.
-    trailing: Option<gtk::Label>,
-    dot_state: Rc<Cell<DotState>>,
+    whitespace: Option<WhitespaceIndicator>,
     alt_held: Cell<bool>,
     ending: gtk::Label,
     ending_menu: OnceCell<gtk::PopoverMenu>,
@@ -155,7 +307,7 @@ impl StatusBar {
             scripts_separator,
             baseline_diff,
             baseline_diff_spacer,
-            trailing,
+            whitespace,
         ) = if editor {
             let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
@@ -170,11 +322,8 @@ impl StatusBar {
             diff_spacer.set_visible(false);
             indicators.append(&diff_spacer);
 
-            let label = field("■");
-            label.add_css_class("trailing-dot");
-            label.add_css_class("trailing-clean");
-            label.set_tooltip_text(Some("No trailing whitespace"));
-            indicators.append(&label);
+            let whitespace = WhitespaceIndicator::new();
+            indicators.append(&whitespace.label);
 
             root.append(&indicators);
             root.append(&separator());
@@ -209,7 +358,7 @@ impl StatusBar {
                 Some(scripts_sep),
                 Some(diff),
                 Some(diff_spacer),
-                Some(label),
+                Some(whitespace),
             )
         } else {
             (None, None, None, None, None, None, None)
@@ -242,8 +391,7 @@ impl StatusBar {
             scripts_separator,
             baseline_diff,
             baseline_diff_spacer,
-            trailing,
-            dot_state: Rc::new(Cell::new(DotState::Clean)),
+            whitespace,
             alt_held: Cell::new(false),
             ending,
             ending_menu: OnceCell::new(),
@@ -263,74 +411,17 @@ impl StatusBar {
         self.last_stats.set(Some(*stats));
         self.stats.set_text(&stats.summary());
         self.ending.set_text(stats.line_ending.label());
-        self.refresh_dot();
+        if let Some(indicator) = &self.whitespace {
+            indicator.refresh(Some(*stats), self.alt_held.get());
+        }
     }
 
-    /// Set whether an Alt key is currently held. While it is, a red dot with
-    /// trailing whitespace shows the yellow state instead.
+    /// Reveal lower-priority whitespace actions while Alt is held.
     pub fn set_alt_held(&self, held: bool) {
-        if self.alt_held.replace(held) != held {
-            self.refresh_dot();
-        }
-    }
-
-    /// Make the dot activate the trailing-whitespace action (yellow) or the
-    /// non-empty-blank-line action (red) on a primary click. The green state is
-    /// inert.
-    pub fn set_dot_actions(&self, trailing: &str, blank: &str) {
-        let Some(dot) = &self.trailing else {
-            return;
-        };
-        let trailing = trailing.to_string();
-        let blank = blank.to_string();
-        let state = self.dot_state.clone();
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        click.connect_released(move |gesture, _, _, _| {
-            let Some(label) = gesture.widget() else {
-                return;
-            };
-            let action = match state.get() {
-                DotState::Clean => return,
-                DotState::Trailing => &trailing,
-                DotState::Blank => &blank,
-            };
-            let _ = label.activate_action(action, None);
-        });
-        dot.add_controller(click);
-    }
-
-    fn refresh_dot(&self) {
-        let Some(dot) = &self.trailing else {
-            return;
-        };
-        let stats = self.last_stats.get();
-        let trailing = stats.is_some_and(|stats| stats.has_trailing_whitespace);
-        let blank = stats.is_some_and(|stats| stats.has_non_empty_blank_line);
-        let next = dot_state(trailing, blank, self.alt_held.get());
-        if self.dot_state.get() == next {
-            return;
-        }
-        self.dot_state.set(next);
-        dot.remove_css_class("trailing-clean");
-        dot.remove_css_class("trailing-dirty");
-        dot.remove_css_class("trailing-blank");
-        match next {
-            DotState::Clean => {
-                dot.add_css_class("trailing-clean");
-                dot.set_tooltip_text(Some("No trailing whitespace"));
-                dot.set_cursor_from_name(None);
-            }
-            DotState::Trailing => {
-                dot.add_css_class("trailing-dirty");
-                dot.set_tooltip_text(Some("Find trailing whitespace"));
-                dot.set_cursor_from_name(Some("pointer"));
-            }
-            DotState::Blank => {
-                dot.add_css_class("trailing-blank");
-                dot.set_tooltip_text(Some("Find non-empty blank line"));
-                dot.set_cursor_from_name(Some("pointer"));
-            }
+        if self.alt_held.replace(held) != held
+            && let Some(indicator) = &self.whitespace
+        {
+            indicator.refresh(self.last_stats.get(), held);
         }
     }
 
@@ -408,7 +499,12 @@ impl StatusBar {
     /// The trailing-whitespace indicator, for the UI smoke test.
     #[cfg(test)]
     pub(crate) fn trailing_label(&self) -> Option<&gtk::Label> {
-        self.trailing.as_ref()
+        self.whitespace.as_ref().map(|indicator| &indicator.label)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn whitespace_popover(&self) -> &gtk::Popover {
+        &self.whitespace.as_ref().unwrap().popover
     }
 
     /// Update the cursor fields (no-op on a pane bar). With a selection, the
@@ -573,22 +669,4 @@ fn field(text: &str) -> gtk::Label {
 
 fn separator() -> gtk::Separator {
     gtk::Separator::new(gtk::Orientation::Vertical)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_dot_state_prefers_blank_unless_alt_shows_trailing() {
-        assert_eq!(dot_state(false, false, false), DotState::Clean);
-        assert_eq!(dot_state(false, false, true), DotState::Clean);
-        assert_eq!(dot_state(true, false, false), DotState::Trailing);
-        assert_eq!(dot_state(true, false, true), DotState::Trailing);
-        assert_eq!(dot_state(true, true, false), DotState::Blank);
-        assert_eq!(dot_state(true, true, true), DotState::Trailing);
-        // Red implies yellow, but keep the general rule explicit.
-        assert_eq!(dot_state(false, true, false), DotState::Blank);
-        assert_eq!(dot_state(false, true, true), DotState::Blank);
-    }
 }

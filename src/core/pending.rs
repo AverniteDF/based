@@ -4,9 +4,7 @@
 //! continue" flow. It passes one of these values, which keeps the flow
 //! explicit and lets the prompt rules be tested without GTK.
 //!
-//! The two small enums at the end (`ExternalCheck`, `AfterOpen`) play the same
-//! role for the external-change check and for an aborted open: they name what
-//! happens next instead of carrying a closure.
+//! `ExternalCheck` names what happens after the external-change check.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingAction {
@@ -49,17 +47,6 @@ pub enum ExternalCheck {
     Focus,
     /// Start a Diff Mode session.
     EnterDiff,
-}
-
-/// What happens when the user cancels the Convert Tabs prompt of an open.
-/// Nothing is loaded in either case.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AfterOpen {
-    /// Leave the tab as it is.
-    Stay,
-    /// Close the newly spawned tab. Used when a tab was created solely to open
-    /// a file and the user cancelled Convert Tabs.
-    CloseTabOnCancel(u64),
 }
 
 #[cfg(test)]

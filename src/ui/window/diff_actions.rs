@@ -115,7 +115,7 @@ impl AppWindow {
         if let Some(diff) = tab.diff_page() {
             return diff;
         }
-        let diff = DiffPage::new();
+        let diff = DiffPage::new(self.behavior.get().tab_width);
         tab.stack.add_named(&diff.root, Some("diff"));
 
         let connect_tab_btn =

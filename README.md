@@ -18,14 +18,15 @@ never the document.
 - **Optional Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`)**: collapsible
   folder-scoped directory sidebar backed by a lazy-loading tree view, hidden
   until toggled or a folder is opened.
-- Plain-text editing with no tab characters, undo, search and replace, word
-  wrap, line numbers and configurable content fonts.
+- Plain-text editing with literal tabs, undo, search and replace, word wrap,
+  line numbers and configurable content fonts. Choose **Tab** under
+  **Manage App… → Behavior → Indentation Character** to type recipe tabs in Makefiles.
 - A recent-documents menu on the header Open button, with up to ten file paths,
   lazy pruning and per-entry deletion.
 - Five color-coded **Scratchpads** in the Open menu, with autosave and text
   that persists between launches.
-- Optional tab and Folder Sidebar restoration, with a configurable scratchpad
-  autosave delay in **Manage App… → Behavior**.
+- Optional tab and Folder Sidebar restoration, scratchpad autosave delay,
+  and indentation and tab display settings in **Manage App… → Behavior**.
 - Full-path title tooltip and a right-click title menu for copying the file name
   or full path.
 - **Per-tab Diff Mode (`F5`)**: compare the live file against a saved baseline,

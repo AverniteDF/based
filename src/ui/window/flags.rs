@@ -1,8 +1,7 @@
-//! Per-window document flags. The scoped loading flag suppresses edit tracking
-//! and lets tabs through during open/reload, which have their own tab policy.
+//! Per-document flags. The scoped loading flag suppresses edit tracking
+//! and line-ending normalization during open and reload.
 
 use std::cell::Cell;
-use std::time::SystemTime;
 
 #[derive(Default)]
 pub(super) struct DocumentFlags {
@@ -11,8 +10,6 @@ pub(super) struct DocumentFlags {
     pub(super) dirty_check_pending: Cell<bool>,
     pub(super) read_only: Cell<bool>,
     pub(super) external_dialog_open: Cell<bool>,
-    /// Disk mtime for which the user cancelled the reload's tab prompt.
-    pub(super) declined_reload_mtime: Cell<Option<SystemTime>>,
     /// Keep the line endings already chosen by Add Text from File instead of
     /// normalizing them again in the generic insert filter.
     pub(super) keep_inserted_line_endings: Cell<bool>,

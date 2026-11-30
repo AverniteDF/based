@@ -112,8 +112,8 @@ struct FullAnnotations {
 impl DiffPage {
     #[cfg(test)]
     pub(crate) fn incremental_review_smoke() {
-        let page = Self::new();
-        let fresh = Self::new();
+        let page = Self::new(crate::core::behavior::DEFAULT_TAB_WIDTH);
+        let fresh = Self::new(crate::core::behavior::DEFAULT_TAB_WIDTH);
         for (old, live) in [
             (
                 "α\r\nold\ranchor\u{2029}¶ end\n",
@@ -253,11 +253,13 @@ impl DiffPage {
         marker_tags(buffer)
     }
 
-    pub fn new() -> Rc<Self> {
-        let (left_buffer, left_view, left_scroller) = make_pane();
-        let (right_buffer, right_view, right_scroller) = make_pane();
-        let (inspection_left_buffer, inspection_left, inspection_left_scroller) = make_pane();
-        let (inspection_right_buffer, inspection_right, inspection_right_scroller) = make_pane();
+    pub fn new(tab_width: u32) -> Rc<Self> {
+        let (left_buffer, left_view, left_scroller) = make_pane(tab_width);
+        let (right_buffer, right_view, right_scroller) = make_pane(tab_width);
+        let (inspection_left_buffer, inspection_left, inspection_left_scroller) =
+            make_pane(tab_width);
+        let (inspection_right_buffer, inspection_right, inspection_right_scroller) =
+            make_pane(tab_width);
         for (view, scroller) in [
             (&inspection_left, &inspection_left_scroller),
             (&inspection_right, &inspection_right_scroller),
@@ -805,13 +807,20 @@ impl DiffPage {
         }
     }
 
-    pub(super) fn copy_views(&self) -> [&sourceview5::View; 4] {
+    pub(super) fn views(&self) -> [&sourceview5::View; 4] {
         [
             &self.left_view,
             &self.right_view,
             &self.inspection_left,
             &self.inspection_right,
         ]
+    }
+
+    pub(super) fn set_tab_width(self: &Rc<Self>, width: u32) {
+        for view in self.views() {
+            view.set_tab_width(width);
+        }
+        self.schedule_caret_reanchor();
     }
 
     pub(super) fn set_focus(
@@ -1463,7 +1472,7 @@ fn pane_stack(full: &gtk::ScrolledWindow, inspection: &gtk::ScrolledWindow) -> g
     stack
 }
 
-fn make_pane() -> (sourceview5::Buffer, sourceview5::View, gtk::ScrolledWindow) {
+fn make_pane(tab_width: u32) -> (sourceview5::Buffer, sourceview5::View, gtk::ScrolledWindow) {
     // based renders every document as plain text: no language is attached.
     let buffer = sourceview5::Buffer::new(None);
     buffer.set_highlight_syntax(false);
@@ -1473,6 +1482,13 @@ fn make_pane() -> (sourceview5::Buffer, sourceview5::View, gtk::ScrolledWindow) 
 
     let view = sourceview5::View::with_buffer(&buffer);
     theme::apply_content_view(&view);
+    view.set_tab_width(tab_width);
+    let drawer = view.space_drawer();
+    drawer.set_types_for_locations(
+        sourceview5::SpaceLocationFlags::ALL,
+        sourceview5::SpaceTypeFlags::TAB,
+    );
+    drawer.set_enable_matrix(true);
     view.set_editable(false);
     view.set_cursor_visible(false);
     view.set_monospace(true);
@@ -1751,6 +1767,8 @@ fn pane_stats(
         // Review status bars don't show the editor's whitespace dot.
         has_trailing_whitespace: false,
         has_non_empty_blank_line: false,
+        has_mixed_whitespace: false,
+        has_mixed_indentation: false,
     }
 }
 

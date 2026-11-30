@@ -53,7 +53,6 @@ use crate::core::pending::ExternalCheck;
 use crate::core::recent::RecentDocuments;
 use crate::core::scripts::{self, ScriptOutput};
 use crate::core::snapshot_store::SnapshotStore;
-use crate::core::tabs;
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
 use crate::ui::app_dialog::snapshots_tab::LinkTarget;
@@ -159,6 +158,7 @@ pub struct AppWindow {
     copy_flash: flash::FlashState,
     focus_action_chosen: Rc<Cell<bool>>,
     last_focus: glib::WeakRef<gtk::Widget>,
+    alt_keys: Cell<(bool, bool)>,
     allow_close: Cell<bool>,
     closing_window: Cell<bool>,
     closing_tab_force: Cell<bool>,
@@ -456,6 +456,7 @@ impl AppWindow {
             copy_flash: flash::FlashState::default(),
             focus_action_chosen: Rc::new(Cell::new(false)),
             last_focus: glib::WeakRef::new(),
+            alt_keys: Cell::new((false, false)),
             allow_close: Cell::new(false),
             closing_window: Cell::new(false),
             closing_tab_force: Cell::new(false),
@@ -506,7 +507,7 @@ impl AppWindow {
     /// Create a new empty untitled tab, wire its per-tab signals, and append it
     /// to `tab_view`.
     fn create_tab(self: &Rc<Self>) -> Rc<DocumentTab> {
-        let tab = DocumentTab::new(self.edit_history.clone());
+        let tab = DocumentTab::new(self.edit_history.clone(), self.behavior.get());
         let page = self.tab_view.append(&tab.stack);
         tab.set_page(page);
         self.tabs.borrow_mut().push(tab.clone());
@@ -769,7 +770,6 @@ impl AppWindow {
         }
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
         tab.untitled_name.borrow_mut().take();
-        tab.pending_open.borrow_mut().take();
         tab.set_editor_text("");
         tab.reset_cursor_to_top();
         tab.flags.dirty.set(false);
@@ -855,7 +855,7 @@ impl AppWindow {
         self.tabs
             .borrow()
             .iter()
-            .find(|tab| tab.owns_open_path(canonical))
+            .find(|tab| tab.doc.borrow().path() == Some(canonical))
             .cloned()
     }
 
@@ -2006,7 +2006,6 @@ impl AppWindow {
 
     fn load_script_output_into(&self, tab: &DocumentTab, title: String, output: ScriptOutput) {
         let large = output.stdout.len() as u64 > LARGE_FILE_WARNING_BYTES;
-        let has_tabs = tabs::contains_tab(&output.stdout);
         tab.doc
             .borrow_mut()
             .set_line_ending(detect_line_ending(&output.stdout));
@@ -2014,7 +2013,7 @@ impl AppWindow {
         self.clear_edit_for(tab);
         tab.set_editor_text(&output.stdout);
         tab.flags.dirty.set(!output.stdout.is_empty());
-        self.set_read_only_for(tab, has_tabs);
+        self.set_read_only_for(tab, false);
         tab.reset_cursor_to_top();
         tab.search_bar.set_search_mode(false);
         self.update_title_for(tab);
@@ -2027,11 +2026,6 @@ impl AppWindow {
             self.toast(
                 ToastKind::Warning,
                 "Large output (>1 MiB): Diff Mode may be slow",
-            );
-        } else if has_tabs {
-            self.toast(
-                ToastKind::Warning,
-                "Script output contains tab characters, so it was opened read-only",
             );
         } else if let Some(summary) = scripts::stderr_toast_summary(&output.stderr) {
             self.toast(ToastKind::Info, &summary);

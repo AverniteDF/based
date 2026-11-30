@@ -51,8 +51,8 @@ message.
   the live text. The property test in `core/diff.rs` protects this.
 - Documents are plain text. No language or syntax highlighting is attached to
   editor or diff buffers.
-- No tab characters in editable documents. Tabs in opened files trigger the
-  Convert Tabs prompt; pasted/dropped tabs become spaces.
+- Literal tabs are document content. Loading and inserting text preserves them;
+  indentation commands never silently convert tabs to spaces or vice versa.
 - Atomic writes must never touch the destination when the temporary write fails.
   Only a rejected live-file or ordinary state-file rename may fall back to a
   direct write. Baseline files and directories are private; baseline writes

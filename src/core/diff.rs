@@ -1167,7 +1167,7 @@ mod tests {
     fn random_text(rng: &mut Rng) -> String {
         let line_count = rng.range(9);
         let mut text = String::new();
-        let alphabet = ["a", "b", "c", "word", " ", "x", "é", "🦀"];
+        let alphabet = ["a", "b", "c", "word", " ", "\t", "x", "é", "🦀"];
         for index in 0..line_count {
             let words = rng.range(6);
             for _ in 0..words {

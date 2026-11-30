@@ -236,9 +236,49 @@ pub fn next_non_empty_blank(text: &str, from_char: usize) -> Option<Range<usize>
     first
 }
 
+pub(super) fn is_mixed_pair(left: u8, right: u8) -> bool {
+    matches!((left, right), (b' ', b'\t') | (b'\t', b' '))
+}
+
+/// Find the next contiguous ASCII space/tab run containing both characters.
+/// When restricted to indentation, only runs at the start of lines qualify.
+/// Return GTK character offsets, wrapping like the other whitespace finds.
+pub fn next_mixed(text: &str, from_char: usize, indentation_only: bool) -> Option<Range<usize>> {
+    let mut first = None;
+    let mut line_start = 0;
+    for line in textlines::iter_inclusive(text) {
+        let content = textlines::content(line);
+        let mut run_start = 0;
+        let mut mixed = false;
+        let mut previous = 0;
+        for (offset, ch) in content.chars().chain(std::iter::once('\0')).enumerate() {
+            if matches!(ch, ' ' | '\t') {
+                mixed |= is_mixed_pair(previous, ch as u8);
+                previous = ch as u8;
+                continue;
+            }
+            if mixed {
+                let range = line_start + run_start..line_start + offset;
+                if range.end > from_char {
+                    return Some(range);
+                }
+                first.get_or_insert(range);
+            }
+            if indentation_only {
+                break;
+            }
+            run_start = offset + 1;
+            mixed = false;
+            previous = 0;
+        }
+        line_start += line.chars().count();
+    }
+    first
+}
+
 /// Byte length of the run of ASCII spaces and tabs at the start of `content`.
 /// Spaces and tabs are one byte each, so this is also the length in characters.
-fn leading_len(content: &str) -> usize {
+pub(super) fn leading_len(content: &str) -> usize {
     content.len() - content.trim_start_matches([' ', '\t']).len()
 }
 
@@ -572,6 +612,25 @@ mod tests {
         assert_eq!(next_non_empty_blank(text, 6), Some(11..12));
         assert_eq!(next_non_empty_blank(text, 12), Some(5..6));
         assert_eq!(next_non_empty_blank(text, 99), Some(5..6));
+    }
+
+    #[test]
+    fn mixed_runs_are_selected_in_order_and_indentation_is_a_subset() {
+        let text = "\t é \tgo\t \r\nx \u{a0}\t\u{2029} \t";
+        for (from, expected) in [
+            (0, 0..2),
+            (1, 0..2),
+            (2, 3..5),
+            (5, 7..9),
+            (9, 16..18),
+            (18, 0..2),
+        ] {
+            assert_eq!(next_mixed(text, from, false), Some(expected));
+        }
+        assert_eq!(next_mixed(text, 2, true), Some(16..18));
+        assert_eq!(next_mixed(text, 18, true), Some(0..2));
+        assert_eq!(next_mixed(" a\tb\r\tc d \t", 0, true), None);
+        assert_eq!(next_mixed(" \r\n\t\u{2029}a \u{a0}\tb", 0, false), None);
     }
 
     #[test]

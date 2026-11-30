@@ -116,14 +116,20 @@ popover.based-read-only-warning modelbutton {
 }
 
 .status-bar .trailing-dot.trailing-dirty,
+.whitespace-find-glyph.trailing-dirty,
 .script-uninstalled {
     color: #f5c211;
 }
 
 .status-bar .trailing-dot.trailing-blank,
+.whitespace-find-glyph.trailing-blank,
 .script-not-executable,
 .script-missing-dependency {
     color: #e01b24;
+}
+
+.whitespace-find-row label {
+    font-weight: normal;
 }
 
 .script-missing-dependency {

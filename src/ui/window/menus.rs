@@ -427,7 +427,7 @@ pub(super) fn build_eol_menu() -> gio::Menu {
     menu
 }
 
-/// The single Read Only choice of the status-bar mode popover.
+/// Document controls in the status-bar mode popover.
 pub(super) fn build_mode_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Read Only"), Some("win.read-only"));
@@ -665,6 +665,7 @@ mod tests {
         assert_eq!(action(&section, 0).as_deref(), Some("win.manage-app"));
         assert!(section.item_link(0, gio::MENU_LINK_SUBMENU).is_none());
         let mode = build_mode_menu();
+        assert_eq!(mode.n_items(), 1);
         assert_eq!(
             action(mode.upcast_ref::<gio::MenuModel>(), 0).as_deref(),
             Some("win.read-only")

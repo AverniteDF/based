@@ -7,7 +7,6 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use sourceview5::prelude::*;
 
-use crate::core::tabs;
 use crate::core::textlines;
 use crate::core::textstats::format_thousands;
 use crate::ui::dialogs::{self, Response};
@@ -476,7 +475,7 @@ impl AppWindow {
                 })
         });
         if matched.is_some() {
-            let replacement = tabs::convert_tabs(&tab.search_controls.replacement.text());
+            let replacement = tab.search_controls.replacement.text();
             tab.begin_editor_action();
             buffer.delete_selection(true, true);
             buffer.insert_at_cursor(&replacement);
@@ -493,7 +492,7 @@ impl AppWindow {
             return;
         }
         let buffer = &tab.editor_buffer;
-        let replacement = tabs::convert_tabs(&tab.search_controls.replacement.text());
+        let replacement = tab.search_controls.replacement.text();
         let mut matches = Vec::new();
         let mut iter = buffer.start_iter();
         while let Some((start, end, wrapped)) = tab.search_controls.context.forward(&iter) {

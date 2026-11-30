@@ -55,7 +55,7 @@ impl AppWindow {
         tab: &Rc<DocumentTab>,
         diff: &DiffPage,
     ) {
-        for view in diff.copy_views() {
+        for view in diff.views() {
             let focus = gtk::EventControllerFocus::new();
             let weak_tab = Rc::downgrade(tab);
             let source = view.downgrade();

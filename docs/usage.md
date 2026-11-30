@@ -182,15 +182,12 @@ notes for details and workarounds.
   button, followed by up to ten recently opened file paths, newest first. Type
   an absolute path or `~/...`, or a path relative to the current document's
   folder (falling back to the open Folder Sidebar root, then home), and press
-  Enter to open it (or **Shift+Enter** to open it in a new
-  window); **Browse…** opens the chooser (**Shift-click** opens the chosen file
-  in a new window). A directory
-  or device opens the chooser at that location (opening the chosen file in a
-  new window when **Shift+Enter** was used). A missing or unreadable path
+  Enter to open it. **Browse…** opens the chooser. A directory or device
+  opens the chooser at that location. A missing or unreadable path
   flashes the field red for a second and keeps the menu open so you can try
   again; content errors (invalid UTF-8, NUL byte, too large) show a dialog.
-  This happens before any unsaved-changes prompt. With the path field empty,
-  Right moves focus to **Browse…**; Left returns to the field. The
+  With the path field empty, Right moves focus to **Browse…**; Left returns
+  to the field. The
   button's **Open File (Ctrl+O)** tooltip is hidden while this menu is showing.
   Each recent entry shows the file name in bold on
   the first line and its directory path in smaller, dimmed text below, ending
@@ -199,34 +196,20 @@ notes for details and workarounds.
   stored paths stay absolute. Right-clicking a recent entry copies its full path
   to the clipboard without closing the menu. Each entry has a right-aligned hide
   icon (an eye with a slash); clicking it removes just that entry immediately,
-  without
-  confirmation. While **Shift** is held, a small new-window icon appears beside
-  each recent file name, and clicking an entry opens it in a new window without
-  disturbing the current document.
-  Choosing the rest of the entry behaves like Open File.
-  The chooser is shown first; a chosen file replaces the document in the
-  current window. If the document has unsaved changes, the **Save changes?**
-  prompt says **The document has unsaved changes.** and offers
-  **Open New Window**, **Discard Changes** and **Save**; there is no Cancel
-  button, but Esc aborts the pending open. **Open New Window** leaves the
-  current document untouched. This action is unavailable in Diff Mode; use
-  **New Window** or finish the review first. A file that is already open in
-  another window is not opened a second time: that window is raised and a toast
-  says **File is already open in this window**. The requesting window also
-  shows **File is already open in another window**. This check happens
-  before any save prompt, so redirecting never replaces or discards the current
-  document. It applies to the chooser, recent entries, **Open New Window**, and
-  command-line or file-manager launches. A command-line path or a file-manager
-  launch otherwise opens a new window for each file. A newly opened or reloaded
-  document starts with the cursor and scroll position at the top.
-  Opening the file already loaded in the current window reloads it from disk.
+  without confirmation. Choosing the rest of the entry opens the file.
+  Based opens files in tabs, reusing the active tab only if it is an untouched,
+  empty untitled document. Opening another file leaves the current draft or
+  review in its tab. If the file is already open in another tab, Based selects
+  that tab. A newly opened or reloaded document starts with the cursor and
+  scroll position at the top.
+  Opening the file already loaded in the active editor tab reloads it from disk.
   A dirty document first asks **Reload from Disk?** with the body
   **The document has unsaved changes.** and offers **Cancel** or
   **Reload from Disk**. A clean document reloads when the disk
   text differs. When the disk text is identical, nothing is replaced and a
   toast says **Document is identical with its file on disk**, preserving the
-  cursor, scroll position and undo history. Reloading follows the usual
-  Convert Tabs and read-only rules.
+  cursor, scroll position and undo history. Reloading preserves literal tabs
+  and the tab's **Read Only** setting.
   Recent paths are kept in `$XDG_DATA_HOME/based/recent` (normally
   `~/.local/share/based/recent`). A missing file is removed only when the
   Open menu is used, so opening the editor does not scan the list at startup.
@@ -269,9 +252,8 @@ notes for details and workarounds.
   available in Diff Mode, so another file can be opened without disturbing the
   review.
 - Save with **Ctrl+S**, Save As with **Ctrl+Shift+S**. Successful saves clear
-  the unsaved indicator without showing a toast. Save As is unavailable
-  while Diff Mode is showing, as are New File, Open File and Rename or Move;
-  finish or close the review first. When a file that has a baseline is saved
+  the unsaved indicator without showing a toast. Save As and Rename or Move
+  are unavailable on the tab while Diff Mode is showing. When a file that has a baseline is saved
   under a new path, Based offers to copy the baseline to the new file
   (**Copy Baseline**); the original keeps its own. If the chosen path is
   already open in another window, Save As is refused with **Could not save**
@@ -298,7 +280,7 @@ notes for details and workarounds.
   Mode.
 - **Add Text from File…** (right-click menu) inserts the whole contents of a
   chosen file at the cursor or replaces the current selection. The inserted text
-  stays selected, and the whole edit is one undo step. Tabs become spaces, a
+  stays selected, and the whole edit is one undo step. Tabs are preserved, a
   leading BOM is dropped, and line endings are converted to match a document
   that uses one style. Files over 1 MiB ask for confirmation. Files over 16 MiB,
   folders and non-UTF-8 files are refused. An empty file inserts nothing. This
@@ -328,8 +310,8 @@ notes for details and workarounds.
   is one undo step. An empty replacement deletes matches; an empty search or
   zero matches disables Replace and Replace All. Matching is literal (no regex),
   case-insensitive unless **Aa** (Match Case) is active, respects **W** (Whole
-  Word), and wraps at the ends of the document. Replacement tabs become
-  spaces. Replace is disabled for read-only documents and in Diff Mode; Find
+  Word), and wraps at the ends of the document. You can paste literal tabs into
+  either field. Replace is disabled for read-only documents and in Diff Mode; Find
   remains available for read-only documents and is disabled in Diff Mode.
 - **Find in Files…** (**Ctrl+Shift+F**, main menu) opens a dialog to search
   UTF-8 text files in a folder (defaulting to the current document's folder,
@@ -349,8 +331,8 @@ notes for details and workarounds.
   open with unsaved changes, a copy of the in-memory text taken at search start
   is used instead of the disk file (marked `unsaved` beside the match count).
   Searches run asynchronously and can be stopped with **Cancel**. Each
-  matching line appears once, with a bounded preview. Clicking a bold line
-  number cycles and centers that line's matches.
+  matching line appears once, with a bounded preview that shows tabs as `→`.
+  Clicking a bold line number cycles and centers that line's matches.
   Clicking the preview opens or raises the file and checks the highlighted
   match at its original line and column, using the original search options.
   If it no longer matches, the selection is left alone. The toast says
@@ -366,22 +348,24 @@ notes for details and workarounds.
 - Toggle **Word Wrap** with **Alt+Z** or in the main menu. It starts checked in each new window.
   When off, long editor lines scroll horizontally. The setting lasts for the
   life of the window, works on read-only documents, and is disabled in Diff Mode.
-- **Edit Indentation** (right-click menu) changes the leading spaces of the
+- **Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
-  selected. Only ASCII spaces count as indentation. Each operation is one undo
-  step, keeps line breaks untouched, and is unavailable for read-only documents
-  and in Diff Mode.
-  - **Increase** (**Ctrl+]**) adds one space to every target line, including
-    truly empty ones.
-  - **Decrease** (**Ctrl+[**) removes one space from every target line only
-    when every target line has at least one leading space;
-    otherwise it changes nothing and shows no message. The empty line after a
-    file's terminating line break is ignored, but other empty lines still
+  selected. Each indented line keeps its own style. If a target line's prefix
+  mixes spaces and tabs, the command names the line and leaves the entire
+  selection or document unchanged. Each operation is one undo step, keeps line
+  breaks untouched, and is unavailable for read-only documents and in Diff Mode.
+  - **Increase** (**Ctrl+]**) adds one step to every target line, including
+    truly empty ones. A step is **Spaces per Indent** spaces or one tab. For
+    unindented lines, it uses the app's **Indentation Character**.
+  - **Decrease** (**Ctrl+[**) removes one step only if every participating
+    line has enough indentation; otherwise it silently does nothing. The
+    empty line after a final line break is ignored; other empty lines
     participate.
-  - **Double** (**Ctrl+Shift+]**) doubles the leading spaces and **Halve**
-    (**Ctrl+Shift+[**) halves them. Double does nothing (with a toast) if every
+  - **Double** (**Ctrl+Shift+]**) doubles the count of leading spaces or tabs
+    and **Halve** (**Ctrl+Shift+[**) halves it. Double does nothing (with a toast) if every
     target line has no indentation; Halve does the same, and also refuses if any
-    target line has an odd number of leading spaces, naming the first such line.
+    target line has an odd number of leading spaces or tabs, naming the first
+    such line. A single tab cannot be halved.
 - **Trim Whitespace** (right-click menu) has four operations on the lines the
   selection touches, or on the whole document when nothing is selected. A blank
   line is empty or contains only spaces and tabs. Each item is greyed out when
@@ -414,27 +398,27 @@ notes for details and workarounds.
   (for example `Sel: 1,234 bytes, 4 lines`); a selection that ends at the very
   start of a line does not count that line. When the whole document is
   selected, `Sel:` reads `All` instead of the counts.
-  A green `■` left of the line-ending field means the document has no trailing
-  whitespace; it turns yellow when any line ends in spaces or tabs, and red when
-  any line contains only spaces or tabs (a non-empty blank line). Red takes
-  precedence, but a non-empty blank line is also trailing whitespace, so
-  holding Alt while the square is red shows the yellow state. The yellow tooltip
-  is **Find trailing whitespace**; the red tooltip is **Find non-empty blank
-  line**. Clicking a yellow square selects the next trailing-whitespace
-  run; clicking a red square selects the whole content of the next non-empty blank
-  line. Both scroll the result onscreen, focus the editor and wrap at the end of
-  the document; repeated clicks advance through the document. Clicking a green
-  square does nothing. Both finds work in read-only documents and do nothing in
-  Diff Mode. When the document has a baseline that differs from its live
-  content, a yellow `▲` appears to the left of the whitespace square (separated
-  by a space) with the tooltip **Compare with baseline**; clicking it enters
-  Diff Mode.
+  The whitespace indicator shows the highest applicable condition, in this
+  order: red `◪` (**Find mixed indentation**), yellow `◪` (**Find mixed
+  whitespace**), red `■` (**Find non-empty blank line**), yellow `■` (**Find
+  trailing whitespace**). A green `■` means **No whitespace issues** and does
+  nothing when clicked. Mixed whitespace is any contiguous run containing
+  both ASCII spaces and tabs; mixed indentation is a mixed run at the start
+  of a line.
+  Click to select the next applicable range, scrolling into view and wrapping
+  at the end. If exactly one lower-priority find is available, hold Alt to
+  switch the indicator to it and click. If two or more are available, holding
+  Alt opens a popover listing all applicable finds in priority order, each
+  with its indicator symbol. Clicking a row runs the find and leaves the
+  popover open. Release Alt to close it. All four finds work in read-only
+  documents and do nothing in Diff Mode.
+  When the document has a baseline that differs from its live content, a
+  yellow `▲` appears to the left of the whitespace indicator with the
+  tooltip **Compare with baseline**; clicking it enters Diff Mode.
   Clicking the line-ending field
   opens the Windows (CRLF) / Unix (LF) conversion choices, clicking the mode
-  field (`INS`, `OVR` or `RO`) opens a checkable **Read Only** choice (unlocking a file that
-  contains tabs asks the Convert Tabs question first; **Yes** converts them to spaces and
-  marks the document dirty, and the conversion is not an undo step, so Ctrl+Z cannot bring
-  the tabs back—reload the file to return to the tabbed text). A blocked edit
+  field (`INS`, `OVR` or `RO`) opens **Read Only**. Locking and unlocking do
+  not change the text. A blocked edit
   in the read-only editor opens the same popover and outlines the **Read Only**
   entry in yellow without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking the mode field
@@ -445,21 +429,19 @@ notes for details and workarounds.
   first second instead of `0 seconds ago`. Opening, reloading, or successfully
   saving hides the field until the next edit. This includes scratchpad
   autosaves that save changes. **Save a Copy…** leaves the timer in place.
-- Based has a **no tab characters** policy. Opening a file that contains
-  tabs shows a **Convert Tabs** prompt with **Cancel**, **Yes** (red), and
-  **No (Read Only)** (blue, the default for Enter). **Yes** replaces each tab with one
-  space (the document opens with unsaved changes), **No (Read Only)** opens the
-  file unchanged with editing disabled (`RO` in the status bar), and **Cancel**
-  aborts the open (also with Esc). The same prompt appears when **Reload from Disk** finds tabs
-  in a changed file (Cancel there keeps the current text, and the
-  external-change prompt does not return until the file changes again). If a
-  file gains tabs between that check and the actual reload, it opens read-only
-  instead. Tabs in pasted or
-  dropped text are converted to spaces automatically. The **Tab** key inserts
-  one space (in overwrite mode it overwrites the next character with a space
-   instead), or indents each selected non-blank line by one space.
-   **Shift+Tab** removes one leading space from the selected lines (or the
-   current line when nothing is selected).
+- **Literal tabs:** Files containing tabs open normally, and tabs are preserved
+  on save and in pasted or dropped text. With no selection, **Tab** inserts
+  **Spaces per Indent** spaces (two by default) in Space mode, or one literal
+  tab in Tab mode. In overwrite mode the insertion replaces the next character
+  on the line, if there is one.
+  **Tab** indents each touched line in a selection, skipping truly empty lines.
+  **Shift+Tab** removes up to one indentation step from each touched line,
+  or from the current line if nothing is selected. These operations keep each
+  line's indentation style and refuse a prefix that mixes spaces and tabs,
+  just like **Edit Indentation**. With **Auto Indentation** enabled, **Enter**
+  copies the preceding line's indentation, including literal tabs. To type
+  tabs in a Makefile, choose **Tab** under **Manage App… → Behavior →
+  Indentation Character**.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
   subtitle. Click the blue version pill to copy the version number.
   Below it are a short description, the release date, the copyright
@@ -508,8 +490,7 @@ notes for details and workarounds.
 - On window focus and before entering Diff Mode, a new modification timestamp
   triggers a comparison with the last saved text. If the bytes are identical,
   Based remembers the timestamp without prompting. Otherwise, it offers to
-  reload or keep the in-memory draft. Reloading follows the no-tab policy
-  described above.
+  reload or keep the in-memory draft.
   The focus check also works in Diff Mode. Reloading returns to the editor
   and discards unconfirmed review changes, without changing the saved baseline.
   The dialog requires **Reload from Disk** or **Keep Current Text**; Esc and
@@ -600,9 +581,8 @@ editor; with nothing accepted it returns immediately. **Left** is the undo key.
 Closing the window asks the same before discarding uncommitted in-memory hunks,
 without touching the last confirmed baseline; a dirty live document still gets
 the usual save prompt first. Quit prompts every affected window at once.
-New File and Open File are disabled while Diff Mode is showing, so accepted
-changes cannot be discarded by opening another file; their header buttons also
-lose their shortcut tooltips. Use **New Window** or finish the review first.
+New File and Open File remain available in Diff Mode. They work in other tabs
+and leave the current review intact.
 
 Line-level changes are highlighted as background tags and word-level changes
 within changed lines get an additional highlight. Adjacent word differences
@@ -705,6 +685,10 @@ hunks stable instead of re-aligning distant repeated lines. Navigation positions
 the panes at the newly selected hunk before switching back. There is no fade or
 opacity mask.
 
+The full and inspection panes use the same **Tab Width** as the editor.
+Diff panes mark literal tabs so they can be distinguished from spaces.
+The mark is display-only.
+
 The right-aligned **Confirm** retains its save behavior. A partial Confirm
 preserves inspection and the selected change, then becomes **Back**. After
 returning to full diff it becomes **Close**.
@@ -748,15 +732,22 @@ Changes apply immediately and are remembered.
 
 - **Remember open tabs** (off by default): after a completed quit, reopen
   files and scratchpads in tab order and select the previously active tab if
-  it is available. Files reopen from disk. Files containing tab characters
-  reopen read-only. Untitled drafts, undo history, and Diff Mode state are
-  not restored. Unavailable items are skipped; if no saved tab can be
+   it is available. Files reopen from disk. Untitled drafts, undo history, and
+   Diff Mode state are not restored. Unavailable items are skipped; if no saved tab can be
   reopened, Based starts with a fresh Untitled tab. A file opened from the
   command line or file manager takes focus when it opens.
 - **Remember sidebar state** (off by default): restore the Folder Sidebar's
   folder, whether it was open or collapsed, and its width. Expanded branches
   and selection are not restored. A folder opened from the command line or
-  file manager takes precedence over the remembered folder.
+   file manager takes precedence over the remembered folder.
+- **Auto Indentation** (on by default): **Enter** copies the previous line's
+  indentation into the new line. Turn it off to insert only a line break.
+- **Indentation Character** (**Space** by default): sets whether the Tab key
+  inserts spaces or one literal tab.
+- **Spaces per Indent** (2 by default, range 1–32): sets how many spaces a
+  Tab keypress inserts in Space mode and the step for space-indented lines.
+- **Tab Width** (2 by default, range 1–32): sets the columns between tab stops
+  in the editor and both Diff Mode views. It affects display only.
 - **Scratchpad autosave**: choose **After 1 second**, **After 5 seconds**
   (default), **After 60 seconds**, or **On close or quit**. The delay runs
   after the last edit. **Ctrl+S**, closing the scratchpad, and quitting always
@@ -1220,13 +1211,13 @@ Only run scripts you trust.
 - Scripts run asynchronously; click **Cancel** while running to stop the script
   process group. A background process cannot keep the run waiting indefinitely
   just by holding an output pipe open.
-- On exit status 0, `stdout` opens in the current window if it is empty and
-  untitled, or in a new editor window otherwise, with a timestamped unsaved
+- On exit status 0, `stdout` opens in the active tab if it is empty and
+  untitled, or in a new tab otherwise, with a timestamped unsaved
   title (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
-  a non-empty output window without saving prompts **Save changes?** like any
-  other unsaved document. If `stdout` contains tab characters, the window opens
-  read-only under Based's no-tab policy. The first non-empty `stderr` line
-  is shown as a summary toast unless a large-output or tab warning takes precedence.
+  a non-empty output tab without saving prompts **Save changes?** like any
+  other unsaved document. The output is editable and tabs are preserved.
+  The first non-empty `stderr` line is shown as a summary toast unless a
+  large-output warning takes precedence.
 - Output must be valid UTF-8, contain no NUL bytes, and stay within Based's
   16 MiB document limit (output over 1 MiB shows a warning toast).
 - On a non-zero exit status or output validation error, the Run Script dialog

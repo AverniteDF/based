@@ -178,22 +178,6 @@ fn gtk_window_smoke() {
         app.accels_for_action("win.indent-halve").as_slice(),
         ["<Shift><Control>bracketleft", "<Shift><Control>braceleft"]
     );
-    let convert_tabs = super::file_actions::convert_tabs_dialog();
-    assert_eq!(convert_tabs.default_response().as_deref(), Some("no"));
-    assert_eq!(convert_tabs.close_response().as_str(), "cancel");
-    assert_eq!(
-        convert_tabs.response_appearance("no"),
-        adw::ResponseAppearance::Suggested
-    );
-    assert_eq!(
-        convert_tabs.response_appearance("yes"),
-        adw::ResponseAppearance::Destructive
-    );
-    assert_eq!(
-        convert_tabs.response_appearance("cancel"),
-        adw::ResponseAppearance::Default
-    );
-
     let dir = test_dir();
     // Baselines go to a temporary store, never the real one.
     let store = SnapshotStore::at(dir.join("store"));
@@ -204,10 +188,12 @@ fn gtk_window_smoke() {
     trim_whitespace_scenario(&app, &store);
     gutter_selection_scenario(&app, store.clone());
     editing_scenario(&app, &dir, &store);
+    literal_tabs_scenario(&app, &dir, &store);
     read_only_warning_scenario(&app, &store);
     review_button_follows_text_scenario(&app, &dir, &store);
     indentation_scenario(&app, &dir, &store);
     trailing_whitespace_scenario(&app, &dir, &store);
+    mixed_whitespace_scenario(&app, &store);
     clipboard_scenario(&app, &dir, &store);
     title_menu_scenario(&app, &dir, &store);
     tab_menu_scenario(&app, &dir, &store);
@@ -1568,10 +1554,6 @@ fn gobject_cycles_scenario() {
     // Status indicators: the click gestures must not keep their host labels alive.
     let bar = crate::ui::status_bar::StatusBar::editor();
     bar.set_baseline_diff_action("win.enter-diff");
-    bar.set_dot_actions(
-        "win.find-next-trailing-whitespace",
-        "win.find-next-non-empty-blank-line",
-    );
     let diff = find_widget_with_class(bar.root.upcast_ref::<gtk::Widget>(), "baseline-diff")
         .expect("baseline diff indicator");
     let dot = find_widget_with_class(bar.root.upcast_ref::<gtk::Widget>(), "trailing-dot")
@@ -1588,7 +1570,7 @@ fn gobject_cycles_scenario() {
     assert!(weak.upgrade().is_none(), "the status dot must be released");
 
     // Diff line numbers: the query handler must not keep its renderer alive.
-    let page = crate::ui::diff_page::DiffPage::new();
+    let page = crate::ui::diff_page::DiffPage::new(crate::core::behavior::DEFAULT_TAB_WIDTH);
     let weak = page.left_renderer_weak();
     drop(page);
     assert!(
@@ -2205,7 +2187,7 @@ fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     let assert_plain_text = |window: &Rc<AppWindow>| {
         assert!(window.active_tab().editor_buffer.language().is_none());
         assert!(!window.active_tab().editor_buffer.is_highlight_syntax());
-        for view in window.ensure_diff_for_test().copy_views() {
+        for view in window.ensure_diff_for_test().views() {
             let buffer = view.buffer().downcast::<sourceview5::Buffer>().unwrap();
             assert!(buffer.language().is_none());
             assert!(!buffer.is_highlight_syntax());
@@ -3455,9 +3437,10 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     window.window.present();
     window.open_path_in_tab(&file, false);
     let original = window.active_tab();
+    let existing_diff = window.ensure_diff_for_test();
     window.open_scratchpad(Scratchpad::Blue);
     let pad = window.active_tab();
-    pad.editor_buffer.insert_at_cursor("notes");
+    pad.editor_buffer.insert_at_cursor("notes\twith tabs");
     assert!(pad.scratchpad_save_timer.borrow().is_some());
 
     window
@@ -3479,9 +3462,58 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         assert!(!switch.is_active());
         switch.set_active(true);
     }
+    let auto_indent = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| row.title() == "Auto Indentation")
+        .unwrap();
+    assert!(auto_indent.is_active());
+    assert!(original.editor_view.is_auto_indent());
+    auto_indent.set_active(false);
+    assert!(!original.editor_view.is_auto_indent());
+    assert!(!pad.editor_view.is_auto_indent());
+    let tab_width = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
+        .find(|row| row.title() == "Tab Width")
+        .unwrap();
+    assert_eq!(tab_width.value(), 2.0);
+    tab_width.set_value(8.0);
+    assert_eq!(original.editor_view.tab_width(), 8);
+    assert_eq!(pad.editor_view.tab_width(), 8);
+    assert!(
+        existing_diff
+            .views()
+            .iter()
+            .all(|view| view.tab_width() == 8)
+    );
+    assert!(!Behavior::load(&settings_path).auto_indentation);
+    assert_eq!(Behavior::load(&settings_path).tab_width, 8);
+    let spaces = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
+        .find(|row| row.title() == "Spaces per Indent")
+        .unwrap();
+    assert_eq!(spaces.value(), 2.0);
+    spaces.set_value(3.0);
+    assert_eq!(Behavior::load(&settings_path).spaces_per_indent, 3);
+    assert_eq!(pad.editor_view.tab_width(), 8);
+    let character = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .find(|row| row.title() == "Indentation Character")
+        .unwrap();
+    assert_eq!(character.selected(), 0);
+    character.set_selected(1);
+    assert!(!pad.editor_view.is_insert_spaces_instead_of_tabs());
+    assert_eq!(
+        Behavior::load(&settings_path).indentation_character,
+        crate::core::indent::IndentStyle::Tabs
+    );
     let autosave = rows
         .iter()
-        .find_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .filter_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .find(|row| row.title() == "Scratchpad autosave")
         .unwrap();
     assert_eq!(autosave.selected(), 1);
     autosave.set_selected(2);
@@ -3524,7 +3556,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert_eq!(layout.active, Some(1));
     assert_eq!(layout.sidebar.as_ref().unwrap().width, 312);
 
-    std::fs::write(&with_tabs, "literal\ttab").unwrap();
+    std::fs::write(&with_tabs, "target:\n\tliteral\ttab\n").unwrap();
     std::fs::remove_file(&missing).unwrap();
     let reopened = make_window();
     reopened.restore_session(false);
@@ -3534,15 +3566,21 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         reopened.active_tab().scratchpad.get(),
         Some(Scratchpad::Blue)
     );
-    assert_eq!(reopened.active_tab().current_text(), "notes");
+    assert_eq!(reopened.active_tab().current_text(), "notes\twith tabs");
+    assert!(reopened.active_tab().editor_view.is_editable());
+    let restored_tab = reopened.tab_for_open_path(&with_tabs).unwrap();
+    assert!(restored_tab.editor_view.is_editable());
+    assert!(!restored_tab.editor_view.is_insert_spaces_instead_of_tabs());
+    assert!(!restored_tab.editor_view.is_auto_indent());
+    assert_eq!(restored_tab.editor_view.tab_width(), 8);
     assert!(
         reopened
-            .tab_for_open_path(&with_tabs)
-            .unwrap()
-            .flags
-            .read_only
-            .get()
+            .ensure_diff_page(&restored_tab)
+            .views()
+            .iter()
+            .all(|view| view.tab_width() == 8)
     );
+    assert_eq!(restored_tab.current_text(), "target:\n\tliteral\ttab\n");
     assert_eq!(reopened.explorer.root_folder(), Some(folder));
     assert!(!reopened.explorer.root.is_visible());
     assert_eq!(reopened.paned.position(), 312);
@@ -4616,7 +4654,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(editor.current_text(), "Cat dog CAT\né 猫 é\n");
     undo_editor(&editor);
 
-    // Character offsets, tab conversion and replacement containing the query.
+    // Character offsets, literal tabs and replacement containing the query.
     editor.active_tab().search_entry.set_text("é");
     editor
         .active_tab()
@@ -4624,11 +4662,22 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .replacement
         .set_text("é\t猫");
     all.activate(None);
-    assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 猫 é 猫\n");
+    assert_eq!(editor.current_text(), "Cat cat CAT\né\t猫 猫 é\t猫\n");
+    editor.active_tab().search_entry.set_text("\t猫");
+    editor
+        .active_tab()
+        .search_controls
+        .replacement
+        .set_text("\t犬");
+    buffer.select_range(&buffer.iter_at_offset(13), &buffer.iter_at_offset(15));
+    one.activate(None);
+    assert_eq!(editor.current_text(), "Cat cat CAT\né\t犬 猫 é\t猫\n");
+    undo_editor(&editor);
     undo_editor(&editor);
     assert_eq!(editor.current_text(), "Cat cat CAT\né 猫 é\n");
 
     // Empty replacement deletes; a non-match selection is never replaced.
+    editor.active_tab().search_entry.set_text("é");
     editor.active_tab().search_controls.replacement.set_text("");
     all.activate(None);
     assert_eq!(editor.current_text(), "Cat cat CAT\n 猫 \n");
@@ -4975,29 +5024,108 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.window.destroy();
 }
 
+fn literal_tabs_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    use gtk::gdk::{Key, ModifierType as Mod};
+
+    let original = "all:\n\t\techo ok\n";
+    let edited = "all:\n\techo ok\n";
+    let path = dir.join("Makefile");
+    std::fs::write(&path, original).unwrap();
+    let window = AppWindow::with_store(app, store.clone());
+    window.open_path_in_tab(&path, false);
+    let tab = window.active_tab();
+    assert!(window.window.visible_dialog().is_none());
+    assert!(tab.editor_view.is_editable());
+    assert!(!tab.flags.dirty.get());
+    assert_eq!(tab.current_text(), original);
+    assert!(tab.editor_view.is_insert_spaces_instead_of_tabs());
+    window.create_baseline();
+    window
+        .apply_behavior(Behavior {
+            indentation_character: crate::core::indent::IndentStyle::Tabs,
+            ..Behavior::default()
+        })
+        .unwrap();
+    assert!(!tab.editor_view.is_insert_spaces_instead_of_tabs());
+    assert!(!tab.flags.dirty.get());
+
+    let buffer = &tab.editor_buffer;
+    buffer.place_cursor(&buffer.iter_at_line(1).unwrap());
+    let keys = named_key_controller(tab.editor_view.upcast_ref(), "based-tab-editing-keys");
+    let press =
+        |key: Key, mods: Mod| keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods]);
+    assert!(press(Key::ISO_Left_Tab, Mod::SHIFT_MASK));
+    assert_eq!(tab.current_text(), edited);
+    assert!(press(Key::Tab, Mod::empty()));
+    assert_eq!(tab.current_text(), original);
+    undo_editor(&window);
+    assert_eq!(tab.current_text(), edited);
+    tab.editor_view.activate_action("text.redo", None).unwrap();
+    assert_eq!(tab.current_text(), original);
+    undo_editor(&window);
+    window.save_then(None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+    window.enter_diff();
+    let diff = window.diff();
+    for view in diff.views() {
+        assert_eq!(view.tab_width(), tab.editor_view.tab_width());
+    }
+    window.focus_relative(1);
+    diff.inspect_button.emit_clicked();
+    assert!(tab.is_inspecting());
+    let live = diff.active_left_view().buffer();
+    live.select_range(&live.start_iter(), &live.end_iter());
+    assert!(
+        crate::ui::diff_page::selected_text(&live)
+            .unwrap()
+            .contains("\techo ok")
+    );
+    window.accept_focused();
+    assert!(window.has_accepted_diff());
+    window.undo_accept();
+    assert!(!window.has_accepted_diff());
+    window.accept_focused();
+    diff.exit_button.emit_clicked();
+    assert_eq!(
+        store
+            .read_for_canonical(&path.canonicalize().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some(edited)
+    );
+
+    let changed = "all:\n\techo changed\n";
+    std::fs::write(&path, changed).unwrap();
+    window.open_path_in_tab(&path, true);
+    assert!(window.window.visible_dialog().is_none());
+    assert_eq!(tab.current_text(), changed);
+    assert!(!tab.flags.dirty.get());
+    assert!(!tab.editor_view.is_insert_spaces_instead_of_tabs());
+    window.window.destroy();
+}
+
 fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
-    // No-tab policy. Inserted tabs become spaces, Tab edits with spaces
-    // (overwriting in overwrite mode), selections indent and outdent, and
-    // programmatic loads keep tabs for read-only documents.
+    // Literal tabs survive insertion even when the Tab key is set to spaces.
     let editor = AppWindow::with_store(app, store.clone());
     let buffer = editor.active_tab().editor_buffer.clone();
     editor.set_editor_text("ab\ncd\n");
     buffer.place_cursor(&buffer.start_iter());
     buffer.insert_at_cursor("x\ty");
-    assert_eq!(editor.current_text(), "x yab\ncd\n");
+    assert_eq!(editor.current_text(), "x\tyab\ncd\n");
 
     buffer.place_cursor(&buffer.start_iter());
     editor.press_tab(false);
-    assert_eq!(editor.current_text(), " x yab\ncd\n");
+    assert_eq!(editor.current_text(), "  x\tyab\ncd\n");
     editor.active_tab().editor_view.set_overwrite(true);
     editor.press_tab(false);
-    assert_eq!(editor.current_text(), "   yab\ncd\n");
+    assert_eq!(editor.current_text(), "    \tyab\ncd\n");
     editor.active_tab().editor_view.set_overwrite(false);
 
     editor.set_editor_text("a\n\nb\n");
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
     editor.press_tab(false);
-    assert_eq!(editor.current_text(), " a\n\n b\n");
+    assert_eq!(editor.current_text(), "  a\n\n  b\n");
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
     editor.press_tab(true);
     assert_eq!(editor.current_text(), "a\n\nb\n");
@@ -5021,77 +5149,15 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     assert!(editor.active_tab().editor_view.is_editable());
     assert_eq!(toggle.state().unwrap().get::<bool>(), Some(false));
 
-    // Unlocking tabs only succeeds after Yes; No and Cancel keep the lock.
-    for response in ["no", "cancel", "yes"] {
-        editor.set_editor_text("a\tb\n");
-        buffer.place_cursor(&buffer.iter_at_offset(2));
-        editor.set_read_only(true);
-        toggle.activate(None);
-        let dialog = editor
-            .window
-            .visible_dialog()
-            .unwrap()
-            .downcast::<adw::AlertDialog>()
-            .unwrap();
-        dialog.emit_by_name::<()>("response", &[&response]);
-        let context = gtk::glib::MainContext::default();
-        for _ in 0..100 {
-            if !context.pending() {
-                break;
-            }
-            context.iteration(false);
-        }
-        let unlocked = response == "yes";
-        assert_eq!(editor.active_tab().editor_view.is_editable(), unlocked);
-        assert_eq!(toggle.state().unwrap().get::<bool>(), Some(!unlocked));
-        assert_eq!(
-            editor.current_text(),
-            if unlocked { "a b\n" } else { "a\tb\n" }
-        );
-        if unlocked {
-            assert_eq!(buffer.cursor_position(), 2);
-            assert!(editor.active_tab().flags.dirty.get());
-        }
-    }
-
-    // The unlock conversion is programmatic, like opening with Yes: it adds
-    // no undo step, so Ctrl+Z cannot leave a no-op step or run the tab filter.
-    let unlock = AppWindow::with_store(app, store.clone());
-    unlock.set_editor_text("a\tb\n");
-    unlock
-        .active_tab()
-        .editor_buffer
-        .place_cursor(&unlock.active_tab().editor_buffer.iter_at_offset(2));
-    unlock.set_read_only(true);
-    unlock.last_toast.take();
-    unlock
-        .window
-        .lookup_action("read-only")
-        .unwrap()
-        .activate(None);
-    wait_for(|| unlock.window.visible_dialog().is_some());
-    let dialog = unlock
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    dialog.emit_by_name::<()>("response", &[&"yes"]);
-    wait_for(|| unlock.active_tab().editor_view.is_editable());
-    assert_eq!(unlock.current_text(), "a b\n");
-    assert_eq!(unlock.active_tab().editor_buffer.cursor_position(), 2);
-    assert!(unlock.active_tab().flags.dirty.get());
-    assert!(
-        !unlock.active_tab().editor_history_availability().0,
-        "the unlock conversion must not add an undo step"
-    );
-    undo_editor(&unlock);
-    assert_eq!(unlock.current_text(), "a b\n");
-    assert!(
-        unlock.last_toast.borrow().is_none(),
-        "undo must not run the tab filter"
-    );
-    unlock.window.destroy();
+    editor.set_editor_text("a\tb\n");
+    buffer.place_cursor(&buffer.iter_at_offset(2));
+    toggle.activate(None);
+    toggle.activate(None);
+    assert!(editor.active_tab().editor_view.is_editable());
+    assert!(editor.window.visible_dialog().is_none());
+    assert_eq!(editor.current_text(), "a\tb\n");
+    assert_eq!(buffer.cursor_position(), 2);
+    assert!(!editor.active_tab().editor_history_availability().0);
 
     // EOL conversion: mixed text becomes uniform, as one undo step, and
     // a read-only document is refused.
@@ -5146,8 +5212,10 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     buffer.insert_at_cursor("\n");
     assert_eq!(editor.current_text(), "a\r\nb\r\n\r\n");
     buffer.place_cursor(&buffer.end_iter());
-    buffer.insert_at_cursor("x\ny");
-    assert_eq!(editor.current_text(), "a\r\nb\r\n\r\nx\r\ny");
+    let clipboard = editor.window.clipboard();
+    clipboard.set_text("x\t\ny");
+    buffer.paste_clipboard(&clipboard, None, true);
+    wait_for(|| editor.current_text() == "a\r\nb\r\n\r\nx\t\r\ny");
     editor.set_editor_text("a\nb\n");
     editor
         .active_tab()
@@ -5209,10 +5277,10 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     ibuf.select_range(&ibuf.iter_at_offset(5), &ibuf.iter_at_offset(13));
     std::fs::write(&source, "é\t猫").unwrap();
     inserter.insert_file(&source);
-    assert_eq!(inserter.current_text(), "keep é 猫 keep\n");
+    assert_eq!(inserter.current_text(), "keep é\t猫 keep\n");
     let (start, end) = ibuf.selection_bounds().unwrap();
     assert_eq!((start.offset(), end.offset()), (5, 8));
-    assert_eq!(ibuf.text(&start, &end, true).as_str(), "é 猫");
+    assert_eq!(ibuf.text(&start, &end, true).as_str(), "é\t猫");
     assert_eq!(ibuf.cursor_position(), end.offset());
     undo_editor(&inserter);
     assert_eq!(inserter.current_text(), "keep SELECTED keep\n");
@@ -5270,6 +5338,118 @@ fn click_trailing_dot(dot: &gtk::Label) {
     gesture.emit_by_name::<()>("released", &args);
 }
 
+fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
+    use gtk::gdk::{Key, ModifierType as Mod};
+
+    let window = AppWindow::with_store(app, store.clone());
+    let original = window.active_tab();
+    let indicator = original.status.trailing_label().unwrap();
+    let menu = original.status.whitespace_popover();
+    window.window.present();
+    wait_for(|| indicator.is_mapped());
+    window.set_editor_text("é \tgo\n");
+    window.update_status();
+    assert_eq!(indicator.text(), "◪");
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed whitespace")
+    );
+
+    let keys = named_key_controller(window.window.upcast_ref(), "based-alt-indicator");
+    let press = |key: Key| keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &Mod::ALT_MASK]);
+    let release =
+        |key: Key| keys.emit_by_name::<()>("key-released", &[&key, &0u32, &Mod::ALT_MASK]);
+    assert!(!press(Key::Alt_L));
+    assert!(!menu.get_visible());
+    release(Key::Alt_L);
+
+    // One buried action switches the indicator without opening the popover.
+    window.set_editor_text("\t é \tgo");
+    window.update_status();
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed indentation")
+    );
+    let buffer = &original.editor_buffer;
+    buffer.place_cursor(&buffer.start_iter());
+    click_trailing_dot(indicator);
+    assert_eq!(original.selection_offsets(), Some((0, 2)));
+    assert!(!press(Key::Alt_L));
+    assert!(!menu.get_visible());
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed whitespace")
+    );
+    click_trailing_dot(indicator);
+    assert_eq!(original.selection_offsets(), Some((3, 5)));
+    release(Key::Alt_L);
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed indentation")
+    );
+
+    // All four conditions coexist; the popover lists each applicable action.
+    let text = "\t é \tgo\t \n \n";
+    window.set_editor_text(text);
+    window.set_read_only(true);
+    window.update_status();
+    buffer.place_cursor(&buffer.iter_at_offset(2));
+    assert!(!press(Key::Alt_L));
+    assert!(!press(Key::Alt_R));
+    release(Key::Alt_L);
+    assert!(menu.get_visible());
+    let rows: Vec<_> = widgets(&menu.clone().upcast())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+        .filter(|row| row.get_visible())
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .map(|row| {
+                let content = row.child().unwrap();
+                let glyph = content
+                    .first_child()
+                    .unwrap()
+                    .downcast::<gtk::Label>()
+                    .unwrap();
+                let text = glyph
+                    .next_sibling()
+                    .unwrap()
+                    .downcast::<gtk::Label>()
+                    .unwrap();
+                assert_eq!(text.xalign(), 0.0);
+                format!("{} {}", glyph.text(), text.text())
+            })
+            .collect::<Vec<_>>(),
+        [
+            "◪ Find mixed indentation",
+            "◪ Find mixed whitespace",
+            "■ Find non-empty blank line",
+            "■ Find trailing whitespace"
+        ]
+    );
+    rows[1].emit_clicked();
+    assert!(menu.get_visible());
+    assert_eq!(original.selection_offsets(), Some((3, 5)));
+    rows[1].emit_clicked();
+    assert!(menu.get_visible());
+    assert_eq!(original.selection_offsets(), Some((7, 9)));
+    assert_eq!(original.current_text(), text);
+    release(Key::Alt_R);
+    assert!(!menu.get_visible());
+    assert!(!press(Key::Alt_L));
+    assert!(menu.get_visible());
+    release(Key::Alt_L);
+    assert!(!menu.get_visible());
+    assert!(!press(Key::Alt_L));
+    window.new_tab_and_select();
+    assert!(!menu.get_visible());
+    window.tab_view.set_selected_page(original.page());
+    assert!(!menu.get_visible());
+    release(Key::Alt_L);
+    window.window.destroy();
+}
+
 fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
     let buffer = window.active_tab().editor_buffer.clone();
@@ -5289,10 +5469,7 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
     assert_eq!(dot.text(), "■");
     assert!(dot.has_css_class("trailing-clean"));
     assert!(!dot.has_css_class("trailing-dirty"));
-    assert_eq!(
-        dot.tooltip_text().as_deref(),
-        Some("No trailing whitespace")
-    );
+    assert_eq!(dot.tooltip_text().as_deref(), Some("No whitespace issues"));
     assert!(!find.is_enabled());
     assert!(!find_blank.is_enabled());
     buffer.place_cursor(&buffer.start_iter());
@@ -5302,7 +5479,7 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
     assert!(buffer.selection_bounds().is_none());
 
     // A yellow dot enables find. Clicking selects the next run and wraps.
-    window.set_editor_text("one \ntwo \t\n");
+    window.set_editor_text("one \ntwo\t\t\n");
     window.update_status();
     assert!(dot.has_css_class("trailing-dirty"));
     assert!(!dot.has_css_class("trailing-clean"));
@@ -5321,7 +5498,7 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
 
     click_trailing_dot(&dot);
     let (start, end) = buffer.selection_bounds().unwrap();
-    assert_eq!(buffer.text(&start, &end, true).as_str(), " \t");
+    assert_eq!(buffer.text(&start, &end, true).as_str(), "\t\t");
 
     click_trailing_dot(&dot);
     let (start, end) = buffer.selection_bounds().unwrap();
@@ -5436,6 +5613,12 @@ fn trailing_whitespace_scenario(app: &adw::Application, dir: &Path, store: &Snap
 
 fn indentation_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let window = AppWindow::with_store(app, store.clone());
+    window
+        .apply_behavior(Behavior {
+            spaces_per_indent: 1,
+            ..Behavior::default()
+        })
+        .unwrap();
     let increase = window
         .window
         .lookup_action("indent-increase-include-empty")
@@ -8356,10 +8539,10 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     };
     window.open_script_output_tab("tabbed-2026-11-22-090000.txt".to_string(), tabbed);
     assert_eq!(window.tab_view.n_pages(), 2);
-    assert!(window.active_tab().flags.read_only.get());
+    assert!(window.active_tab().editor_view.is_editable());
     assert_eq!(
         window.window.title().as_deref(),
-        Some("●  tabbed-2026-11-22-090000.txt (Read-Only)")
+        Some("●  tabbed-2026-11-22-090000.txt")
     );
     assert_eq!(window.current_text(), "col1\tcol2\n");
 
@@ -8467,24 +8650,14 @@ fn find_in_files_jump_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert_eq!(window.active_tab().editor_buffer.cursor_position(), 0);
     assert!(window.open_search_match(&stale_file, jump(2, 0, "needle")));
 
-    // Tabbed file: Convert Tabs changes the buffer so the original tabbed match becomes stale.
+    // A tab in the match remains literal when the file is opened and selected.
     assert!(!window.open_search_match(&tabbed, jump(1, 0, "needle\tphrase")));
     assert_eq!(stale.get(), 2);
-    wait_for(|| window.window.visible_dialog().is_some());
-    let dialog = window.window.visible_dialog().unwrap();
-    find_response_button(dialog.upcast_ref(), "Yes")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert_eq!(window.current_text(), "needle phrase\n");
-    assert_eq!(stale.get(), 3);
-    assert!(
-        window
-            .active_tab()
-            .editor_buffer
-            .selection_bounds()
-            .is_none()
-    );
+    assert!(window.window.visible_dialog().is_none());
+    assert_eq!(window.current_text(), "needle\tphrase\n");
+    let buffer = &window.active_tab().editor_buffer;
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "needle\tphrase");
 
     window.window.destroy();
 }
