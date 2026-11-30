@@ -11,7 +11,7 @@ use crate::ui::{
 };
 
 pub(super) struct FontControls {
-    pub root: gtk::Box,
+    pub group: adw::PreferencesGroup,
     family: gtk::Entry,
     size: gtk::SpinButton,
 }
@@ -57,10 +57,7 @@ impl FontControls {
 
 pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     let current = theme::appearance();
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let list = gtk::ListBox::new();
-    list.add_css_class("boxed-list");
-    list.set_selection_mode(gtk::SelectionMode::None);
+    let group = adw::PreferencesGroup::builder().title("Fonts").build();
 
     let family = gtk::Entry::new();
     family.set_text(current.font_family());
@@ -73,7 +70,7 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     family_row.set_subtitle("First installed family is used");
     family_row.add_suffix(&family);
     family_row.set_activatable_widget(Some(&family));
-    list.append(&family_row);
+    group.add(&family_row);
 
     let size = gtk::SpinButton::with_range(MIN_FONT_SIZE_PT as f64, MAX_FONT_SIZE_PT as f64, 1.0);
     size.set_digits(0);
@@ -86,14 +83,13 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     size_row.set_subtitle("Editor, diff panes and line numbers");
     size_row.add_suffix(&size);
     size_row.set_activatable_widget(Some(&size));
-    list.append(&size_row);
-    root.append(&list);
+    group.add(&size_row);
 
     let apply = gtk::Button::with_label("Apply Font");
     apply.add_css_class("suggested-action");
     apply.set_halign(gtk::Align::End);
     let fields = FontControls {
-        root: root.clone(),
+        group: group.clone(),
         family: family.clone(),
         size: size.clone(),
     };
@@ -163,6 +159,6 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
         let apply_font = apply_font.clone();
         family.connect_activate(move |_| apply_font());
     }
-    root.append(&apply);
+    group.add(&apply);
     fields
 }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use adw::prelude::*;
 
-use super::cleanup_dialog::CleanupPage;
+use super::cleanup_dialog::settings_page;
 use crate::core::{appearance::Appearance, themes};
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
@@ -24,16 +24,9 @@ impl AppearanceTab {
         state_path: Option<PathBuf>,
         persist_font: bool,
     ) -> Self {
-        let page = CleanupPage::new(
-            "Appearance changes affect every open window and are remembered for next time.",
-        );
-        let restore = &page.delete_button;
-        restore.set_label("Restore Defaults");
-        restore.remove_css_class("destructive-action");
-        page.connect_close(dialog);
-
+        let (root, groups, restore) = settings_page(dialog);
         let fonts = super::font_controls::build(toasts, persist_font);
-        page.list.append(&fonts.root);
+        groups.append(&fonts.group);
         let weak_restore = restore.downgrade();
         let refresh = fonts.observe_defaults(move |fields_default| {
             let Some(restore) = weak_restore.upgrade() else {
@@ -87,24 +80,15 @@ impl AppearanceTab {
             }
         });
 
-        let list = gtk::ListBox::new();
-        list.add_css_class("boxed-list");
-        list.set_selection_mode(gtk::SelectionMode::None);
+        let theme_group = adw::PreferencesGroup::builder().title("Themes").build();
         let messages = theme::diagnostics();
         if !messages.is_empty() {
             let diagnostics = gtk::Label::new(Some(&messages.join("\n")));
             diagnostics.set_wrap(true);
             diagnostics.set_selectable(true);
             diagnostics.set_xalign(0.0);
-            page.list.append(&diagnostics);
+            theme_group.add(&diagnostics);
         }
-        let policy = gtk::Label::new(Some(
-            "User themes are loaded at startup. Restart Based after adding or editing a theme.",
-        ));
-        policy.set_wrap(true);
-        policy.set_xalign(0.0);
-        policy.add_css_class("dim-label");
-        page.list.append(&policy);
         let selected = theme::current().id.clone();
         let mut group: Option<gtk::CheckButton> = None;
         let mut preview_css = String::new();
@@ -159,13 +143,11 @@ impl AppearanceTab {
             row.add_prefix(&check);
             row.add_suffix(&preview_widget(&def, &mut preview_css));
             row.set_activatable_widget(Some(&check));
-            list.append(&row);
+            theme_group.add(&row);
         }
-        page.list.append(&list);
-        install_preview_css(page.root.upcast_ref(), &preview_css);
-        Self {
-            root: page.root.clone(),
-        }
+        groups.append(&theme_group);
+        install_preview_css(root.upcast_ref(), &preview_css);
+        Self { root }
     }
 }
 

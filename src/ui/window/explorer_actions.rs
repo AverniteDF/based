@@ -476,7 +476,7 @@ impl AppWindow {
                         &format!(
                             "The file is now at {}, but its baseline could not be moved: \
                              {err}\n\nThe old baseline is still in the snapshot store. \
-                             Manage App… → Baseline Snapshots can link it to this \
+                             Manage App… → Baselines can link it to this \
                              document.",
                             new_path.display()
                         ),
@@ -594,7 +594,7 @@ impl AppWindow {
                         &format!(
                             "The folder is now at {}, but {} baseline(s) could not be moved.\n\n\
                              The old baselines remain in the snapshot store and can be linked \
-                             from Manage App… → Baseline Snapshots.",
+                             from Manage App… → Baselines.",
                             new_dir.display(),
                             baseline_move.failed.len()
                         ),

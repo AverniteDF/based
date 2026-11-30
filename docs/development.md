@@ -112,7 +112,7 @@ src/
     app_dialog.rs       Manage App: one dialog with a tab per page
     app_dialog/
       cleanup_dialog.rs shared scaffolding of those tabs (page, rows, confirm flow)
-      snapshots_tab.rs  Baseline Snapshots tab: orphan review, deletion and linking
+      snapshots_tab.rs  Baselines tab: orphan review, deletion and linking
       appearance_tab.rs theme picker and content font controls
       behavior_tab.rs   session restoration and scratchpad autosave controls
       font_controls.rs  staged font editing, global apply and persistence
@@ -268,7 +268,7 @@ so a launch does not fsync them again.
   a symlink outside Based can change the path used for the association.
   Replacing a file at the same canonical path keeps its baseline. If the path
   changes, start a fresh baseline or re-link the old one in **Manage App… →
-  Baseline Snapshots**.
+  Baselines**.
 - Hunk rejection happens by leaving Diff Mode and editing the live text;
   rejection is not an in-Diff-Mode action.
 - Files above 16 MiB are refused at open and reload, and a buffer that grows

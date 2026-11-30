@@ -9,7 +9,7 @@ use crate::core::behavior::{Behavior, MAX_SPACES_PER_INDENT, MAX_TAB_WIDTH, Scra
 use crate::core::indent::IndentStyle;
 use crate::ui::toast::{self, ToastKind};
 
-use super::cleanup_dialog::{connect_close_button, page_footer};
+use super::cleanup_dialog::settings_page;
 
 pub(super) fn build(
     dialog: &adw::Dialog,
@@ -17,16 +17,9 @@ pub(super) fn build(
     initial: Behavior,
     on_change: impl Fn(Behavior) -> std::io::Result<()> + 'static,
 ) -> gtk::Box {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let page = adw::PreferencesPage::new();
-    page.set_vexpand(true);
-    root.append(&page);
-    let restore = gtk::Button::with_label("Restore Defaults");
-    let close = gtk::Button::with_label("Close");
-    connect_close_button(&close, dialog);
-    root.append(&page_footer(&restore, &close));
+    let (root, groups, restore) = settings_page(dialog);
     let session = adw::PreferencesGroup::builder().title("Session").build();
-    page.add(&session);
+    groups.append(&session);
 
     let tabs = adw::SwitchRow::builder()
         .title("Remember open tabs")
@@ -42,7 +35,7 @@ pub(super) fn build(
     session.add(&sidebar);
 
     let editing = adw::PreferencesGroup::builder().title("Editing").build();
-    page.add(&editing);
+    groups.append(&editing);
     let auto_indent = adw::SwitchRow::builder()
         .title("Auto Indentation")
         .subtitle("Copy the current line’s indentation when you press Enter.")
@@ -76,7 +69,7 @@ pub(super) fn build(
     let scratchpads = adw::PreferencesGroup::builder()
         .title("Scratchpads")
         .build();
-    page.add(&scratchpads);
+    groups.append(&scratchpads);
     let choices = gtk::StringList::new(&[
         "After 1 second",
         "After 5 seconds",

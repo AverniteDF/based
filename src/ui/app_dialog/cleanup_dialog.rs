@@ -35,11 +35,7 @@ impl CleanupPage {
         list.set_margin_end(6);
         list.set_margin_top(6);
         list.set_margin_bottom(12);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&list));
-        scroller.set_vexpand(true);
-        scroller.set_hexpand(true);
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let scroller = page_scroller(&list);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
         content.set_margin_start(18);
         content.set_margin_end(18);
@@ -139,6 +135,32 @@ impl CleanupPage {
             },
         );
     }
+}
+
+pub(super) fn settings_page(dialog: &adw::Dialog) -> (gtk::Box, gtk::Box, gtk::Button) {
+    let groups = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    groups.set_margin_start(24);
+    groups.set_margin_end(24);
+    groups.set_margin_top(18);
+    groups.set_margin_bottom(18);
+
+    let restore = gtk::Button::with_label("Restore Defaults");
+    let close = gtk::Button::with_label("Close");
+    connect_close_button(&close, dialog);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.append(&page_scroller(&groups));
+    root.append(&page_footer(&restore, &close));
+    (root, groups, restore)
+}
+
+fn page_scroller(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(child));
+    scroller.set_vexpand(true);
+    scroller.set_hexpand(true);
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller
 }
 
 pub(super) fn page_footer(action: &gtk::Button, close: &gtk::Button) -> gtk::Box {

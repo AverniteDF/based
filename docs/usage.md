@@ -298,7 +298,7 @@ notes for details and workarounds.
   open, clears match highlights, and returns focus to the editor.
   Ordinary typing never opens Find. Cancelling Open File restores editor focus.
   Focus also returns after the unsaved-changes prompt closes, after the main
-  menu or the Open menu is dismissed, or after closing Manage App… → Baseline Snapshots. In Diff Mode it returns to a
+  menu or the Open menu is dismissed, or after closing **Manage App…**. In Diff Mode it returns to a
   visible pane instead; Find and newly opened dialogs retain their own focus.
 - **Replace…** (**Ctrl+H**, main menu, or the expand arrow at the left of the
   Find bar) adds a replacement field to the Find bar; pressing **Ctrl+H** while
@@ -721,7 +721,7 @@ The header button reflects the state of the open file:
 
 The button refreshes when a file is opened or saved, after a baseline is
 created, after the file is renamed, when the window regains focus, when
-Manage App… → Baseline Snapshots closes, and when an edit settles and changes whether the
+**Manage App…** closes, and when an edit settles and changes whether the
 text matches the baseline.
 
 If the baseline already equals the live text, Review Changes briefly shows
@@ -732,7 +732,8 @@ navigation and accept buttons disabled.
 ## Behavior settings
 
 Open **Manage App…** (just above **Run Script…** in the main menu) or press
-**F4**, then choose **Behavior**.
+**F4**, then choose **Behavior**. Its settings use the same wide layout as
+**Appearance**.
 Changes apply immediately and are remembered.
 **Restore Defaults** at the bottom resets and saves the Behavior settings
 together. It is disabled when the settings are already at their defaults.
@@ -765,8 +766,8 @@ Cancelling quit leaves the previous session record in place.
 
 ## Appearance settings
 
-Open **Manage App…** from the menu or with **F4**, then choose **Appearance**
-to select a theme or edit the content font.
+Open **Manage App…** from the menu or with **F4**. It opens on **Appearance**,
+with **Fonts** and **Themes** sections.
 Theme changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect
@@ -975,7 +976,7 @@ if you have an existing store, make sure its root is accessible only to your
 user rather than waiting for another write. Also check any backups or copies
 of the store.
 
-The **Baseline Snapshots** tab in **Manage App…** (menu or **F4**) walks the
+The **Baselines** tab in **Manage App…** (menu or **F4**) walks the
 store and lists:
 
 - snapshots whose live file no longer exists (orphans), with a checkbox and
@@ -991,7 +992,7 @@ Deleting an orphan discards only a baseline; live files are never touched.
 
 If a file is renamed or moved outside Based, its baseline is left behind as
 an orphan and the file shows **Create Baseline**. Open the file, then open
-**Manage App… → Baseline Snapshots**: a banner at the top shows the current document and
+**Manage App… → Baselines**: a banner at the top shows the current document and
 whether linking is available. It is not available for an untitled document, or
 for a document that already has a baseline (linking never replaces one).
 

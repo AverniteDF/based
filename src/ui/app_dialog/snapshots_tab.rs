@@ -1,4 +1,4 @@
-//! Baseline Snapshots tab: orphan cleanup and baseline linking.
+//! Baselines tab: orphan cleanup and baseline linking.
 //!
 //! The dialog is told which document the window has open (`LinkTarget`). When
 //! that document has a path and no baseline, orphaned baselines can be moved to

@@ -1740,7 +1740,8 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
     menu.popdown();
     let snapshots = window.window.visible_dialog().unwrap();
     let stack = app_data_stack(&snapshots);
-    assert!(stack.child_by_name("snapshots").is_some());
+    let baselines_page = stack.page(&stack.child_by_name("snapshots").unwrap());
+    assert_eq!(baselines_page.title().as_deref(), Some("Baselines"));
     assert!(stack.child_by_name("languages").is_none());
     assert!(stack.child_by_name("appearance").is_some());
     let behavior_page = stack.page(&stack.child_by_name("behavior").unwrap());
@@ -7896,24 +7897,15 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
             .activate(None);
         let dialog = window.window.visible_dialog().unwrap();
         let stack = app_data_stack(&dialog);
-        stack.set_visible_child_name("appearance");
-        let page = stack.child_by_name("appearance").unwrap();
+        assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
+        let page = stack.visible_child().unwrap();
         let descendants = widgets(&page);
-        let label = |text: &str| {
-            descendants.iter().find_map(|widget| {
-                let label = widget.clone().downcast::<gtk::Label>().ok()?;
-                (label.label().as_str() == text).then_some(label)
-            })
-        };
-        let explanation =
-            label("Appearance changes affect every open window and are remembered for next time.")
-                .expect("appearance explanation");
-        assert!(explanation.has_css_class("dim-label"));
-        let policy = label(
-            "User themes are loaded at startup. Restart Based after adding or editing a theme.",
-        )
-        .expect("user-theme policy");
-        assert!(policy.has_css_class("dim-label"));
+        let group_titles: Vec<_> = descendants
+            .iter()
+            .filter_map(|w| w.downcast_ref::<adw::PreferencesGroup>())
+            .map(adw::PreferencesGroup::title)
+            .collect();
+        assert_eq!(group_titles, ["Fonts", "Themes"]);
         let family = descendants
             .iter()
             .find_map(|w| w.clone().downcast::<gtk::Entry>().ok())

@@ -32,7 +32,7 @@ pub fn present(
     let toasts = adw::ToastOverlay::new();
     let stack = gtk::Stack::new();
     let snapshots = SnapshotsTab::new(&dialog, &toasts, store, target);
-    stack.add_titled(&snapshots.root, Some("snapshots"), "Baseline Snapshots");
+    stack.add_titled(&snapshots.root, Some("snapshots"), "Baselines");
     let appearance = AppearanceTab::new(
         &dialog,
         &toasts,
@@ -42,6 +42,7 @@ pub fn present(
     stack.add_titled(&appearance.root, Some("appearance"), "Appearance");
     let behavior = behavior_tab::build(&dialog, &toasts, behavior, on_behavior_changed);
     stack.add_titled(&behavior, Some("behavior"), "Behavior");
+    stack.set_visible_child(&appearance.root);
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     let header = adw::HeaderBar::new();

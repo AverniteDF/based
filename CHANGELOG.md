@@ -144,6 +144,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **Manage App…** opens on **Appearance**, which uses **Fonts** and **Themes**
+  headings in place of its informational text. **Baselines** has a shorter
+  label, and **Behavior** uses the same wide layout as **Appearance**.
+
 - Files, scratchpads, script output, pasted and dropped text, and replacements
   preserve literal tabs. **Edit Indentation** preserves each line’s
   indentation style.

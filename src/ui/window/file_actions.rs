@@ -1035,7 +1035,7 @@ impl AppWindow {
                         &format!(
                             "The file is now at {}, but its baseline could not be moved: \
                              {err}\n\nThe old baseline is still in the snapshot store. \
-                             Manage App… → Baseline Snapshots can link it to this \
+                             Manage App… → Baselines can link it to this \
                              document.",
                             new_path.display()
                         ),
