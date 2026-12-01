@@ -2972,25 +2972,49 @@ fn insert_symbol_scenario(app: &adw::Application, store: &SnapshotStore) {
         dialog
     };
     let dialog = open();
-    let entry = widgets(&dialog.extra_child().unwrap())
+    let extra = dialog.extra_child().unwrap();
+    let dropdown = widgets(&extra)
         .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+        .find_map(|widget| widget.downcast::<gtk::DropDown>().ok())
         .unwrap();
-    for invalid in ["", "U+0000", "U+D800", "U+110000"] {
-        entry.set_text(invalid);
-        assert!(!dialog.is_response_enabled("insert"));
-    }
-    entry.set_text("U+2200");
-    assert!(dialog.is_response_enabled("insert"));
-    find_response_button(dialog.upcast_ref(), "Insert")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.current_text() == "a∀b" && window.window.visible_dialog().is_none());
+    let grid = widgets(&extra)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Grid>().ok())
+        .unwrap();
+    let grid_buttons = || {
+        widgets(grid.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(grid_buttons().len(), 16);
+
+    // Switch to Currency (12 populated slots, 4 disabled placeholders).
+    dropdown.set_selected(5);
+    let buttons = grid_buttons();
+    assert_eq!(buttons.len(), 16);
+    assert_eq!(buttons.iter().filter(|b| b.is_sensitive()).count(), 12);
+    assert_eq!(buttons.iter().filter(|b| !b.is_sensitive()).count(), 4);
+
+    let euro = buttons
+        .into_iter()
+        .find(|button| button.label().as_deref() == Some("€"))
+        .unwrap();
+    euro.emit_clicked();
+    wait_for(|| window.current_text() == "a€b" && window.window.visible_dialog().is_none());
     undo_editor(&window);
     assert_eq!(window.current_text(), "a?b");
 
+    // Reopening remembers the last selected page; switching back to Common inserts "—".
     let dialog = open();
-    let dash = widgets(&dialog.extra_child().unwrap())
+    let extra = dialog.extra_child().unwrap();
+    let dropdown = widgets(&extra)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::DropDown>().ok())
+        .unwrap();
+    assert_eq!(dropdown.selected(), 5);
+    dropdown.set_selected(0);
+    let dash = widgets(&extra)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
         .find(|button| button.label().as_deref() == Some("—"))

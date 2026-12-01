@@ -290,10 +290,13 @@ notes for details and workarounds.
 - In the Rename or Move dialog, **...** (to the right of the input field) opens a file browser (starting in the
   file's folder) to pick the new folder and name; the chosen path is filled into
   the field and nothing happens until you press **Rename**.
-- **Insert Symbol…** (right-click menu, above **Insert Path**) opens a picker
-  for common symbols such as `—`, `→`, and `✓`. Choose a symbol to insert it
-  directly, or enter a non-control Unicode code point such as `U+2192` and
-  choose **Insert**. It replaces any selection and is one undo step. It is
+- **Insert Symbol…** (right-click menu, above **Insert Path**) opens a paged
+  4×4 symbol picker with a category dropdown (**Common**, **Punctuation &
+  Quotes**, **Arrows**, **Math & Logic**, **Greek**, **Currency**,
+  **Fractions & Superscripts**, and **Checklists & Shapes**). Unused slots on
+  shorter pages remain disabled in place to keep the dialog size steady, and
+  the last chosen category is remembered for the session. Clicking a symbol
+  inserts it immediately, replaces any selection, and is one undo step. It is
   unavailable in read-only documents and in Diff Mode.
 - **Insert Path** (right-click menu) has **File…** and **Directory…**.
   **File…** inserts the absolute path of a chosen file; **Directory…** inserts
