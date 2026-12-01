@@ -103,47 +103,38 @@ impl AppWindow {
         });
     }
 
-    /// The text view creates its context-menu popover lazily as a child.
-    /// Watch for that child and hook it into the same focus restoration as
-    /// the window-owned popovers.
+    /// Connect the editor's custom context menu for right-click activation,
+    /// dynamic action state updates, and focus restoration.
     pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        let action_chosen = this.focus_action_chosen.clone();
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
-        let chosen = action_chosen.clone();
-        tab.editor_children
-            .connect_items_changed(move |_, _, _, _| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                    Self::hook_editor_context_menu(&this, &tab, &chosen);
-                }
-            });
-        Self::hook_editor_context_menu(this, tab, &action_chosen);
-    }
-
-    fn hook_editor_context_menu(
-        this: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
-        action_chosen: &Rc<Cell<bool>>,
-    ) {
-        if tab.context_menu_hooked.get() {
-            return;
-        }
-        let mut child = tab.editor_view.first_child();
-        while let Some(widget) = child {
-            let next = widget.next_sibling();
-            if let Ok(popover) = widget.downcast::<gtk::PopoverMenu>() {
-                tab.context_menu_hooked.set(true);
-                let weak = Rc::downgrade(this);
-                popover.connect_show(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update_context_menu_actions();
-                    }
-                });
-                Self::connect_popover_focus(this, popover.upcast_ref(), action_chosen.clone());
-                return;
+        tab.editor_context_menu.connect_show(move |_| {
+            if let Some(tab) = weak_tab.upgrade() {
+                tab.sync_context_menu_actions();
             }
-            child = next;
-        }
+            if let Some(this) = weak.upgrade() {
+                this.update_context_menu_actions();
+            }
+        });
+        Self::connect_popover_focus(
+            this,
+            tab.editor_context_menu.upcast_ref(),
+            this.focus_action_chosen.clone(),
+        );
+
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+        right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak_tab = Rc::downgrade(tab);
+        right_click.connect_pressed(move |gesture, _, x, y| {
+            let Some(tab) = weak_tab.upgrade() else {
+                return;
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            tab.editor_view.grab_focus();
+            tab.popup_context_menu(Some((x, y)));
+        });
+        tab.editor_view.add_controller(right_click);
     }
 
     /// Restore previous (or active content) focus when `popover` closes,

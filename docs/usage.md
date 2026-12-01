@@ -290,28 +290,28 @@ notes for details and workarounds.
 - In the Rename or Move dialog, **...** (to the right of the input field) opens a file browser (starting in the
   file's folder) to pick the new folder and name; the chosen path is filled into
   the field and nothing happens until you press **Rename**.
-- **Insert Symbol…** (right-click menu, above **Insert Path**) opens a paged
-  4×4 symbol picker with a category dropdown (**Common**, **Punctuation &
-  Quotes**, **Arrows**, **Math & Logic**, **Greek**, **Currency**,
-  **Fractions & Superscripts**, and **Checklists & Shapes**). Unused slots on
-  shorter pages remain disabled in place to keep the dialog size steady, and
-  the last chosen category is remembered for the session. Clicking a symbol
-  inserts it immediately, replaces any selection, and is one undo step. It is
-  unavailable in read-only documents and in Diff Mode.
-- **Insert Path** (right-click menu) has **File…** and **Directory…**.
-  **File…** inserts the absolute path of a chosen file; **Directory…** inserts
-  the absolute path of a chosen folder. The path is inserted at the cursor or
-  replaces the current selection, stays selected, and the whole edit is one
-  undo step. Nothing is read, so file size, contents and folder permissions do
-  not matter. Both choices are unavailable for read-only documents and in Diff
-  Mode.
-- **Add Text from File…** (right-click menu) inserts the whole contents of a
-  chosen file at the cursor or replaces the current selection. The inserted text
-  stays selected, and the whole edit is one undo step. Tabs are preserved, a
-  leading BOM is dropped, and line endings are converted to match a document
-  that uses one style. Files over 1 MiB ask for confirmation. Files over 16 MiB,
-  folders and non-UTF-8 files are refused. An empty file inserts nothing. This
-  action is unavailable for read-only documents and in Diff Mode.
+- **Insert** (right-click menu) groups **Emoji**, **Symbol…**, **File Path…**,
+  **Folder Path…**, and **Text from File…**:
+  - **Emoji** opens GTK's emoji chooser at the cursor.
+  - **Symbol…** opens a paged 4×4 symbol picker with a category dropdown
+    (**Common**, **Punctuation & Quotes**, **Arrows**, **Math & Logic**,
+    **Greek**, **Currency**, **Fractions & Superscripts**, and **Checklists &
+    Shapes**). Unused slots on shorter pages remain disabled in place to keep
+    the dialog size steady, and the last chosen category is remembered for the
+    session. Clicking a symbol inserts it immediately, replaces any selection,
+    and is one undo step.
+  - **File Path…** inserts the absolute path of a chosen file; **Folder Path…**
+    inserts the absolute path of a chosen folder. The path is inserted at the
+    cursor or replaces the current selection, stays selected, and the whole edit
+    is one undo step. Nothing is read, so file size, contents and folder
+    permissions do not matter.
+  - **Text from File…** inserts the whole contents of a chosen file at the
+    cursor or replaces the current selection. The inserted text stays selected,
+    and the whole edit is one undo step. Tabs are preserved, a leading BOM is
+    dropped, and line endings are converted to match a document that uses one
+    style. Files over 1 MiB ask for confirmation. Files over 16 MiB, folders and
+    non-UTF-8 files are refused. An empty file inserts nothing.
+  All **Insert** actions are unavailable in read-only documents and in Diff Mode.
 - Find with **Ctrl+F**; if a short single-line selection exists in the editor,
   it pre-populates the Find field (selected so typing immediately replaces it).
   All matches are highlighted live while the bar is open, with a match counter

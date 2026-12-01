@@ -50,13 +50,12 @@ pub(super) struct DocumentTab {
     pub(super) id: u64,
     page: OnceCell<adw::TabPage>,
     pub(super) stack: gtk::Stack,
+    pub(super) editor_page: gtk::Box,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
-    /// Keeps the editor view's child observer alive so the lazily created
-    /// context-menu popover can be hooked for focus restoration.
-    pub(super) editor_children: gio::ListModel,
-    /// True once the editor's context-menu popover has been hooked.
-    pub(super) context_menu_hooked: Cell<bool>,
+    /// Custom right-click context menu parented to `editor_page`.
+    pub(super) editor_context_menu: gtk::PopoverMenu,
+    editor_context_actions: gio::SimpleActionGroup,
     pub(super) status: StatusBar,
     pub(super) status_state: status::StatusState,
     pub(super) search_bar: gtk::SearchBar,
@@ -100,12 +99,9 @@ impl DocumentTab {
         editor_view.set_indent_on_tab(false);
         editor_view.set_tab_width(behavior.tab_width);
         editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
-        editor_view.set_extra_menu(Some(&menus::build_context_menu()));
         editor_view.set_left_margin(8);
         editor_view.set_top_margin(6);
         editor_view.set_bottom_margin(6);
-
-        let editor_children = editor_view.observe_children();
 
         let editor_scroller = gtk::ScrolledWindow::new();
         editor_scroller.set_child(Some(&editor_view));
@@ -127,6 +123,41 @@ impl DocumentTab {
         editor_page.set_hexpand(true);
         editor_page.set_vexpand(true);
 
+        let editor_context_actions = gio::SimpleActionGroup::new();
+        for (name, target) in [
+            ("undo", "text.undo"),
+            ("redo", "text.redo"),
+            ("cut", "clipboard.cut"),
+            ("copy", "clipboard.copy"),
+            ("paste", "clipboard.paste"),
+            ("delete", "selection.delete"),
+            ("select-all", "selection.select-all"),
+            ("insert-emoji", "misc.insert-emoji"),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let view = editor_view.downgrade();
+            action.connect_activate(move |_, _| {
+                if let Some(view) = view.upgrade() {
+                    let _ = view.activate_action(target, None);
+                }
+            });
+            editor_context_actions.add_action(&action);
+        }
+
+        let editor_context_menu = gtk::PopoverMenu::from_model(Some(&menus::build_context_menu()));
+        editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
+        editor_context_menu.set_has_arrow(false);
+        editor_context_menu.set_halign(gtk::Align::Start);
+        editor_context_menu.set_parent(&editor_page);
+        {
+            let popover = editor_context_menu.clone();
+            editor_page.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.add_named(&editor_page, Some("editor"));
@@ -141,10 +172,11 @@ impl DocumentTab {
             id: next_tab_id(),
             page: OnceCell::new(),
             stack,
+            editor_page,
             editor_view,
             editor_buffer,
-            editor_children,
-            context_menu_hooked: Cell::new(false),
+            editor_context_menu,
+            editor_context_actions,
             status,
             status_state: status::StatusState::default(),
             search_bar,
@@ -388,6 +420,66 @@ impl DocumentTab {
         self.editor_buffer.place_cursor(&start);
         self.editor_view
             .scroll_to_iter(&mut start, 0.0, true, 0.0, 0.0);
+    }
+
+    /// Sync the enabled state of the editor context menu's `ctx.*` actions.
+    pub(super) fn sync_context_menu_actions(&self) {
+        let editable = self.editor_view.is_editable() && !self.diff_active();
+        let has_selection = self.editor_buffer.has_selection();
+        let has_text = self.editor_buffer.char_count() > 0;
+        let (can_undo, can_redo) = self.editor_history_availability();
+        let can_paste = editable
+            && self
+                .editor_view
+                .clipboard()
+                .formats()
+                .contains_type(glib::Type::STRING);
+
+        for (name, enabled) in [
+            ("undo", editable && can_undo),
+            ("redo", editable && can_redo),
+            ("cut", editable && has_selection),
+            ("copy", has_selection),
+            ("paste", can_paste),
+            ("delete", editable && has_selection),
+            ("select-all", has_text),
+            ("insert-emoji", editable),
+        ] {
+            if let Some(action) = self
+                .editor_context_actions
+                .lookup_action(name)
+                .and_then(|action| action.downcast::<gio::SimpleAction>().ok())
+            {
+                action.set_enabled(enabled);
+            }
+        }
+    }
+
+    /// Open the custom editor context menu at `editor_view` pointer coordinates
+    /// `at`, or at the current caret location when triggered from the keyboard.
+    pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
+        self.sync_context_menu_actions();
+        let (vx, vy) = if let Some((x, y)) = at {
+            (x as f32, y as f32)
+        } else {
+            let iter = self
+                .editor_buffer
+                .iter_at_mark(&self.editor_buffer.get_insert());
+            let loc = self.editor_view.iter_location(&iter);
+            let (wx, wy) = self.editor_view.buffer_to_window_coords(
+                gtk::TextWindowType::Widget,
+                loc.x(),
+                loc.y() + loc.height(),
+            );
+            (wx as f32, wy as f32)
+        };
+        let point = self
+            .editor_view
+            .compute_point(&self.editor_page, &gtk::graphene::Point::new(vx, vy));
+        let (px, py) = point.map_or((vx as i32, vy as i32), |p| (p.x() as i32, p.y() as i32));
+        let rect = gtk::gdk::Rectangle::new(px, py, 1, 1);
+        self.editor_context_menu.set_pointing_to(Some(&rect));
+        self.editor_context_menu.popup();
     }
 }
 

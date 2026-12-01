@@ -1613,7 +1613,8 @@ fn wait_for(condition: impl Fn() -> bool) {
 /// The text view parents its lazily created context-menu popover directly to
 /// itself.
 fn editor_context_menu(view: &sourceview5::View) -> Option<gtk::PopoverMenu> {
-    let mut child = view.first_child();
+    let page = view.ancestor(gtk::Box::static_type())?;
+    let mut child = page.first_child();
     while let Some(widget) = child {
         let next = widget.next_sibling();
         if let Ok(popover) = widget.downcast::<gtk::PopoverMenu>() {

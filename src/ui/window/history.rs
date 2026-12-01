@@ -24,6 +24,7 @@ mod view {
     #[derive(Default)]
     pub struct EditorView {
         pub(super) step: OnceCell<Box<dyn Fn(Direction)>>,
+        pub(super) popup_menu: OnceCell<Box<dyn Fn()>>,
     }
 
     #[glib::object_subclass]
@@ -44,6 +45,11 @@ mod view {
                     }
                 });
             }
+            class.install_action("menu.popup", None, |view, _, _| {
+                if let Some(popup) = view.imp().popup_menu.get() {
+                    popup();
+                }
+            });
         }
     }
 
@@ -126,6 +132,12 @@ pub(super) fn connect(tab: &Rc<DocumentTab>) {
     let _ = view.imp().step.set(Box::new(move |direction| {
         if let Some(tab) = weak.upgrade() {
             tab.step_editor_history(direction);
+        }
+    }));
+    let weak = Rc::downgrade(tab);
+    let _ = view.imp().popup_menu.set(Box::new(move || {
+        if let Some(tab) = weak.upgrade() {
+            tab.popup_context_menu(None);
         }
     }));
 

@@ -334,9 +334,10 @@ menubutton.script-delete > button image {
 
 .based-tab-history-nav button:disabled {
     opacity: 1;
-    background-color: color-mix(in srgb, var(--window-bg-color) 96%, currentColor);
+    filter: none;
 }
 
 .based-tab-history-nav button:disabled image {
+    filter: none;
     opacity: 0.35;
 }

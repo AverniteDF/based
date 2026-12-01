@@ -454,17 +454,39 @@ pub(super) fn build_mode_menu() -> gio::Menu {
     menu
 }
 
-/// Extra entries for the editor's right-click menu.
+/// Full right-click context menu for the editor view.
 pub(super) fn build_context_menu() -> gio::Menu {
+    let append_with_accel = |menu: &gio::Menu, label: &str, action: &str, accel: &str| {
+        let item = gio::MenuItem::new(Some(label), Some(action));
+        item.set_attribute_value("accel", Some(&accel.to_variant()));
+        menu.append_item(&item);
+    };
+
+    let history = gio::Menu::new();
+    append_with_accel(&history, "Undo", "ctx.undo", "<Control>z");
+    append_with_accel(&history, "Redo", "ctx.redo", "<Control><Shift>z");
+
+    let clipboard = gio::Menu::new();
+    append_with_accel(&clipboard, "Cut", "ctx.cut", "<Control>x");
+    append_with_accel(&clipboard, "Copy", "ctx.copy", "<Control>c");
+    append_with_accel(&clipboard, "Paste", "ctx.paste", "<Control>v");
+    append_with_accel(&clipboard, "Delete", "ctx.delete", "Delete");
+
+    let selection = gio::Menu::new();
+    append_with_accel(&selection, "Select All", "ctx.select-all", "<Control>a");
+
+    let insert = gio::Menu::new();
+    append_with_accel(&insert, "Emoji", "ctx.insert-emoji", "<Control>period");
+    insert.append(Some("Symbol…"), Some("win.insert-symbol"));
+    insert.append(Some("File Path…"), Some("win.insert-path"));
+    insert.append(Some("Folder Path…"), Some("win.insert-folder-path"));
+    insert.append(Some("Text from File…"), Some("win.insert-file"));
+
     let indentation = gio::Menu::new();
     indentation.append(Some("Increase"), Some("win.indent-increase-include-empty"));
     indentation.append(Some("Decrease"), Some("win.indent-decrease-no-flattening"));
     indentation.append(Some("Double"), Some("win.indent-double"));
     indentation.append(Some("Halve"), Some("win.indent-halve"));
-
-    let path = gio::Menu::new();
-    path.append(Some("File…"), Some("win.insert-path"));
-    path.append(Some("Directory…"), Some("win.insert-folder-path"));
 
     let trim = gio::Menu::new();
     trim.append(Some("Leading"), Some("win.trim-leading-whitespace"));
@@ -478,17 +500,18 @@ pub(super) fn build_context_menu() -> gio::Menu {
         Some("win.trim-blank-lines-remove"),
     );
 
-    let edit_section = gio::Menu::new();
-    edit_section.append_submenu(Some("Edit Indentation"), &indentation);
+    let tools = gio::Menu::new();
+    tools.append_submenu(Some("Insert"), &insert);
+    tools.append_submenu(Some("Edit Indentation"), &indentation);
     let trim_item = gio::MenuItem::new_submenu(Some("Trim Whitespace"), &trim);
     trim_item.set_action_and_target_value(Some("win.trim-whitespace-menu"), None);
-    edit_section.append_item(&trim_item);
+    tools.append_item(&trim_item);
 
     let menu = gio::Menu::new();
-    menu.append(Some("Insert Symbol…"), Some("win.insert-symbol"));
-    menu.append_submenu(Some("Insert Path"), &path);
-    menu.append(Some("Add Text from File…"), Some("win.insert-file"));
-    menu.append_section(None, &edit_section);
+    menu.append_section(None, &history);
+    menu.append_section(None, &clipboard);
+    menu.append_section(None, &selection);
+    menu.append_section(None, &tools);
     menu
 }
 
@@ -582,54 +605,89 @@ mod tests {
         let menu = build_context_menu();
         assert_eq!(menu.n_items(), 4);
 
+        let history = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(history.n_items(), 2);
         assert_eq!(
-            attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Insert Symbol…")
+            attribute(&history, 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("ctx.undo")
         );
         assert_eq!(
-            attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.insert-symbol")
+            attribute(&history, 0, "accel").as_deref(),
+            Some("<Control>z")
         );
         assert_eq!(
-            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Insert Path")
+            attribute(&history, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("ctx.redo")
         );
-        let path = menu.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
-        assert_eq!(path.n_items(), 2);
+        assert_eq!(
+            attribute(&history, 1, "accel").as_deref(),
+            Some("<Control><Shift>z")
+        );
+
+        let clipboard = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(clipboard.n_items(), 4);
         for (index, (label, action)) in [
-            ("File…", "win.insert-path"),
-            ("Directory…", "win.insert-folder-path"),
+            ("Cut", "ctx.cut"),
+            ("Copy", "ctx.copy"),
+            ("Paste", "ctx.paste"),
+            ("Delete", "ctx.delete"),
         ]
         .iter()
         .enumerate()
         {
             let index = index as i32;
             assert_eq!(
-                attribute(&path, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                attribute(&clipboard, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
                 Some(*label)
             );
             assert_eq!(
-                attribute(&path, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                attribute(&clipboard, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
                 Some(*action)
             );
         }
+
+        let selection = menu.item_link(2, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(selection.n_items(), 1);
         assert_eq!(
-            attribute(menu.upcast_ref(), 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Add Text from File…")
-        );
-        assert_eq!(
-            attribute(menu.upcast_ref(), 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.insert-file")
+            attribute(&selection, 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("ctx.select-all")
         );
 
-        // The bottom section has Edit Indentation, then Trim Whitespace.
+        // The bottom section has Insert, Edit Indentation, and Trim Whitespace.
         let edit_section = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(edit_section.n_items(), 2);
+        assert_eq!(edit_section.n_items(), 3);
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Insert")
+        );
+        let insert = edit_section.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(insert.n_items(), 5);
+        for (index, (label, action)) in [
+            ("Emoji", "ctx.insert-emoji"),
+            ("Symbol…", "win.insert-symbol"),
+            ("File Path…", "win.insert-path"),
+            ("Folder Path…", "win.insert-folder-path"),
+            ("Text from File…", "win.insert-file"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let index = index as i32;
+            assert_eq!(
+                attribute(&insert, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(*label)
+            );
+            assert_eq!(
+                attribute(&insert, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some(*action)
+            );
+        }
+
+        assert_eq!(
+            attribute(&edit_section, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Edit Indentation")
         );
-        let indentation = edit_section.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        let indentation = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
 
         assert_eq!(indentation.n_items(), 4);
         for (index, (label, action)) in [
@@ -653,14 +711,14 @@ mod tests {
         }
 
         assert_eq!(
-            attribute(&edit_section, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            attribute(&edit_section, 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Trim Whitespace")
         );
         assert_eq!(
-            attribute(&edit_section, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            attribute(&edit_section, 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.trim-whitespace-menu")
         );
-        let trim = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        let trim = edit_section.item_link(2, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(trim.n_items(), 4);
         for (index, (label, action)) in [
             ("Leading", "win.trim-leading-whitespace"),

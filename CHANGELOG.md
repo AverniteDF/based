@@ -17,9 +17,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   tabs and tabs in Diff Mode, and is unavailable while the active tab is in
   Diff Mode.
 
-- **Insert Symbol…** in the editor’s context menu opens a paged 4×4 picker of
-  common printable symbols with a category dropdown and disabled placeholder
-  slots to keep the dialog size steady.
+- The editor’s context menu now groups **Emoji**, **Symbol…**, **File Path…**,
+  **Folder Path…**, and **Text from File…** under a top-level **Insert**
+  submenu. **Symbol…** opens a paged 4×4 picker of common printable symbols
+  with a category dropdown and disabled placeholder slots to keep the dialog
+  size steady.
 
 - Right-click a file-backed row in the tab switcher to copy its full path and
   show a **Copied full path** toast.
