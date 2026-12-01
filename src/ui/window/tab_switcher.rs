@@ -11,6 +11,7 @@ use crate::core::scratchpads::Scratchpad;
 use super::AppWindow;
 use super::menus::display_directory;
 use super::scratchpad_actions::swatch_button;
+use super::tab::DocumentTab;
 
 impl AppWindow {
     pub(super) fn build_tab_switcher(&self) -> gtk::Box {
@@ -36,26 +37,8 @@ impl AppWindow {
             let home = glib::home_dir();
             for group in documents.chunk_by(|a, b| a.0 == b.0) {
                 for (index, (_, tab, is_active)) in group.iter().enumerate() {
-                    let title = tab.page().title();
-                    let path = tab.path_for_snapshot();
-                    let text = if group.len() == 1 {
-                        title.to_string()
-                    } else if let Some(parent) = path.as_deref().and_then(Path::parent) {
-                        format!("{title} — {}", display_directory(parent, &home))
-                    } else {
-                        format!("{title} ({})", index + 1)
-                    };
-                    let label = gtk::Label::new(Some(&text));
-                    label.set_xalign(0.0);
-                    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                    label.set_max_width_chars(48);
-                    let button = gtk::Button::builder().child(&label).build();
-                    button.add_css_class("flat");
-                    if let Some(path) = path {
-                        button.set_tooltip_text(Some(&path.to_string_lossy()));
-                    } else {
-                        button.set_tooltip_text(Some(&text));
-                    }
+                    let duplicate = (group.len() > 1).then_some(index + 1);
+                    let button = document_button(tab, duplicate, &home);
                     configure_tab_button(&button, tab.id, *is_active);
                     list.append(&button);
                 }
@@ -76,14 +59,16 @@ impl AppWindow {
         }
 
         if !scratchpads.is_empty() {
+            if !documents.is_empty() {
+                section.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            row.set_halign(gtk::Align::Start);
+            row.set_homogeneous(true);
             for pad in Scratchpad::ALL {
                 if let Some(&(_, id, is_active)) =
                     scratchpads.iter().find(|(open_pad, _, _)| *open_pad == pad)
                 {
                     let button = swatch_button(pad);
-                    button.set_tooltip_text(Some(pad.name()));
                     configure_tab_button(&button, id, is_active);
                     row.append(&button);
                 }
@@ -100,6 +85,42 @@ impl AppWindow {
         }
         self.restore_content_focus();
     }
+}
+
+fn document_button(tab: &DocumentTab, duplicate: Option<usize>, home: &Path) -> gtk::Button {
+    let mut title = tab.page().title().to_string();
+    let mut directory = None;
+    if let Some(number) = duplicate {
+        if let Some(parent) = tab.path_for_snapshot().as_deref().and_then(Path::parent) {
+            directory = Some(display_directory(parent, home));
+        } else {
+            title = format!("{title} ({number})");
+        }
+    }
+
+    let title = tab_label(&title);
+    let button = gtk::Button::new();
+    if let Some(directory) = directory {
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.append(&title);
+        let label = tab_label(&directory);
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        content.append(&label);
+        button.set_child(Some(&content));
+    } else {
+        button.set_child(Some(&title));
+    }
+    button.add_css_class("flat");
+    button
+}
+
+fn tab_label(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    label.set_max_width_chars(48);
+    label
 }
 
 fn configure_tab_button(button: &gtk::Button, id: u64, is_active: bool) {

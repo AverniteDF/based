@@ -27,15 +27,16 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   changes.
   **Open folder in sidebar** shows the clicked tab's containing folder without switching
   tabs. It is omitted when the sidebar is already visible at that exact
-  folder. When the tab bar requires scrolling, the menu adds **Open Tabs** below
-  these actions. It lists all regular tabs alphabetically, ignoring change
-  markers and letter case, with folder hints for same-named files. Open
-  scratchpads share one swatch row at the bottom. The active tab's row or
-  swatch has a theme-accent background. Choose a row or swatch to switch to
-  that tab. The menu hides the clicked tab's tooltip while open and returns
-  focus to the active document when closed (a sole untitled tab has no
-  tooltip or menu). **Ctrl+W** closes only the active tab (prompting if dirty or
-  reviewing); closing the sole remaining tab clears it in place to a fresh
+  folder. When the tab bar requires scrolling, the menu lists all regular
+  tabs below these actions, sorted alphabetically ignoring change markers and
+  letter case. Single-line titles are vertically centered. Same-named files
+  show their folders on a smaller, dimmer second line. Open scratchpads share a
+  full-width swatch row below a divider.
+  The active tab's row or swatch has a theme-accent background. Choose a row
+  or swatch to switch to that tab. The menu hides the clicked tab's tooltip
+  while open and returns focus to the active document when closed (a sole
+  untitled tab has no tooltip or menu). **Ctrl+W** closes only the active tab
+  (prompting if dirty or reviewing); closing the sole remaining tab clears it in place to a fresh
   empty untitled tab without tab-bar transition flicker. **Ctrl+Q** or
   closing the window steps sequentially through each dirty tab or tab with
   uncommitted accepted review changes.

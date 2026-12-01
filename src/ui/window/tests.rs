@@ -2828,6 +2828,16 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let section = show_switcher();
     assert_eq!(window.active_tab().id, z.id);
     assert_eq!(window.tab_popover_tab_id.get(), Some(alpha_right.id));
+    let menu = window.tab_popover.menu_model().unwrap();
+    assert!(
+        menu.item_attribute_value(menu.n_items() - 1, gio::MENU_ATTRIBUTE_LABEL, None)
+            .is_none()
+    );
+    assert!(
+        buttons(section.upcast_ref())
+            .iter()
+            .all(|b| !b.has_tooltip())
+    );
     let scroller = section
         .first_child()
         .and_downcast::<gtk::ScrolledWindow>()
@@ -2840,8 +2850,14 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     assert!(current(tabs.last().unwrap()));
     assert_eq!(tabs.iter().filter(|button| current(button)).count(), 1);
     for (button, folder) in tabs.iter().zip(["/left/", "/right/"]) {
-        let label = button.child().and_downcast::<gtk::Label>().unwrap();
-        assert!(label.text().ends_with(folder));
+        let content = button.child().and_downcast::<gtk::Box>().unwrap();
+        assert_eq!(content.orientation(), gtk::Orientation::Vertical);
+        let name = content.first_child().and_downcast::<gtk::Label>().unwrap();
+        assert_eq!(name.text(), "Alpha.txt");
+        let directory = content.last_child().and_downcast::<gtk::Label>().unwrap();
+        assert!(directory.text().ends_with(folder));
+        assert!(directory.has_css_class("caption"));
+        assert!(directory.has_css_class("dim-label"));
     }
     gtk::test_widget_wait_for_draw(&section);
     assert!(tabs[0].grab_focus());
@@ -2855,16 +2871,27 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     let last = tabs.last().unwrap();
     assert!(last.grab_focus());
     wait_for(|| scroller.vadjustment().value() > 0.0);
+    let title = last.child().and_downcast::<gtk::Label>().unwrap();
+    let title_y = title.compute_bounds(last).unwrap().y() + title.layout_offsets().1 as f32;
+    let text_center = title_y + title.layout().pixel_size().1 as f32 / 2.0;
+    let row_bounds = last.compute_bounds(last).unwrap();
+    let row_center = row_bounds.y() + row_bounds.height() / 2.0;
+    assert!((text_center - row_center).abs() <= 1.0);
     assert!(last.activate());
     wait_for(|| !window.tab_popover.is_visible());
     assert_eq!(window.active_tab().id, z.id);
 
     let section = show_switcher();
-    let swatches = buttons(&section.last_child().unwrap());
+    let swatch_row = section.last_child().and_downcast::<gtk::Box>().unwrap();
+    assert!(swatch_row.prev_sibling().unwrap().is::<gtk::Separator>());
+    let swatches = buttons(swatch_row.upcast_ref());
     assert_eq!(
         swatches.iter().map(target).collect::<Vec<_>>(),
         [red.id, blue.id]
     );
+    gtk::test_widget_wait_for_draw(&section);
+    assert_eq!(swatch_row.width(), section.width());
+    assert!((swatches[0].width() - swatches[1].width()).abs() <= 1);
     assert!(swatches.iter().all(|button| !current(button)));
     assert!(swatches[1].grab_focus());
     assert!(swatches[1].activate());

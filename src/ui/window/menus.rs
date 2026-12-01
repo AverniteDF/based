@@ -207,7 +207,7 @@ pub(super) fn build_tab_menu(
         let item = gio::MenuItem::new(None, None);
         item.set_attribute_value("custom", Some(&TAB_SWITCHER_ID.to_variant()));
         tabs.append_item(&item);
-        menu.append_section(Some("Open Tabs"), &tabs);
+        menu.append_section(None, &tabs);
     }
     menu
 }
