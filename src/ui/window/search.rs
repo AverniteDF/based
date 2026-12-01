@@ -256,6 +256,7 @@ impl AppWindow {
             });
         }
         {
+            let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
             tab.search_bar
                 .connect_search_mode_enabled_notify(move |bar| {
@@ -267,6 +268,9 @@ impl AppWindow {
                         } else {
                             tab.search_entry.remove_css_class(NO_MATCH_CLASS);
                         }
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.update_tab_history_ui();
                     }
                 });
         }

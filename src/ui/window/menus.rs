@@ -537,6 +537,8 @@ pub(super) fn install_accels(app: &adw::Application) {
             "<Ctrl><Shift>ISO_Left_Tab",
         ],
     );
+    app.set_accels_for_action("win.nav-back", &["<Alt>Page_Up"]);
+    app.set_accels_for_action("win.nav-forward", &["<Alt>Page_Down"]);
     app.set_accels_for_action("win.quit", &["<Ctrl>q"]);
 }
 

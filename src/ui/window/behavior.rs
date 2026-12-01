@@ -98,6 +98,7 @@ impl AppWindow {
                 self.tab_view.set_selected_page(&page);
                 self.sync_active_tab_chrome();
             }
+            self.reset_tab_history_to_active();
         }
         if settings.remember_sidebar
             && let Some(sidebar) = layout.sidebar

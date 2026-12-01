@@ -33,6 +33,7 @@ mod scratchpad_actions;
 mod search;
 mod status;
 mod tab;
+mod tab_history;
 mod tab_switcher;
 #[cfg(test)]
 mod tests;
@@ -137,10 +138,13 @@ pub struct AppWindow {
     paned: gtk::Paned,
     tab_bar: adw::TabBar,
     tab_view: adw::TabView,
+    tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    tab_history: RefCell<crate::core::tab_history::TabHistory>,
+    navigating_tab_history: Cell<bool>,
     edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
     active_tab_id: Cell<u64>,
     new_button: gtk::Button,
@@ -341,9 +345,10 @@ impl AppWindow {
             });
         }
 
+        let tab_history_overlay = tab_history::TabHistoryOverlay::new(&tab_view);
         let tab_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tab_area.append(&tab_bar);
-        tab_area.append(&tab_view);
+        tab_area.append(&tab_history_overlay.overlay);
         tab_area.set_hexpand(true);
         tab_area.set_vexpand(true);
 
@@ -437,10 +442,13 @@ impl AppWindow {
             paned,
             tab_bar,
             tab_view,
+            tab_history_overlay,
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
+            tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
+            navigating_tab_history: Cell::new(false),
             edit_history: Rc::default(),
             active_tab_id: Cell::new(0),
             new_button: new_button.clone(),
@@ -502,6 +510,7 @@ impl AppWindow {
 
         let initial = this.create_tab();
         this.tab_view.set_selected_page(initial.page());
+        this.record_tab_visit(initial.id);
         this.sync_active_tab_chrome();
 
         WINDOW.with_borrow_mut(|slot| *slot = Some(this.clone()));
@@ -670,6 +679,7 @@ impl AppWindow {
                     if let Some(tab) = &removed {
                         tab.cancel_scratchpad_save();
                         tab.history.clear(tab.id);
+                        this.remove_tab_from_history(tab.id);
                         this.remember_detached_tab(tab);
                     }
                     if let Some(removed_tab) = &removed
@@ -692,12 +702,15 @@ impl AppWindow {
                         tab_view.set_selected_page(fresh.page());
                         this.on_selected_page_changed();
                         fresh.editor_view.grab_focus();
+                    } else {
+                        this.update_tab_history_ui();
                     }
                 });
         }
 
         Self::connect_search(this);
         Self::connect_menu_actions(this);
+        Self::connect_tab_history(this);
         Self::connect_editing(this);
         Self::connect_file_actions(this);
         Self::connect_diff_actions(this, diff_button);
@@ -716,9 +729,11 @@ impl AppWindow {
 
         let Some(tab) = self.try_active_tab() else {
             self.active_tab_id.set(0);
+            self.update_tab_history_ui();
             return;
         };
         self.active_tab_id.set(tab.id);
+        self.record_tab_visit(tab.id);
         self.sync_active_tab_chrome();
 
         if self.window.is_active() {
@@ -740,6 +755,7 @@ impl AppWindow {
         self.update_diff_button();
         self.sync_editing_actions_for(&tab);
         self.update_search_actions();
+        self.update_tab_history_ui();
         self.update_status_for(&tab);
     }
 
@@ -791,6 +807,7 @@ impl AppWindow {
         tab.invalidate_baseline_cache();
         tab.set_baseline_differs(false);
         tab.update_tab_page();
+        self.reset_tab_history_to_active();
         self.sync_active_tab_chrome();
         if was_scratchpad {
             self.set_tab_widget_tooltip_enabled(tab, true);

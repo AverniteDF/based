@@ -174,6 +174,7 @@ impl AppWindow {
                     tab.status.set_alt_held(false);
                     tab.status.dismiss_whitespace_popover();
                 }
+                this.update_tab_history_overlay_visibility();
             }
         });
         this.window.add_controller(keys);
@@ -202,10 +203,11 @@ impl AppWindow {
             _ => return,
         }
         let previous = self.alt_keys.replace((left, right));
-        if (previous.0 || previous.1) != (left || right)
-            && let Some(tab) = self.try_active_tab()
-        {
-            tab.status.set_alt_held(left || right);
+        if (previous.0 || previous.1) != (left || right) {
+            if let Some(tab) = self.try_active_tab() {
+                tab.status.set_alt_held(left || right);
+            }
+            self.update_tab_history_overlay_visibility();
         }
     }
 

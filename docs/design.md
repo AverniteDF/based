@@ -75,6 +75,7 @@ Based/
       window/status         StatusState (measured text, last edit, wall-clock edit time, refresh timer)
                             and the status bar
                             refresh methods
+      window/tab_history    tab-visit Back/Forward actions, mouse side buttons, and Alt-revealed corner overlay
       window/theme_keys     hidden Alt+T / Alt+Shift+T theme cycling, repeat suppression and focus-loss reset
       window/tests          display-dependent GTK window smoke scenarios
     diff_page         persistent full/inspection view pairs, highlight tags, independent scrolling,
@@ -111,6 +112,7 @@ Based/
     themes            owned built-in/user metadata, strict descriptors, deterministic discovery and
                       remembered ID in the `theme` state file (no GTK)
     snapshot_store    path to snapshot mapping, read, atomic write, delete, link (move/copy), move
+    tab_history       bounded, session-only branching tab-visit history (no GTK)
     diff              hunk computation, hunk application, word-level ranges and a shared diff deadline
     inline            atomic word replacements, line endings, inserted/deleted blocks and block fallbacks (byte ranges)
     undo              in-memory stack of accepted-hunk states

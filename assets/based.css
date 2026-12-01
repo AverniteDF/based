@@ -300,3 +300,43 @@ menubutton.script-delete > button image {
     font-size: 2.25em;
     font-weight: 800;
 }
+
+.based-tab-history-revealer,
+.based-tab-history-nav,
+.based-tab-history-revealer:hover,
+.based-tab-history-nav:hover {
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+
+.based-tab-history-nav button {
+    background-color: color-mix(in srgb, var(--window-bg-color) 92%, currentColor);
+    background-image: none;
+    border: 1px solid alpha(currentColor, 0.18);
+    box-shadow: none;
+    outline: none;
+    min-height: 26px;
+    min-width: 28px;
+    padding: 2px 6px;
+}
+
+.based-tab-history-nav button:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--window-bg-color) 84%, currentColor);
+}
+
+.based-tab-history-nav button:active:not(:disabled) {
+    background-color: color-mix(in srgb, var(--window-bg-color) 76%, currentColor);
+}
+
+.based-tab-history-nav button:disabled {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--window-bg-color) 96%, currentColor);
+}
+
+.based-tab-history-nav button:disabled image {
+    opacity: 0.35;
+}

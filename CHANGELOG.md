@@ -9,6 +9,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Retrace open-tab visits (files, untitled tabs, and scratchpads) with **Go
+  Back** (`Alt+PgUp`), **Go Forward** (`Alt+PgDn`), mouse Back/Forward side
+  buttons, or Back/Forward icon buttons revealed in the top-right corner of the
+  active editor area while holding **Alt**. History is bounded and
+  session-only, keeps each tab’s latest caret and scroll position, skips closed
+  tabs and tabs in Diff Mode, and is unavailable while the active tab is in
+  Diff Mode.
+
 - **Insert Symbol…** in the editor’s context menu inserts a common symbol or
   a Unicode character by code point.
 

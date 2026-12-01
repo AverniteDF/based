@@ -11,7 +11,18 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   even while the active tab is in Diff Mode.
 - **Tab navigation and closing:** Switch tabs with the tab bar,
   **Ctrl+Tab** / **Ctrl+Page_Down** (next tab), or
-  **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). The active tab is
+  **Ctrl+Shift+Tab** / **Ctrl+Page_Up** (previous tab). Retrace visited tabs
+  with **Alt+PgUp** (Go Back) and **Alt+PgDn** (Go Forward), mouse Back/Forward
+  side buttons, or the Back/Forward icon buttons that appear in the top-right
+  corner of the active tab's editing area while an **Alt** key is held (only
+  while at least one direction is available). Tab-visit history is
+  bounded and session-only, includes saved files, untitled tabs, and
+  scratchpads, and preserves each tab's latest caret and scroll position.
+  Ordinary tab switches (including opening a tab or jumping to a search match
+  in another tab) add a visit and clear any forward branch after going Back;
+  moving within a tab does not. Closed tabs and tabs in Diff Mode are skipped,
+  and history navigation is unavailable while the active tab is in Diff Mode.
+  The active tab is
   highlighted with the theme's `based:accent` tint. A `●` prefix marks unsaved
   document text, and `▲` marks accepted review changes awaiting **Confirm**.
   If both apply, the tab shows `▲ ●` before its name. Saving the document

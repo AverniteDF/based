@@ -161,6 +161,14 @@ fn gtk_window_smoke() {
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
     assert_eq!(app.accels_for_action("win.manage-app").as_slice(), ["F4"]);
     assert_eq!(
+        app.accels_for_action("win.nav-back").as_slice(),
+        ["<Alt>Page_Up"]
+    );
+    assert_eq!(
+        app.accels_for_action("win.nav-forward").as_slice(),
+        ["<Alt>Page_Down"]
+    );
+    assert_eq!(
         app.accels_for_action("win.indent-increase-include-empty")
             .as_slice(),
         ["<Control>bracketright"]
@@ -198,6 +206,7 @@ fn gtk_window_smoke() {
     title_menu_scenario(&app, &dir, &store);
     tab_menu_scenario(&app, &dir, &store);
     tab_switcher_scenario(&app, &dir, &store);
+    tab_history_scenario(&app, &dir, &store);
     insert_symbol_scenario(&app, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
@@ -8962,6 +8971,255 @@ fn find_in_files_jump_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     let buffer = &window.active_tab().editor_buffer;
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "needle\tphrase");
+
+    window.window.destroy();
+}
+
+fn tab_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let pump = || {
+        let context = gtk::glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+    };
+    let activate = |window: &AppWindow, action: &str| {
+        assert!(gtk::prelude::WidgetExt::activate_action(&window.window, action, None).is_ok());
+    };
+
+    let saved_path = dir.join("history-saved.txt");
+    let other_path = dir.join("history-other.txt");
+    std::fs::write(&saved_path, "first line\nsecond line\nthird line\n").unwrap();
+    std::fs::write(&other_path, "alpha\nbeta\ngamma\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    pump();
+
+    // Initially a single empty untitled tab has no history targets.
+    assert!(
+        !window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        !window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Opening a file into the untouched empty untitled tab reuses it in place
+    // without creating a phantom back entry.
+    window.open_path_in_tab(&saved_path, true);
+    let saved_tab = window.active_tab();
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert!(
+        !window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Place caret on line 2 of the saved file.
+    {
+        let iter = saved_tab.editor_buffer.iter_at_line_offset(1, 3).unwrap();
+        saved_tab.editor_buffer.place_cursor(&iter);
+    }
+    // Moving within the same tab must not add a visit.
+    {
+        let iter = saved_tab.editor_buffer.iter_at_line_offset(2, 2).unwrap();
+        saved_tab.editor_buffer.place_cursor(&iter);
+    }
+    assert!(
+        !window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Open an untitled tab and place its caret.
+    let untitled_tab = window.new_tab_and_select();
+    untitled_tab.editor_buffer.set_text("u1\nu2\nu3\n");
+    {
+        let iter = untitled_tab
+            .editor_buffer
+            .iter_at_line_offset(1, 1)
+            .unwrap();
+        untitled_tab.editor_buffer.place_cursor(&iter);
+    }
+
+    // Open a scratchpad and place its caret.
+    window.open_scratchpad(Scratchpad::Red);
+    let scratch_tab = window.active_tab();
+    assert_eq!(scratch_tab.scratchpad.get(), Some(Scratchpad::Red));
+    scratch_tab
+        .editor_buffer
+        .set_text("pad line 1\npad line 2\n");
+    {
+        let iter = scratch_tab.editor_buffer.iter_at_line_offset(1, 4).unwrap();
+        scratch_tab.editor_buffer.place_cursor(&iter);
+    }
+
+    let saved_pos = saved_tab.editor_buffer.cursor_position();
+    let untitled_pos = untitled_tab.editor_buffer.cursor_position();
+    let scratch_pos = scratch_tab.editor_buffer.cursor_position();
+
+    // Overlay buttons have no tooltips.
+    assert!(
+        window
+            .tab_history_overlay
+            .back_button
+            .tooltip_text()
+            .is_none()
+    );
+    assert!(
+        window
+            .tab_history_overlay
+            .forward_button
+            .tooltip_text()
+            .is_none()
+    );
+    assert!(
+        window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        !window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Holding Alt reveals the overlay when history is available; releasing hides it.
+    assert!(!window.tab_history_overlay.revealer.reveals_child());
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    assert!(window.tab_history_overlay.revealer.reveals_child());
+    window.alt_keys.set((false, false));
+    window.update_tab_history_overlay_visibility();
+    assert!(!window.tab_history_overlay.revealer.reveals_child());
+
+    // Go Back twice: scratchpad -> untitled -> saved, preserving latest caret positions.
+    activate(&window, "win.nav-back");
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    assert_eq!(untitled_tab.editor_buffer.cursor_position(), untitled_pos);
+
+    activate(&window, "win.nav-back");
+    assert_eq!(window.active_tab().id, saved_tab.id);
+    assert_eq!(saved_tab.editor_buffer.cursor_position(), saved_pos);
+    assert!(
+        !window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Go Forward twice: saved -> untitled -> scratchpad.
+    activate(&window, "win.nav-forward");
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    assert_eq!(untitled_tab.editor_buffer.cursor_position(), untitled_pos);
+
+    activate(&window, "win.nav-forward");
+    assert_eq!(window.active_tab().id, scratch_tab.id);
+    assert_eq!(scratch_tab.editor_buffer.cursor_position(), scratch_pos);
+    assert!(
+        !window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Repeat with text selected and confirm Alt+Down line movement still works.
+    {
+        let start = scratch_tab.editor_buffer.start_iter();
+        let end = scratch_tab.editor_buffer.iter_at_offset(3);
+        scratch_tab.editor_buffer.select_range(&start, &end);
+    }
+    scratch_tab
+        .editor_view
+        .emit_by_name::<()>("move-lines", &[&true]);
+    assert!(
+        scratch_tab.current_text().starts_with("pad line 2"),
+        "Alt-arrow line movement must still move the selected line"
+    );
+    activate(&window, "win.nav-back");
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    activate(&window, "win.nav-forward");
+    assert_eq!(window.active_tab().id, scratch_tab.id);
+
+    // Branching: go Back to untitled, then open another file -> forward history clears.
+    activate(&window, "win.nav-back");
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    window.open_path_in_tab(&other_path, true);
+    let other_tab = window.active_tab();
+    assert!(
+        !window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Diff Mode: put saved_tab into Diff Mode, verify history is unavailable while
+    // active in Diff Mode and skipped when navigating from other tabs.
+    let canonical_saved = saved_path.canonicalize().unwrap();
+    store
+        .write_for_canonical(&canonical_saved, "original baseline\n")
+        .unwrap();
+    window.tab_view.set_selected_page(saved_tab.page());
+    window.start_diff_session_for(&saved_tab);
+    assert!(saved_tab.diff_active());
+    assert!(
+        !window
+            .lookup_simple_action("nav-back")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        !window
+            .lookup_simple_action("nav-forward")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(!window.navigate_tab_history_back());
+    assert!(!window.navigate_tab_history_forward());
+    assert!(!window.tab_history_overlay.revealer.reveals_child());
+
+    // Switch to other_tab (history: saved(diff) -> untitled -> other -> saved(diff) -> other).
+    // Going back from other_tab must skip saved_tab (in Diff Mode) and land on untitled_tab.
+    window.tab_view.set_selected_page(other_tab.page());
+    assert_eq!(window.active_tab().id, other_tab.id);
+    assert!(window.navigate_tab_history_back());
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+
+    // Close untitled_tab (cleanly) and confirm navigation skips it without reopening.
+    untitled_tab.flags.dirty.set(false);
+    window.tab_view.set_selected_page(scratch_tab.page());
+    window.tab_view.set_selected_page(other_tab.page());
+    // History now has ... -> untitled_tab -> scratch_tab -> other_tab.
+    // Force-close scratch_tab; going Back from other_tab skips closed scratch_tab.
+    window.closing_tab_force.set(true);
+    window.tab_view.close_page(scratch_tab.page());
+    window.closing_tab_force.set(false);
+    pump();
+    assert!(window.tab_by_id(scratch_tab.id).is_none());
+    assert!(window.navigate_tab_history_back());
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    assert!(window.tab_by_id(scratch_tab.id).is_none());
 
     window.window.destroy();
 }

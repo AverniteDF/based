@@ -41,6 +41,7 @@ impl AppWindow {
         self.set_action_enabled("save-as", enabled);
         self.set_action_enabled("rename", enabled && !is_scratchpad);
         self.update_open_tooltip();
+        self.update_tab_history_ui();
     }
 
     /// The Open button keeps its shortcut tooltip while its menu is not showing.

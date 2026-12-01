@@ -134,6 +134,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Alt+Z` | Toggle word wrap |
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |
+| `Alt+Page_Up` / `Alt+Page_Down` | Go Back / Go Forward through visited tabs |
 | `Ctrl+W` / `Ctrl+Q` | Close Tab / Quit |
 | `Up` / `Down` | Previous / next hunk or change |
 | `Right` / `Left` | Accept / undo the focused change |

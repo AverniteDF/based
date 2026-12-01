@@ -31,6 +31,7 @@ src/
                         save-size limit, rename
     snapshot_store.rs   canonical path mapping, private atomic writes, scan,
                         link (move/copy) and baseline move
+    tab_history.rs      bounded, session-only branching tab-visit history
     undo.rs             generic bounded in-memory undo stack (`UndoStack<T>`)
     edit_history.rs     reversible editor edit groups and shared RAM budget
     textstats.rs        status-bar numbers: byte and character counts, line count,
@@ -92,6 +93,7 @@ src/
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit
       tab_switcher.rs   open-tab list in the overflowed tab bar's context menu
+      tab_history.rs    tab-visit Back/Forward actions, mouse side buttons, and Alt-revealed overlay
       behavior.rs       apply Behavior and capture/restore the window layout
       scratchpad_actions.rs  scratchpad swatches, tab activation and autosave
       flags.rs          DocumentFlags (dirty, read-only, close, external-change,
