@@ -1,6 +1,6 @@
 # Writing Scripts for Based
 
-`based`'s **Run Script…** (`F6`) feature lets you run local executable
+`based`'s **Run Script…** (`F9`) feature lets you run local executable
 scripts from a dynamically generated GUI form and open their `stdout` directly
 in the current editor if it is empty and untitled, or in a new window otherwise.
 

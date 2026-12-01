@@ -121,7 +121,7 @@ src/
       font_controls.rs  staged font editing, global apply and persistence
     about_dialog.rs     About dialog
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)
-    run_script_dialog.rs Run Script dialog (F6) and dynamic parameter form
+    run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
     dialogs.rs          shared AlertDialog builder and response helpers
     status_bar.rs       status bar widget for the editor and the diff panes
     toast.rs            shared toast construction

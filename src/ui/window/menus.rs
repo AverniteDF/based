@@ -168,7 +168,6 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
     tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
-    tools.append(Some("Fullscreen"), Some("win.fullscreen"));
     menu.append_section(None, &tools);
 
     let data = gio::Menu::new();
@@ -574,7 +573,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.rename", &["F2"]);
     app.set_accels_for_action("win.enter-diff", &["F5"]);
     app.set_accels_for_action("win.manage-app", &["<Ctrl>comma"]);
-    app.set_accels_for_action("win.run-script", &["F6"]);
+    app.set_accels_for_action("win.run-script", &["F9"]);
     app.set_accels_for_action("win.open-terminal", &["<Ctrl>t"]);
     app.set_accels_for_action("win.find", &["<Ctrl>f"]);
     app.set_accels_for_action("win.find-in-files", &["<Ctrl><Shift>f"]);
@@ -836,7 +835,7 @@ mod tests {
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
         assert_eq!(
             action(&tools, tools.n_items() - 1).as_deref(),
-            Some("win.fullscreen")
+            Some("win.toggle-explorer")
         );
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();

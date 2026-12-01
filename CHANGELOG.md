@@ -9,7 +9,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Toggle **Fullscreen** with **F11** or from the main menu.
+- Toggle **Fullscreen** with **F11**.
 
 - When a selection spans multiple lines, pressing **Space** or **Shift+Space**
   performs a lossless single-space indent or outdent on the touched lines
@@ -179,6 +179,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- **Run Script…** now uses `F9` instead of `F6`.
 
 - **Manage App…** now uses `Ctrl+,` instead of `F4`.
 

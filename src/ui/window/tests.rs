@@ -159,6 +159,7 @@ fn gtk_window_smoke() {
         ["<Shift><Control>o"]
     );
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
+    assert_eq!(app.accels_for_action("win.run-script").as_slice(), ["F9"]);
     assert_eq!(app.accels_for_action("win.fullscreen").as_slice(), ["F11"]);
     assert_eq!(
         app.accels_for_action("win.manage-app").as_slice(),
@@ -3640,7 +3641,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &SnapshotStore) 
     assert!(row_btn.is_sensitive());
     assert!(!row_btn.has_css_class("based-script-cancelling"));
 
-    // Exercise the same action as F6 without reading or writing the user's
+    // Exercise the same action as F9 without reading or writing the user's
     // installed scripts or Run Script state.
     window.window.remove_action("run-script");
     let action = gio::SimpleAction::new("run-script", None);

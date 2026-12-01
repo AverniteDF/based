@@ -375,9 +375,8 @@ notes for details and workarounds.
 - Toggle **Word Wrap** with **Alt+Z** or in the main menu. It starts checked in each new window.
   When off, long editor lines scroll horizontally. The setting lasts for the
   life of the window, works on read-only documents, and is disabled in Diff Mode.
-- Toggle **Fullscreen** with **F11** or in the main menu. The checkmark tracks
-  the window's fullscreen state, and the toggle works in both editing mode and
-  Diff Mode.
+- Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
+  Mode).
 - **Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
   selected. Each indented line keeps its own style. If a target line's prefix
@@ -1060,7 +1059,7 @@ for you.
 
 ## Run Script
 
-Press **F6** or choose **Run Script…** in the main menu to run an
+Press **F9** or choose **Run Script…** in the main menu to run an
 executable script and open its output in Based. An empty untitled window is
 reused; otherwise output opens in a new window without modifying the current
 document. **Run Script…** remains available while Diff Mode is open.
@@ -1126,7 +1125,7 @@ unavailable while the dialog is running a script.
 When at least one preset is pinned, a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),
 swapping to an animated spinner while one or more pinned scripts are running.
-Right-clicking it opens the **Run Script** dialog, just like `F6`. Left-clicking
+Right-clicking it opens the **Run Script** dialog, just like `F9`. Left-clicking
 it opens a popover listing all pinned script-preset pairs with a live
 **Filter** input at the bottom (press **Enter** to launch the first match or
 **Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
