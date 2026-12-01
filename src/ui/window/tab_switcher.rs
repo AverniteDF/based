@@ -1,12 +1,14 @@
 //! Jump list for the tab header menu, shown when the tab bar overflows.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
 use gtk::glib::variant::ToVariant;
 
 use crate::core::scratchpads::Scratchpad;
+use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::menus::display_directory;
@@ -14,7 +16,7 @@ use super::scratchpad_actions::swatch_button;
 use super::tab::DocumentTab;
 
 impl AppWindow {
-    pub(super) fn build_tab_switcher(&self) -> gtk::Box {
+    pub(super) fn build_tab_switcher(self: &Rc<Self>) -> gtk::Box {
         let active = self.tab_view.selected_page();
         let mut documents = Vec::new();
         let mut scratchpads = Vec::new();
@@ -38,7 +40,17 @@ impl AppWindow {
             for group in documents.chunk_by(|a, b| a.0 == b.0) {
                 for (index, (_, tab, is_active)) in group.iter().enumerate() {
                     let duplicate = (group.len() > 1).then_some(index + 1);
-                    let button = document_button(tab, duplicate, &home);
+                    let path = tab.path_for_snapshot();
+                    let button = document_button(tab, path.as_deref(), duplicate, &home);
+                    if let Some(path) = path {
+                        let weak = Rc::downgrade(self);
+                        crate::ui::attach_right_click_copy_full_path(&button, path, move || {
+                            if let Some(this) = weak.upgrade() {
+                                this.flash_copy_button();
+                                this.toast(ToastKind::Success, "Copied full path");
+                            }
+                        });
+                    }
                     configure_tab_button(&button, tab.id, *is_active);
                     list.append(&button);
                 }
@@ -87,11 +99,16 @@ impl AppWindow {
     }
 }
 
-fn document_button(tab: &DocumentTab, duplicate: Option<usize>, home: &Path) -> gtk::Button {
+fn document_button(
+    tab: &DocumentTab,
+    path: Option<&Path>,
+    duplicate: Option<usize>,
+    home: &Path,
+) -> gtk::Button {
     let mut title = tab.page().title().to_string();
     let mut directory = None;
     if let Some(number) = duplicate {
-        if let Some(parent) = tab.path_for_snapshot().as_deref().and_then(Path::parent) {
+        if let Some(parent) = path.and_then(Path::parent) {
             directory = Some(display_directory(parent, home));
         } else {
             title = format!("{title} ({number})");
@@ -112,6 +129,7 @@ fn document_button(tab: &DocumentTab, duplicate: Option<usize>, home: &Path) -> 
         button.set_child(Some(&title));
     }
     button.add_css_class("flat");
+    button.add_css_class("tab-switcher-document");
     button
 }
 

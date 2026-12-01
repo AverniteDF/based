@@ -32,12 +32,15 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   letter case. Single-line titles are vertically centered. Same-named files
   show their folders on a smaller, dimmer second line. Open scratchpads share a
   full-width swatch row below a divider.
-  The active tab's row or swatch has a theme-accent background. Choose a row
-  or swatch to switch to that tab. The menu hides the clicked tab's tooltip
-  while open and returns focus to the active document when closed (a sole
-  untitled tab has no tooltip or menu). **Ctrl+W** closes only the active tab
-  (prompting if dirty or reviewing); closing the sole remaining tab clears it in place to a fresh
-  empty untitled tab without tab-bar transition flicker. **Ctrl+Q** or
+  The theme-accent highlight is 60% opaque on a tab row and fully opaque on
+  a scratchpad swatch. Choose a row or swatch to switch to that tab, or
+  right-click a file-backed row to copy its full path without switching tabs.
+  A toast says **Copied full path**. The menu hides the clicked
+  tab's tooltip while open and returns focus to the active document when
+  closed (a sole untitled tab has no tooltip or menu). **Ctrl+W** closes only
+  the active tab (prompting if dirty or reviewing); closing the sole remaining
+  tab clears it in place to a fresh empty untitled tab without tab-bar
+  transition flicker. **Ctrl+Q** or
   closing the window steps sequentially through each dirty tab or tab with
   uncommitted accepted review changes.
 - **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
@@ -276,6 +279,11 @@ notes for details and workarounds.
 - In the Rename or Move dialog, **...** (to the right of the input field) opens a file browser (starting in the
   file's folder) to pick the new folder and name; the chosen path is filled into
   the field and nothing happens until you press **Rename**.
+- **Insert Symbol…** (right-click menu, above **Insert Path**) opens a picker
+  for common symbols such as `—`, `→`, and `✓`. Choose a symbol to insert it
+  directly, or enter a non-control Unicode code point such as `U+2192` and
+  choose **Insert**. It replaces any selection and is one undo step. It is
+  unavailable in read-only documents and in Diff Mode.
 - **Insert Path** (right-click menu) has **File…** and **Directory…**.
   **File…** inserts the absolute path of a chosen file; **Directory…** inserts
   the absolute path of a chosen folder. The path is inserted at the cursor or

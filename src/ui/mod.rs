@@ -6,6 +6,7 @@ mod diff_toolbar;
 pub mod explorer;
 pub mod find_in_files_dialog;
 pub(crate) mod gutter_selection;
+mod insert_symbol_dialog;
 pub mod run_script_dialog;
 pub mod status_bar;
 pub mod theme;

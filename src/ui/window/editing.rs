@@ -17,6 +17,7 @@ use crate::core::textlines;
 use crate::core::textstats::{self, LineEnding};
 use crate::core::whitespace;
 use crate::ui::dialogs::{self, Response};
+use crate::ui::insert_symbol_dialog;
 use crate::ui::toast::ToastKind;
 
 use super::tab::DocumentTab;
@@ -151,6 +152,9 @@ impl AppWindow {
         // Sensitivity-only action for the Trim Whitespace submenu heading.
         add_action(window, this, "trim-whitespace-menu", |_| {});
 
+        add_action(window, this, "insert-symbol", |this| {
+            this.request_insert_symbol()
+        });
         add_action(window, this, "insert-path", |this| {
             this.request_insert_path()
         });
@@ -338,6 +342,7 @@ impl AppWindow {
             "trim-blank-lines-remove",
             "trim-blank-lines-strip",
             "trim-whitespace-menu",
+            "insert-symbol",
             "insert-path",
             "insert-folder-path",
             "insert-file",
@@ -752,6 +757,23 @@ impl AppWindow {
         } else if this.is_active_tab(tab) {
             tab.editor_view.grab_focus();
         }
+    }
+
+    fn request_insert_symbol(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        if !self.can_insert_text_for(&tab) {
+            return;
+        }
+        let tab_id = tab.id;
+        let weak = Rc::downgrade(self);
+        insert_symbol_dialog::choose(&self.window, move |symbol| {
+            if let Some(this) = weak.upgrade()
+                && let Some(tab) = this.tab_by_id(tab_id)
+                && this.can_insert_text_for(&tab)
+            {
+                insert_text_like_paste_for(&tab, symbol.encode_utf8(&mut [0; 4]));
+            }
+        });
     }
 
     pub(super) fn request_insert_path(self: &Rc<Self>) {

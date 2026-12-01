@@ -198,6 +198,7 @@ fn gtk_window_smoke() {
     title_menu_scenario(&app, &dir, &store);
     tab_menu_scenario(&app, &dir, &store);
     tab_switcher_scenario(&app, &dir, &store);
+    insert_symbol_scenario(&app, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
     duplicate_open_scenario(&app, &dir, &store);
@@ -2860,6 +2861,33 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         assert!(directory.has_css_class("dim-label"));
     }
     gtk::test_widget_wait_for_draw(&section);
+    let controllers = tabs[1].observe_controllers();
+    let right_click = (0..controllers.n_items())
+        .filter_map(|index| {
+            controllers
+                .item(index)?
+                .downcast::<gtk::GestureClick>()
+                .ok()
+        })
+        .find(|gesture| gesture.button() == gtk::gdk::BUTTON_SECONDARY)
+        .expect("file-backed tab row has a copy-path gesture");
+    right_click.emit_by_name::<()>("pressed", &[&1i32, &4.0f64, &4.0f64]);
+    let copied = gtk::glib::MainContext::default()
+        .block_on(window.window.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        copied.as_str(),
+        right
+            .join("Alpha.txt")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    assert_eq!(window.active_tab().id, z.id);
+    assert!(window.tab_popover.is_visible());
+    assert_toast(&window, ToastKind::Success, "Copied full path");
     assert!(tabs[0].grab_focus());
     assert!(tabs[0].is_focus());
     assert!(window.tab_popover.child_focus(gtk::DirectionType::Down));
@@ -2912,6 +2940,59 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     assert!(alpha.activate());
     wait_for(|| !window.tab_popover.is_visible() && window.active_tab().id == alpha_right.id);
     assert!(z.flags.dirty.get());
+    window.window.destroy();
+}
+
+fn insert_symbol_scenario(app: &adw::Application, store: &SnapshotStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    window.set_editor_text("a?b");
+    let tab = window.active_tab();
+    let buffer = &tab.editor_buffer;
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(1));
+    let action = window.window.lookup_action("insert-symbol").unwrap();
+    let open = || {
+        action.activate(None);
+        wait_for(|| window.window.visible_dialog().is_some());
+        let dialog = window
+            .window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .unwrap();
+        assert_eq!(dialog.heading().as_deref(), Some("Insert Symbol"));
+        dialog
+    };
+    let dialog = open();
+    let entry = widgets(&dialog.extra_child().unwrap())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+        .unwrap();
+    for invalid in ["", "U+0000", "U+D800", "U+110000"] {
+        entry.set_text(invalid);
+        assert!(!dialog.is_response_enabled("insert"));
+    }
+    entry.set_text("U+2200");
+    assert!(dialog.is_response_enabled("insert"));
+    find_response_button(dialog.upcast_ref(), "Insert")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.current_text() == "a∀b" && window.window.visible_dialog().is_none());
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "a?b");
+
+    let dialog = open();
+    let dash = widgets(&dialog.extra_child().unwrap())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+        .find(|button| button.label().as_deref() == Some("—"))
+        .unwrap();
+    dash.emit_clicked();
+    wait_for(|| window.current_text() == "a—b" && window.window.visible_dialog().is_none());
+    open().close();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(window.current_text(), "a—b");
+    window.set_read_only(true);
+    assert!(!action.is_enabled());
     window.window.destroy();
 }
 

@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Insert Symbol…** in the editor’s context menu inserts a common symbol or
+  a Unicode character by code point.
+
+- Right-click a file-backed row in the tab switcher to copy its full path and
+  show a **Copied full path** toast.
+
 - When the tab bar requires scrolling, its context menu lists open tabs
   alphabetically. Same-named files show their folders on a second line, and
   open scratchpads share a full-width swatch row. Single-line titles are
@@ -148,6 +154,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- The tab switcher’s active document row uses a 60%-opaque tint.
 
 - **Manage App…** opens on **Appearance**, which uses **Fonts** and **Themes**
   headings in place of its informational text. **Baselines** has a shorter

@@ -485,6 +485,7 @@ pub(super) fn build_context_menu() -> gio::Menu {
     edit_section.append_item(&trim_item);
 
     let menu = gio::Menu::new();
+    menu.append(Some("Insert Symbol…"), Some("win.insert-symbol"));
     menu.append_submenu(Some("Insert Path"), &path);
     menu.append(Some("Add Text from File…"), Some("win.insert-file"));
     menu.append_section(None, &edit_section);
@@ -577,14 +578,21 @@ mod tests {
         };
 
         let menu = build_context_menu();
-        assert_eq!(menu.n_items(), 3);
+        assert_eq!(menu.n_items(), 4);
 
-        // The first items are the Insert Path submenu and Add Text from File.
         assert_eq!(
             attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Insert Symbol…")
+        );
+        assert_eq!(
+            attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.insert-symbol")
+        );
+        assert_eq!(
+            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Insert Path")
         );
-        let path = menu.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        let path = menu.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(path.n_items(), 2);
         for (index, (label, action)) in [
             ("File…", "win.insert-path"),
@@ -604,16 +612,16 @@ mod tests {
             );
         }
         assert_eq!(
-            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            attribute(menu.upcast_ref(), 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Add Text from File…")
         );
         assert_eq!(
-            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            attribute(menu.upcast_ref(), 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.insert-file")
         );
 
         // The bottom section has Edit Indentation, then Trim Whitespace.
-        let edit_section = menu.item_link(2, gio::MENU_LINK_SECTION).unwrap();
+        let edit_section = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(edit_section.n_items(), 2);
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),

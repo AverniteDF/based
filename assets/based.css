@@ -149,6 +149,10 @@ button.tab-switcher-current {
     background: {{dirty_header_bg}};
 }
 
+button.tab-switcher-document.tab-switcher-current {
+    background: alpha({{dirty_header_bg}}, 0.6);
+}
+
 button.tab-switcher-button:focus-visible {
     outline: 2px solid {{accent}};
     outline-offset: -2px;

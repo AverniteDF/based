@@ -1194,7 +1194,7 @@ impl AppWindow {
         tab_area.add_controller(drop_target);
     }
 
-    fn open_tab_menu_at(&self, x: f64, y: f64) -> bool {
+    fn open_tab_menu_at(self: &Rc<Self>, x: f64, y: f64) -> bool {
         let Some(page) = tab_page_at(&self.tab_bar, x, y) else {
             return false;
         };
@@ -1204,7 +1204,7 @@ impl AppWindow {
         self.open_tab_menu_for(&tab, x, y)
     }
 
-    fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
+    fn open_tab_menu_for(self: &Rc<Self>, tab: &DocumentTab, x: f64, y: f64) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
         let close_label = self.close_other_saved_tabs_label(tab.id);
         let show_switcher = self.tab_bar.is_overflowing();
