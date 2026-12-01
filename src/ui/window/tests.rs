@@ -161,6 +161,7 @@ fn gtk_window_smoke() {
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
     assert_eq!(app.accels_for_action("win.run-script").as_slice(), ["F9"]);
     assert_eq!(app.accels_for_action("win.fullscreen").as_slice(), ["F11"]);
+    assert_eq!(app.accels_for_action("win.user-guide").as_slice(), ["F1"]);
     assert_eq!(
         app.accels_for_action("win.manage-app").as_slice(),
         ["<Control>comma"]

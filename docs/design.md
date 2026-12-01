@@ -367,6 +367,7 @@ commits only on completed quit.
     **Remove Space** on the touched lines instead of replacing the selection.
     All four use the same prefix rules as the menu commands, and each is one
     undo step.
+- **User Guide** (`win.user-guide`, **F1**, and a main-menu item above **About Based**) opens the compile-time-embedded `docs/guide.md` in a clean, read-only `User Guide.md` tab via `open_reference_tab`, reusing and focusing the existing tab if it is already open.
 - **About Based** (menu) opens a dialog that shows everything at once, with no tabs or extra pages: the app name, the version (a blue button that copies it to the clipboard when clicked), a short description, the release date, a copyright line (`© 2026 Robert Hewitt (avernite)`), and the no-warranty notice linking to the MIT License. Name, version, author and description are read from `Cargo.toml` at compile time. The release date is the compiled-in `RELEASE_DATE` constant in `ui::about_dialog`, rendered as `Released {RELEASE_DATE}.`
 - Per open file, two in-memory buffers matter: the **Live Draft (`D`)**, and the **Baseline (`S`)**, loaded from the snapshot store when Diff Mode is entered.
 - Normal saves write `D` to the live file only.

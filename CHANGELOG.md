@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Open a built-in **User Guide** (`F1` or from the main menu above **About
+  Based**) as a clean, read-only `User Guide.md` tab covering Getting Started
+  and keyboard shortcuts.
+
 - Toggle **Fullscreen** with **F11**.
 
 - When a selection spans multiple lines, pressing **Space** or **Shift+Space**

@@ -68,6 +68,9 @@ impl AppWindow {
         add_action(window, this, "open-terminal", |this| {
             this.open_terminal_in(&this.default_folder());
         });
+        add_action(window, this, "user-guide", |this| {
+            this.open_reference_tab("User Guide.md", include_str!("../../../docs/guide.md"));
+        });
         add_action(window, this, "about", |this| {
             about_dialog::present(&this.window)
         });
@@ -180,6 +183,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     menu.append_section(None, &scripts);
 
     let app = gio::Menu::new();
+    app.append(Some("User Guide"), Some("win.user-guide"));
     app.append(Some("About Based"), Some("win.about"));
     app.append(Some("Close Tab"), Some("win.close-tab"));
     app.append(Some("Quit"), Some("win.quit"));
@@ -598,6 +602,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     );
     app.set_accels_for_action("win.nav-back", &["<Alt>Page_Up"]);
     app.set_accels_for_action("win.nav-forward", &["<Alt>Page_Down"]);
+    app.set_accels_for_action("win.user-guide", &["F1"]);
     app.set_accels_for_action("win.quit", &["<Ctrl>q"]);
 }
 
@@ -844,7 +849,8 @@ mod tests {
         assert_eq!(action(&scripts, 1).as_deref(), Some("win.open-terminal"));
 
         let app = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
-        assert!(app.n_items() >= 3);
+        assert!(app.n_items() >= 4);
+        assert_eq!(action(&app, 0).as_deref(), Some("win.user-guide"));
         assert_eq!(
             action(&app, app.n_items() - 2).as_deref(),
             Some("win.close-tab")

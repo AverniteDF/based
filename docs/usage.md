@@ -491,6 +491,9 @@ notes for details and workarounds.
   enabled, **Enter** copies the preceding line's indentation, including literal
   tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
+- **User Guide** (**F1** or main menu) opens a built-in, read-only
+  `User Guide.md` tab with a Getting Started overview and keyboard shortcut
+  reference. Pressing **F1** again while it is open focuses the existing tab.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
   subtitle. Click the blue version pill to copy the version number.
   Below it are a short description, the release date, the copyright
