@@ -381,6 +381,15 @@ notes for details and workarounds.
   mixes spaces and tabs, the command names the line and leaves the entire
   selection or document unchanged. Each operation is one undo step, keeps line
   breaks untouched, and is unavailable for read-only documents and in Diff Mode.
+  - **Add Space** (**Alt+Space**) adds one ASCII space to every target line,
+    including truly empty ones, regardless of **Indentation Character** and
+    **Spaces per Indent**. If any target line starts with a tab, it names the
+    line and leaves the entire selection or document unchanged.
+  - **Remove Space** (**Shift+Alt+Space**) removes one ASCII space only if
+    every participating line starts with at least one space; otherwise it
+    silently does nothing. The empty line after a final line break is ignored;
+    other empty lines participate. If any target line starts with a tab, it
+    names the line and leaves the entire selection or document unchanged.
   - **Increase** (**Ctrl+]**) adds one step to every target line, including
     truly empty ones. A step is **Spaces per Indent** spaces or one tab. For
     unindented lines, it uses the app's **Indentation Character**.
@@ -466,14 +475,20 @@ notes for details and workarounds.
   **Spaces per Indent** spaces (two by default) in Space mode, or one literal
   tab in Tab mode. In overwrite mode the insertion replaces the next character
   on the line, if there is one.
-  **Tab** indents each touched line in a selection, skipping truly empty lines.
-  **Shift+Tab** removes up to one indentation step from each touched line,
-  or from the current line if nothing is selected. These operations keep each
-  line's indentation style and refuse a prefix that mixes spaces and tabs,
-  just like **Edit Indentation**. With **Auto Indentation** enabled, **Enter**
-  copies the preceding line's indentation, including literal tabs. To type
-  tabs in a Makefile, choose **Tab** under **Manage App… → Behavior →
-  Indentation Character**.
+  **Tab** indents every touched line in a selection, including truly empty
+  lines. **Shift+Tab** removes one indentation step from every touched line, or
+  from the current line if nothing is selected, only if every participating
+  line has a full step to remove; otherwise it silently does nothing. When a
+  selection spans multiple lines, **Space** adds one ASCII space to every
+  touched line (including truly empty ones) and **Shift+Space** removes one
+  ASCII space only if every participating line starts with at least one space;
+  otherwise it silently does nothing. Like **Add Space** and **Remove Space**,
+  multi-line **Space** and **Shift+Space** refuse tab-indented lines. These
+  operations keep each line's indentation style and refuse a prefix that mixes
+  spaces and tabs, just like **Edit Indentation**. With **Auto Indentation**
+  enabled, **Enter** copies the preceding line's indentation, including literal
+  tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
+  Behavior → Indentation Character**.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
   subtitle. Click the blue version pill to copy the version number.
   Below it are a short description, the release date, the copyright

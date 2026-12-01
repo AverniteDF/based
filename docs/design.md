@@ -301,12 +301,16 @@ commits only on completed quit.
 - **Text from File…** (**Insert** submenu, `win.insert-file`) lets the user choose a file and inserts its entire contents at the cursor, like a paste: a non-empty selection is replaced, the inserted text stays selected with the cursor at its end, and the edit is one undo step that leaves the document dirty. The chooser starts in the document's folder. Failure modes: the action does nothing in Diff Mode, is disabled for read-only documents (a toast explains if it is reached anyway), and refuses with an error dialog a path that is not a regular file, a file above 16 MiB, an unreadable file and a file that is not valid UTF-8; nothing is inserted in any of these cases. A file above the 1 MiB soft cap asks for confirmation first. An empty file inserts nothing and shows a toast. A leading UTF-8 byte-order mark is dropped. If the document has uniform LF or CRLF line endings, the inserted text is converted to that style so the insertion cannot make the document mixed; a document with no line breaks yet or with mixed endings keeps the file's endings as they are. Literal tabs are preserved. The logic is in `core::insert`; the window owns the chooser, the confirmation and the buffer edit.
 - **Edit Indentation** targets the lines the selection touches, or all lines
   when there is no selection. `core::indent::plan` counts leading ASCII spaces
-  or tabs; **Increase**, **Decrease**, **Double** and **Halve** edit that
-  count in the line's existing style. An increase or decrease step is
-  **Spaces per Indent** spaces or one tab. Increase uses the document's Tab
-  key mode on unindented lines and also targets empty lines. Decrease ignores
-  the empty line after a final break; any target that cannot lose a full step
-  causes a silent no-op.
+  or tabs; **Add Space**, **Remove Space**, **Increase**, **Decrease**,
+  **Double** and **Halve** edit that count. **Add Space** (`Alt+Space`) and
+  **Remove Space** (`Shift+Alt+Space`) always use a one-space step regardless of
+  **Indentation Character** and **Spaces per Indent**, and refuse tab-indented
+  lines with a warning naming the first such line. **Increase**, **Decrease**,
+  **Double** and **Halve** edit in the line's existing style; an increase or
+  decrease step is **Spaces per Indent** spaces or one tab. Increase uses the
+  document's Tab key mode on unindented lines and also targets empty lines (as
+  does Add Space). Decrease and Remove Space ignore the empty line after a final
+  break; any target that cannot lose a full step causes a silent no-op.
   A mixed prefix or odd count for Halve reports the offending line and applies
   nothing. Doubling or halving zero indentation also reports a warning.
   `window/editing.rs` applies only the changed prefixes, as one undo step,
@@ -353,10 +357,14 @@ commits only on completed quit.
     on the line. When **Auto Indentation** is enabled (the default), **Enter**
     uses GtkSourceView's auto-indent to copy the previous line's indentation
     verbatim.
-  - **Tab** indents the touched lines of a selection, skipping truly empty
-    lines. **Shift+Tab** outdents indented lines in a selection, or the cursor's
-    line with no selection. Both use the same prefix rules as the menu
-    commands, and each is one undo step.
+  - **Tab** indents every touched line of a selection, including truly empty
+    lines. **Shift+Tab** removes a full indentation step from every touched
+    line of a selection, or from the cursor's line with no selection, silently
+    aborting if any participating line lacks a full step. When a selection
+    spans multiple lines, **Space** and **Shift+Space** run **Add Space** and
+    **Remove Space** on the touched lines instead of replacing the selection.
+    All four use the same prefix rules as the menu commands, and each is one
+    undo step.
 - **About Based** (menu) opens a dialog that shows everything at once, with no tabs or extra pages: the app name, the version (a blue button that copies it to the clipboard when clicked), a short description, the release date, a copyright line (`© 2026 Robert Hewitt (avernite)`), and the no-warranty notice linking to the MIT License. Name, version, author and description are read from `Cargo.toml` at compile time. The release date is the compiled-in `RELEASE_DATE` constant in `ui::about_dialog`, rendered as `Released {RELEASE_DATE}.`
 - Per open file, two in-memory buffers matter: the **Live Draft (`D`)**, and the **Baseline (`S`)**, loaded from the snapshot store when Diff Mode is entered.
 - Normal saves write `D` to the live file only.

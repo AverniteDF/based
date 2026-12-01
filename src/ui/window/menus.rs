@@ -483,6 +483,8 @@ pub(super) fn build_context_menu() -> gio::Menu {
     insert.append(Some("Text from File…"), Some("win.insert-file"));
 
     let indentation = gio::Menu::new();
+    indentation.append(Some("Add Space"), Some("win.indent-add-space"));
+    indentation.append(Some("Remove Space"), Some("win.indent-remove-space"));
     indentation.append(Some("Increase"), Some("win.indent-increase-include-empty"));
     indentation.append(Some("Decrease"), Some("win.indent-decrease-no-flattening"));
     indentation.append(Some("Double"), Some("win.indent-double"));
@@ -533,6 +535,8 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.find-previous", &["<Shift>F3"]);
     app.set_accels_for_action("win.replace", &["<Ctrl>h"]);
     app.set_accels_for_action("win.goto-line", &["<Ctrl>g"]);
+    app.set_accels_for_action("win.indent-add-space", &["<Alt>space"]);
+    app.set_accels_for_action("win.indent-remove-space", &["<Shift><Alt>space"]);
     app.set_accels_for_action(
         "win.indent-increase-include-empty",
         &["<Control>bracketright"],
@@ -689,8 +693,10 @@ mod tests {
         );
         let indentation = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
 
-        assert_eq!(indentation.n_items(), 4);
+        assert_eq!(indentation.n_items(), 6);
         for (index, (label, action)) in [
+            ("Add Space", "win.indent-add-space"),
+            ("Remove Space", "win.indent-remove-space"),
             ("Increase", "win.indent-increase-include-empty"),
             ("Decrease", "win.indent-decrease-no-flattening"),
             ("Double", "win.indent-double"),

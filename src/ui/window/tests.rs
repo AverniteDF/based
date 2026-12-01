@@ -5417,10 +5417,51 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     editor.set_editor_text("a\n\nb\n");
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
     editor.press_tab(false);
-    assert_eq!(editor.current_text(), "  a\n\n  b\n");
+    assert_eq!(editor.current_text(), "  a\n  \n  b\n");
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
     editor.press_tab(true);
     assert_eq!(editor.current_text(), "a\n\nb\n");
+
+    // Shift+Tab is strictly lossless: an empty middle line or partial single-line step aborts.
+    editor.set_editor_text("  a\n\n  b\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    editor.press_tab(true);
+    assert_eq!(editor.current_text(), "  a\n\n  b\n");
+    editor.set_editor_text(" a\n");
+    buffer.place_cursor(&buffer.start_iter());
+    editor.press_tab(true);
+    assert_eq!(editor.current_text(), " a\n");
+
+    // Multi-line Space / Shift+Space adjusts indentation by 1 space; single-line Space passes through.
+    let keys = named_key_controller(
+        editor.active_tab().editor_view.upcast_ref(),
+        "based-tab-editing-keys",
+    );
+    let press = |key: gtk::gdk::Key, mods: gtk::gdk::ModifierType| {
+        keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods])
+    };
+    editor.set_editor_text("a\n\nb\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(1));
+    assert!(!press(
+        gtk::gdk::Key::space,
+        gtk::gdk::ModifierType::empty()
+    ));
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(gtk::gdk::Key::space, gtk::gdk::ModifierType::empty()));
+    assert_eq!(editor.current_text(), " a\n \n b\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(
+        gtk::gdk::Key::space,
+        gtk::gdk::ModifierType::SHIFT_MASK
+    ));
+    assert_eq!(editor.current_text(), "a\n\nb\n");
+    editor.set_editor_text(" a\n\n b\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(
+        gtk::gdk::Key::space,
+        gtk::gdk::ModifierType::SHIFT_MASK
+    ));
+    assert_eq!(editor.current_text(), " a\n\n b\n");
 
     editor.set_editor_text("a\tb\n");
     assert_eq!(editor.current_text(), "a\tb\n");

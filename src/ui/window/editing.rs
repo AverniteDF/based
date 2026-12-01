@@ -113,6 +113,12 @@ impl AppWindow {
         add_action(window, this, "convert-eol-lf", |this| {
             this.convert_line_endings(LineEnding::Lf)
         });
+        add_action(window, this, "indent-add-space", |this| {
+            this.edit_indentation(IndentOperation::AddSpace)
+        });
+        add_action(window, this, "indent-remove-space", |this| {
+            this.edit_indentation(IndentOperation::RemoveSpace)
+        });
         add_action(window, this, "indent-increase-include-empty", |this| {
             this.edit_indentation(IndentOperation::IncreaseIncludeEmpty)
         });
@@ -221,6 +227,7 @@ impl AppWindow {
                 match keyval {
                     gdk::Key::Tab => this.press_tab_for(&tab, shift),
                     gdk::Key::ISO_Left_Tab => this.press_tab_for(&tab, true),
+                    gdk::Key::space if this.press_space_for(&tab, shift) => {}
                     _ => return glib::Propagation::Proceed,
                 }
                 glib::Propagation::Stop
@@ -333,6 +340,8 @@ impl AppWindow {
     /// Enable or disable the context-menu actions that edit the text.
     fn set_edit_actions_enabled(&self, enabled: bool) {
         for name in [
+            "indent-add-space",
+            "indent-remove-space",
             "indent-increase-include-empty",
             "indent-decrease-no-flattening",
             "indent-double",
@@ -398,14 +407,37 @@ impl AppWindow {
                 });
 
             let operation = if outdent {
-                IndentOperation::DecreaseIfIndented
+                IndentOperation::DecreaseNoFlattening
             } else {
-                IndentOperation::IncreaseSkipEmpty
+                IndentOperation::IncreaseIncludeEmpty
             };
             self.apply_indentation_for(tab, &text, operation, Some(lines));
         }
 
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+    }
+
+    fn press_space_for(&self, tab: &DocumentTab, outdent: bool) -> bool {
+        let Some((start, end)) = tab.selection_offsets() else {
+            return false;
+        };
+        let text = tab.current_text();
+        let Some(selection) = textstats::selection_stats(&text, start, end) else {
+            return false;
+        };
+        let lines = selection.line_range();
+        if lines.start() == lines.end() {
+            return false;
+        }
+        let operation = if outdent {
+            IndentOperation::RemoveSpace
+        } else {
+            IndentOperation::AddSpace
+        };
+        self.apply_indentation_for(tab, &text, operation, Some(lines));
+        tab.editor_view
+            .scroll_mark_onscreen(&tab.editor_buffer.get_insert());
+        true
     }
 
     pub(super) fn convert_line_endings(&self, target: LineEnding) {

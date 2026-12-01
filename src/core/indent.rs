@@ -46,10 +46,10 @@ impl IndentStyle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentOperation {
+    AddSpace,
+    RemoveSpace,
     IncreaseIncludeEmpty,
-    IncreaseSkipEmpty,
     DecreaseNoFlattening,
-    DecreaseIfIndented,
     Double,
     Halve,
 }
@@ -68,11 +68,10 @@ impl IndentOperation {
     /// the line does not change.
     fn changed(self, old: usize, step: usize) -> Option<usize> {
         match self {
-            IndentOperation::IncreaseIncludeEmpty | IndentOperation::IncreaseSkipEmpty => {
-                Some(old + step)
+            IndentOperation::AddSpace | IndentOperation::IncreaseIncludeEmpty => Some(old + step),
+            IndentOperation::RemoveSpace | IndentOperation::DecreaseNoFlattening => {
+                old.checked_sub(step)
             }
-            IndentOperation::DecreaseNoFlattening => old.checked_sub(step),
-            IndentOperation::DecreaseIfIndented => (old > 0).then(|| old.saturating_sub(step)),
             IndentOperation::Double => (old > 0).then_some(old * 2),
             IndentOperation::Halve => (old > 0).then_some(old / 2),
         }
@@ -89,6 +88,10 @@ pub enum IndentError {
         style: IndentStyle,
     },
     MixedIndent {
+        line: usize,
+    },
+    /// A space-only operation encountered a tab-indented line (1-based).
+    TabIndent {
         line: usize,
     },
 }
@@ -111,6 +114,14 @@ impl IndentError {
             }
             IndentError::MixedIndent { line } => {
                 format!("Cannot edit indentation: line {line} starts with both spaces and tabs")
+            }
+            IndentError::TabIndent { line } => {
+                let action = match operation {
+                    IndentOperation::AddSpace => "add space",
+                    IndentOperation::RemoveSpace => "remove space",
+                    _ => "edit indentation",
+                };
+                format!("Cannot {action}: line {line} starts with tabs")
             }
         }
     }
@@ -156,7 +167,14 @@ pub fn plan(
     default: IndentStyle,
     spaces_per_indent: usize,
 ) -> Result<Vec<IndentChange>, IndentError> {
-    let strict_decrease = operation == IndentOperation::DecreaseNoFlattening;
+    let strict_decrease = matches!(
+        operation,
+        IndentOperation::DecreaseNoFlattening | IndentOperation::RemoveSpace
+    );
+    let space_only = matches!(
+        operation,
+        IndentOperation::AddSpace | IndentOperation::RemoveSpace
+    );
     let mut changes = Vec::new();
     let mut blocked = false;
     let targets = textlines::iter_all(text)
@@ -164,15 +182,25 @@ pub fn plan(
         .filter(|(index, _)| lines.as_ref().is_none_or(|range| range.contains(index)));
     for (line, raw) in targets {
         let content = textlines::content(raw);
-        // Only the synthetic line after a final break is ignored by strict Decrease.
-        if (strict_decrease && raw.is_empty() && !text.is_empty())
-            || (operation == IndentOperation::IncreaseSkipEmpty && content.is_empty())
-        {
+        // Only the synthetic line after a final break is ignored by strict Decrease / Remove Space.
+        if strict_decrease && raw.is_empty() && !text.is_empty() {
             continue;
         }
         let old = whitespace::leading_len(content);
-        let style = prefix_style(&content.as_bytes()[..old], default, line)?;
-        let step = style.step(spaces_per_indent);
+        let default_style = if space_only {
+            IndentStyle::Spaces
+        } else {
+            default
+        };
+        let style = prefix_style(&content.as_bytes()[..old], default_style, line)?;
+        if space_only && style == IndentStyle::Tabs {
+            return Err(IndentError::TabIndent { line: line + 1 });
+        }
+        let step = if space_only {
+            1
+        } else {
+            style.step(spaces_per_indent)
+        };
         if strict_decrease && old < step {
             blocked = true;
         }
@@ -502,12 +530,8 @@ mod tests {
         let text = "\té\t猫\r\n  prose\r\nplain";
         assert_eq!(run(text, Double, None), "\t\té\t猫\r\n    prose\r\nplain");
         assert_eq!(
-            run(text, IncreaseSkipEmpty, None),
+            run(text, IncreaseIncludeEmpty, None),
             "\t\té\t猫\r\n   prose\r\n plain"
-        );
-        assert_eq!(
-            run(text, DecreaseIfIndented, None),
-            "é\t猫\r\n prose\r\nplain"
         );
         assert_eq!(
             run(text, DecreaseNoFlattening, Some(0..=1)),
@@ -531,26 +555,34 @@ mod tests {
         let text = "  one\n\ttwo\n three\n";
         let step = |operation| super::plan(text, operation, None, IndentStyle::Spaces, 2).unwrap();
         assert_eq!(
-            apply(text, &step(IncreaseSkipEmpty)),
-            "    one\n\t\ttwo\n   three\n"
+            apply(text, &step(IncreaseIncludeEmpty)),
+            "    one\n\t\ttwo\n   three\n  "
         );
         assert!(step(DecreaseNoFlattening).is_empty());
-        assert_eq!(apply(text, &step(DecreaseIfIndented)), "one\ntwo\nthree\n");
+        let evenly_indented = "  one\n\ttwo\n  three\n";
+        let decreased = super::plan(
+            evenly_indented,
+            DecreaseNoFlattening,
+            None,
+            IndentStyle::Spaces,
+            2,
+        )
+        .unwrap();
+        assert_eq!(apply(evenly_indented, &decreased), "one\ntwo\nthree\n");
     }
 
     #[test]
     fn mixed_prefix_refuses_the_whole_command() {
         use IndentOperation::*;
-        for operation in [
-            IncreaseIncludeEmpty,
-            IncreaseSkipEmpty,
-            DecreaseNoFlattening,
-            DecreaseIfIndented,
-            Double,
-            Halve,
-        ] {
+        for operation in [IncreaseIncludeEmpty, DecreaseNoFlattening, Double, Halve] {
             assert_eq!(
                 plan("\t\tone\n \ttwo", operation, None),
+                Err(IndentError::MixedIndent { line: 2 })
+            );
+        }
+        for operation in [AddSpace, RemoveSpace] {
+            assert_eq!(
+                plan("  one\n \ttwo", operation, None),
                 Err(IndentError::MixedIndent { line: 2 })
             );
         }
@@ -558,5 +590,42 @@ mod tests {
             run("\t\tone\n \ttwo", Double, Some(0..=0)),
             "\t\t\t\tone\n \ttwo"
         );
+    }
+
+    #[test]
+    fn add_and_remove_space_always_use_one_space() {
+        use IndentOperation::*;
+        let text = "a\n  b\n";
+        let added = super::plan(text, AddSpace, None, IndentStyle::Tabs, 4).unwrap();
+        assert_eq!(apply(text, &added), " a\n   b\n ");
+
+        let removed = super::plan(" a\n   b\n", RemoveSpace, None, IndentStyle::Tabs, 4).unwrap();
+        assert_eq!(apply(" a\n   b\n", &removed), "a\n  b\n");
+
+        // Remove Space silently does nothing when any participating line has no leading space.
+        assert!(
+            super::plan("a\n  b\n", RemoveSpace, None, IndentStyle::Spaces, 4)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            super::plan("  a\n\n  b\n", RemoveSpace, None, IndentStyle::Spaces, 4)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn add_and_remove_space_refuse_tab_indented_lines() {
+        use IndentOperation::*;
+        for (operation, expected_msg) in [
+            (AddSpace, "Cannot add space: line 2 starts with tabs"),
+            (RemoveSpace, "Cannot remove space: line 2 starts with tabs"),
+        ] {
+            let err =
+                super::plan("  a\n\tb\n", operation, None, IndentStyle::Spaces, 2).unwrap_err();
+            assert_eq!(err, IndentError::TabIndent { line: 2 });
+            assert_eq!(err.message(operation), expected_msg);
+        }
     }
 }
