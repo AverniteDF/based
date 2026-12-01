@@ -33,6 +33,7 @@ mod scratchpad_actions;
 mod search;
 mod status;
 mod tab;
+mod tab_switcher;
 #[cfg(test)]
 mod tests;
 mod theme_keys;
@@ -138,6 +139,7 @@ pub struct AppWindow {
     tab_view: adw::TabView,
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
+    tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
     active_tab_id: Cell<u64>,
@@ -327,7 +329,8 @@ impl AppWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
-        let tab_popover = gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None)));
+        let tab_popover =
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
         tab_popover.set_parent(&tab_bar);
         {
             let popover = tab_popover.clone();
@@ -436,6 +439,7 @@ impl AppWindow {
             tab_view,
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
+            tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
             edit_history: Rc::default(),
             active_tab_id: Cell::new(0),
@@ -1111,8 +1115,8 @@ impl AppWindow {
         this.title_box.add_controller(gesture);
     }
 
-    /// Right-clicking a tab header (outside its close button) opens the copy
-    /// menu for that tab's saved file and suppresses its tooltip while open.
+    /// Right-clicking a tab header (outside its close button) opens its context
+    /// menu and suppresses the tab's tooltip while the menu is open.
     fn connect_tab_menu(this: &Rc<Self>) {
         let weak = Rc::downgrade(this);
         this.tab_popover.connect_visible_notify(move |_| {
@@ -1203,7 +1207,8 @@ impl AppWindow {
     fn open_tab_menu_for(&self, tab: &DocumentTab, x: f64, y: f64) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
         let close_label = self.close_other_saved_tabs_label(tab.id);
-        if !has_path && close_label.is_none() {
+        let show_switcher = self.tab_bar.is_overflowing();
+        if !has_path && close_label.is_none() && !show_switcher {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1220,8 +1225,20 @@ impl AppWindow {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
-        self.tab_popover
-            .set_menu_model(Some(&menus::build_tab_menu(has_path, close_label)));
+        if let Some(old_switcher) = self.tab_switcher.take() {
+            self.tab_popover.remove_child(&old_switcher);
+        }
+        self.tab_popover.set_menu_model(Some(&menus::build_tab_menu(
+            has_path,
+            close_label,
+            show_switcher,
+        )));
+        if show_switcher {
+            let switcher = self.build_tab_switcher();
+            self.tab_popover
+                .add_child(&switcher, menus::TAB_SWITCHER_ID);
+            self.tab_switcher.replace(Some(switcher));
+        }
         self.tab_popover_tab_id.set(Some(tab.id));
         self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);

@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- When the tab bar requires scrolling, its context menu offers an alphabetical
+  **Open Tabs** list, with a swatch row for open scratchpads and an accent
+  highlight on the active tab.
+
 - Right-click the whitespace indicator to open its find menu when two or
   more actions are available. The indicator tooltip is hidden while the
   menu is open.

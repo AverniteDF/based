@@ -197,6 +197,7 @@ fn gtk_window_smoke() {
     clipboard_scenario(&app, &dir, &store);
     title_menu_scenario(&app, &dir, &store);
     tab_menu_scenario(&app, &dir, &store);
+    tab_switcher_scenario(&app, &dir, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
     duplicate_open_scenario(&app, &dir, &store);
@@ -2774,6 +2775,117 @@ fn find_tab_close_button(root: &gtk::Widget) -> Option<gtk::Widget> {
         }
     }
     None
+}
+
+fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    let root = dir.join("tab-switcher");
+    let left = root.join("left");
+    let right = root.join("right");
+    for folder in [&left, &right] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("Alpha.txt"), "alpha\n").unwrap();
+    }
+    let z_path = root.join("z.txt");
+    std::fs::write(&z_path, "z\n").unwrap();
+    AppWindow::open_path(&window, &z_path);
+    let z = window.active_tab();
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(!window.tab_bar.is_overflowing());
+    assert!(window.open_tab_menu_for(&z, 24.0, 16.0));
+    assert!(window.tab_switcher.borrow().is_none());
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+
+    AppWindow::open_path(&window, &left.join("Alpha.txt"));
+    let alpha_left = window.active_tab();
+    AppWindow::open_path(&window, &right.join("Alpha.txt"));
+    let alpha_right = window.active_tab();
+    let blue = window.load_scratchpad(Scratchpad::Blue).unwrap();
+    let red = window.load_scratchpad(Scratchpad::Red).unwrap();
+    for _ in 0..16 {
+        window.create_tab();
+    }
+    window.tab_view.set_selected_page(z.page());
+    z.editor_buffer.insert_at_cursor("draft");
+    wait_for(|| window.tab_bar.is_overflowing());
+
+    let show_switcher = || {
+        assert!(window.open_tab_menu_for(&alpha_right, 24.0, 16.0));
+        let section = window.tab_switcher.borrow().as_ref().unwrap().clone();
+        wait_for(|| section.is_mapped());
+        section
+    };
+    let buttons = |root: &gtk::Widget| {
+        widgets(root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .collect::<Vec<_>>()
+    };
+    let current = |button: &gtk::Button| button.has_css_class("tab-switcher-current");
+    let target = |button: &gtk::Button| button.action_target_value().unwrap().get::<u64>().unwrap();
+    let section = show_switcher();
+    assert_eq!(window.active_tab().id, z.id);
+    assert_eq!(window.tab_popover_tab_id.get(), Some(alpha_right.id));
+    let scroller = section
+        .first_child()
+        .and_downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let tabs = buttons(scroller.upcast_ref());
+    assert_eq!(tabs.len(), 19);
+    assert_eq!(target(&tabs[0]), alpha_left.id);
+    assert_eq!(target(&tabs[1]), alpha_right.id);
+    assert_eq!(target(tabs.last().unwrap()), z.id);
+    assert!(current(tabs.last().unwrap()));
+    assert_eq!(tabs.iter().filter(|button| current(button)).count(), 1);
+    for (button, folder) in tabs.iter().zip(["/left/", "/right/"]) {
+        let label = button.child().and_downcast::<gtk::Label>().unwrap();
+        assert!(label.text().ends_with(folder));
+    }
+    gtk::test_widget_wait_for_draw(&section);
+    assert!(tabs[0].grab_focus());
+    assert!(tabs[0].is_focus());
+    assert!(window.tab_popover.child_focus(gtk::DirectionType::Down));
+    assert!(
+        tabs[1].is_focus(),
+        "expected next tab row, focus was {:?}",
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+    );
+    let last = tabs.last().unwrap();
+    assert!(last.grab_focus());
+    wait_for(|| scroller.vadjustment().value() > 0.0);
+    assert!(last.activate());
+    wait_for(|| !window.tab_popover.is_visible());
+    assert_eq!(window.active_tab().id, z.id);
+
+    let section = show_switcher();
+    let swatches = buttons(&section.last_child().unwrap());
+    assert_eq!(
+        swatches.iter().map(target).collect::<Vec<_>>(),
+        [red.id, blue.id]
+    );
+    assert!(swatches.iter().all(|button| !current(button)));
+    assert!(swatches[1].grab_focus());
+    assert!(swatches[1].activate());
+    wait_for(|| !window.tab_popover.is_visible() && window.active_tab().id == blue.id);
+    assert_eq!(
+        gtk::prelude::GtkWindowExt::focus(&window.window).as_ref(),
+        Some(blue.editor_view.upcast_ref())
+    );
+    let section = show_switcher();
+    let active_swatches: Vec<_> = buttons(&section.last_child().unwrap())
+        .iter()
+        .filter(|button| current(button))
+        .map(target)
+        .collect();
+    assert_eq!(active_swatches, [blue.id]);
+    let alpha = buttons(&section.first_child().unwrap()).remove(1);
+    assert!(alpha.grab_focus());
+    assert!(alpha.activate());
+    wait_for(|| !window.tab_popover.is_visible() && window.active_tab().id == alpha_right.id);
+    assert!(z.flags.dirty.get());
+    window.window.destroy();
 }
 
 fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {

@@ -85,6 +85,13 @@ impl AppWindow {
         add_action(window, this, "close-other-saved-tabs", |this| {
             this.close_other_saved_tabs()
         });
+        let select_tab = gio::SimpleAction::new("select-open-tab", Some(glib::VariantTy::UINT64));
+        select_tab.connect_activate(weak_handler!(this, |_, target| {
+            if let Some(id) = target.and_then(glib::Variant::get::<u64>) {
+                this.select_tab_from_menu(id);
+            }
+        }));
+        window.add_action(&select_tab);
         add_action(window, this, "close-tab", |this| {
             this.request_close_active_tab()
         });
@@ -168,7 +175,11 @@ pub(super) fn build_title_menu() -> gio::Menu {
 }
 
 /// Context menu for a tab header in the tab bar.
-pub(super) fn build_tab_menu(has_path: bool, close_label: Option<&str>) -> gio::Menu {
+pub(super) fn build_tab_menu(
+    has_path: bool,
+    close_label: Option<&str>,
+    show_switcher: bool,
+) -> gio::Menu {
     let menu = gio::Menu::new();
     if has_path {
         let copy = gio::Menu::new();
@@ -191,8 +202,17 @@ pub(super) fn build_tab_menu(has_path: bool, close_label: Option<&str>) -> gio::
         folder.append_item(&item);
         menu.append_section(None, &folder);
     }
+    if show_switcher {
+        let tabs = gio::Menu::new();
+        let item = gio::MenuItem::new(None, None);
+        item.set_attribute_value("custom", Some(&TAB_SWITCHER_ID.to_variant()));
+        tabs.append_item(&item);
+        menu.append_section(Some("Open Tabs"), &tabs);
+    }
     menu
 }
+
+pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 
 /// The id used for the Open menu's path-entry row.
 pub(super) const OPEN_LOCATION_ID: &str = "open-location";

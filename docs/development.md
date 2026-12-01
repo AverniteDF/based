@@ -91,6 +91,7 @@ src/
                         Baseline and Confirm
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit
+      tab_switcher.rs   open-tab list in the overflowed tab bar's context menu
       behavior.rs       apply Behavior and capture/restore the window layout
       scratchpad_actions.rs  scratchpad swatches, tab activation and autosave
       flags.rs          DocumentFlags (dirty, read-only, close, external-change,

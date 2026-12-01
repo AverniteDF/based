@@ -32,6 +32,13 @@ fn swatch_icon(pad: Scratchpad) -> gio::BytesIcon {
     gio::BytesIcon::new(&glib::Bytes::from_owned(svg.into_bytes()))
 }
 
+pub(super) fn swatch_button(pad: Scratchpad) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.set_child(Some(&gtk::Image::from_gicon(&swatch_icon(pad))));
+    button.update_property(&[gtk::accessible::Property::Label(pad.name())]);
+    button
+}
+
 impl AppWindow {
     pub(super) fn build_scratchpad_row(self: &Rc<Self>) -> gtk::Box {
         let this = self;
@@ -40,9 +47,7 @@ impl AppWindow {
         row.set_margin_end(6);
         row.set_homogeneous(true);
         for pad in Scratchpad::ALL {
-            let button = gtk::Button::new();
-            button.set_child(Some(&gtk::Image::from_gicon(&swatch_icon(pad))));
-            button.update_property(&[gtk::accessible::Property::Label(pad.name())]);
+            let button = swatch_button(pad);
             button.connect_clicked(weak_handler!(this, |_| {
                 this.open_popover.popdown();
                 this.open_scratchpad(pad);

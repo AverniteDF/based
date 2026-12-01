@@ -1,0 +1,113 @@
+//! Jump list for the tab header menu, shown when the tab bar overflows.
+
+use std::path::Path;
+
+use adw::prelude::*;
+use gtk::glib;
+use gtk::glib::variant::ToVariant;
+
+use crate::core::scratchpads::Scratchpad;
+
+use super::AppWindow;
+use super::menus::display_directory;
+use super::scratchpad_actions::swatch_button;
+
+impl AppWindow {
+    pub(super) fn build_tab_switcher(&self) -> gtk::Box {
+        let active = self.tab_view.selected_page();
+        let mut documents = Vec::new();
+        let mut scratchpads = Vec::new();
+        for tab in self.ordered_tabs() {
+            let is_active = active.as_ref() == Some(tab.page());
+            if let Some(pad) = tab.scratchpad.get() {
+                scratchpads.push((pad, tab.id, is_active));
+            } else {
+                documents.push((glib::casefold(tab.display_name()), tab, is_active));
+            }
+        }
+        // Stable sorting keeps the tab-bar order for equal names.
+        documents.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let section = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        section.set_margin_start(4);
+        section.set_margin_end(4);
+        if !documents.is_empty() {
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            let home = glib::home_dir();
+            for group in documents.chunk_by(|a, b| a.0 == b.0) {
+                for (index, (_, tab, is_active)) in group.iter().enumerate() {
+                    let title = tab.page().title();
+                    let path = tab.path_for_snapshot();
+                    let text = if group.len() == 1 {
+                        title.to_string()
+                    } else if let Some(parent) = path.as_deref().and_then(Path::parent) {
+                        format!("{title} — {}", display_directory(parent, &home))
+                    } else {
+                        format!("{title} ({})", index + 1)
+                    };
+                    let label = gtk::Label::new(Some(&text));
+                    label.set_xalign(0.0);
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                    label.set_max_width_chars(48);
+                    let button = gtk::Button::builder().child(&label).build();
+                    button.add_css_class("flat");
+                    if let Some(path) = path {
+                        button.set_tooltip_text(Some(&path.to_string_lossy()));
+                    } else {
+                        button.set_tooltip_text(Some(&text));
+                    }
+                    configure_tab_button(&button, tab.id, *is_active);
+                    list.append(&button);
+                }
+            }
+
+            let viewport = gtk::Viewport::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+            viewport.set_scroll_to_focus(true);
+            viewport.set_child(Some(&list));
+            let scroller = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vscrollbar_policy(gtk::PolicyType::Automatic)
+                .propagate_natural_width(true)
+                .propagate_natural_height(true)
+                .max_content_height(280)
+                .child(&viewport)
+                .build();
+            section.append(&scroller);
+        }
+
+        if !scratchpads.is_empty() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            row.set_halign(gtk::Align::Start);
+            for pad in Scratchpad::ALL {
+                if let Some(&(_, id, is_active)) =
+                    scratchpads.iter().find(|(open_pad, _, _)| *open_pad == pad)
+                {
+                    let button = swatch_button(pad);
+                    button.set_tooltip_text(Some(pad.name()));
+                    configure_tab_button(&button, id, is_active);
+                    row.append(&button);
+                }
+            }
+            section.append(&row);
+        }
+        section
+    }
+
+    pub(super) fn select_tab_from_menu(&self, id: u64) {
+        self.tab_popover.popdown();
+        if let Some(tab) = self.tab_by_id(id) {
+            self.tab_view.set_selected_page(tab.page());
+        }
+        self.restore_content_focus();
+    }
+}
+
+fn configure_tab_button(button: &gtk::Button, id: u64, is_active: bool) {
+    button.set_action_target_value(Some(&id.to_variant()));
+    button.set_action_name(Some("win.select-open-tab"));
+    button.add_css_class("tab-switcher-button");
+    if is_active {
+        button.add_css_class("tab-switcher-current");
+        button.update_property(&[gtk::accessible::Property::Description("Active tab")]);
+    }
+}

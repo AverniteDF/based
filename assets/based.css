@@ -144,8 +144,14 @@ popover.based-read-only-warning modelbutton {
 }
 
 tabbar tab:selected,
-tabbar tabbox.single-tab tab:selected {
+tabbar tabbox.single-tab tab:selected,
+button.tab-switcher-current {
     background: {{dirty_header_bg}};
+}
+
+button.tab-switcher-button:focus-visible {
+    outline: 2px solid {{accent}};
+    outline-offset: -2px;
 }
 
 .version-pill {
