@@ -9,12 +9,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- **Edit Indentation** now includes **Add Space** (`Alt+Space`) and **Remove
-  Space** (`Shift+Alt+Space`) at the top of the submenu to adjust leading
-  indentation by a single ASCII space regardless of **Indentation Character**
-  or **Spaces per Indent**. When a selection spans multiple lines, pressing
-  **Space** or **Shift+Space** runs the same lossless single-space indent or
-  outdent on the touched lines. **Tab** and **Shift+Tab** are now also strictly
+- When a selection spans multiple lines, pressing **Space** or **Shift+Space**
+  performs a lossless single-space indent or outdent on the touched lines
+  regardless of **Indentation Character** or **Spaces per Indent**, and the
+  **Edit Indentation** context submenu reveals **Add Space** (`Space`),
+  **Remove Space** (`Shift+Space`), **Increase** (`Tab`), and **Decrease**
+  (`Shift+Tab`) above **Double** (`Ctrl+]`) and **Halve** (`Ctrl+[`). Outside
+  multi-line selections, **Edit Indentation** lists **Double** (`Ctrl+]`) and
+  **Halve** (`Ctrl+[`). **Tab** and **Shift+Tab** are now also strictly
   lossless: **Tab** includes truly empty lines in selections, and **Shift+Tab**
   silently aborts if any participating line (including a single line or an
   empty line inside a selection) lacks a full step.

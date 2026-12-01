@@ -301,22 +301,24 @@ commits only on completed quit.
 - **Text from File…** (**Insert** submenu, `win.insert-file`) lets the user choose a file and inserts its entire contents at the cursor, like a paste: a non-empty selection is replaced, the inserted text stays selected with the cursor at its end, and the edit is one undo step that leaves the document dirty. The chooser starts in the document's folder. Failure modes: the action does nothing in Diff Mode, is disabled for read-only documents (a toast explains if it is reached anyway), and refuses with an error dialog a path that is not a regular file, a file above 16 MiB, an unreadable file and a file that is not valid UTF-8; nothing is inserted in any of these cases. A file above the 1 MiB soft cap asks for confirmation first. An empty file inserts nothing and shows a toast. A leading UTF-8 byte-order mark is dropped. If the document has uniform LF or CRLF line endings, the inserted text is converted to that style so the insertion cannot make the document mixed; a document with no line breaks yet or with mixed endings keeps the file's endings as they are. Literal tabs are preserved. The logic is in `core::insert`; the window owns the chooser, the confirmation and the buffer edit.
 - **Edit Indentation** targets the lines the selection touches, or all lines
   when there is no selection. `core::indent::plan` counts leading ASCII spaces
-  or tabs; **Add Space**, **Remove Space**, **Increase**, **Decrease**,
-  **Double** and **Halve** edit that count. **Add Space** (`Alt+Space`) and
-  **Remove Space** (`Shift+Alt+Space`) always use a one-space step regardless of
-  **Indentation Character** and **Spaces per Indent**, and refuse tab-indented
-  lines with a warning naming the first such line. **Increase**, **Decrease**,
-  **Double** and **Halve** edit in the line's existing style; an increase or
-  decrease step is **Spaces per Indent** spaces or one tab. Increase uses the
-  document's Tab key mode on unindented lines and also targets empty lines (as
-  does Add Space). Decrease and Remove Space ignore the empty line after a final
-  break; any target that cannot lose a full step causes a silent no-op.
+  or tabs; **Double** (`Ctrl+]`) and **Halve** (`Ctrl+[`) are always listed in
+  the submenu, while **Add Space** (`Space`), **Remove Space** (`Shift+Space`),
+  **Increase** (`Tab`), and **Decrease** (`Shift+Tab`) appear at the top of the
+  submenu only when the current selection spans multiple lines (their shortcut
+  hints are display-only `"accel"` attributes so they do not claim global
+  accelerators). **Add Space** and **Remove Space** always use a one-space step
+  regardless of **Indentation Character** and **Spaces per Indent**, and refuse
+  tab-indented lines with a warning naming the first such line. **Increase**,
+  **Decrease**, **Double** and **Halve** edit in the line's existing style; an
+  increase or decrease step is **Spaces per Indent** spaces or one tab. Increase
+  and Add Space also target empty lines. Decrease and Remove Space ignore the
+  empty line after a final break; any participating target that cannot lose a
+  full step causes a silent no-op.
   A mixed prefix or odd count for Halve reports the offending line and applies
   nothing. Doubling or halving zero indentation also reports a warning.
   `window/editing.rs` applies only the changed prefixes, as one undo step,
   without modifying line endings. The commands are unavailable in read-only
-  documents and Diff Mode. The scaling accelerators also register shifted brace
-  keyvals for platforms that report them.
+  documents and Diff Mode.
 
 - **Trim Whitespace** (right-click context menu) is a submenu with **Leading** (`win.trim-leading-whitespace`), **Trailing** (`win.trim-trailing-whitespace`), **Blank Lines (strip)** (`win.trim-blank-lines-strip`) and **Blank Lines (remove)** (`win.trim-blank-lines-remove`). All four operate on the lines the selection touches, or every line when nothing is selected. Leading and Trailing remove leading or trailing ASCII spaces and tabs. Blank Lines (strip) keeps each blank line but removes all its ASCII spaces and tabs, leaving the line break. Blank Lines (remove) deletes every blank line, where blank means empty or containing only spaces and tabs. The synthetic empty line after a final newline is not treated as a blank line. Each operation is one undo step and shows a success toast with counts, using singular/plural and thousands separators (for example “5 leading whitespace characters were removed”, “3 blank lines were removed”, or “3 blank lines were stripped of 5 whitespace characters”). Each item is greyed out when it would do nothing; the submenu heading (`win.trim-whitespace-menu`, a no-op sensitivity action) is greyed out when all four are unavailable. Invoking an action directly when it has nothing to do reports the matching “No …” message. The actions are disabled for read-only documents and do nothing in Diff Mode. `core::whitespace` supplies `trim_leading_plan`, `trim_trailing_plan`, `blank_line_remove_plan` and `blank_line_strip_plan`, plus the corresponding `has_*` checks used when the context menu opens.
 - **Status bar:** a bar under the editing area shows `bytes: <n>  chars: <n>  lines: <n> | Ln: <line>  Col: <col>  Pos: <pos>` on the left, and the line-ending style, `UTF-8` and the mode on the right. Every numeric field uses comma thousands separators (`bytes: 12,507`). `bytes` is the UTF-8 byte size of the current buffer text (unsaved edits included) and `chars` is its character count (Unicode scalar values). Both come from `core::textstats::text_stats`. The editor caches the string returned by GTK along with its whole-text measurement, so the status bar can refresh without making a second full-text copy into a Rust `String`. Cursor and selection moves reuse that measurement until the buffer changes. The bar also remembers the last measurement it displayed and ignores an identical one, so those refreshes do not re-format its labels or restyle the trailing-whitespace dot.

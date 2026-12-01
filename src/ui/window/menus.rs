@@ -455,7 +455,10 @@ pub(super) fn build_mode_menu() -> gio::Menu {
 }
 
 /// Full right-click context menu for the editor view.
-pub(super) fn build_context_menu() -> gio::Menu {
+///
+/// When `multiline_selection` is true, **Edit Indentation** also lists the
+/// single-space and step-indent commands with their keyboard hints.
+pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     let append_with_accel = |menu: &gio::Menu, label: &str, action: &str, accel: &str| {
         let item = gio::MenuItem::new(Some(label), Some(action));
         item.set_attribute_value("accel", Some(&accel.to_variant()));
@@ -483,10 +486,27 @@ pub(super) fn build_context_menu() -> gio::Menu {
     insert.append(Some("Text from File…"), Some("win.insert-file"));
 
     let indentation = gio::Menu::new();
-    indentation.append(Some("Add Space"), Some("win.indent-add-space"));
-    indentation.append(Some("Remove Space"), Some("win.indent-remove-space"));
-    indentation.append(Some("Increase"), Some("win.indent-increase-include-empty"));
-    indentation.append(Some("Decrease"), Some("win.indent-decrease-no-flattening"));
+    if multiline_selection {
+        append_with_accel(&indentation, "Add Space", "win.indent-add-space", "space");
+        append_with_accel(
+            &indentation,
+            "Remove Space",
+            "win.indent-remove-space",
+            "<Shift>space",
+        );
+        append_with_accel(
+            &indentation,
+            "Increase",
+            "win.indent-increase-include-empty",
+            "Tab",
+        );
+        append_with_accel(
+            &indentation,
+            "Decrease",
+            "win.indent-decrease-no-flattening",
+            "<Shift>Tab",
+        );
+    }
     indentation.append(Some("Double"), Some("win.indent-double"));
     indentation.append(Some("Halve"), Some("win.indent-halve"));
 
@@ -535,24 +555,8 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.find-previous", &["<Shift>F3"]);
     app.set_accels_for_action("win.replace", &["<Ctrl>h"]);
     app.set_accels_for_action("win.goto-line", &["<Ctrl>g"]);
-    app.set_accels_for_action("win.indent-add-space", &["<Alt>space"]);
-    app.set_accels_for_action("win.indent-remove-space", &["<Shift><Alt>space"]);
-    app.set_accels_for_action(
-        "win.indent-increase-include-empty",
-        &["<Control>bracketright"],
-    );
-    app.set_accels_for_action(
-        "win.indent-decrease-no-flattening",
-        &["<Control>bracketleft"],
-    );
-    app.set_accels_for_action(
-        "win.indent-double",
-        &["<Control><Shift>bracketright", "<Control><Shift>braceright"],
-    );
-    app.set_accels_for_action(
-        "win.indent-halve",
-        &["<Control><Shift>bracketleft", "<Control><Shift>braceleft"],
-    );
+    app.set_accels_for_action("win.indent-double", &["<Control>bracketright"]);
+    app.set_accels_for_action("win.indent-halve", &["<Control>bracketleft"]);
     app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
     app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
     app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);
@@ -606,7 +610,7 @@ mod tests {
                 .and_then(|value| value.get::<String>())
         };
 
-        let menu = build_context_menu();
+        let menu = build_context_menu(false);
         assert_eq!(menu.n_items(), 4);
 
         let history = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
@@ -693,12 +697,8 @@ mod tests {
         );
         let indentation = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
 
-        assert_eq!(indentation.n_items(), 6);
+        assert_eq!(indentation.n_items(), 2);
         for (index, (label, action)) in [
-            ("Add Space", "win.indent-add-space"),
-            ("Remove Space", "win.indent-remove-space"),
-            ("Increase", "win.indent-increase-include-empty"),
-            ("Decrease", "win.indent-decrease-no-flattening"),
             ("Double", "win.indent-double"),
             ("Halve", "win.indent-halve"),
         ]
@@ -713,6 +713,45 @@ mod tests {
             assert_eq!(
                 attribute(&indentation, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
                 Some(*action)
+            );
+        }
+
+        // A multi-line selection reveals Add/Remove Space and Increase/Decrease with hints.
+        let multiline_menu = build_context_menu(true);
+        let multiline_edit = multiline_menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
+        let multiline_indent = multiline_edit.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(multiline_indent.n_items(), 6);
+        for (index, (label, action, accel)) in [
+            ("Add Space", "win.indent-add-space", Some("space")),
+            (
+                "Remove Space",
+                "win.indent-remove-space",
+                Some("<Shift>space"),
+            ),
+            ("Increase", "win.indent-increase-include-empty", Some("Tab")),
+            (
+                "Decrease",
+                "win.indent-decrease-no-flattening",
+                Some("<Shift>Tab"),
+            ),
+            ("Double", "win.indent-double", None),
+            ("Halve", "win.indent-halve", None),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let index = index as i32;
+            assert_eq!(
+                attribute(&multiline_indent, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(*label)
+            );
+            assert_eq!(
+                attribute(&multiline_indent, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some(*action)
+            );
+            assert_eq!(
+                attribute(&multiline_indent, index, "accel").as_deref(),
+                *accel
             );
         }
 

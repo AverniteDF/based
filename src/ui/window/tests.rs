@@ -168,23 +168,29 @@ fn gtk_window_smoke() {
         app.accels_for_action("win.nav-forward").as_slice(),
         ["<Alt>Page_Down"]
     );
-    assert_eq!(
-        app.accels_for_action("win.indent-increase-include-empty")
-            .as_slice(),
-        ["<Control>bracketright"]
+    assert!(
+        app.accels_for_action("win.indent-add-space").is_empty(),
+        "Add Space uses Space on multi-line selections, not a global accel"
     );
-    assert_eq!(
+    assert!(
+        app.accels_for_action("win.indent-remove-space").is_empty(),
+        "Remove Space uses Shift+Space on multi-line selections, not a global accel"
+    );
+    assert!(
+        app.accels_for_action("win.indent-increase-include-empty")
+            .is_empty()
+    );
+    assert!(
         app.accels_for_action("win.indent-decrease-no-flattening")
-            .as_slice(),
-        ["<Control>bracketleft"]
+            .is_empty()
     );
     assert_eq!(
         app.accels_for_action("win.indent-double").as_slice(),
-        ["<Shift><Control>bracketright", "<Shift><Control>braceright"]
+        ["<Control>bracketright"]
     );
     assert_eq!(
         app.accels_for_action("win.indent-halve").as_slice(),
-        ["<Shift><Control>bracketleft", "<Shift><Control>braceleft"]
+        ["<Control>bracketleft"]
     );
     let dir = test_dir();
     // Baselines go to a temporary store, never the real one.

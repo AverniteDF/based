@@ -381,27 +381,27 @@ notes for details and workarounds.
   mixes spaces and tabs, the command names the line and leaves the entire
   selection or document unchanged. Each operation is one undo step, keeps line
   breaks untouched, and is unavailable for read-only documents and in Diff Mode.
-  - **Add Space** (**Alt+Space**) adds one ASCII space to every target line,
-    including truly empty ones, regardless of **Indentation Character** and
-    **Spaces per Indent**. If any target line starts with a tab, it names the
-    line and leaves the entire selection or document unchanged.
-  - **Remove Space** (**Shift+Alt+Space**) removes one ASCII space only if
-    every participating line starts with at least one space; otherwise it
-    silently does nothing. The empty line after a final line break is ignored;
-    other empty lines participate. If any target line starts with a tab, it
-    names the line and leaves the entire selection or document unchanged.
-  - **Increase** (**Ctrl+]**) adds one step to every target line, including
-    truly empty ones. A step is **Spaces per Indent** spaces or one tab. For
-    unindented lines, it uses the app's **Indentation Character**.
-  - **Decrease** (**Ctrl+[**) removes one step only if every participating
-    line has enough indentation; otherwise it silently does nothing. The
-    empty line after a final line break is ignored; other empty lines
-    participate.
-  - **Double** (**Ctrl+Shift+]**) doubles the count of leading spaces or tabs
-    and **Halve** (**Ctrl+Shift+[**) halves it. Double does nothing (with a toast) if every
-    target line has no indentation; Halve does the same, and also refuses if any
-    target line has an odd number of leading spaces or tabs, naming the first
-    such line. A single tab cannot be halved.
+  - **Double** (**Ctrl+]**) doubles the count of leading spaces or tabs and
+    **Halve** (**Ctrl+[**) halves it. Double does nothing (with a toast) if
+    every target line has no indentation; Halve does the same, and also refuses
+    if any target line has an odd number of leading spaces or tabs, naming the
+    first such line. A single tab cannot be halved.
+  - When the selection spans multiple lines, four additional items appear at
+    the top of the submenu with their keyboard hints:
+    - **Add Space** (**Space**) adds one ASCII space to every target line,
+      including truly empty ones, regardless of **Indentation Character** and
+      **Spaces per Indent**. If any target line starts with a tab, it names the
+      line and leaves the entire selection unchanged.
+    - **Remove Space** (**Shift+Space**) removes one ASCII space only if every
+      participating line starts with at least one space; otherwise it silently
+      does nothing. If any target line starts with a tab, it names the line and
+      leaves the entire selection unchanged.
+    - **Increase** (**Tab**) adds one step to every target line, including
+      truly empty ones. A step is **Spaces per Indent** spaces or one tab. For
+      unindented lines, it uses the app's **Indentation Character**.
+    - **Decrease** (**Shift+Tab**) removes one step only if every participating
+      line has enough indentation; otherwise it silently does nothing. Empty
+      lines inside the selection participate and block the operation.
 - **Trim Whitespace** (right-click menu) has four operations on the lines the
   selection touches, or on the whole document when nothing is selected. A blank
   line is empty or contains only spaces and tabs. Each item is greyed out when

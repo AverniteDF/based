@@ -21,6 +21,7 @@ use crate::core::indent::IndentStyle;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::session::DiffSession;
 use crate::core::snapshot_store::SnapshotStore;
+use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::gutter_selection;
 use crate::ui::status_bar::{EditMode, StatusBar};
@@ -56,6 +57,7 @@ pub(super) struct DocumentTab {
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
     editor_context_actions: gio::SimpleActionGroup,
+    context_menu_multiline: Cell<bool>,
     pub(super) status: StatusBar,
     pub(super) status_state: status::StatusState,
     pub(super) search_bar: gtk::SearchBar,
@@ -144,7 +146,8 @@ impl DocumentTab {
             editor_context_actions.add_action(&action);
         }
 
-        let editor_context_menu = gtk::PopoverMenu::from_model(Some(&menus::build_context_menu()));
+        let editor_context_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
         editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
         editor_context_menu.set_has_arrow(false);
         editor_context_menu.set_halign(gtk::Align::Start);
@@ -177,6 +180,7 @@ impl DocumentTab {
             editor_buffer,
             editor_context_menu,
             editor_context_actions,
+            context_menu_multiline: Cell::new(false),
             status,
             status_state: status::StatusState::default(),
             search_bar,
@@ -422,8 +426,24 @@ impl DocumentTab {
             .scroll_to_iter(&mut start, 0.0, true, 0.0, 0.0);
     }
 
-    /// Sync the enabled state of the editor context menu's `ctx.*` actions.
+    /// Whether the current editor selection touches more than one line.
+    pub(super) fn has_multiline_selection(&self) -> bool {
+        let Some((start, end)) = self.selection_offsets() else {
+            return false;
+        };
+        let text = self.current_text();
+        textstats::selection_stats(&text, start, end)
+            .is_some_and(|selection| selection.line_range().start() != selection.line_range().end())
+    }
+
+    /// Sync the enabled state of the editor context menu's `ctx.*` actions and
+    /// update the **Edit Indentation** submenu for the current selection.
     pub(super) fn sync_context_menu_actions(&self) {
+        let multiline = self.has_multiline_selection();
+        if self.context_menu_multiline.replace(multiline) != multiline {
+            self.editor_context_menu
+                .set_menu_model(Some(&menus::build_context_menu(multiline)));
+        }
         let editable = self.editor_view.is_editable() && !self.diff_active();
         let has_selection = self.editor_buffer.has_selection();
         let has_text = self.editor_buffer.char_count() > 0;
