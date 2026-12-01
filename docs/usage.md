@@ -293,13 +293,13 @@ notes for details and workarounds.
 - **Insert** (right-click menu) groups **Emoji**, **Symbol…**, **File Path…**,
   **Folder Path…**, and **Text from File…**:
   - **Emoji** opens GTK's emoji chooser at the cursor.
-  - **Symbol…** opens a paged 4×4 symbol picker with a category dropdown
-    (**Common**, **Punctuation & Quotes**, **Arrows**, **Math & Logic**,
-    **Greek**, **Currency**, **Fractions & Superscripts**, and **Checklists &
-    Shapes**). Unused slots on shorter pages remain disabled in place to keep
-    the dialog size steady, and the last chosen category is remembered for the
-    session. Clicking a symbol inserts it immediately, replaces any selection,
-    and is one undo step.
+  - **Symbol…** (**Alt+.**) opens a paged 4×4 symbol picker with a category
+    dropdown (**Common**, **Punctuation & Quotes**, **Arrows**, **Math &
+    Logic**, **Greek**, **Currency**, **Fractions & Superscripts**, and
+    **Checklists & Shapes**). Unused slots on shorter pages remain disabled in
+    place to keep the dialog size steady, and the last chosen category is
+    remembered for the session. Clicking a symbol inserts it immediately,
+    replaces any selection, and is one undo step.
   - **File Path…** inserts the absolute path of a chosen file; **Folder Path…**
     inserts the absolute path of a chosen folder. The path is inserted at the
     cursor or replaces the current selection, stays selected, and the whole edit
@@ -774,7 +774,7 @@ navigation and accept buttons disabled.
 ## Behavior settings
 
 Open **Manage App…** (just above **Run Script…** in the main menu) or press
-**F4**, then choose **Behavior**. Its settings use the same wide layout as
+**Ctrl+,**, then choose **Behavior**. Its settings use the same wide layout as
 **Appearance**.
 Changes apply immediately and are remembered.
 **Restore Defaults** at the bottom resets and saves the Behavior settings
@@ -808,7 +808,7 @@ Cancelling quit leaves the previous session record in place.
 
 ## Appearance settings
 
-Open **Manage App…** from the menu or with **F4**. It opens on **Appearance**,
+Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearance**,
 with **Fonts** and **Themes** sections.
 Theme changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
@@ -1018,7 +1018,7 @@ if you have an existing store, make sure its root is accessible only to your
 user rather than waiting for another write. Also check any backups or copies
 of the store.
 
-The **Baselines** tab in **Manage App…** (menu or **F4**) walks the
+The **Baselines** tab in **Manage App…** (menu or **Ctrl+,**) walks the
 store and lists:
 
 - snapshots whose live file no longer exists (orphans), with a checkbox and

@@ -5,8 +5,6 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use super::dialogs::{self, Response};
-
 const GRID_COLUMNS: i32 = 4;
 const GRID_SLOTS: usize = 16;
 
@@ -181,13 +179,10 @@ thread_local! {
 }
 
 pub(super) fn choose(parent: &impl IsA<gtk::Widget>, on_chosen: impl FnOnce(char) + 'static) {
-    let dialog = dialogs::build(
-        "Insert Symbol",
-        "Choose a symbol to insert.",
-        &[Response::new("cancel", "Cancel")],
-        "cancel",
-        "cancel",
-    );
+    let dialog = adw::Dialog::builder()
+        .title("Insert Symbol")
+        .content_width(280)
+        .build();
 
     let page_names: Vec<&str> = PAGES.iter().map(|page| page.name).collect();
     let initial_page = LAST_PAGE.get().min(PAGES.len().saturating_sub(1));
@@ -266,16 +261,29 @@ pub(super) fn choose(parent: &impl IsA<gtk::Widget>, on_chosen: impl FnOnce(char
     }
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+    content.set_margin_top(6);
+    content.set_margin_bottom(18);
     content.append(&dropdown);
     content.append(&grid);
-    dialog.set_extra_child(Some(&content));
+
+    let header = adw::HeaderBar::new();
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    dialog.set_child(Some(&toolbar));
     dialog.set_focus(Some(&dropdown));
 
-    dialogs::choose(&dialog, parent, move |_| {
-        if let Some(symbol) = picked.take() {
-            on_chosen(symbol);
+    let on_chosen = Cell::new(Some(on_chosen));
+    dialog.connect_closed(move |_| {
+        if let Some(symbol) = picked.take()
+            && let Some(callback) = on_chosen.take()
+        {
+            callback(symbol);
         }
     });
+    dialog.present(Some(parent));
 }
 
 #[cfg(test)]

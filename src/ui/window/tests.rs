@@ -159,7 +159,10 @@ fn gtk_window_smoke() {
         ["<Shift><Control>o"]
     );
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
-    assert_eq!(app.accels_for_action("win.manage-app").as_slice(), ["F4"]);
+    assert_eq!(
+        app.accels_for_action("win.manage-app").as_slice(),
+        ["<Control>comma"]
+    );
     assert_eq!(
         app.accels_for_action("win.nav-back").as_slice(),
         ["<Alt>Page_Up"]
@@ -183,6 +186,10 @@ fn gtk_window_smoke() {
     assert!(
         app.accels_for_action("win.indent-decrease-no-flattening")
             .is_empty()
+    );
+    assert_eq!(
+        app.accels_for_action("win.insert-symbol").as_slice(),
+        ["<Alt>period"]
     );
     assert_eq!(
         app.accels_for_action("win.indent-double").as_slice(),
@@ -2970,21 +2977,17 @@ fn insert_symbol_scenario(app: &adw::Application, store: &SnapshotStore) {
     let open = || {
         action.activate(None);
         wait_for(|| window.window.visible_dialog().is_some());
-        let dialog = window
-            .window
-            .visible_dialog()
-            .and_downcast::<adw::AlertDialog>()
-            .unwrap();
-        assert_eq!(dialog.heading().as_deref(), Some("Insert Symbol"));
+        let dialog = window.window.visible_dialog().unwrap();
+        assert_eq!(dialog.title().as_str(), "Insert Symbol");
         dialog
     };
     let dialog = open();
-    let extra = dialog.extra_child().unwrap();
-    let dropdown = widgets(&extra)
+    let content = dialog.child().unwrap();
+    let dropdown = widgets(&content)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::DropDown>().ok())
         .unwrap();
-    let grid = widgets(&extra)
+    let grid = widgets(&content)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Grid>().ok())
         .unwrap();
@@ -3014,14 +3017,14 @@ fn insert_symbol_scenario(app: &adw::Application, store: &SnapshotStore) {
 
     // Reopening remembers the last selected page; switching back to Common inserts "—".
     let dialog = open();
-    let extra = dialog.extra_child().unwrap();
-    let dropdown = widgets(&extra)
+    let content = dialog.child().unwrap();
+    let dropdown = widgets(&content)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::DropDown>().ok())
         .unwrap();
     assert_eq!(dropdown.selected(), 5);
     dropdown.set_selected(0);
-    let dash = widgets(&extra)
+    let dash = widgets(&content)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
         .find(|button| button.label().as_deref() == Some("—"))

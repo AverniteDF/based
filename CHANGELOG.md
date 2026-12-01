@@ -29,11 +29,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   tabs and tabs in Diff Mode, and is unavailable while the active tab is in
   Diff Mode.
 
-- The editor’s context menu now groups **Emoji**, **Symbol…**, **File Path…**,
-  **Folder Path…**, and **Text from File…** under a top-level **Insert**
-  submenu. **Symbol…** opens a paged 4×4 picker of common printable symbols
-  with a category dropdown and disabled placeholder slots to keep the dialog
-  size steady.
+- The editor’s context menu now groups **Emoji**, **Symbol…** (`Alt+.`),
+  **File Path…**, **Folder Path…**, and **Text from File…** under a top-level
+  **Insert** submenu. **Symbol…** opens a paged 4×4 picker of common printable
+  symbols with a category dropdown and disabled placeholder slots to keep the
+  dialog size steady.
 
 - Right-click a file-backed row in the tab switcher to copy its full path and
   show a **Copied full path** toast.
@@ -177,6 +177,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- **Manage App…** now uses `Ctrl+,` instead of `F4`.
 
 - The tab switcher’s active document row uses a 60%-opaque tint.
 
