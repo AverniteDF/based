@@ -99,6 +99,32 @@ impl AppWindow {
         add_action(window, this, "previous-tab", |this| {
             this.select_relative_tab(-1)
         });
+        let fullscreen = gio::SimpleAction::new_stateful("fullscreen", None, &false.to_variant());
+        fullscreen.connect_change_state(weak_handler!(this, |action, value| {
+            let Some(want) = value.and_then(glib::Variant::get::<bool>) else {
+                return;
+            };
+            action.set_state(&want.to_variant());
+            if want {
+                this.window.fullscreen();
+            } else {
+                this.window.unfullscreen();
+            }
+        }));
+        window.add_action(&fullscreen);
+        {
+            let weak = Rc::downgrade(this);
+            window.connect_fullscreened_notify(move |win| {
+                if let Some(this) = weak.upgrade()
+                    && let Some(action) = this.lookup_simple_action("fullscreen")
+                {
+                    let is_fs = win.is_fullscreen();
+                    if action.state().and_then(|v| v.get::<bool>()) != Some(is_fs) {
+                        action.set_state(&is_fs.to_variant());
+                    }
+                }
+            });
+        }
         add_action(window, this, "quit", |this| this.request_close_window());
     }
 }
@@ -142,6 +168,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
     tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
+    tools.append(Some("Fullscreen"), Some("win.fullscreen"));
     menu.append_section(None, &tools);
 
     let data = gio::Menu::new();
@@ -559,6 +586,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.indent-double", &["<Control>bracketright"]);
     app.set_accels_for_action("win.indent-halve", &["<Control>bracketleft"]);
     app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
+    app.set_accels_for_action("win.fullscreen", &["F11"]);
     app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
     app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);
     app.set_accels_for_action(
@@ -806,6 +834,10 @@ mod tests {
         );
         let tools = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
+        assert_eq!(
+            action(&tools, tools.n_items() - 1).as_deref(),
+            Some("win.fullscreen")
+        );
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(scripts.n_items(), 2);

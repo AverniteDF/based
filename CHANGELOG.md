@@ -9,6 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Toggle **Fullscreen** with **F11** or from the main menu.
+
 - When a selection spans multiple lines, pressing **Space** or **Shift+Space**
   performs a lossless single-space indent or outdent on the touched lines
   regardless of **Indentation Character** or **Spaces per Indent**, and the

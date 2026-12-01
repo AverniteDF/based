@@ -159,6 +159,7 @@ fn gtk_window_smoke() {
         ["<Shift><Control>o"]
     );
     assert_eq!(app.accels_for_action("win.enter-diff").as_slice(), ["F5"]);
+    assert_eq!(app.accels_for_action("win.fullscreen").as_slice(), ["F11"]);
     assert_eq!(
         app.accels_for_action("win.manage-app").as_slice(),
         ["<Control>comma"]

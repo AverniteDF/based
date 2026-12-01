@@ -375,6 +375,9 @@ notes for details and workarounds.
 - Toggle **Word Wrap** with **Alt+Z** or in the main menu. It starts checked in each new window.
   When off, long editor lines scroll horizontally. The setting lasts for the
   life of the window, works on read-only documents, and is disabled in Diff Mode.
+- Toggle **Fullscreen** with **F11** or in the main menu. The checkmark tracks
+  the window's fullscreen state, and the toggle works in both editing mode and
+  Diff Mode.
 - **Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
   selected. Each indented line keeps its own style. If a target line's prefix
