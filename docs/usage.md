@@ -1130,8 +1130,16 @@ Right-click a script in the list to select it and open its context menu.
 copies a script from outside the Based scripts folder, makes the copy executable
 and selects it. Dependencies must be copied separately. If the filename is
 already taken, Based asks for a different
-name. **Make executable** appears for non-executable scripts and
-changes the selected file's permissions without running it.
+name. **Reinstall script** appears for an installed script whose filename
+matches a bundled script and whose contents differ from the bundled copy; after
+confirmation, it atomically replaces the file with the bundled version. **Make
+executable** appears for non-executable scripts and changes the selected file's
+permissions without running it.
+
+When one or more bundled scripts are missing from the Based scripts folder, an
+**Install** menu button appears beside **Browse…** in the header bar listing
+each missing bundled script (plus **Install all missing** when multiple scripts
+are missing).
 
 The last-selected script, each script's parameter drafts, any overridden
 sandbox mode, and the chosen writable folder are saved automatically when
@@ -1174,10 +1182,13 @@ The repository includes these example scripts under `examples/scripts/`:
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `coding-project-report.py` — prepares a Markdown prompt for a project review.
-  Select project files, one or more focuses, and a **Change Latitude** from
-  **Strict Backwards Compatibility** to **Radical Redesign**. Add project
-  constraints if relevant. **Product Goals** appears when **Propose New
-  Features, Enrichment, and Further Development** is checked. Prompt Packer
+  Select project files, one or more focuses (**Restructuring**,
+  **Correctness**, **Security**, **Performance**, **Documentation**, and
+  **Development**), a **Change Latitude** from **Strict Backwards
+  Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
+  Triage**, **Standard Review**, or **Deep Audit**). Add project constraints if relevant. **Product Goals**
+  appears when **Development** is checked, and non-blocking warnings nudge you
+  to add product goals or redesign constraints when left blank. Prompt Packer
   must be in the same folder; the bundled installer installs both. The script
   opens the prompt in Based without contacting a model.
 - `create-archive.sh` — Bash + `tar` archive builder creating `.tar.gz`,

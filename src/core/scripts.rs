@@ -15,7 +15,49 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
-use super::fsutil::{copy_file_noreplace, data_home};
+use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
+
+/// A bundled example script embedded in the binary so it can be restored or
+/// reinstalled from Run Script even when the source repository is absent.
+#[derive(Clone, Copy, Debug)]
+pub struct BundledScript {
+    pub filename: &'static str,
+    pub bytes: &'static [u8],
+}
+
+impl BundledScript {
+    /// Display name parsed from the bundled script's metadata, falling back to its filename.
+    pub fn display_name(&self) -> String {
+        std::str::from_utf8(self.bytes)
+            .ok()
+            .and_then(|text| parse_metadata(text, Path::new(self.filename)).ok())
+            .map(|meta| meta.name)
+            .unwrap_or_else(|| self.filename.to_string())
+    }
+}
+
+pub const BUNDLED_SCRIPTS: &[BundledScript] = &[
+    BundledScript {
+        filename: "coding-project-report.py",
+        bytes: include_bytes!("../../examples/scripts/coding-project-report.py"),
+    },
+    BundledScript {
+        filename: "create-archive.sh",
+        bytes: include_bytes!("../../examples/scripts/create-archive.sh"),
+    },
+    BundledScript {
+        filename: "file-stats.py",
+        bytes: include_bytes!("../../examples/scripts/file-stats.py"),
+    },
+    BundledScript {
+        filename: "folder-search.py",
+        bytes: include_bytes!("../../examples/scripts/folder-search.py"),
+    },
+    BundledScript {
+        filename: "prompt-packer.py",
+        bytes: include_bytes!("../../examples/scripts/prompt-packer.py"),
+    },
+];
 
 /// Metadata blocks are read from the top of the script file, bounded so large
 /// scripts do not waste I/O during discovery.
@@ -58,6 +100,60 @@ pub fn install_script(source: &Path, directory: &Path, name: &OsStr) -> io::Resu
     fs::create_dir_all(directory)?;
     let destination = directory.join(name);
     copy_file_noreplace(source, &destination, 0o700)?;
+    Ok(destination)
+}
+
+/// Look up a bundled script by exact filename.
+pub fn bundled_script(filename: &OsStr) -> Option<&'static BundledScript> {
+    BUNDLED_SCRIPTS
+        .iter()
+        .find(|script| OsStr::new(script.filename) == filename)
+}
+
+/// If `path` is an installed script whose filename matches a bundled script and
+/// whose on-disk contents differ from the bundled bytes, return that bundled script.
+pub fn differs_from_bundled(path: &Path, directory: &Path) -> Option<&'static BundledScript> {
+    if !is_installed(path, directory) {
+        return None;
+    }
+    let bundled = bundled_script(path.file_name()?)?;
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    if meta.len() != bundled.bytes.len() as u64 {
+        return Some(bundled);
+    }
+    let bytes = fs::read(path).ok()?;
+    (bytes.as_slice() != bundled.bytes).then_some(bundled)
+}
+
+/// Bundled scripts not currently present in `directory` (in catalog order).
+pub fn missing_bundled_scripts(directory: &Path) -> Vec<&'static BundledScript> {
+    BUNDLED_SCRIPTS
+        .iter()
+        .filter(|script| {
+            matches!(
+                fs::symlink_metadata(directory.join(script.filename)),
+                Err(err) if err.kind() == io::ErrorKind::NotFound
+            )
+        })
+        .collect()
+}
+
+/// Install a missing bundled script into `directory` without replacing an existing file.
+pub fn install_bundled_script(bundled: &BundledScript, directory: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(directory)?;
+    let destination = directory.join(bundled.filename);
+    write_bytes_atomic(&destination, bundled.bytes, 0o700, false)?;
+    Ok(destination)
+}
+
+/// Atomically replace an installed script in `directory` with its bundled copy.
+pub fn reinstall_bundled_script(bundled: &BundledScript, directory: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(directory)?;
+    let destination = directory.join(bundled.filename);
+    write_bytes_atomic(&destination, bundled.bytes, 0o700, true)?;
     Ok(destination)
 }
 
@@ -525,13 +621,18 @@ pub fn discover(root: &Path) -> (Vec<DiscoveredScript>, Vec<String>) {
         scripts.push(inspect_script(&path));
     }
 
+    sort_discovered_scripts(&mut scripts);
+    (scripts, diagnostics)
+}
+
+/// Sort discovered scripts by case-insensitive display name, then filename.
+pub fn sort_discovered_scripts(scripts: &mut [DiscoveredScript]) {
     scripts.sort_by(|a, b| {
         a.display_name()
             .to_lowercase()
             .cmp(&b.display_name().to_lowercase())
             .then_with(|| a.file_name().cmp(&b.file_name()))
     });
-    (scripts, diagnostics)
 }
 
 /// Detect a supported comment prefix (`#`, `//`, or `--`) on a marker line.
@@ -1853,5 +1954,96 @@ print("ok")
 ";
         let err = parse_metadata(bad_src, Path::new("bad.sh")).unwrap_err();
         assert!(err.contains("writable = true"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn bundled_scripts_match_examples_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/scripts");
+        let mut disk_files: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                entry
+                    .file_type()
+                    .ok()?
+                    .is_file()
+                    .then(|| entry.file_name().to_string_lossy().into_owned())
+            })
+            .collect();
+        disk_files.sort();
+        let mut bundled_files: Vec<String> = BUNDLED_SCRIPTS
+            .iter()
+            .map(|script| script.filename.to_string())
+            .collect();
+        bundled_files.sort();
+        assert_eq!(bundled_files, disk_files);
+        for script in BUNDLED_SCRIPTS {
+            let on_disk = fs::read(root.join(script.filename)).unwrap();
+            assert_eq!(script.bytes, on_disk.as_slice(), "{}", script.filename);
+            assert!(!script.display_name().is_empty());
+        }
+    }
+
+    #[test]
+    fn bundled_scripts_detect_missing_and_modified_and_reinstall_cleanly() {
+        let dir = temp_dir("bundled");
+        let scripts_dir = dir.join("scripts");
+        let external_dir = dir.join("external");
+        fs::create_dir_all(&scripts_dir).unwrap();
+        fs::create_dir_all(&external_dir).unwrap();
+
+        let missing = missing_bundled_scripts(&scripts_dir);
+        assert_eq!(missing.len(), BUNDLED_SCRIPTS.len());
+
+        let report = bundled_script(OsStr::new("coding-project-report.py")).unwrap();
+        let installed = install_bundled_script(report, &scripts_dir).unwrap();
+        assert_eq!(fs::read(&installed).unwrap(), report.bytes);
+        assert_eq!(
+            fs::metadata(&installed).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            install_bundled_script(report, &scripts_dir)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            missing_bundled_scripts(&scripts_dir).len(),
+            BUNDLED_SCRIPTS.len() - 1
+        );
+        assert!(differs_from_bundled(&installed, &scripts_dir).is_none());
+
+        // Same filename outside the installed scripts directory is not offered for reinstall.
+        let external = external_dir.join(report.filename);
+        fs::write(&external, b"custom script\n").unwrap();
+        assert!(differs_from_bundled(&external, &scripts_dir).is_none());
+
+        // Different length triggers differs_from_bundled.
+        fs::write(&installed, b"#!/bin/sh\necho edited\n").unwrap();
+        assert_eq!(
+            differs_from_bundled(&installed, &scripts_dir).map(|b| b.filename),
+            Some(report.filename)
+        );
+
+        // Same length with a single changed byte also triggers differs_from_bundled.
+        let mut flipped = report.bytes.to_vec();
+        flipped[0] ^= 0x01;
+        fs::write(&installed, &flipped).unwrap();
+        assert_eq!(
+            differs_from_bundled(&installed, &scripts_dir).map(|b| b.filename),
+            Some(report.filename)
+        );
+
+        // Reinstall atomically restores the bundled bytes and executable permissions.
+        reinstall_bundled_script(report, &scripts_dir).unwrap();
+        assert_eq!(fs::read(&installed).unwrap(), report.bytes);
+        assert_eq!(
+            fs::metadata(&installed).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(differs_from_bundled(&installed, &scripts_dir).is_none());
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }

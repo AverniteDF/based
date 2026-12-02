@@ -873,6 +873,7 @@ struct DialogState {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     browse_button: gtk::Button,
+    install_bundled_button: gtk::MenuButton,
     guide_button: gtk::Button,
     run_button: gtk::Button,
     sidebar_list: gtk::ListBox,
@@ -929,6 +930,18 @@ impl DialogState {
             .build();
 
         let browse_button = gtk::Button::with_label("Browse…");
+        let install_bundled_button = gtk::MenuButton::builder()
+            .label("Install")
+            .visible(false)
+            .build();
+        let install_bundled_popover = gtk::Popover::new();
+        let install_bundled_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        install_bundled_box.set_margin_top(8);
+        install_bundled_box.set_margin_bottom(8);
+        install_bundled_box.set_margin_start(8);
+        install_bundled_box.set_margin_end(8);
+        install_bundled_popover.set_child(Some(&install_bundled_box));
+        install_bundled_button.set_popover(Some(&install_bundled_popover));
         let title_label = gtk::Label::new(Some("Run Script"));
         title_label.add_css_class("title");
         let guide_button = gtk::Button::with_label("ℹ️");
@@ -951,6 +964,7 @@ impl DialogState {
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&title_box));
         header.pack_start(&browse_button);
+        header.pack_start(&install_bundled_button);
 
         // Left sidebar: discovered scripts list.
         let sidebar_list = gtk::ListBox::new();
@@ -1063,6 +1077,7 @@ impl DialogState {
             dialog,
             toasts,
             browse_button,
+            install_bundled_button,
             guide_button,
             run_button,
             sidebar_list,
@@ -1131,6 +1146,18 @@ impl DialogState {
                 };
                 let index = row.map(|r| r.index() as usize);
                 this.select_script(index);
+            });
+        }
+
+        // Header Install menu: populate missing bundled scripts on open.
+        if let Some(popover) = self.install_bundled_button.popover()
+            && let Some(content) = popover.child().and_downcast::<gtk::Box>()
+        {
+            let weak = Rc::downgrade(self);
+            popover.connect_show(move |pop| {
+                if let Some(this) = weak.upgrade() {
+                    this.populate_install_bundled_popover(pop, &content);
+                }
             });
         }
 
@@ -1317,6 +1344,7 @@ impl DialogState {
         {
             self.sidebar_list.select_row(Some(&row));
         }
+        self.update_install_bundled_visibility();
     }
 
     fn clear_form(&self) {
@@ -1640,6 +1668,194 @@ impl DialogState {
         popover.popup();
     }
 
+    fn update_install_bundled_visibility(&self) {
+        let has_missing =
+            !scripts::missing_bundled_scripts(&scripts::scripts_directory()).is_empty();
+        self.install_bundled_button.set_visible(has_missing);
+    }
+
+    fn populate_install_bundled_popover(
+        self: &Rc<Self>,
+        popover: &gtk::Popover,
+        content: &gtk::Box,
+    ) {
+        while let Some(child) = content.first_child() {
+            content.remove(&child);
+        }
+        let missing = scripts::missing_bundled_scripts(&scripts::scripts_directory());
+        if missing.is_empty() {
+            self.install_bundled_button.set_visible(false);
+            popover.popdown();
+            return;
+        }
+
+        for bundled in &missing {
+            let button = gtk::Button::new();
+            button.add_css_class("flat");
+            button.set_tooltip_text(Some(bundled.filename));
+            let title = gtk::Label::new(Some(&bundled.display_name()));
+            title.set_xalign(0.0);
+            button.set_child(Some(&title));
+
+            let weak = Rc::downgrade(self);
+            let pop = popover.downgrade();
+            let bundled = *bundled;
+            button.connect_clicked(move |_| {
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.install_missing_bundled_script(bundled);
+                }
+            });
+            content.append(&button);
+        }
+
+        if missing.len() > 1 {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let all_btn = gtk::Button::new();
+            let label = gtk::Label::new(Some("Install all missing"));
+            label.set_xalign(0.0);
+            all_btn.set_child(Some(&label));
+            all_btn.add_css_class("flat");
+            let weak = Rc::downgrade(self);
+            let pop = popover.downgrade();
+            all_btn.connect_clicked(move |_| {
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.install_all_missing_bundled_scripts();
+                }
+            });
+            content.append(&all_btn);
+        }
+    }
+
+    fn install_missing_bundled_script(self: &Rc<Self>, bundled: &'static scripts::BundledScript) {
+        let directory = scripts::scripts_directory();
+        match scripts::install_bundled_script(bundled, &directory) {
+            Ok(destination) => {
+                self.capture_current_script_state();
+                let select_idx = self.upsert_installed_scripts(&[destination]);
+                self.rebuild_sidebar(select_idx);
+                (self.on_pins_changed)();
+                self.toasts
+                    .add_toast(toast::new(ToastKind::Success, "Script installed"));
+            }
+            Err(err) => {
+                self.toasts.add_toast(toast::new(
+                    ToastKind::Error,
+                    &format!("Could not install script: {err}"),
+                ));
+            }
+        }
+    }
+
+    fn install_all_missing_bundled_scripts(self: &Rc<Self>) {
+        let directory = scripts::scripts_directory();
+        let missing = scripts::missing_bundled_scripts(&directory);
+        let mut installed = Vec::new();
+        let mut first_error = None;
+        for bundled in missing {
+            match scripts::install_bundled_script(bundled, &directory) {
+                Ok(dest) => installed.push(dest),
+                Err(err) if first_error.is_none() => first_error = Some(err),
+                Err(_) => {}
+            }
+        }
+        if !installed.is_empty() {
+            let count = installed.len();
+            self.capture_current_script_state();
+            let select_idx = self.upsert_installed_scripts(&installed);
+            self.rebuild_sidebar(select_idx);
+            (self.on_pins_changed)();
+            let msg = if count == 1 {
+                "Script installed".to_string()
+            } else {
+                format!("Installed {count} bundled scripts")
+            };
+            self.toasts.add_toast(toast::new(ToastKind::Success, &msg));
+        }
+        if let Some(err) = first_error {
+            self.toasts.add_toast(toast::new(
+                ToastKind::Error,
+                &format!("Could not install script: {err}"),
+            ));
+        }
+    }
+
+    fn upsert_installed_scripts(&self, paths: &[PathBuf]) -> Option<usize> {
+        let mut list = self.scripts.borrow_mut();
+        for path in paths {
+            let inspected = scripts::inspect_script(path);
+            if let Some(existing) = list.iter_mut().find(|s| s.path == *path) {
+                *existing = inspected;
+            } else {
+                list.push(inspected);
+            }
+        }
+        for script in list.iter_mut() {
+            script.refresh_dependencies();
+        }
+        scripts::sort_discovered_scripts(&mut list);
+        paths
+            .first()
+            .and_then(|target| list.iter().position(|s| s.path == *target))
+    }
+
+    fn confirm_reinstall_script(self: &Rc<Self>, path: &Path) {
+        let directory = scripts::scripts_directory();
+        let Some(bundled) = scripts::differs_from_bundled(path, &directory) else {
+            return;
+        };
+        let body = format!(
+            "The local copy of {} will be overwritten.",
+            bundled.filename
+        );
+        let weak = Rc::downgrade(self);
+        let path = path.to_path_buf();
+        dialogs::ask(
+            &self.dialog,
+            "Reinstall bundled script?",
+            &body,
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("reinstall", "Reinstall script"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "reinstall"
+                    && let Some(this) = weak.upgrade()
+                {
+                    this.reinstall_script(&path, bundled);
+                }
+            },
+        );
+    }
+
+    fn reinstall_script(self: &Rc<Self>, path: &Path, bundled: &'static scripts::BundledScript) {
+        let directory = scripts::scripts_directory();
+        match scripts::reinstall_bundled_script(bundled, &directory) {
+            Ok(destination) => {
+                self.capture_current_script_state();
+                let select_idx = self.upsert_installed_scripts(&[destination]);
+                let fallback = self.script_index(path);
+                self.rebuild_sidebar(select_idx.or(fallback));
+                (self.on_pins_changed)();
+                self.toasts
+                    .add_toast(toast::new(ToastKind::Success, "Script reinstalled"));
+            }
+            Err(err) => {
+                self.toasts.add_toast(toast::new(
+                    ToastKind::Error,
+                    &format!("Could not reinstall script: {err}"),
+                ));
+            }
+        }
+    }
+
     fn install_script(self: &Rc<Self>, path: &Path) {
         if let Some(name) = path.file_name() {
             self.install_script_as(path, name);
@@ -1742,8 +1958,11 @@ impl DialogState {
             (choice, label)
         };
         if sidebar {
-            if !scripts::is_installed(path, &scripts::scripts_directory()) {
+            let directory = scripts::scripts_directory();
+            if !scripts::is_installed(path, &directory) {
                 add_action("Install script", Self::install_script);
+            } else if scripts::differs_from_bundled(path, &directory).is_some() {
+                add_action("Reinstall script", Self::confirm_reinstall_script);
             }
             if self
                 .scripts
@@ -2033,7 +2252,12 @@ impl DialogState {
                 FieldWidget::Int(spin)
             }
             FieldType::Bool => {
-                let check = gtk::CheckButton::with_label(&spec.label);
+                let check = gtk::CheckButton::new();
+                let label = gtk::Label::new(None);
+                label.set_xalign(0.0);
+                label.set_wrap(true);
+                label.set_markup(&format_bool_label_markup(&spec.label));
+                check.set_child(Some(&label));
                 check.add_css_class("based-labeled-check");
                 let active = match saved_text {
                     Some("true" | "1") => true,
@@ -3500,9 +3724,33 @@ fn flash_entry_error(entry: &gtk::Entry, flash_gen: &Rc<Cell<u64>>) {
     });
 }
 
+/// Convert balanced `**...**` spans in a plain-text label into escaped Pango
+/// `<b>...</b>` markup. Unmatched `**` markers and empty `****` stay literal.
+fn format_bool_label_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("**") {
+        out.push_str(&glib::markup_escape_text(&rest[..start]));
+        let after_open = &rest[start + 2..];
+        if let Some(end) = after_open.find("**")
+            && end > 0
+        {
+            out.push_str("<b>");
+            out.push_str(&glib::markup_escape_text(&after_open[..end]));
+            out.push_str("</b>");
+            rest = &after_open[end + 2..];
+        } else {
+            out.push_str("**");
+            rest = after_open;
+        }
+    }
+    out.push_str(&glib::markup_escape_text(rest));
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::resolve_existing_path;
+    use super::{format_bool_label_markup, resolve_existing_path};
     use std::fs;
 
     #[test]
@@ -3546,5 +3794,23 @@ mod tests {
         assert_eq!(resolve_existing_path("   ", &canon_root, &canon_root), None);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn format_bool_label_markup_converts_bold_and_escapes_text() {
+        assert_eq!(
+            format_bool_label_markup("**Security:** Audit <input> & output"),
+            "<b>Security:</b> Audit &lt;input&gt; &amp; output"
+        );
+        assert_eq!(format_bool_label_markup("Plain label"), "Plain label");
+        assert_eq!(format_bool_label_markup("2 ** 3"), "2 ** 3");
+        assert_eq!(
+            format_bool_label_markup("Empty **** stays literal"),
+            "Empty **** stays literal"
+        );
+        assert_eq!(
+            format_bool_label_markup("**One** and **Two**"),
+            "<b>One</b> and <b>Two</b>"
+        );
     }
 }

@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Run Script’s sidebar context menu now offers **Reinstall script** (with
+  confirmation) when an installed script’s filename matches a bundled script
+  whose contents differ, and an **Install** menu button appears beside
+  **Browse…** in the header bar whenever any bundled scripts are missing.
+
 - **Manage App… → Appearance** now includes a **Highlight current line**
   toggle under **Editor** (off by default) to turn the editor’s current-line
   background shading on or off without affecting line-number highlighting.

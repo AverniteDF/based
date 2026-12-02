@@ -150,7 +150,7 @@ order.
 | Key | Required | Description |
 | --- | --- | --- |
 | `type` | Yes | One of the ten field types above |
-| `label` | No | Human-readable label (defaults to `<id>`) |
+| `label` | No | Human-readable label (defaults to `<id>`). For `bool` checkboxes, `**bold**` spans are rendered in bold. |
 | `default` | No | Initial widget value. For `int`, must parse as an integer; for `bool`, `true`/`false`/`1`/`0`; for `choice` and `slider`, must be a declared value. If omitted, the first option is selected. |
 | `placeholder` | No | Hint text for `text`, `multiline`, `file`, `dir`, and `list` |
 | `help` | No | Dimmed caption rendered below the control |
@@ -440,6 +440,10 @@ See the ready-to-use scripts in `examples/scripts/`:
 - [`examples/scripts/prompt-packer.py`](../examples/scripts/prompt-packer.py) —
   a full-featured script demonstrating `paths`, `multiline`, `list`, `slider`,
   and `int` fields.
+- [`examples/scripts/coding-project-report.py`](../examples/scripts/coding-project-report.py) —
+  a project-review prompt builder demonstrating `[dependency.<id>]`, sections,
+  labeled `slider` options, `visible_when`, and error/warning `[rule.<id>]`
+  validations while delegating file packing to `prompt-packer.py`.
 - [`examples/scripts/create-archive.sh`](../examples/scripts/create-archive.sh) —
   a Bash + `tar` archive builder (`.tar.gz`, `.tar.xz`, `.tar`)
   demonstrating `sandbox = writable-dir` and `BASED_WRITABLE_DIR` with `paths`,

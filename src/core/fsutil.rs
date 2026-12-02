@@ -448,6 +448,51 @@ pub fn copy_file_noreplace(from: &Path, to: &Path, mode: u32) -> io::Result<()> 
     result
 }
 
+/// Atomically write `contents` to `to` with permissions `mode`.
+///
+/// When `overwrite` is false, fails with `AlreadyExists` without touching an
+/// existing destination. A failure while writing the temporary file never
+/// touches `to`.
+pub fn write_bytes_atomic(
+    to: &Path,
+    contents: &[u8],
+    mode: u32,
+    overwrite: bool,
+) -> io::Result<()> {
+    let parent = parent_dir(to).unwrap_or_else(|| Path::new("."));
+    let (staged, mut file) = loop {
+        let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let staged = parent.join(format!(".based-{}-{nonce}.tmp", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)
+        {
+            Ok(file) => break (staged, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let result = file
+        .write_all(contents)
+        .and_then(|()| file.set_permissions(fs::Permissions::from_mode(mode)))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            if overwrite {
+                fs::rename(&staged, to)
+            } else {
+                rename_noreplace(&staged, to)
+            }
+        });
+    if result.is_ok() {
+        sync_parent_dir(parent);
+    } else {
+        let _ = fs::remove_file(staged);
+    }
+    result
+}
+
 pub struct CopiedFile {
     pub source_mtime: Option<SystemTime>,
     pub destination_mtime: Option<SystemTime>,
