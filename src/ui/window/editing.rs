@@ -80,12 +80,7 @@ impl AppWindow {
                 return;
             };
             let tab = this.active_tab();
-            tab.word_wrap.set(enabled);
-            tab.editor_view.set_wrap_mode(if enabled {
-                gtk::WrapMode::WordChar
-            } else {
-                gtk::WrapMode::None
-            });
+            this.set_word_wrap_for(&tab, enabled);
             action.set_state(state);
         });
         window.add_action(&word_wrap);
@@ -323,6 +318,21 @@ impl AppWindow {
             action.set_enabled(in_editor);
         }
         self.set_edit_actions_enabled(in_editor && !read_only);
+    }
+
+    /// Enable or disable word wrap on `tab`.
+    pub(super) fn set_word_wrap_for(&self, tab: &DocumentTab, enabled: bool) {
+        tab.word_wrap.set(enabled);
+        tab.editor_view.set_wrap_mode(if enabled {
+            gtk::WrapMode::WordChar
+        } else {
+            gtk::WrapMode::None
+        });
+        if self.is_active_tab(tab)
+            && let Some(action) = self.lookup_simple_action("word-wrap")
+        {
+            action.set_state(&enabled.to_variant());
+        }
     }
 
     /// Lock or unlock the editor for `tab`.

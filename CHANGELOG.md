@@ -193,6 +193,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **Remember open tabs** now also remembers each tab’s **Read Only**, **Word
+  Wrap**, and **Markdown Preview** state across sessions.
+
 - **Run Script…** now uses `F9` instead of `F6`.
 
 - **Manage App…** now uses `Ctrl+,` instead of `F4`.

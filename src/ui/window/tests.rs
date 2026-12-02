@@ -14,7 +14,7 @@ use crate::core::indent::IndentOperation;
 use crate::core::inline::ChangeKind;
 use crate::core::recent::RecentDocuments;
 use crate::core::scratchpads::Scratchpad;
-use crate::core::session_layout::{SessionLayout, SessionTab};
+use crate::core::session_layout::{SessionLayout, SessionTab, TabViewState};
 use crate::core::snapshot_store::{LinkMode, SnapshotStore};
 use crate::core::textstats::LineEnding;
 use crate::ui::status_bar::EditMode;
@@ -3715,11 +3715,13 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let settings_path = data_dir.join("behavior");
     let file = dir.join("remembered.txt");
     let with_tabs = dir.join("remembered-with-tabs.txt");
+    let notes_md = dir.join("remembered.md");
     let missing = dir.join("remembered-missing.txt");
     let folder = dir.join("remembered-folder");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(&file, "last saved").unwrap();
     std::fs::write(&with_tabs, "original text").unwrap();
+    std::fs::write(&notes_md, "# Remembered\n").unwrap();
     std::fs::write(&missing, "will disappear").unwrap();
     let make_window = || {
         AppWindow::with_parts(
@@ -3832,6 +3834,11 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     wait_for(|| window.window.visible_dialog().is_none());
 
     window.open_path_in_tab(&with_tabs, false);
+    window.open_path_in_tab(&notes_md, false);
+    let md_tab = window.tab_for_open_path(&notes_md).unwrap();
+    window.set_read_only_for(&md_tab, true);
+    window.set_word_wrap_for(&md_tab, false);
+    window.enter_markdown_preview_for(&md_tab);
     window.open_path_in_tab(&missing, false);
     window.new_tab_and_select();
     window.set_explorer_folder(&folder);
@@ -3850,10 +3857,30 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert_eq!(
         layout.tabs,
         [
-            SessionTab::File(file.clone()),
-            SessionTab::Scratchpad(Scratchpad::Blue),
-            SessionTab::File(with_tabs.clone()),
-            SessionTab::File(missing.clone())
+            SessionTab::File {
+                path: file.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Scratchpad {
+                pad: Scratchpad::Blue,
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: with_tabs.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: notes_md.clone(),
+                view: TabViewState {
+                    read_only: true,
+                    word_wrap: false,
+                    markdown_preview: true,
+                },
+            },
+            SessionTab::File {
+                path: missing.clone(),
+                view: TabViewState::default(),
+            },
         ]
     );
     assert_eq!(layout.active, Some(1));
@@ -3864,7 +3891,11 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let reopened = make_window();
     reopened.restore_session(false);
     reopened.window.present();
-    assert_eq!(reopened.tab_view.n_pages(), 3);
+    assert_eq!(reopened.tab_view.n_pages(), 4);
+    let restored_md = reopened.tab_for_open_path(&notes_md).unwrap();
+    assert!(restored_md.flags.read_only.get());
+    assert!(!restored_md.word_wrap.get());
+    assert!(restored_md.markdown_active());
     assert_eq!(
         reopened.active_tab().scratchpad.get(),
         Some(Scratchpad::Blue)

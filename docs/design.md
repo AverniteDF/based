@@ -265,7 +265,8 @@ The Behavior footer restores all Behavior defaults in one application and
 save. Both Behavior and Appearance disable **Restore Defaults** at their
 defaults; Appearance also accounts for the current dialog's font drafts.
 The opt-in layout is stored privately under `$XDG_DATA_HOME/based/session/`.
-The layout contains ordered file paths and scratchpad IDs, the active tab,
+The layout contains ordered file paths and scratchpad IDs (along with each
+tab's Read-Only, Word Wrap, and Markdown Preview state), the active tab,
 and the sidebar folder, visibility and width, according to the two independent
 switches. It contains no document text. Quit takes a snapshot before prompts
 select or close tabs, updates identities for tabs saved during quit, and

@@ -800,11 +800,12 @@ together. It is disabled when the settings are already at their defaults.
 **Close** dismisses Manage App.
 
 - **Remember open tabs** (off by default): after a completed quit, reopen
-  files and scratchpads in tab order and select the previously active tab if
-   it is available. Files reopen from disk. Untitled drafts, undo history, and
-   Diff Mode state are not restored. Unavailable items are skipped; if no saved tab can be
-  reopened, Based starts with a fresh Untitled tab. A file opened from the
-  command line or file manager takes focus when it opens.
+  files and scratchpads in tab order, restore each tab's **Read Only**,
+  **Word Wrap**, and **Markdown Preview** state, and select the previously
+  active tab if it is available. Files reopen from disk. Untitled drafts, undo
+  history, and Diff Mode state are not restored. Unavailable items are skipped;
+  if no saved tab can be reopened, Based starts with a fresh Untitled tab. A
+  file opened from the command line or file manager takes focus when it opens.
 - **Remember sidebar state** (off by default): restore the Folder Sidebar's
   folder, whether it was open or collapsed, and its width. Expanded branches
   and selection are not restored. A folder opened from the command line or

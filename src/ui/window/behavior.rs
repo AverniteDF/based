@@ -7,7 +7,7 @@ use sourceview5::prelude::*;
 
 use crate::core::behavior::Behavior;
 use crate::core::indent::IndentStyle;
-use crate::core::session_layout::{SessionLayout, SessionTab, SidebarLayout};
+use crate::core::session_layout::{SessionLayout, SessionTab, SidebarLayout, TabViewState};
 use crate::ui::toast::ToastKind;
 
 use super::{AppWindow, DocumentTab};
@@ -19,10 +19,23 @@ pub(super) struct QuittingSession {
 }
 
 fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
-    tab.scratchpad
-        .get()
-        .map(SessionTab::Scratchpad)
-        .or_else(|| tab.path_for_snapshot().map(SessionTab::File))
+    let view = TabViewState {
+        read_only: tab.flags.read_only.get(),
+        word_wrap: tab.word_wrap.get(),
+        markdown_preview: tab.markdown_active(),
+    };
+    if let Some(pad) = tab.scratchpad.get() {
+        Some(SessionTab::Scratchpad {
+            pad,
+            view: TabViewState {
+                markdown_preview: false,
+                ..view
+            },
+        })
+    } else {
+        tab.path_for_snapshot()
+            .map(|path| SessionTab::File { path, view })
+    }
 }
 
 impl AppWindow {
@@ -80,11 +93,16 @@ impl AppWindow {
             let mut first = None;
             let mut active = None;
             for (index, identity) in layout.tabs.into_iter().enumerate() {
-                let tab = match identity {
-                    SessionTab::File(path) => self.restore_file_tab(&path),
-                    SessionTab::Scratchpad(pad) => self.load_scratchpad(pad).ok(),
+                let (tab, view) = match identity {
+                    SessionTab::File { path, view } => (self.restore_file_tab(&path), view),
+                    SessionTab::Scratchpad { pad, view } => (self.load_scratchpad(pad).ok(), view),
                 };
                 if let Some(tab) = tab {
+                    self.set_word_wrap_for(&tab, view.word_wrap);
+                    self.set_read_only_for(&tab, view.read_only);
+                    if view.markdown_preview && tab.is_markdown() {
+                        self.enter_markdown_preview_for(&tab);
+                    }
                     let page = tab.page();
                     first.get_or_insert_with(|| page.clone());
                     if layout.active == Some(index) {

@@ -10,10 +10,27 @@ use std::path::{Path, PathBuf};
 use super::fsutil::{self, ReadError};
 use super::scratchpads::Scratchpad;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabViewState {
+    pub read_only: bool,
+    pub word_wrap: bool,
+    pub markdown_preview: bool,
+}
+
+impl Default for TabViewState {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            word_wrap: true,
+            markdown_preview: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionTab {
-    File(PathBuf),
-    Scratchpad(Scratchpad),
+    File { path: PathBuf, view: TabViewState },
+    Scratchpad { pad: Scratchpad, view: TabViewState },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,11 +72,24 @@ impl SessionLayout {
         for (index, tab) in self.tabs.iter().enumerate() {
             let active = self.active == Some(index);
             match tab {
-                SessionTab::File(path) => {
-                    let _ = writeln!(text, "file\t{active}\t{}", encode_path(path));
+                SessionTab::File { path, view } => {
+                    let _ = writeln!(
+                        text,
+                        "file\t{active}\t{}\t{}\t{}\t{}",
+                        encode_path(path),
+                        view.read_only,
+                        view.word_wrap,
+                        view.markdown_preview
+                    );
                 }
-                SessionTab::Scratchpad(pad) => {
-                    let _ = writeln!(text, "scratchpad\t{active}\t{}", pad.file_name());
+                SessionTab::Scratchpad { pad, view } => {
+                    let _ = writeln!(
+                        text,
+                        "scratchpad\t{active}\t{}\t{}\t{}\tfalse",
+                        pad.file_name(),
+                        view.read_only,
+                        view.word_wrap
+                    );
                 }
             }
         }
@@ -78,27 +108,53 @@ impl SessionLayout {
     fn parse(text: &str) -> Self {
         let mut layout = Self::default();
         for line in text.lines() {
-            let mut fields = line.split('\t');
-            match (fields.next(), fields.next(), fields.next(), fields.next()) {
-                (Some(kind @ ("file" | "scratchpad")), Some(active), Some(value), None) => {
-                    let tab = if kind == "file" {
-                        decode_path(value).map(SessionTab::File)
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields.as_slice() {
+                [
+                    kind @ ("file" | "scratchpad"),
+                    active,
+                    value,
+                    read_only,
+                    word_wrap,
+                    markdown_preview,
+                ] => {
+                    let (Ok(read_only), Ok(word_wrap), Ok(markdown_preview)) = (
+                        read_only.parse(),
+                        word_wrap.parse(),
+                        markdown_preview.parse(),
+                    ) else {
+                        continue;
+                    };
+                    let tab = if *kind == "file" {
+                        decode_path(value).map(|path| SessionTab::File {
+                            path,
+                            view: TabViewState {
+                                read_only,
+                                word_wrap,
+                                markdown_preview,
+                            },
+                        })
                     } else {
                         Scratchpad::ALL
                             .into_iter()
-                            .find(|pad| pad.file_name() == value)
-                            .map(SessionTab::Scratchpad)
+                            .find(|pad| pad.file_name() == *value)
+                            .map(|pad| SessionTab::Scratchpad {
+                                pad,
+                                view: TabViewState {
+                                    read_only,
+                                    word_wrap,
+                                    markdown_preview: false,
+                                },
+                            })
                     };
                     if let Some(tab) = tab {
-                        if active == "true" {
+                        if *active == "true" {
                             layout.active = Some(layout.tabs.len());
                         }
                         layout.tabs.push(tab);
                     }
                 }
-                (Some("sidebar"), Some(visible), Some(width), Some(folder))
-                    if fields.next().is_none() =>
-                {
+                ["sidebar", visible, width, folder] => {
                     if let (Ok(visible), Ok(width), Some(folder)) =
                         (visible.parse(), width.parse::<i32>(), decode_path(folder))
                         && width > 0
@@ -153,8 +209,22 @@ mod tests {
         let unusual_path = PathBuf::from(OsString::from_vec(b"/notes\t\n\xff".to_vec()));
         let layout = SessionLayout {
             tabs: vec![
-                SessionTab::File(unusual_path.clone()),
-                SessionTab::Scratchpad(Scratchpad::Blue),
+                SessionTab::File {
+                    path: unusual_path.clone(),
+                    view: TabViewState {
+                        read_only: true,
+                        word_wrap: false,
+                        markdown_preview: true,
+                    },
+                },
+                SessionTab::Scratchpad {
+                    pad: Scratchpad::Blue,
+                    view: TabViewState {
+                        read_only: false,
+                        word_wrap: false,
+                        markdown_preview: false,
+                    },
+                },
             ],
             active: Some(1),
             sidebar: Some(SidebarLayout {
@@ -164,7 +234,7 @@ mod tests {
             }),
         };
         let text = format!(
-            "file\ttrue\t00\nfile\ttrue\tno-path\nscratchpad\ttrue\tunknown.txt\n{}",
+            "file\ttrue\t00\tfalse\ttrue\tfalse\nfile\ttrue\tno-path\tfalse\ttrue\tfalse\nscratchpad\ttrue\tunknown.txt\tfalse\ttrue\tfalse\n{}",
             layout.encode()
         );
         assert_eq!(SessionLayout::parse(&text), layout);
