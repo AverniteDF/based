@@ -276,6 +276,23 @@ pub fn apply_editor_margins(view: &sourceview5::View) {
     view.set_left_margin(content_px(8.0));
     view.set_top_margin(content_px(6.0));
     view.set_bottom_margin(content_px(6.0));
+    let gutter = sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left);
+    let mut child = gutter.first_child();
+    while let Some(widget) = child {
+        if let Ok(renderer) = widget.clone().downcast::<sourceview5::GutterRenderer>() {
+            if renderer.has_css_class("based-diff-line-number") {
+                renderer.set_xpad(content_px(6.0));
+            } else {
+                // GtkSourceGutterRendererLines has a fixed ~3-4 px rightward
+                // asymmetry regardless of font size; trim xpad by a fixed 3 px
+                // and add a fixed 6 px right padding in based.css so both sides
+                // scale identically to Diff Mode across all font sizes.
+                renderer.add_css_class("based-editor-line-numbers");
+                renderer.set_xpad((content_px(6.0) - 3).max(0));
+            }
+        }
+        child = widget.next_sibling();
+    }
 }
 
 pub fn apply_content_view(view: &sourceview5::View) {
