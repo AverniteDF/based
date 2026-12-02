@@ -229,15 +229,22 @@ pub fn install_css() {
     CSS.with_borrow_mut(|css| *css = Some(provider));
 }
 
-/// Current application-wide font settings. Reading never accesses the filesystem.
+/// Current application-wide appearance settings. Reading never accesses the filesystem.
 pub fn appearance() -> Appearance {
     APPEARANCE.with_borrow(Clone::clone)
 }
 
-/// Apply fonts without changing theme, document text or persistence.
+/// Apply appearance settings without changing theme, document text or persistence.
 pub fn apply_appearance(value: Appearance) {
-    APPEARANCE.with_borrow_mut(|current| *current = value);
-    reload_css();
+    let font_changed = APPEARANCE.with_borrow_mut(|current| {
+        let changed = current.font_family() != value.font_family()
+            || current.font_size_pt() != value.font_size_pt();
+        *current = value;
+        changed
+    });
+    if font_changed {
+        reload_css();
+    }
     notify_appearance();
 }
 

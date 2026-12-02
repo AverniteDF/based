@@ -8276,7 +8276,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
             .filter_map(|w| w.downcast_ref::<adw::PreferencesGroup>())
             .map(adw::PreferencesGroup::title)
             .collect();
-        assert_eq!(group_titles, ["Fonts", "Themes"]);
+        assert_eq!(group_titles, ["Fonts", "Editor", "Themes"]);
         let family = descendants
             .iter()
             .find_map(|w| w.clone().downcast::<gtk::Entry>().ok())
@@ -8285,15 +8285,40 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
             .iter()
             .find_map(|w| w.clone().downcast::<gtk::SpinButton>().ok())
             .unwrap();
+        let highlight_line = descendants
+            .iter()
+            .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+            .find(|row| row.title() == "Highlight current line")
+            .unwrap();
         let restore = descendants
             .iter()
             .filter_map(|w| w.clone().downcast::<gtk::Button>().ok())
             .find(|b| b.label().as_deref() == Some("Restore Defaults"))
             .unwrap();
-        (dialog, family, size, restore, page)
+        (dialog, family, size, highlight_line, restore, page)
     };
-    let (dialog, family, size, restore, _) = form(&first);
-    let (other_dialog, other_family, other_size, other_restore, other_page) = form(&second);
+    let (dialog, family, size, highlight_line, restore, _) = form(&first);
+    let (other_dialog, other_family, other_size, other_highlight_line, other_restore, other_page) =
+        form(&second);
+    assert!(!highlight_line.is_active());
+    assert!(!first.active_tab().editor_view.is_highlight_current_line());
+    // Line-number highlighting remains active independently of current-line shading.
+    assert!(
+        first
+            .active_tab()
+            ._editor_line_numbers
+            .strong
+            .get()
+            .is_some()
+    );
+    highlight_line.set_active(true);
+    assert!(theme::appearance().highlight_current_line());
+    assert!(other_highlight_line.is_active());
+    assert!(first.active_tab().editor_view.is_highlight_current_line());
+    assert!(second.active_tab().editor_view.is_highlight_current_line());
+    let fresh = AppWindow::with_store(app, store.clone());
+    assert!(fresh.active_tab().editor_view.is_highlight_current_line());
+    fresh.window.destroy();
     family.set_text("unapplied draft");
     // Uncommitted text must reset even when the adjustment already equals 12.
     size.set_value(12.0);
@@ -8305,9 +8330,17 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     restore.emit_clicked();
     assert_eq!(theme::current().id, "dark");
     assert_eq!(theme::appearance(), Appearance::default());
+    assert!(!highlight_line.is_active());
+    assert!(!other_highlight_line.is_active());
+    assert!(!first.active_tab().editor_view.is_highlight_current_line());
+    assert!(!second.active_tab().editor_view.is_highlight_current_line());
     assert_eq!(family.text(), Appearance::default().font_family());
     assert_eq!(size.value_as_int(), 12);
     assert_eq!(size.text(), "12");
+    assert!(!restore.is_sensitive());
+    highlight_line.set_active(true);
+    assert!(restore.is_sensitive());
+    highlight_line.set_active(false);
     assert!(!restore.is_sensitive());
     size.set_text("15");
     assert!(restore.is_sensitive());
@@ -8339,9 +8372,10 @@ fn restore_appearance_scenario(app: &adw::Application, store: &SnapshotStore) {
     dialog.force_close();
     other_dialog.force_close();
     // A fresh dialog starts from applied defaults, not either discarded draft.
-    let (reopened, family, size, _, _) = form(&first);
+    let (reopened, family, size, highlight_line, _, _) = form(&first);
     assert_eq!(family.text(), Appearance::default().font_family());
     assert_eq!(size.value_as_int(), 12);
+    assert!(!highlight_line.is_active());
     reopened.force_close();
     first.active_tab().flags.dirty.set(false);
     first.window.destroy();

@@ -1,4 +1,4 @@
-//! Toolkit-free, app-written content font preferences.
+//! Toolkit-free, app-written content font and editor appearance preferences.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,13 @@ pub const DEFAULT_FONT_FAMILY: &str = "JetBrains Mono, monospace";
 pub const DEFAULT_FONT_SIZE_PT: u32 = 12;
 pub const MIN_FONT_SIZE_PT: u32 = 6;
 pub const MAX_FONT_SIZE_PT: u32 = 48;
+pub const DEFAULT_HIGHLIGHT_CURRENT_LINE: bool = false;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Appearance {
     font_family: String,
     font_size_pt: u32,
+    highlight_current_line: bool,
 }
 
 impl Default for Appearance {
@@ -24,13 +26,20 @@ impl Default for Appearance {
         Self {
             font_family: DEFAULT_FONT_FAMILY.into(),
             font_size_pt: DEFAULT_FONT_SIZE_PT,
+            highlight_current_line: DEFAULT_HIGHLIGHT_CURRENT_LINE,
         }
     }
 }
 
 impl Appearance {
     /// A comma-separated list of unquoted family names, safe for CSS and state files.
+    #[cfg(test)]
     pub fn new(font_family: &str, font_size_pt: u32) -> Result<Self, &'static str> {
+        Self::default().with_font(font_family, font_size_pt)
+    }
+
+    /// Return a copy with validated font settings while preserving other fields.
+    pub fn with_font(mut self, font_family: &str, font_size_pt: u32) -> Result<Self, &'static str> {
         let font_family = font_family.trim();
         if !valid_font_family(font_family) {
             return Err(
@@ -40,10 +49,14 @@ impl Appearance {
         if !(MIN_FONT_SIZE_PT..=MAX_FONT_SIZE_PT).contains(&font_size_pt) {
             return Err("Font size must be a whole number from 6 to 48 pt.");
         }
-        Ok(Self {
-            font_family: font_family.into(),
-            font_size_pt,
-        })
+        self.font_family = font_family.into();
+        self.font_size_pt = font_size_pt;
+        Ok(self)
+    }
+
+    pub fn with_highlight_current_line(mut self, highlight_current_line: bool) -> Self {
+        self.highlight_current_line = highlight_current_line;
+        self
     }
 
     pub fn font_family(&self) -> &str {
@@ -52,6 +65,10 @@ impl Appearance {
 
     pub fn font_size_pt(&self) -> u32 {
         self.font_size_pt
+    }
+
+    pub fn highlight_current_line(&self) -> bool {
+        self.highlight_current_line
     }
 
     pub fn default_path() -> PathBuf {
@@ -85,6 +102,11 @@ impl Appearance {
                         value.font_size_pt = size;
                     }
                 }
+                "highlight_current_line" => {
+                    if let Ok(highlight) = raw.parse::<bool>() {
+                        value.highlight_current_line = highlight;
+                    }
+                }
                 _ => {}
             }
         }
@@ -93,8 +115,8 @@ impl Appearance {
 
     pub fn render(&self) -> String {
         format!(
-            "# based appearance (written by based)\nfont_family = {}\nfont_size_pt = {}\n",
-            self.font_family, self.font_size_pt
+            "# based appearance (written by based)\nfont_family = {}\nfont_size_pt = {}\nhighlight_current_line = {}\n",
+            self.font_family, self.font_size_pt, self.highlight_current_line
         )
     }
 
@@ -127,9 +149,14 @@ mod tests {
     #[test]
     fn malformed_values_do_not_erase_valid_values() {
         let value = Appearance::parse(
-            "font_family = Fira Code, monospace\nfont_size_pt = 18\nfont_family = a; color: red\nfont_size_pt = 999\nunknown = x\n",
+            "font_family = Fira Code, monospace\nfont_size_pt = 18\nhighlight_current_line = true\nfont_family = a; color: red\nfont_size_pt = 999\nhighlight_current_line = maybe\nunknown = x\n",
         );
-        assert_eq!(value, Appearance::new("Fira Code, monospace", 18).unwrap());
+        assert_eq!(
+            value,
+            Appearance::new("Fira Code, monospace", 18)
+                .unwrap()
+                .with_highlight_current_line(true)
+        );
         for bad in [
             "",
             "a,b,",
@@ -164,7 +191,9 @@ mod tests {
         ));
         let path = dir.join("nested/appearance");
         assert_eq!(Appearance::load_from(&path), Appearance::default());
-        let value = Appearance::new("Hack, monospace", 48).unwrap();
+        let value = Appearance::new("Hack, monospace", 48)
+            .unwrap()
+            .with_highlight_current_line(true);
         assert_eq!(Appearance::parse(&value.render()), value);
         value.save_to(&path).unwrap();
         assert_eq!(Appearance::load_from(&path), value);

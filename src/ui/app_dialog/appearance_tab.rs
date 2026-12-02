@@ -27,6 +27,48 @@ impl AppearanceTab {
         let (root, groups, restore) = settings_page(dialog);
         let fonts = super::font_controls::build(toasts, persist_font);
         groups.append(&fonts.group);
+
+        let editor_group = adw::PreferencesGroup::builder().title("Editor").build();
+        let highlight_current_line = adw::SwitchRow::builder()
+            .title("Highlight current line")
+            .subtitle("Shade the background of the cursor’s current line")
+            .active(theme::appearance().highlight_current_line())
+            .build();
+        {
+            let weak = highlight_current_line.downgrade();
+            theme::on_appearance(move || {
+                let Some(row) = weak.upgrade() else {
+                    return false;
+                };
+                let active = theme::appearance().highlight_current_line();
+                if row.is_active() != active {
+                    row.set_active(active);
+                }
+                true
+            });
+        }
+        {
+            let weak_toasts = toasts.downgrade();
+            highlight_current_line.connect_active_notify(move |row| {
+                let current = theme::appearance();
+                if current.highlight_current_line() == row.is_active() {
+                    return;
+                }
+                let updated = current.with_highlight_current_line(row.is_active());
+                theme::apply_appearance(updated.clone());
+                if persist_font
+                    && let Err(err) = updated.save_to(&Appearance::default_path())
+                    && let Some(toasts) = weak_toasts.upgrade()
+                {
+                    toasts.add_toast(toast::new(
+                        ToastKind::Warning,
+                        &format!("Setting applied, but could not be remembered: {err}"),
+                    ));
+                }
+            });
+        }
+        editor_group.add(&highlight_current_line);
+        groups.append(&editor_group);
         let weak_restore = restore.downgrade();
         let refresh = fonts.observe_defaults(move |fields_default| {
             let Some(restore) = weak_restore.upgrade() else {
@@ -62,7 +104,7 @@ impl AppearanceTab {
                 errors.push(format!("theme: {err}"));
             }
             if persist_font && let Err(err) = defaults.save_to(&Appearance::default_path()) {
-                errors.push(format!("font: {err}"));
+                errors.push(format!("appearance: {err}"));
             }
             if let Some(toasts) = weak_toasts.upgrade() {
                 let notice = if errors.is_empty() {

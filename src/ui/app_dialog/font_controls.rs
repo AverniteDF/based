@@ -103,7 +103,9 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
             };
             // Commit text that has not yet lost focus before reading the adjustment.
             size.update();
-            let value = match Appearance::new(family.text().as_str(), size.value_as_int() as u32) {
+            let value = match theme::appearance()
+                .with_font(family.text().as_str(), size.value_as_int() as u32)
+            {
                 Ok(value) => value,
                 Err(message) => {
                     if let Some(toasts) = weak_toasts.upgrade() {

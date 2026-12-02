@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Manage App… → Appearance** now includes a **Highlight current line**
+  toggle under **Editor** (off by default) to turn the editor’s current-line
+  background shading on or off without affecting line-number highlighting.
+
 - Toggle a native, read-only monospace **Markdown Preview** (`Ctrl+Shift+M`,
   tab header context menu, or **Main Menu → Markdown Preview**) on any `.md` or
   `.markdown` tab, rendering headings, emphasis, strikethrough, lists, task

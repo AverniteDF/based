@@ -828,13 +828,19 @@ Cancelling quit leaves the previous session record in place.
 ## Appearance settings
 
 Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearance**,
-with **Fonts** and **Themes** sections.
-Theme changes apply immediately. Font fields are drafts until **Apply Font** is
+with **Fonts**, **Editor**, and **Themes** sections.
+Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect
 all existing and future editor/diff views and their line numbers, leaving the
 interface font alone. Each newly opened dialog starts from the current settings;
 applying font fields replaces both font settings globally.
+
+### Editor
+
+- **Highlight current line** (off by default): shades the background of the
+  cursor’s current line in the editor. It affects only the line background
+  shading; the current line number in the gutter remains highlighted either way.
 
 ### Themes
 
@@ -986,11 +992,11 @@ numbers, spaces, hyphens and underscores, must start with a letter or underscore
 and must not be empty. The list is limited to 256 UTF-8 bytes. Font size is a whole
 number from 6 to 48 pt. Defaults are `JetBrains Mono, monospace` and 12 pt.
 
-**Restore Defaults** at the bottom left immediately restores **Based Dark**
-and the default font family and size for all windows, and remembers both settings.
+**Restore Defaults** at the bottom left immediately restores **Based Dark**,
+**Highlight current line**, and the default font family and size for all windows, and remembers all settings.
 It also resets this dialog's font fields, discarding unapplied edits; font drafts
 in other open Appearance dialogs are left alone. The button is disabled when
-the applied theme, font, and this dialog’s font fields are already at their
+the applied theme, **Highlight current line**, font, and this dialog’s font fields are already at their
 defaults. There is no confirmation, and
 installed user themes are not removed. If a setting cannot be saved, it still
 applies for this session and a warning is shown.
@@ -1001,6 +1007,7 @@ The app writes `$XDG_DATA_HOME/based/appearance` (normally
 ```
 font_family = Fira Code, monospace
 font_size_pt = 14
+highlight_current_line = false
 ```
 
 Missing, unreadable or oversized state uses defaults; malformed values are ignored

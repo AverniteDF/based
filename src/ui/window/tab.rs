@@ -56,7 +56,7 @@ pub(super) struct DocumentTab {
     pub(super) editor_page: gtk::Box,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
-    _editor_line_numbers: Rc<LineNumberRenderer>,
+    pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
     editor_context_actions: gio::SimpleActionGroup,
@@ -98,7 +98,7 @@ impl DocumentTab {
         let editor_line_numbers =
             LineNumberRenderer::install_for_editor(&editor_view, &editor_buffer);
         gutter_selection::install_line_selection(&editor_view);
-        editor_view.set_highlight_current_line(true);
+        editor_view.set_highlight_current_line(theme::appearance().highlight_current_line());
         editor_view.set_auto_indent(behavior.auto_indentation);
         // The Tab key is handled by `press_tab_for`.
         editor_view.set_insert_spaces_instead_of_tabs(
@@ -115,6 +115,7 @@ impl DocumentTab {
                     return false;
                 };
                 theme::apply_editor_margins(&view);
+                view.set_highlight_current_line(theme::appearance().highlight_current_line());
                 true
             });
         }
