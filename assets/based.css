@@ -360,24 +360,32 @@ button.based-tab-menu-check-row label {
 
 .based-md-rule {
     background-color: alpha(currentColor, 0.18);
-    min-height: 1px;
+    min-height: {{md_line_px}}px;
 }
 
 .based-md-table-wrap {
-    border: 1px solid alpha(currentColor, 0.18);
-    border-radius: 6px;
+    border: {{md_line_px}}px solid alpha(currentColor, 0.18);
+    border-radius: {{md_table_radius_px}}px;
 }
 
 .based-md-table-cell {
     padding: 0.45em 0.9em;
-    border-right: 1px solid alpha(currentColor, 0.10);
-    border-bottom: 1px solid alpha(currentColor, 0.10);
+    border-right: {{md_line_px}}px solid alpha(currentColor, 0.10);
+    border-bottom: {{md_line_px}}px solid alpha(currentColor, 0.10);
 }
 
 .based-md-table-header {
     font-weight: bold;
     background-color: alpha(currentColor, 0.08);
-    border-bottom: 1px solid alpha(currentColor, 0.20);
+    border-bottom: {{md_line_px}}px solid alpha(currentColor, 0.20);
+}
+
+.based-md-table-cell.based-md-table-last-col {
+    border-right: none;
+}
+
+.based-md-table-cell.based-md-table-last-row {
+    border-bottom: none;
 }
 
 .based-md-table-row-alt {

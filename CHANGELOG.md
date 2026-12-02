@@ -197,6 +197,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Markdown Preview horizontal rules, table borders, and table corner radii now
+  scale with the content font size (1 px up to 23 pt, 2 px at 24–35 pt, 3 px at
+  36–47 pt, and 4 px at 48 pt).
+
 - **Remember open tabs** now also remembers each tab’s **Read Only**, **Word
   Wrap**, and **Markdown Preview** state across sessions.
 

@@ -1084,10 +1084,13 @@ impl<'a> BufferRenderer<'a> {
             .max(rows.iter().map(Vec::len).max().unwrap_or(0));
 
         if !headers.is_empty() {
+            let is_last_row = rows.is_empty();
             for col in 0..col_count {
                 let cell_inlines = headers.get(col).map(Vec::as_slice).unwrap_or(&[]);
                 let align = alignments.get(col).copied().unwrap_or(Alignment::None);
-                let cell = build_table_cell(cell_inlines, align, true, false);
+                let is_last_col = col + 1 == col_count;
+                let cell =
+                    build_table_cell(cell_inlines, align, true, false, is_last_col, is_last_row);
                 grid.attach(&cell, col as i32, 0, 1, 1);
             }
         }
@@ -1095,16 +1098,20 @@ impl<'a> BufferRenderer<'a> {
         let row_offset = i32::from(!headers.is_empty());
         for (row_idx, row) in rows.iter().enumerate() {
             let alt = row_idx % 2 == 1;
+            let is_last_row = row_idx + 1 == rows.len();
             for col in 0..col_count {
                 let cell_inlines = row.get(col).map(Vec::as_slice).unwrap_or(&[]);
                 let align = alignments.get(col).copied().unwrap_or(Alignment::None);
-                let cell = build_table_cell(cell_inlines, align, false, alt);
+                let is_last_col = col + 1 == col_count;
+                let cell =
+                    build_table_cell(cell_inlines, align, false, alt, is_last_col, is_last_row);
                 grid.attach(&cell, col as i32, row_idx as i32 + row_offset, 1, 1);
             }
         }
 
         let wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
         wrap.add_css_class("based-md-table-wrap");
+        wrap.set_overflow(gtk::Overflow::Hidden);
         wrap.set_hexpand(true);
         wrap.set_margin_top(theme::content_px(6.0));
         wrap.set_margin_bottom(theme::content_px(10.0));
@@ -1122,6 +1129,8 @@ fn build_table_cell(
     align: Alignment,
     is_header: bool,
     is_alt_row: bool,
+    is_last_col: bool,
+    is_last_row: bool,
 ) -> gtk::Box {
     let markup = inlines_to_pango_markup(inlines);
     let label = gtk::Label::new(None);
@@ -1146,6 +1155,12 @@ fn build_table_cell(
         cell.add_css_class("based-md-table-header");
     } else if is_alt_row {
         cell.add_css_class("based-md-table-row-alt");
+    }
+    if is_last_col {
+        cell.add_css_class("based-md-table-last-col");
+    }
+    if is_last_row {
+        cell.add_css_class("based-md-table-last-row");
     }
     cell.append(&label);
     cell

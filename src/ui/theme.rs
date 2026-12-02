@@ -176,6 +176,14 @@ pub fn stylesheet(appearance: &Appearance, palette: &Palette) -> String {
         .replace("{{gutter_fallback}}", &gutter_fallback)
         .replace("{{explorer_bg}}", &palette.explorer_bg)
         .replace("{{document_fg}}", &palette.preview.text)
+        .replace(
+            "{{md_line_px}}",
+            &markdown_line_px(appearance.font_size_pt()).to_string(),
+        )
+        .replace(
+            "{{md_table_radius_px}}",
+            &scaled_px(6.0, appearance.font_size_pt()).to_string(),
+        )
 }
 
 /// Render a comma-separated family list as CSS. Unquoted names with digit-led
@@ -269,6 +277,10 @@ fn reload_css() {
     });
 }
 
+pub fn markdown_line_px(font_size_pt: u32) -> u32 {
+    (font_size_pt / 12).max(1)
+}
+
 pub fn scaled_px(base_at_12pt: f64, font_size_pt: u32) -> i32 {
     (base_at_12pt * f64::from(font_size_pt) / 12.0)
         .round()
@@ -338,6 +350,41 @@ mod tests {
             assert!(css.contains(&palette.dirty_header_bg));
             assert!(css.contains(&palette.explorer_bg));
             assert!(css.contains(&palette.preview.text));
+            assert!(css.contains("min-height: 1px;"));
+            assert!(css.contains("border-radius: 9px;"));
+        }
+    }
+
+    #[test]
+    fn markdown_preview_line_thickness_and_table_radius_scale_with_font_size() {
+        for (pt, expected_px) in [
+            (6, 1),
+            (12, 1),
+            (18, 1),
+            (23, 1),
+            (24, 2),
+            (35, 2),
+            (36, 3),
+            (47, 3),
+            (48, 4),
+        ] {
+            assert_eq!(markdown_line_px(pt), expected_px, "{pt}pt");
+        }
+        let (palette, _) = super::super::theme_palette::resolve(None, true, None);
+        for (pt, line_px, radius_px) in [(12, 1, 6), (24, 2, 12), (36, 3, 18), (48, 4, 24)] {
+            let appearance = Appearance::new("monospace", pt).unwrap();
+            let css = stylesheet(&appearance, &palette);
+            assert!(css.contains(&format!("min-height: {line_px}px;")));
+            assert!(css.contains(&format!(
+                "border: {line_px}px solid alpha(currentColor, 0.18);"
+            )));
+            assert!(css.contains(&format!("border-radius: {radius_px}px;")));
+            assert!(css.contains(&format!(
+                "border-right: {line_px}px solid alpha(currentColor, 0.10);"
+            )));
+            assert!(css.contains(&format!(
+                "border-bottom: {line_px}px solid alpha(currentColor, 0.20);"
+            )));
         }
     }
 }
