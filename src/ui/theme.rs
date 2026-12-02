@@ -262,6 +262,22 @@ fn reload_css() {
     });
 }
 
+pub fn scaled_px(base_at_12pt: f64, font_size_pt: u32) -> i32 {
+    (base_at_12pt * f64::from(font_size_pt) / 12.0)
+        .round()
+        .max(1.0) as i32
+}
+
+pub fn content_px(base_at_12pt: f64) -> i32 {
+    scaled_px(base_at_12pt, appearance().font_size_pt())
+}
+
+pub fn apply_editor_margins(view: &sourceview5::View) {
+    view.set_left_margin(content_px(8.0));
+    view.set_top_margin(content_px(6.0));
+    view.set_bottom_margin(content_px(6.0));
+}
+
 pub fn apply_content_view(view: &sourceview5::View) {
     view.add_css_class(CONTENT_CLASS);
 }

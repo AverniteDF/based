@@ -475,6 +475,14 @@ impl DiffPage {
                 let Some(page) = weak.upgrade() else {
                     return false;
                 };
+                for view in [
+                    &page.left_view,
+                    &page.right_view,
+                    &page.inspection_left,
+                    &page.inspection_right,
+                ] {
+                    theme::apply_editor_margins(view);
+                }
                 page.refresh_after_style();
                 true
             });
@@ -1496,9 +1504,7 @@ fn make_pane(tab_width: u32) -> (sourceview5::Buffer, sourceview5::View, gtk::Sc
     view.set_highlight_current_line(false);
     // Keep lines aligned vertically; long lines scroll horizontally.
     view.set_wrap_mode(gtk::WrapMode::None);
-    view.set_left_margin(8);
-    view.set_top_margin(6);
-    view.set_bottom_margin(6);
+    theme::apply_editor_margins(&view);
     view.set_hexpand(true);
     view.set_vexpand(true);
     let scroller = gtk::ScrolledWindow::new();
@@ -2356,7 +2362,7 @@ impl LineNumberRenderer {
         renderer.set_alignment_mode(sourceview5::GutterRendererAlignmentMode::First);
         renderer.set_xalign(1.0);
         renderer.set_yalign(0.5);
-        renderer.set_xpad(6);
+        renderer.set_xpad(theme::content_px(6.0));
         renderer.set_visible(true);
 
         let strong = Rc::new(Cell::new(None));
@@ -2400,6 +2406,7 @@ impl LineNumberRenderer {
     /// measures the line number set by the last query, so reserve the widest
     /// digit count as a minimum width instead.
     fn sync_width(&self, buffer: &impl IsA<gtk::TextBuffer>) {
+        self.renderer.set_xpad(theme::content_px(6.0));
         let buffer = buffer.upcast_ref::<gtk::TextBuffer>();
         let digits = buffer.line_count().max(99).to_string().len().max(2);
         let sample = "9".repeat(digits);

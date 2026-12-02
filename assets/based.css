@@ -11,6 +11,11 @@ textview.{{content_class}} border gutter {
     {{gutter_fallback}}
 }
 
+textview.based-editor-view border gutter {
+    padding-left: 0.35em;
+    padding-right: 0.35em;
+}
+
 /* A path typed into the Open menu that cannot be read. Adwaita's entry
    transition fades the ring back when the class is removed. */
 entry.based-open-location-error:focus-within {
@@ -369,7 +374,7 @@ button.based-tab-menu-check-row label {
 }
 
 .based-md-table-cell {
-    padding: 6px 12px;
+    padding: 0.45em 0.9em;
     border-right: 1px solid alpha(currentColor, 0.10);
     border-bottom: 1px solid alpha(currentColor, 0.10);
 }

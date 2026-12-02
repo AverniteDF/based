@@ -92,6 +92,7 @@ impl DocumentTab {
         let editor_buffer = make_editor_buffer();
         let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
+        editor_view.add_css_class("based-editor-view");
         editor_view.set_monospace(true);
         editor_view.set_show_line_numbers(true);
         gutter_selection::install_line_selection(&editor_view);
@@ -104,9 +105,17 @@ impl DocumentTab {
         editor_view.set_indent_on_tab(false);
         editor_view.set_tab_width(behavior.tab_width);
         editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
-        editor_view.set_left_margin(8);
-        editor_view.set_top_margin(6);
-        editor_view.set_bottom_margin(6);
+        theme::apply_editor_margins(&editor_view);
+        {
+            let weak_view = editor_view.downgrade();
+            theme::on_appearance(move || {
+                let Some(view) = weak_view.upgrade() else {
+                    return false;
+                };
+                theme::apply_editor_margins(&view);
+                true
+            });
+        }
 
         let editor_scroller = gtk::ScrolledWindow::new();
         editor_scroller.set_child(Some(&editor_view));

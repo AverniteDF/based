@@ -19,6 +19,7 @@ use crate::ui::theme;
 const MARKDOWN_VIEW_CLASS: &str = "based-markdown-view";
 const NO_MATCH_CLASS: &str = "based-search-no-match";
 const MAX_PREPOPULATE_CHARS: usize = 256;
+const BASE_VIEW_MARGIN: f64 = 28.0;
 
 const TAG_H1: &str = "md-h1";
 const TAG_H2: &str = "md-h2";
@@ -93,11 +94,6 @@ impl MarkdownPage {
         view.set_show_line_numbers(false);
         view.set_highlight_current_line(false);
         view.set_wrap_mode(gtk::WrapMode::WordChar);
-        view.set_left_margin(28);
-        view.set_right_margin(28);
-        view.set_top_margin(20);
-        view.set_bottom_margin(28);
-        view.set_pixels_inside_wrap(3);
         view.set_hexpand(true);
         view.set_vexpand(true);
 
@@ -254,8 +250,13 @@ impl MarkdownPage {
         let palette = &current.palette;
         let appearance = theme::appearance();
         let mono_family = appearance.font_family();
-        let px = |base: f64| scaled_px(base, appearance.font_size_pt());
+        let px = |base: f64| theme::scaled_px(base, appearance.font_size_pt());
+        let base_margin = px(BASE_VIEW_MARGIN);
 
+        self.view.set_left_margin(base_margin);
+        self.view.set_right_margin(base_margin);
+        self.view.set_top_margin(px(20.0));
+        self.view.set_bottom_margin(base_margin);
         self.view.set_pixels_inside_wrap(px(3.0));
 
         let accent_rgba = gdk::RGBA::parse(&palette.accent)
@@ -311,8 +312,8 @@ impl MarkdownPage {
         if let Some(tag) = table.lookup(TAG_CODE_BLOCK) {
             tag.set_family(Some(mono_family));
             tag.set_paragraph_background_rgba(Some(&code_bg));
-            tag.set_left_margin(px(16.0));
-            tag.set_right_margin(px(16.0));
+            tag.set_left_margin(base_margin + px(12.0));
+            tag.set_right_margin(base_margin + px(12.0));
             tag.set_pixels_above_lines(px(2.0));
             tag.set_pixels_below_lines(px(2.0));
         }
@@ -320,14 +321,14 @@ impl MarkdownPage {
             tag.set_family(Some(mono_family));
             tag.set_foreground_rgba(Some(&muted_fg));
             tag.set_paragraph_background_rgba(Some(&code_bg));
-            tag.set_left_margin(px(16.0));
-            tag.set_right_margin(px(16.0));
+            tag.set_left_margin(base_margin + px(12.0));
+            tag.set_right_margin(base_margin + px(12.0));
             tag.set_pixels_above_lines(px(4.0));
             tag.set_pixels_below_lines(px(2.0));
         }
         if let Some(tag) = table.lookup(TAG_BLOCKQUOTE) {
             tag.set_foreground_rgba(Some(&muted_fg));
-            tag.set_left_margin(px(20.0));
+            tag.set_left_margin(base_margin + px(16.0));
             tag.set_pixels_above_lines(px(10.0));
             tag.set_pixels_below_lines(px(12.0));
         }
@@ -339,7 +340,7 @@ impl MarkdownPage {
         }
         for depth in 1..=6 {
             if let Some(tag) = table.lookup(&list_depth_tag(depth)) {
-                tag.set_left_margin(px(18.0 * depth as f64));
+                tag.set_left_margin(base_margin + px(22.0 * depth as f64));
                 tag.set_indent(-px(14.0));
                 tag.set_pixels_below_lines(px(6.0));
             }
@@ -359,6 +360,7 @@ impl MarkdownPage {
             table_wrap.set_margin_top(px(6.0));
             table_wrap.set_margin_bottom(px(10.0));
         }
+        self.sync_embedded_widths();
     }
 
     fn connect_theme_listeners(self: &Rc<Self>) {
@@ -397,7 +399,8 @@ impl MarkdownPage {
         if page_width <= 0 {
             page_width = self.scroller.width().max(self.view.width());
         }
-        let width = (page_width - 64).max(240);
+        let base_margin = theme::content_px(BASE_VIEW_MARGIN);
+        let width = (page_width - (base_margin * 2 + 8)).max(240);
         for rule in self.embedded_rules.borrow().iter() {
             rule.set_size_request(width, 1);
         }
@@ -768,25 +771,14 @@ fn install_tags(buffer: &sourceview5::Buffer) {
 
     let code_block = gtk::TextTag::new(Some(TAG_CODE_BLOCK));
     code_block.set_scale(0.90);
-    code_block.set_left_margin(16);
-    code_block.set_right_margin(16);
-    code_block.set_pixels_above_lines(2);
-    code_block.set_pixels_below_lines(2);
     table.add(&code_block);
 
     let code_info = gtk::TextTag::new(Some(TAG_CODE_INFO));
     code_info.set_scale(0.80);
-    code_info.set_left_margin(16);
-    code_info.set_right_margin(16);
-    code_info.set_pixels_above_lines(4);
-    code_info.set_pixels_below_lines(2);
     table.add(&code_info);
 
     let blockquote = gtk::TextTag::new(Some(TAG_BLOCKQUOTE));
-    blockquote.set_left_margin(20);
     blockquote.set_style(pango::Style::Italic);
-    blockquote.set_pixels_above_lines(10);
-    blockquote.set_pixels_below_lines(12);
     table.add(&blockquote);
 
     let link = gtk::TextTag::new(Some(TAG_LINK));
@@ -800,10 +792,6 @@ fn install_tags(buffer: &sourceview5::Buffer) {
     for depth in 1..=6 {
         let tag_name = list_depth_tag(depth);
         let tag = gtk::TextTag::new(Some(&tag_name));
-        let margin = 18 * depth as i32;
-        tag.set_left_margin(margin);
-        tag.set_indent(-14);
-        tag.set_pixels_below_lines(6);
         table.add(&tag);
     }
 
@@ -832,12 +820,6 @@ fn heading_tag(level: u8) -> &'static str {
         5 => TAG_H5,
         _ => TAG_H6,
     }
-}
-
-fn scaled_px(base_at_12pt: f64, font_size_pt: u32) -> i32 {
-    (base_at_12pt * f64::from(font_size_pt) / 12.0)
-        .round()
-        .max(1.0) as i32
 }
 
 fn blend(a: gdk::RGBA, b: gdk::RGBA, t: f32) -> gdk::RGBA {
@@ -1076,11 +1058,10 @@ impl<'a> BufferRenderer<'a> {
         let mut end = self.buffer.end_iter();
         let anchor = self.buffer.create_child_anchor(&mut end);
         self.apply_tag_name_range(TAG_RULE, start_offset);
-        let font_pt = theme::appearance().font_size_pt();
         let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
         sep.add_css_class("based-md-rule");
-        sep.set_margin_top(scaled_px(7.0, font_pt));
-        sep.set_margin_bottom(scaled_px(15.0, font_pt));
+        sep.set_margin_top(theme::content_px(7.0));
+        sep.set_margin_bottom(theme::content_px(15.0));
         self.view.add_child_at_anchor(&sep, &anchor);
         self.rules.push(sep);
     }
@@ -1122,12 +1103,11 @@ impl<'a> BufferRenderer<'a> {
             }
         }
 
-        let font_pt = theme::appearance().font_size_pt();
         let wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
         wrap.add_css_class("based-md-table-wrap");
         wrap.set_hexpand(true);
-        wrap.set_margin_top(scaled_px(6.0, font_pt));
-        wrap.set_margin_bottom(scaled_px(10.0, font_pt));
+        wrap.set_margin_top(theme::content_px(6.0));
+        wrap.set_margin_bottom(theme::content_px(10.0));
         wrap.append(&grid);
 
         let mut end = self.buffer.end_iter();
