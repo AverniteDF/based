@@ -11,14 +11,6 @@ textview.{{content_class}} border gutter {
     {{gutter_fallback}}
 }
 
-textview.based-editor-view border.left gutter {
-    padding-left: 0;
-}
-
-.based-editor-line-numbers {
-    padding-right: 6px;
-}
-
 /* A path typed into the Open menu that cannot be read. Adwaita's entry
    transition fades the ring back when the class is removed. */
 entry.based-open-location-error:focus-within {

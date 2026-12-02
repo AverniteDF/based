@@ -116,6 +116,7 @@ src/
     explorer.rs         optional, collapsible folder-scoped File Explorer sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
     gutter_selection.rs whole-line selection from left line-number gutters
+    line_numbers.rs     shared line-number gutter renderer for editor and Diff Mode
     markdown_page.rs    read-only Markdown Preview view (`sourceview5::View` +
                         `TextTag`s + embedded GFM table/rule widgets + Find bar)
     app_dialog.rs       Manage App: one dialog with a tab per page

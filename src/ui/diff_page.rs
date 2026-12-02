@@ -20,6 +20,9 @@ use crate::core::session::{DiffSession, LineEdit};
 use crate::core::textstats::{TextStats, text_stats};
 use crate::ui::diff_toolbar::{DiffToolbarState, ExitState};
 use crate::ui::gutter_selection;
+#[cfg(test)]
+use crate::ui::line_numbers::line_number_markup;
+use crate::ui::line_numbers::{LineNumberRenderer, LineNumberStyle};
 use crate::ui::status_bar::StatusBar;
 use crate::ui::theme;
 
@@ -34,8 +37,6 @@ const TAG_INLINE_NORMAL: &str = "based-inline-normal";
 const TAG_FOCUS: &str = "based-focus";
 const TAG_WORD_FOCUS: &str = "based-word-focus";
 const TAG_INLINE_SELECTED: &str = "based-inline-selected";
-/// Opaque foreground anchor for the custom gutter renderer (assets/based.css).
-const LINE_NUMBER_CLASS: &str = "based-diff-line-number";
 /// A blank changed line has nothing to paint, so the panes show a marker
 /// character on it. The marker exists only in the display buffers; this
 /// unstyled tag identifies it so it can be left out of copied text.
@@ -2326,104 +2327,6 @@ fn line_start_offset(buffer: &sourceview5::Buffer, line: usize) -> i32 {
         .and_then(|line| buffer.iter_at_line(line))
         .unwrap_or_else(|| buffer.end_iter())
         .offset()
-}
-
-#[derive(Clone)]
-struct LineNumberStyle {
-    normal: String,
-    strong: String,
-    strong_bold: bool,
-}
-
-impl LineNumberStyle {
-    fn from_palette(palette: &super::theme_palette::Palette) -> Self {
-        Self {
-            normal: palette.line_number.clone(),
-            strong: palette.line_number_strong.clone(),
-            strong_bold: palette.line_number_strong_bold,
-        }
-    }
-}
-
-/// Replacement line-number renderer for the full diff panes. The stock
-/// GtkSourceView renderer can only emphasise the cursor line; review
-/// selections need an arbitrary set of display rows.
-struct LineNumberRenderer {
-    renderer: sourceview5::GutterRendererText,
-    strong: Rc<Cell<Option<(usize, usize)>>>,
-    style: Rc<RefCell<LineNumberStyle>>,
-}
-
-impl LineNumberRenderer {
-    fn install(view: &sourceview5::View, style: LineNumberStyle) -> Self {
-        view.set_show_line_numbers(false);
-        let renderer = sourceview5::GutterRendererText::new();
-        renderer.add_css_class(LINE_NUMBER_CLASS);
-        renderer.set_alignment_mode(sourceview5::GutterRendererAlignmentMode::First);
-        renderer.set_xalign(1.0);
-        renderer.set_yalign(0.5);
-        renderer.set_xpad(theme::content_px(6.0));
-        renderer.set_visible(true);
-
-        let strong = Rc::new(Cell::new(None));
-        let style = Rc::new(RefCell::new(style));
-        let query_strong = strong.clone();
-        let query_style = style.clone();
-        renderer.connect_query_data(move |renderer, _object, line| {
-            let line = line as usize;
-            let is_strong = query_strong
-                .get()
-                .is_some_and(|(start, end)| line >= start && line < end);
-            renderer.set_markup(&line_number_markup(
-                line + 1,
-                is_strong,
-                &query_style.borrow(),
-            ));
-        });
-        sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left).insert(&renderer, 0);
-
-        let line_numbers = Self {
-            renderer,
-            strong,
-            style,
-        };
-        line_numbers.sync_width(&view.buffer());
-        line_numbers
-    }
-
-    /// Emphasise display rows in the half-open range, or clear the emphasis.
-    fn set_strong(&self, range: Option<(usize, usize)>) {
-        self.strong.set(range);
-        self.renderer.queue_draw();
-    }
-
-    fn set_style(&self, style: LineNumberStyle) {
-        *self.style.borrow_mut() = style;
-        self.renderer.queue_draw();
-    }
-
-    /// Keep the gutter wide enough for the largest line number. The renderer
-    /// measures the line number set by the last query, so reserve the widest
-    /// digit count as a minimum width instead.
-    fn sync_width(&self, buffer: &impl IsA<gtk::TextBuffer>) {
-        self.renderer.set_xpad(theme::content_px(6.0));
-        let buffer = buffer.upcast_ref::<gtk::TextBuffer>();
-        let digits = buffer.line_count().max(99).to_string().len().max(2);
-        let sample = "9".repeat(digits);
-        let (width, _) =
-            sourceview5::prelude::GutterRendererTextExt::measure(&self.renderer, &sample);
-        self.renderer
-            .set_size_request(width + self.renderer.xpad() * 2, -1);
-    }
-}
-
-fn line_number_markup(number: usize, strong: bool, style: &LineNumberStyle) -> String {
-    let color = if strong { &style.strong } else { &style.normal };
-    if strong && style.strong_bold {
-        format!(r#"<span foreground="{color}" weight="bold">{number}</span>"#)
-    } else {
-        format!(r#"<span foreground="{color}">{number}</span>"#)
-    }
 }
 
 /// Rows whose line numbers should use the strong colour. An empty hunk side

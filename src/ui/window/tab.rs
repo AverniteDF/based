@@ -24,6 +24,7 @@ use crate::core::snapshot_store::SnapshotStore;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::gutter_selection;
+use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
 use crate::ui::status_bar::{EditMode, StatusBar};
 use crate::ui::theme;
@@ -55,6 +56,7 @@ pub(super) struct DocumentTab {
     pub(super) editor_page: gtk::Box,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
+    _editor_line_numbers: Rc<LineNumberRenderer>,
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
     editor_context_actions: gio::SimpleActionGroup,
@@ -92,9 +94,9 @@ impl DocumentTab {
         let editor_buffer = make_editor_buffer();
         let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
-        editor_view.add_css_class("based-editor-view");
         editor_view.set_monospace(true);
-        editor_view.set_show_line_numbers(true);
+        let editor_line_numbers =
+            LineNumberRenderer::install_for_editor(&editor_view, &editor_buffer);
         gutter_selection::install_line_selection(&editor_view);
         editor_view.set_highlight_current_line(true);
         editor_view.set_auto_indent(behavior.auto_indentation);
@@ -190,6 +192,7 @@ impl DocumentTab {
             editor_page,
             editor_view,
             editor_buffer,
+            _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
             editor_context_actions,
             context_menu_multiline: Cell::new(false),
