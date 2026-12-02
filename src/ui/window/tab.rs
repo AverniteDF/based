@@ -24,6 +24,7 @@ use crate::core::snapshot_store::SnapshotStore;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::gutter_selection;
+use crate::ui::markdown_page::MarkdownPage;
 use crate::ui::status_bar::{EditMode, StatusBar};
 use crate::ui::theme;
 
@@ -81,6 +82,8 @@ pub(super) struct DocumentTab {
     /// Lazily instantiated Diff Mode view for this tab.
     pub(super) diff: RefCell<Option<Rc<DiffPage>>>,
     pub(super) diff_state: RefCell<Option<DiffSession>>,
+    /// Lazily instantiated read-only Markdown Preview view for this tab.
+    pub(super) markdown: RefCell<Option<Rc<MarkdownPage>>>,
     pub(super) last_copy_view: glib::WeakRef<sourceview5::View>,
 }
 
@@ -198,6 +201,7 @@ impl DocumentTab {
             history: history::EditorHistory::new(pool),
             diff: RefCell::new(None),
             diff_state: RefCell::new(None),
+            markdown: RefCell::new(None),
             last_copy_view,
         })
     }
@@ -218,6 +222,19 @@ impl DocumentTab {
 
     pub(super) fn diff_page(&self) -> Option<Rc<DiffPage>> {
         self.diff.borrow().clone()
+    }
+
+    pub(super) fn markdown_active(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("markdown")
+    }
+
+    pub(super) fn markdown_page(&self) -> Option<Rc<MarkdownPage>> {
+        self.markdown.borrow().clone()
+    }
+
+    pub(super) fn is_markdown(&self) -> bool {
+        self.scratchpad.get().is_none()
+            && crate::core::markdown::is_markdown_name(&self.display_name())
     }
 
     pub(super) fn buffer_text(&self) -> glib::GString {
@@ -244,6 +261,7 @@ impl DocumentTab {
             && !self.flags.dirty.get()
             && !self.flags.read_only.get()
             && !self.diff_active()
+            && !self.markdown_active()
     }
 
     pub(super) fn display_name(&self) -> String {
@@ -444,7 +462,8 @@ impl DocumentTab {
             self.editor_context_menu
                 .set_menu_model(Some(&menus::build_context_menu(multiline)));
         }
-        let editable = self.editor_view.is_editable() && !self.diff_active();
+        let editable =
+            self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
         let has_selection = self.editor_buffer.has_selection();
         let has_text = self.editor_buffer.char_count() > 0;
         let (can_undo, can_redo) = self.editor_history_availability();

@@ -28,6 +28,7 @@ mod flags;
 mod flash;
 mod focus;
 mod history;
+mod markdown_actions;
 mod menus;
 mod scratchpad_actions;
 mod search;
@@ -141,6 +142,7 @@ pub struct AppWindow {
     tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
+    tab_markdown_row: RefCell<Option<gtk::Button>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     tab_history: RefCell<crate::core::tab_history::TabHistory>,
@@ -334,7 +336,7 @@ impl AppWindow {
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
         let tab_popover =
-            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
         tab_popover.set_parent(&tab_bar);
         {
             let popover = tab_popover.clone();
@@ -445,6 +447,7 @@ impl AppWindow {
             tab_history_overlay,
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
+            tab_markdown_row: RefCell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
             tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
@@ -489,6 +492,7 @@ impl AppWindow {
         *explorer_owner.borrow_mut() = Some(Rc::downgrade(&this));
 
         Self::connect_signals(&this, &diff_button);
+        Self::connect_markdown_actions(&this);
         Self::connect_explorer_actions(&this);
         Self::connect_copy_button(&this, &copy_button);
         Self::connect_open_menu(&this);
@@ -753,6 +757,7 @@ impl AppWindow {
         self.update_title_for(&tab);
         menus::update_save_as_label(&self.file_menu, tab.scratchpad.get().is_some());
         self.update_diff_button();
+        self.sync_markdown_action();
         self.sync_editing_actions_for(&tab);
         self.update_search_actions();
         self.update_tab_history_ui();
@@ -780,6 +785,10 @@ impl AppWindow {
         if let Some(diff_page) = tab.diff.borrow_mut().take() {
             tab.stack.set_visible_child_name("editor");
             tab.stack.remove(&diff_page.root);
+        }
+        if let Some(md_page) = tab.markdown.borrow_mut().take() {
+            tab.stack.set_visible_child_name("editor");
+            tab.stack.remove(&md_page.root);
         }
         tab.search_bar.set_search_mode(false);
         tab.search_entry.set_text("");
@@ -1221,11 +1230,12 @@ impl AppWindow {
         self.open_tab_menu_for(&tab, x, y)
     }
 
-    fn open_tab_menu_for(self: &Rc<Self>, tab: &DocumentTab, x: f64, y: f64) -> bool {
+    fn open_tab_menu_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, x: f64, y: f64) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
+        let show_markdown = self.is_active_tab(tab) && tab.is_markdown();
         let close_label = self.close_other_saved_tabs_label(tab.id);
         let show_switcher = self.tab_bar.is_overflowing();
-        if !has_path && close_label.is_none() && !show_switcher {
+        if !has_path && !show_markdown && close_label.is_none() && !show_switcher {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1242,14 +1252,23 @@ impl AppWindow {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
+        if let Some(old_md) = self.tab_markdown_row.take() {
+            self.tab_popover.remove_child(&old_md);
+        }
         if let Some(old_switcher) = self.tab_switcher.take() {
             self.tab_popover.remove_child(&old_switcher);
         }
         self.tab_popover.set_menu_model(Some(&menus::build_tab_menu(
             has_path,
+            show_markdown,
             close_label,
             show_switcher,
         )));
+        if show_markdown {
+            let row = self.build_tab_markdown_row(tab);
+            self.tab_popover.add_child(&row, menus::TAB_MARKDOWN_ID);
+            self.tab_markdown_row.replace(Some(row));
+        }
         if show_switcher {
             let switcher = self.build_tab_switcher();
             self.tab_popover
@@ -1522,12 +1541,16 @@ impl AppWindow {
 
     fn update_title_for(&self, tab: &DocumentTab) {
         tab.update_tab_page();
+        if tab.markdown_active() && !tab.is_markdown() {
+            self.leave_markdown_preview_for(tab);
+        }
         if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
             self.set_tab_widget_tooltip_enabled(tab, false);
         }
         if !self.is_active_tab(tab) {
             return;
         }
+        self.sync_markdown_action();
         let path = tab.doc.borrow().path().map(Path::to_path_buf);
         let name = tab.display_name();
         let is_scratchpad = tab.scratchpad.get().is_some();
@@ -2170,7 +2193,13 @@ impl AppWindow {
         if let Some(tab) = existing {
             self.tab_view.set_selected_page(tab.page());
             self.window.present();
-            tab.editor_view.grab_focus();
+            if tab.markdown_active()
+                && let Some(md) = tab.markdown_page()
+            {
+                md.view.grab_focus();
+            } else {
+                tab.editor_view.grab_focus();
+            }
             return;
         }
         let tab = match self.try_active_tab() {
@@ -2194,7 +2223,12 @@ impl AppWindow {
         self.update_diff_button();
         self.update_status_for(&tab);
         self.window.present();
-        tab.editor_view.grab_focus();
+        if tab.is_markdown() {
+            self.enter_markdown_preview_for(&tab);
+        } else {
+            self.sync_markdown_action();
+            tab.editor_view.grab_focus();
+        }
     }
 
     /// Show a script's stdout: reuse the active tab if it is empty and untitled,

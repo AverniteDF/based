@@ -53,6 +53,8 @@ src/
                         with the same diff deadline as `diff.rs`
     insert.rs           preparing a file's text for insertion: size limits,
                         BOM, line-ending matching
+    markdown.rs         GTK-free Markdown parser (CommonMark + GFM tables,
+                        strikethrough, task lists) for Markdown Preview
     pending.rs          PendingAction: actions that wait for a save;
                         ExternalCheck: what follows an external-change check
     recent.rs           bounded recent-document paths, line state and lazy
@@ -90,6 +92,8 @@ src/
       diff_actions.rs   Diff Mode wiring: applies session results to the
                         snapshot store and the UI, Diff Mode keys, Create
                         Baseline and Confirm
+      markdown_actions.rs per-tab Markdown Preview mode wiring (`Ctrl+Shift+M`)
+                        and link handling
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit
       tab_switcher.rs   open-tab list in the overflowed tab bar's context menu
@@ -112,6 +116,8 @@ src/
     explorer.rs         optional, collapsible folder-scoped File Explorer sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
     gutter_selection.rs whole-line selection from left line-number gutters
+    markdown_page.rs    read-only Markdown Preview view (`sourceview5::View` +
+                        `TextTag`s + embedded GFM table/rule widgets + Find bar)
     app_dialog.rs       Manage App: one dialog with a tab per page
     app_dialog/
       cleanup_dialog.rs shared scaffolding of those tabs (page, rows, confirm flow)

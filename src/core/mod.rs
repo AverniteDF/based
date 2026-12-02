@@ -17,6 +17,7 @@ pub mod fsutil;
 pub mod indent;
 pub mod inline;
 pub mod insert;
+pub mod markdown;
 pub mod pending;
 pub mod recent;
 pub mod relink;

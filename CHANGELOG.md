@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Toggle a native, read-only monospace **Markdown Preview** (`Ctrl+Shift+M`,
+  tab header context menu, or **Main Menu → Markdown Preview**) on any `.md` or
+  `.markdown` tab, rendering headings, emphasis, strikethrough, lists, task
+  lists, blockquotes, code blocks, horizontal rules, GFM tables, and clickable
+  links, with in-preview **Find** (`Ctrl+F`) and text copying. Built-in
+  reference docs (**User Guide** on `F1` and Run Script's `scripts.md`) now
+  open in Markdown Preview by default while still allowing toggling to raw
+  source.
+
 - Open a built-in **User Guide** (`F1` or from the main menu above **About
   Based**) as a clean, read-only `User Guide.md` tab covering Getting Started
   and keyboard shortcuts.

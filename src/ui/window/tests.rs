@@ -772,16 +772,49 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &SnapshotStore
     ));
 
     // Re-opening the same built-in reference tab focuses the existing tab
-    // instead of creating a duplicate.
-    window.open_reference_tab("scripts.md", "guide\n");
+    // instead of creating a duplicate, and opens Markdown reference docs in
+    // Markdown Preview mode with raw-source toggling still available.
+    window.open_reference_tab(
+        "scripts.md",
+        "# Guide\n\n| Key | Action |\n| --- | --- |\n| `F1` | **Help** |\n",
+    );
     let ref_id = window.active_tab().id;
     assert_eq!(window.tab_view.n_pages(), 1);
+    assert!(window.active_tab().markdown_active());
+
+    let preview_action = window.lookup_simple_action("markdown-preview").unwrap();
+    assert!(preview_action.is_enabled());
+    assert_eq!(
+        preview_action.state().and_then(|v| v.get::<bool>()),
+        Some(true)
+    );
+
+    // Find works inside Markdown Preview.
+    window.window.lookup_action("find").unwrap().activate(None);
+    let md_page = window.active_tab().markdown_page().unwrap();
+    assert!(md_page.is_search_open());
+    md_page.search_entry().set_text("Guide");
+    md_page.close_search();
+    assert!(!md_page.is_search_open());
+
+    // Toggle back to raw source and then back to Markdown Preview.
+    preview_action.change_state(&false.to_variant());
+    assert!(!window.active_tab().markdown_active());
+    preview_action.change_state(&true.to_variant());
+    assert!(window.active_tab().markdown_active());
+
     window.window.lookup_action("new").unwrap().activate(None);
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_ne!(window.active_tab().id, ref_id);
-    window.open_reference_tab("scripts.md", "guide\n");
+    assert!(!preview_action.is_enabled());
+
+    window.open_reference_tab(
+        "scripts.md",
+        "# Guide\n\n| Key | Action |\n| --- | --- |\n| `F1` | **Help** |\n",
+    );
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.active_tab().id, ref_id);
+    assert!(window.active_tab().markdown_active());
 
     window.window.destroy();
 }

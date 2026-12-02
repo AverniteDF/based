@@ -8,6 +8,7 @@ use gtk::glib;
 
 use crate::core::textstats::copied_text_summary;
 use crate::ui::diff_page::DiffPage;
+use crate::ui::markdown_page::MarkdownPage;
 use crate::ui::toast::ToastKind;
 
 use super::tab::DocumentTab;
@@ -81,6 +82,32 @@ impl AppWindow {
                 }
             });
         }
+    }
+
+    /// Connect copy-clipboard and focus tracking on a tab's lazily created MarkdownPage.
+    pub(super) fn connect_markdown_copy_signals(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        markdown: &MarkdownPage,
+    ) {
+        let weak = Rc::downgrade(this);
+        markdown.view.connect_copy_clipboard(move |view| {
+            if view.buffer().has_selection()
+                && let Some(this) = weak.upgrade()
+            {
+                this.flash_copy_button();
+            }
+        });
+
+        let focus = gtk::EventControllerFocus::new();
+        let weak_tab = Rc::downgrade(tab);
+        let source = markdown.view.downgrade();
+        focus.connect_enter(move |_| {
+            if let (Some(tab), Some(source)) = (weak_tab.upgrade(), source.upgrade()) {
+                tab.last_copy_view.set(Some(&source));
+            }
+        });
+        markdown.view.add_controller(focus);
     }
 
     /// Briefly show a checkmark on the header copy button after content reaches
@@ -166,6 +193,11 @@ impl AppWindow {
                 .upgrade()
                 .filter(|view| view == diff.active_left_view() || view == diff.active_right_view())
                 .unwrap_or_else(|| diff.active_left_view().clone())
+        } else if tab.markdown_active() {
+            let Some(md) = tab.markdown_page() else {
+                return;
+            };
+            md.view.clone()
         } else {
             tab.editor_view.clone()
         };

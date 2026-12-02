@@ -341,3 +341,45 @@ menubutton.script-delete > button image {
     filter: none;
     opacity: 0.35;
 }
+
+textview.based-markdown-view,
+.based-md-table-cell {
+    font-family: {{font_family}};
+    font-size: {{font_size}}pt;
+}
+
+button.based-tab-menu-check-row {
+    font-weight: normal;
+    min-height: 28px;
+    padding: 0 12px;
+}
+
+button.based-tab-menu-check-row label {
+    font-weight: normal;
+}
+
+.based-md-rule {
+    background-color: alpha(currentColor, 0.18);
+    min-height: 1px;
+}
+
+.based-md-table-wrap {
+    border: 1px solid alpha(currentColor, 0.18);
+    border-radius: 6px;
+}
+
+.based-md-table-cell {
+    padding: 6px 12px;
+    border-right: 1px solid alpha(currentColor, 0.10);
+    border-bottom: 1px solid alpha(currentColor, 0.10);
+}
+
+.based-md-table-header {
+    font-weight: bold;
+    background-color: alpha(currentColor, 0.08);
+    border-bottom: 1px solid alpha(currentColor, 0.20);
+}
+
+.based-md-table-row-alt {
+    background-color: alpha(currentColor, 0.03);
+}

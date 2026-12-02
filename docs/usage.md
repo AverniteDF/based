@@ -491,9 +491,22 @@ notes for details and workarounds.
   enabled, **Enter** copies the preceding line's indentation, including literal
   tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
+- **Markdown Preview** (**Ctrl+Shift+M**, the active tab header context menu, or
+  **Markdown Preview** in the main menu) toggles any `.md` or `.markdown` tab
+  between plain-text editing and a native, read-only monospace presentation
+  view. Preview renders headings, emphasis, strikethrough, inline and fenced
+  code, lists, task lists, blockquotes, horizontal rules, GFM tables, and
+  clickable links (opening web links in the system browser and relative file
+  links in a tab). **Find** (**Ctrl+F**, **F3** / **Shift+F3**), text
+  selection, and **Copy Selected Text** work in preview; editing actions,
+  Replace, Go to Line, and Word Wrap are disabled while preview is active.
+  Markdown Preview is unavailable while Diff Mode is active.
 - **User Guide** (**F1** or main menu) opens a built-in, read-only
-  `User Guide.md` tab with a Getting Started overview and keyboard shortcut
-  reference. Pressing **F1** again while it is open focuses the existing tab.
+  `User Guide.md` tab in Markdown Preview with a Getting Started overview and
+  keyboard shortcut tables (toggle with **Ctrl+Shift+M** or the tab header
+  context menu to view its raw Markdown). Pressing **F1** again while it is open
+  focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
+  in Markdown Preview by default.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
   subtitle. Click the blue version pill to copy the version number.
   Below it are a short description, the release date, the copyright

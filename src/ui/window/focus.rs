@@ -255,6 +255,16 @@ impl AppWindow {
             {
                 diff.active_left_view().grab_focus();
             }
+        } else if tab.markdown_active() {
+            if let Some(md) = tab.markdown_page()
+                && !within(md.root.upcast_ref())
+            {
+                if md.is_search_open() {
+                    md.search_entry().grab_focus();
+                } else {
+                    md.view.grab_focus();
+                }
+            }
         } else if tab.search_bar.is_search_mode() {
             if !within(tab.search_bar.upcast_ref()) {
                 tab.search_entry.grab_focus();
@@ -286,6 +296,9 @@ impl AppWindow {
                 || tab
                     .diff_page()
                     .is_some_and(|diff| within(diff.root.upcast_ref()))
+                || tab
+                    .markdown_page()
+                    .is_some_and(|md| within(md.root.upcast_ref()))
         })
     }
 }

@@ -1,133 +1,173 @@
 # Based — User Guide
 
 Based is a fast, single-window, tabbed plain-text and Markdown editor with
-per-tab baseline comparison (Diff Mode), autosaved scratchpads, an optional
-Folder Sidebar, and a local script runner.
+per-tab baseline comparison (**Diff Mode**), read-only **Markdown Preview**,
+autosaved **Scratchpads**, an optional **Folder Sidebar**, and a local script
+runner.
 
-Tip: Press Ctrl+F to search this guide, or Ctrl+W to close this tab.
+> **Tip:** Press `Ctrl+F` to search this guide, `Ctrl+Shift+M` (or right-click
+> the tab header) to toggle between Markdown Preview and raw source, or `Ctrl+W`
+> to close this tab.
 
+---
 
 ## Getting Started
 
 ### Files, Tabs, and Scratchpads
-- Open files in tabs with **Ctrl+O**, or create a new untitled tab with
-  **Ctrl+N**. Each file path can be open in at most one tab; opening it again
-  focuses the existing tab (or reloads it if it is already active).
-- Click the **Open** dropdown (or the **+** menu) to open recent files, type a
-  path directly, or open one of five color-coded **Scratchpads**. Scratchpads
-  save automatically and can be reopened by color across sessions.
+
+- Open files in tabs with `Ctrl+O`, or create a new untitled tab with `Ctrl+N`.
+  Each file path can be open in at most one tab; opening it again focuses the
+  existing tab (or reloads it if it is already active).
+- Click the **Open** dropdown to open recent files, type a path directly, or
+  open one of five color-coded **Scratchpads**. Scratchpads save automatically
+  and can be reopened by color across sessions.
 - Right-click the document title in the header bar or any saved tab to copy its
   file name or full path, or to open its folder in the sidebar.
-- Press **Alt+PgUp** / **Alt+PgDn** (or mouse Back/Forward buttons, or hold
-  **Alt** to reveal Back/Forward pills in the top-right corner of the editor)
-  to retrace your recent tab visits.
+- Press `Alt+PgUp` / `Alt+PgDn` (or mouse Back/Forward buttons, or hold `Alt`
+  to reveal Back/Forward pills in the top-right corner of the editor) to retrace
+  your recent tab visits.
 
-### Folder Sidebar
-- Press **Ctrl+B** to show or hide the Folder Sidebar, or **Ctrl+Shift+O** to
-  open a folder.
+### Markdown Preview (`Ctrl+Shift+M`)
+
+- Any `.md` or `.markdown` tab can be toggled between plain-text editing and
+  read-only **Markdown Preview** with `Ctrl+Shift+M`, the tab header context
+  menu, or **Main Menu → Markdown Preview**.
+- Preview renders headings, emphasis, lists, task lists, blockquotes, inline
+  and fenced code, horizontal rules, GFM tables, and clickable links (opening
+  web links in your browser and relative file links in a tab).
+- `Ctrl+F`, `F3` / `Shift+F3`, text selection, and **Copy Selected Text** all
+  work inside Markdown Preview.
+
+### Folder Sidebar (`Ctrl+B`)
+
+- Press `Ctrl+B` to show or hide the Folder Sidebar, or `Ctrl+Shift+O` to open
+  a folder.
 - Use the sidebar status bar to search files in the open folder, toggle hidden
   files, or view/restore items in Trash.
 - Right-click files and folders in the sidebar to create, rename, copy, delete,
   or open them in a terminal.
 
-### Baselines and Diff Mode (F5)
+### Baselines and Diff Mode (`F5`)
+
 - A **baseline** is a private snapshot of a saved file that you can compare
   against your live edits without needing Git.
-- Save a file, then press **F5** (or click the **Review / Baseline** button in
-  the header bar) to create a baseline or enter **Diff Mode** for that tab.
+- Save a file, then press `F5` (or click **Review Changes (F5)** in the header
+  bar) to create a baseline or enter **Diff Mode** for that tab.
 - In Diff Mode, step through changes hunk by hunk, **Accept** changes you want
-  to keep in the baseline, or **Undo** / **Revert** them. Accepting hunks
-  updates only the baseline; your live file remains the source of truth.
-- Press **F5** or **Esc** to leave Diff Mode. Manage or link existing baselines
-  under **Manage App… → Baselines** (**Ctrl+,**).
+  to keep in the baseline, or **Undo** them. Accepting hunks updates only the
+  baseline; your live file remains the source of truth.
+- Press `Esc` to leave Diff Mode. Manage or link existing baselines under
+  **Manage App… → Baselines** (`Ctrl+,`).
 
+---
 
 ## Editing Highlights
 
 ### Lossless Indentation
-- **Tab** indents every touched line in a selection (including empty lines), or
+
+- `Tab` indents every touched line in a selection (including empty lines), or
   inserts one indent step at the cursor when nothing is selected.
-- **Shift+Tab** removes one full step from every touched line (or the current
+- `Shift+Tab` removes one full step from every touched line (or the current
   line with no selection). If any participating line lacks a full step, it
   silently does nothing so relative indentation is never flattened.
-- When a selection spans **multiple lines**, **Space** adds 1 ASCII space to
-  every touched line and **Shift+Space** removes 1 ASCII space (silently
-  aborting if any line has no leading space). Right-click a multi-line
-  selection and open **Edit Indentation** to see all six options.
-- **Double** (**Ctrl+]**) and **Halve** (**Ctrl+[**) scale leading spaces or
-  tabs across the selection (or the whole document when nothing is selected).
+- When a selection spans **multiple lines**, `Space` adds 1 ASCII space to
+  every touched line and `Shift+Space` removes 1 ASCII space (silently aborting
+  if any line has no leading space). Right-click a multi-line selection and
+  open **Edit Indentation** to see all six options.
+- **Double** (`Ctrl+]`) and **Halve** (`Ctrl+[`) scale leading spaces or tabs
+  across the selection (or the whole document when nothing is selected).
 - Literal tabs are always preserved and never silently converted to spaces.
 
 ### Insert and Trim Whitespace
-- Right-click in the editor and open **Insert** for **Emoji** (**Ctrl+.**),
-  **Symbol…** (**Alt+.**), **File Path…**, **Folder Path…**, and **Text from
+
+- Right-click in the editor and open **Insert** for **Emoji** (`Ctrl+.`),
+  **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**, and **Text from
   File…**.
 - Open **Trim Whitespace** in the right-click menu to strip leading/trailing
   spaces and tabs or strip/remove blank lines.
 
 ### Status Bar Indicators
-- Click the line-ending field (**Unix (LF)** / **Windows (CRLF)** / **Mixed**)
-  to convert line endings across the document.
-- Click the mode field (**INS** / **OVR** / **RO**) to toggle **Read Only**.
+
+- Click the line-ending field (`Unix (LF)` / `Windows (CRLF)` / `Mixed`) to
+  convert line endings across the document.
+- Click the mode field (`INS` / `OVR` / `RO`) to toggle **Read Only**.
 - The colored square next to the status counts flags whitespace issues (mixed
   indentation, mixed whitespace, non-empty blank lines, or trailing
-  whitespace). Click it to jump to the next issue, or hold **Alt** (or
+  whitespace). Click it to jump to the next issue, or hold `Alt` (or
   right-click when multiple issue types exist) to choose which type to find.
 
+---
 
 ## Tools & Customization
 
-- **Manage App…** (**Ctrl+,**): Configure fonts, color themes (**Appearance**),
+- **Manage App…** (`Ctrl+,`): Configure fonts, color themes (**Appearance**),
   auto-indentation, tab width, spaces per indent, session restore
   (**Behavior**), and saved baselines (**Baselines**).
-- **Run Script…** (**F9**): Run local executable scripts against the current
+- **Run Script…** (`F9`): Run local executable scripts against the current
   document or folder, with optional parameter forms, sandboxed execution modes,
-  and pinned presets. Click the guide button inside Run Script for `scripts.md`.
-- **Open Terminal** (**Ctrl+T**): Opens a terminal in the active document's or
+  and pinned presets. See [scripts.md](scripts.md) for the script authoring
+  guide.
+- **Open Terminal** (`Ctrl+T`): Opens a terminal in the active document's or
   sidebar's folder.
 
+---
 
 ## Keyboard Shortcuts
 
 ### Files & Tabs
-  Ctrl+N                New File
-  Ctrl+O                Open File
-  Ctrl+Shift+O          Open Folder in Sidebar
-  Ctrl+S                Save
-  Ctrl+Shift+S          Save As (or Save a Copy for scratchpads)
-  F2                    Rename or Move
-  Ctrl+W                Close Tab
-  Ctrl+Q                Quit
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` | New File |
+| `Ctrl+O` | Open File |
+| `Ctrl+Shift+O` | Open Folder in Sidebar |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+S` | Save As (or Save a Copy for scratchpads) |
+| `F2` | Rename or Move |
+| `Ctrl+W` | Close Tab |
+| `Ctrl+Q` | Quit |
 
 ### Navigation & View
-  Ctrl+Tab / Ctrl+PgDn  Next Tab
-  Ctrl+Shift+Tab /
-  Ctrl+PgUp             Previous Tab
-  Alt+PgUp / Alt+PgDn   Go Back / Go Forward in Tab History
-  Ctrl+B                Toggle Folder Sidebar
-  Alt+Z                 Toggle Word Wrap
-  F11                   Toggle Fullscreen
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Tab` / `Ctrl+PgDn` | Next Tab |
+| `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous Tab |
+| `Alt+PgUp` / `Alt+PgDn` | Go Back / Go Forward in Tab History |
+| `Ctrl+B` | Toggle Folder Sidebar |
+| `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `Alt+Z` | Toggle Word Wrap |
+| `F11` | Toggle Fullscreen |
 
 ### Search
-  Ctrl+F                Find
-  Ctrl+H                Replace
-  F3 / Shift+F3         Find Next / Find Previous
-  Ctrl+Shift+F          Find in Files
-  Ctrl+G                Go to Line
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+F` | Find (editor and Markdown Preview) |
+| `Ctrl+H` | Replace |
+| `F3` / `Shift+F3` | Find Next / Find Previous |
+| `Ctrl+Shift+F` | Find in Files |
+| `Ctrl+G` | Go to Line |
 
 ### Editing & Indentation
-  Ctrl+Z / Ctrl+Shift+Z Undo / Redo
-  Ctrl+X / C / V        Cut / Copy / Paste
-  Ctrl+A                Select All
-  Ctrl+.                Insert Emoji
-  Alt+.                 Insert Symbol
-  Tab / Shift+Tab       Indent / Lossless Outdent
-  Space / Shift+Space   Add / Remove 1 Space (multi-line selection)
-  Ctrl+] / Ctrl+[       Double / Halve Indentation
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / Copy / Paste |
+| `Ctrl+A` | Select All |
+| `Ctrl+.` | Insert Emoji |
+| `Alt+.` | Insert Symbol |
+| `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
+| `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
+| `Ctrl+]` / `Ctrl+[` | Double / Halve Indentation |
 
 ### Review, Tools & Help
-  F5                    Enter or Exit Diff Mode (or Create Baseline)
-  Ctrl+,                Manage App (Appearance, Behavior, Baselines)
-  F9                    Run Script
-  Ctrl+T                Open Terminal
-  F1                    Open this User Guide
+
+| Shortcut | Action |
+| --- | --- |
+| `F5` | Enter Diff Mode (or Create Baseline) |
+| `Ctrl+,` | Manage App (Appearance, Behavior, Baselines) |
+| `F9` | Run Script |
+| `Ctrl+T` | Open Terminal |
+| `F1` | Open this User Guide |

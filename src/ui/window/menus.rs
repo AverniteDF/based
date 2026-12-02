@@ -170,6 +170,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Replace…"), Some("win.replace"));
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
+    tools.append(Some("Markdown Preview"), Some("win.markdown-preview"));
     tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
     menu.append_section(None, &tools);
 
@@ -207,10 +208,18 @@ pub(super) fn build_title_menu() -> gio::Menu {
 /// Context menu for a tab header in the tab bar.
 pub(super) fn build_tab_menu(
     has_path: bool,
+    show_markdown: bool,
     close_label: Option<&str>,
     show_switcher: bool,
 ) -> gio::Menu {
     let menu = gio::Menu::new();
+    if show_markdown {
+        let md = gio::Menu::new();
+        let item = gio::MenuItem::new(None, None);
+        item.set_attribute_value("custom", Some(&TAB_MARKDOWN_ID.to_variant()));
+        md.append_item(&item);
+        menu.append_section(None, &md);
+    }
     if has_path {
         let copy = gio::Menu::new();
         copy.append(Some("Copy file name"), Some("win.copy-tab-file-name"));
@@ -242,6 +251,7 @@ pub(super) fn build_tab_menu(
     menu
 }
 
+pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 
 /// The id used for the Open menu's path-entry row.
@@ -589,6 +599,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.indent-double", &["<Control>bracketright"]);
     app.set_accels_for_action("win.indent-halve", &["<Control>bracketleft"]);
     app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
+    app.set_accels_for_action("win.markdown-preview", &["<Ctrl><Shift>m"]);
     app.set_accels_for_action("win.fullscreen", &["F11"]);
     app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
     app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);

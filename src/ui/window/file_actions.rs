@@ -134,10 +134,14 @@ impl AppWindow {
         tab.reset_cursor_to_top();
         tab.stack.set_visible_child_name("editor");
         *tab.diff_state.borrow_mut() = None;
+        if let Some(md) = tab.markdown_page() {
+            md.reset();
+        }
         tab.search_bar.set_search_mode(false);
         self.update_title_for(tab);
         if self.is_active_tab(tab) {
             self.update_diff_button();
+            self.sync_markdown_action();
             tab.editor_view.grab_focus();
         }
     }

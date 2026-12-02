@@ -168,11 +168,22 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 };
                 if key != gdk::Key::Escape
-                    || !tab.search_bar.is_search_mode()
                     || this.window.visible_dialog().is_some()
                     || gtk::prelude::GtkWindowExt::focus(&this.window)
                         .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_some())
                 {
+                    return glib::Propagation::Proceed;
+                }
+                if tab.markdown_active() {
+                    if let Some(md) = tab.markdown_page()
+                        && md.is_search_open()
+                    {
+                        md.close_search();
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                if !tab.search_bar.is_search_mode() {
                     return glib::Propagation::Proceed;
                 }
                 tab.search_bar.set_search_mode(false);
@@ -391,6 +402,7 @@ impl AppWindow {
                         tab.search_controls.context.set_highlight(false);
                     }
                     if this.is_active_tab(&tab) {
+                        this.sync_markdown_action();
                         this.sync_editing_actions_for(&tab);
                         this.update_search_actions();
                     }
@@ -413,7 +425,16 @@ impl AppWindow {
 
     fn open_search_bar(&self, show_replace: bool) {
         let tab = self.active_tab();
-        if tab.diff_active() || (show_replace && tab.flags.read_only.get()) {
+        if tab.diff_active() {
+            return;
+        }
+        if tab.markdown_active() {
+            if !show_replace && let Some(md) = tab.markdown_page() {
+                md.open_search();
+            }
+            return;
+        }
+        if show_replace && tab.flags.read_only.get() {
             return;
         }
         let was_open = tab.search_bar.is_search_mode();
@@ -441,15 +462,19 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             return;
         };
-        let in_editor = !tab.diff_active();
+        let markdown_active = tab.markdown_active();
+        let in_editor = !tab.diff_active() && !markdown_active;
         let editable = in_editor && !tab.flags.read_only.get();
         let has_query = !tab.search_entry.text().is_empty();
         let has_matches = has_query && tab.search_controls.context.occurrences_count() != 0;
 
         for (name, enabled) in [
-            ("find", in_editor),
-            ("find-next", in_editor && has_matches),
-            ("find-previous", in_editor && has_matches),
+            ("find", in_editor || markdown_active),
+            ("find-next", (in_editor && has_matches) || markdown_active),
+            (
+                "find-previous",
+                (in_editor && has_matches) || markdown_active,
+            ),
             ("replace", editable),
             ("replace-one", editable && has_matches),
             ("replace-all", editable && has_matches),
@@ -534,7 +559,7 @@ impl AppWindow {
 
     fn show_goto_line(self: &Rc<Self>) {
         let tab = self.active_tab();
-        if tab.diff_active() {
+        if tab.diff_active() || tab.markdown_active() {
             return;
         }
 
@@ -582,11 +607,23 @@ impl AppWindow {
 
     pub(super) fn find_next(&self) {
         let tab = self.active_tab();
+        if tab.markdown_active() {
+            if let Some(md) = tab.markdown_page() {
+                md.find_next();
+            }
+            return;
+        }
         find_next_for(&tab);
     }
 
     pub(super) fn find_previous(&self) {
         let tab = self.active_tab();
+        if tab.markdown_active() {
+            if let Some(md) = tab.markdown_page() {
+                md.find_previous();
+            }
+            return;
+        }
         find_previous_for(&tab);
     }
 }

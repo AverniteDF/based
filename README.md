@@ -132,6 +132,8 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+]` / `Ctrl+[` | Increase / Decrease indentation |
 | `Ctrl+Shift+]` / `Ctrl+Shift+[` | Double / Halve indentation |
 | `Alt+Z` | Toggle word wrap |
+| `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `F1` | Open built-in User Guide |
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |
 | `Alt+Page_Up` / `Alt+Page_Down` | Go Back / Go Forward through visited tabs |
