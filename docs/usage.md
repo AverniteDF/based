@@ -195,8 +195,8 @@ open in the foreground without keyboard focus on Baguette-based ChromeOS. This
 is a platform-wide issue; click the window to focus it. See the development
 notes for details and workarounds.
 
-- Open files with **Ctrl+O**, the header-bar button or **Open…** in the File
-  menu. **Ctrl+O** and **Open…** show the chooser directly. The header-bar
+- Open files with **Ctrl+O** or the header-bar **Open File** button. **Ctrl+O**
+  shows the chooser directly. The header-bar
   button always opens a menu: its first row has a path field and a **Browse…**
   button, followed by up to ten recently opened file paths, newest first. Type
   an absolute path or `~/...`, or a path relative to the current document's
@@ -267,8 +267,7 @@ notes for details and workarounds.
   a text selection. In the editor native Ctrl+C is unchanged and shows no
   toast; Diff Mode panes intercept the copy signal only to leave out
   display-only markers.
-- Start a new document with **Ctrl+N**, the header-bar button beside Open, or
-  **New File** in the menu. It replaces the document in the current window; an
+- Start a new document with **Ctrl+N** or the header-bar button beside Open. It replaces the document in the current window; an
   unsaved document first shows the same **Save changes?** prompt with
   **Open New Window**, **Discard Changes** and **Save**. Choosing
   **Open New Window** opens an empty window and keeps this document; Esc
@@ -379,9 +378,9 @@ notes for details and workarounds.
   window. Find in Files is available in Diff Mode as well.
 - Click or drag the line-number gutter to select whole lines. The same works
   in either full Diff Mode pane.
-- Go to Line with **Ctrl+G** (out-of-range numbers are clamped). It is
+- Go to Line with **Ctrl+G** or **Ctrl+L** (out-of-range numbers are clamped). It is
   unavailable in Diff Mode.
-- Toggle **Word Wrap** with **Alt+Z** or in the main menu. It starts checked in each new window.
+- Toggle **Word Wrap** with **Alt+Z** (or **Alt+W**) or in the main menu. It starts checked in each new window.
   When off, long editor lines scroll horizontally. The setting lasts for the
   life of the window, works on read-only documents, and is disabled in Diff Mode.
 - Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
@@ -500,8 +499,8 @@ notes for details and workarounds.
   enabled, **Enter** copies the preceding line's indentation, including literal
   tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
-- **Markdown Preview** (**Ctrl+Shift+M**, the active tab header context menu, or
-  **Markdown Preview** in the main menu) toggles any `.md` or `.markdown` tab
+- **Markdown Preview** (**Alt+V**, **Ctrl+Shift+M**, or the tab header context
+  menu, which shows the `Alt+V` shortcut) toggles any `.md` or `.markdown` tab
   between plain-text editing and a native, read-only monospace presentation
   view. Preview renders headings, emphasis, strikethrough, inline and fenced
   code, lists, task lists, blockquotes, horizontal rules, GFM tables, and
@@ -512,8 +511,8 @@ notes for details and workarounds.
   Markdown Preview is unavailable while Diff Mode is active.
 - **User Guide** (**F1** or main menu) opens a built-in, read-only
   `User Guide.md` tab in Markdown Preview with a Getting Started overview and
-  keyboard shortcut tables (toggle with **Ctrl+Shift+M** or the tab header
-  context menu to view its raw Markdown). Pressing **F1** again while it is open
+  keyboard shortcut tables (toggle with **Alt+V**, **Ctrl+Shift+M**, or the tab
+  header context menu to view its raw Markdown). Pressing **F1** again while it is open
   focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
   in Markdown Preview by default.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
@@ -575,7 +574,7 @@ notes for details and workarounds.
   contents changed on disk. If the file is missing or unavailable, **Could
   not save** leaves the draft intact; use **Save As** to save to a different
   path, leaving Diff Mode first if needed.
-- Quit with **Ctrl+Q** or **Quit** in the main menu. Every window is handled at
+- Quit with **Ctrl+Q**. Every window is handled at
   once through the normal close flow: a clean window with no accepted review
   changes closes immediately, while a dirty document gets its save prompt and a
   window with accepted review changes is asked before they are discarded. Each

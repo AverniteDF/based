@@ -5,9 +5,9 @@ per-tab baseline comparison (**Diff Mode**), read-only **Markdown Preview**,
 autosaved **Scratchpads**, an optional **Folder Sidebar**, and a local script
 runner.
 
-> **Tip:** Press `Ctrl+F` to search this guide, `Ctrl+Shift+M` (or right-click
-> the tab header) to toggle between Markdown Preview and raw source, or `Ctrl+W`
-> to close this tab.
+> **Tip:** Press `Ctrl+F` to search this guide, `Alt+V` (or `Ctrl+Shift+M`, or
+> right-click the tab header) to toggle between Markdown Preview and raw source,
+> or `Ctrl+W` to close this tab.
 
 ---
 
@@ -27,11 +27,11 @@ runner.
   to reveal Back/Forward pills in the top-right corner of the editor) to retrace
   your recent tab visits.
 
-### Markdown Preview (`Ctrl+Shift+M`)
+### Markdown Preview (`Alt+V`)
 
 - Any `.md` or `.markdown` tab can be toggled between plain-text editing and
-  read-only **Markdown Preview** with `Ctrl+Shift+M`, the tab header context
-  menu, or **Main Menu → Markdown Preview**.
+  read-only **Markdown Preview** with `Alt+V` (or `Ctrl+Shift+M`) or from the
+  tab header context menu.
 - Preview renders headings, emphasis, lists, task lists, blockquotes, inline
   and fenced code, horizontal rules, GFM tables, and clickable links (opening
   web links in your browser and relative file links in a tab).
@@ -135,8 +135,8 @@ runner.
 | `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous Tab |
 | `Alt+PgUp` / `Alt+PgDn` | Go Back / Go Forward in Tab History |
 | `Ctrl+B` | Toggle Folder Sidebar |
-| `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
-| `Alt+Z` | Toggle Word Wrap |
+| `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `Alt+Z` / `Alt+W` | Toggle Word Wrap |
 | `F11` | Toggle Fullscreen |
 
 ### Search
@@ -147,7 +147,7 @@ runner.
 | `Ctrl+H` | Replace |
 | `F3` / `Shift+F3` | Find Next / Find Previous |
 | `Ctrl+Shift+F` | Find in Files |
-| `Ctrl+G` | Go to Line |
+| `Ctrl+G` / `Ctrl+L` | Go to Line |
 
 ### Editing & Indentation
 

@@ -18,9 +18,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   toggle under **Editor** (off by default) to turn the editor’s current-line
   background shading on or off without affecting line-number highlighting.
 
-- Toggle a native, read-only monospace **Markdown Preview** (`Ctrl+Shift+M`,
-  tab header context menu, or **Main Menu → Markdown Preview**) on any `.md` or
-  `.markdown` tab, rendering headings, emphasis, strikethrough, lists, task
+- Toggle a native, read-only monospace **Markdown Preview** (`Alt+V`,
+  `Ctrl+Shift+M`, or tab header context menu) on any `.md` or `.markdown` tab, rendering headings, emphasis, strikethrough, lists, task
   lists, blockquotes, code blocks, horizontal rules, GFM tables, and clickable
   links, with in-preview **Find** (`Ctrl+F`) and text copying. Built-in
   reference docs (**User Guide** on `F1` and Run Script's `scripts.md`) now
@@ -199,6 +198,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- Streamlined the main hamburger menu by removing **New File**, **Open…**,
+  **Markdown Preview**, **Close Tab**, and **Quit** (all keyboard shortcuts
+  remain active). Changed the primary **Markdown Preview** shortcut to `Alt+V`
+  (displayed in the tab header context menu, with `Ctrl+Shift+M` kept as an
+  alias), added `Alt+W` as an alias for **Word Wrap** (`Alt+Z`), and added
+  `Ctrl+L` as an alias for **Go to Line** (`Ctrl+G`).
 
 - In the Run Script dialog, removed the trash-can button beside the selected
   script’s title, added **Open script in tab** to the sidebar row context menu

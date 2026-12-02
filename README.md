@@ -128,11 +128,11 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |
 | `F3` / `Shift+F3` | Next / Previous match |
-| `Ctrl+G` | Go to Line |
+| `Ctrl+G` / `Ctrl+L` | Go to Line |
 | `Ctrl+]` / `Ctrl+[` | Increase / Decrease indentation |
 | `Ctrl+Shift+]` / `Ctrl+Shift+[` | Double / Halve indentation |
-| `Alt+Z` | Toggle word wrap |
-| `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `Alt+Z` / `Alt+W` | Toggle word wrap |
+| `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
 | `F1` | Open built-in User Guide |
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |

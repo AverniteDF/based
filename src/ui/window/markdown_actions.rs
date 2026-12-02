@@ -1,4 +1,4 @@
-//! Per-tab read-only Markdown Preview mode wiring (`Ctrl+Shift+M`).
+//! Per-tab read-only Markdown Preview mode wiring (`Alt+V` / `Ctrl+Shift+M`).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -51,11 +51,16 @@ impl AppWindow {
         label.set_xalign(0.0);
         label.set_hexpand(true);
 
+        let accel = gtk::Label::new(Some("Alt+V"));
+        accel.add_css_class("dim-label");
+        accel.add_css_class("caption");
+
         let check = gtk::Image::from_icon_name("object-select-symbolic");
         check.set_opacity(if tab.markdown_active() { 1.0 } else { 0.0 });
 
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         content.append(&label);
+        content.append(&accel);
         content.append(&check);
 
         let button = gtk::Button::new();

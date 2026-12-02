@@ -142,7 +142,15 @@ fn gtk_window_smoke() {
 
     assert_eq!(
         app.accels_for_action("win.word-wrap").as_slice(),
-        ["<Alt>z"]
+        ["<Alt>z", "<Alt>w"]
+    );
+    assert_eq!(
+        app.accels_for_action("win.markdown-preview").as_slice(),
+        ["<Alt>v", "<Shift><Control>m"]
+    );
+    assert_eq!(
+        app.accels_for_action("win.goto-line").as_slice(),
+        ["<Control>g", "<Control>l"]
     );
     assert_eq!(
         app.accels_for_action("win.close-tab").as_slice(),

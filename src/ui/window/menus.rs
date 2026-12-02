@@ -134,8 +134,6 @@ impl AppWindow {
 
 fn build_file_menu() -> gio::Menu {
     let file = gio::Menu::new();
-    file.append(Some("New File"), Some("win.new"));
-    file.append(Some("Open…"), Some("win.open"));
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
     file.append(Some("Rename or Move…"), Some("win.rename"));
@@ -143,7 +141,7 @@ fn build_file_menu() -> gio::Menu {
 }
 
 pub(super) fn update_save_as_label(file: &gio::Menu, is_scratchpad: bool) {
-    const SAVE_AS_INDEX: i32 = 3;
+    const SAVE_AS_INDEX: i32 = 1;
     let label = if is_scratchpad {
         SAVE_COPY_LABEL
     } else {
@@ -170,7 +168,6 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Replace…"), Some("win.replace"));
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
     tools.append(Some("Word Wrap"), Some("win.word-wrap"));
-    tools.append(Some("Markdown Preview"), Some("win.markdown-preview"));
     tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
     menu.append_section(None, &tools);
 
@@ -186,8 +183,6 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     let app = gio::Menu::new();
     app.append(Some("User Guide"), Some("win.user-guide"));
     app.append(Some("About Based"), Some("win.about"));
-    app.append(Some("Close Tab"), Some("win.close-tab"));
-    app.append(Some("Quit"), Some("win.quit"));
     menu.append_section(None, &app);
 
     menu
@@ -594,12 +589,12 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.find-next", &["F3"]);
     app.set_accels_for_action("win.find-previous", &["<Shift>F3"]);
     app.set_accels_for_action("win.replace", &["<Ctrl>h"]);
-    app.set_accels_for_action("win.goto-line", &["<Ctrl>g"]);
+    app.set_accels_for_action("win.goto-line", &["<Ctrl>g", "<Ctrl>l"]);
     app.set_accels_for_action("win.insert-symbol", &["<Alt>period"]);
     app.set_accels_for_action("win.indent-double", &["<Control>bracketright"]);
     app.set_accels_for_action("win.indent-halve", &["<Control>bracketleft"]);
-    app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
-    app.set_accels_for_action("win.markdown-preview", &["<Ctrl><Shift>m"]);
+    app.set_accels_for_action("win.word-wrap", &["<Alt>z", "<Alt>w"]);
+    app.set_accels_for_action("win.markdown-preview", &["<Alt>v", "<Ctrl><Shift>m"]);
     app.set_accels_for_action("win.fullscreen", &["F11"]);
     app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
     app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);
@@ -860,38 +855,51 @@ mod tests {
         assert_eq!(action(&scripts, 1).as_deref(), Some("win.open-terminal"));
 
         let app = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
-        assert!(app.n_items() >= 4);
+        assert_eq!(app.n_items(), 2);
         assert_eq!(action(&app, 0).as_deref(), Some("win.user-guide"));
-        assert_eq!(
-            action(&app, app.n_items() - 2).as_deref(),
-            Some("win.close-tab")
-        );
-        assert_eq!(action(&app, app.n_items() - 1).as_deref(), Some("win.quit"));
+        assert_eq!(action(&app, 1).as_deref(), Some("win.about"));
     }
 
     #[test]
-    fn file_menu_offers_new_file_and_open() {
+    fn file_menu_offers_save_actions_and_updates_save_as_label() {
         let attribute = |menu: &gio::MenuModel, index: i32, name: &str| {
             menu.item_attribute_value(index, name, None)
                 .and_then(|value| value.get::<String>())
         };
-        let menu = build_main_menu(&build_file_menu());
+        let file_menu = build_file_menu();
+        let menu = build_main_menu(&file_menu);
         let file = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(file.n_items(), 3);
         assert_eq!(
             attribute(&file, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("New File")
+            Some("Save")
         );
         assert_eq!(
             attribute(&file, 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.new")
+            Some("win.save")
         );
         assert_eq!(
             attribute(&file, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Open…")
+            Some("Save As…")
         );
         assert_eq!(
             attribute(&file, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.open")
+            Some("win.save-as")
+        );
+        assert_eq!(
+            attribute(&file, 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.rename")
+        );
+
+        update_save_as_label(&file_menu, true);
+        assert_eq!(
+            attribute(&file, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some(SAVE_COPY_LABEL)
+        );
+        update_save_as_label(&file_menu, false);
+        assert_eq!(
+            attribute(&file, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Save As…")
         );
     }
 
