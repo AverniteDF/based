@@ -38,6 +38,7 @@ const SANDBOX_NONE: u32 = 2;
 
 type OutputCallback = Box<dyn Fn(String, ScriptOutput)>;
 type OpenDocsCallback = Box<dyn Fn()>;
+type OpenScriptCallback = Box<dyn Fn(&Path)>;
 type PinsChangedCallback = Box<dyn Fn()>;
 
 fn missing_dependency_message(files: &[String]) -> Option<String> {
@@ -55,12 +56,14 @@ fn missing_dependency_message(files: &[String]) -> Option<String> {
 
 /// Present the Run Script dialog over `parent`, optionally selecting a specific
 /// `(script_path, preset_name)` pair immediately.
+#[allow(clippy::too_many_arguments)]
 pub fn present_with_preset(
     parent: &adw::ApplicationWindow,
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
     initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
+    on_open_script: impl Fn(&Path) + 'static,
     on_output: impl Fn(String, ScriptOutput) + 'static,
     on_pins_changed: impl Fn() + 'static,
 ) {
@@ -70,6 +73,7 @@ pub fn present_with_preset(
         sidebar_root,
         ScriptStateStore::default(),
         Box::new(on_open_docs),
+        Box::new(on_open_script),
         Box::new(on_output),
         Box::new(on_pins_changed),
     ));
@@ -419,6 +423,7 @@ echo ok
         None,
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
+        Box::new(|_| {}),
         Box::new(|_, _| {}),
         Box::new(|| {}),
     ));
@@ -557,12 +562,15 @@ echo ok
     fs::set_permissions(&script_a, fs::Permissions::from_mode(0o640)).unwrap();
 
     // Second session: Beta should be selected with count=12, and switching to Alpha restores its edits.
+    let opened_scripts = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
+    let opened_scripts_cb = opened_scripts.clone();
     let state = Rc::new(DialogState::new(
         parent,
         None,
         None,
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
+        Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
         Box::new(|_, _| {}),
         Box::new(|| {}),
     ));
@@ -648,10 +656,29 @@ echo ok
         .unwrap()
         .downcast::<gtk::Popover>()
         .unwrap();
-    let make_executable = menu
+    let open_in_tab = menu
         .child()
         .unwrap()
         .first_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert_eq!(
+        open_in_tab
+            .child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text(),
+        "Open script in tab"
+    );
+    open_in_tab.emit_clicked();
+    assert_eq!(
+        opened_scripts.borrow().as_slice(),
+        std::slice::from_ref(&script_a)
+    );
+    let make_executable = open_in_tab
+        .next_sibling()
         .unwrap()
         .next_sibling()
         .unwrap()
@@ -700,20 +727,15 @@ echo ok
         FieldValue::Text("saved-query".into())
     );
 
-    let title_group = state.form_box.first_child().unwrap().first_child().unwrap();
-    let delete_button = title_group
+    let title_row = state.form_box.first_child().unwrap();
+    let heading = title_row
         .first_child()
         .unwrap()
-        .next_sibling()
-        .unwrap()
-        .downcast::<gtk::MenuButton>()
+        .downcast::<gtk::Label>()
         .unwrap();
+    assert_eq!(heading.text(), "Alpha");
     assert_eq!(
-        delete_button.icon_name().as_deref(),
-        Some("user-trash-symbolic")
-    );
-    assert_eq!(
-        title_group
+        heading
             .next_sibling()
             .unwrap()
             .downcast::<gtk::MenuButton>()
@@ -722,6 +744,78 @@ echo ok
             .as_deref(),
         Some("Presets")
     );
+
+    let path_button = title_row
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert!(path_button.tooltip_text().is_none());
+    assert_eq!(
+        path_button
+            .cursor()
+            .and_then(|cursor| cursor.name())
+            .as_deref(),
+        Some("pointer")
+    );
+    let path_label = path_button
+        .child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(path_label.tooltip_text().is_none());
+    path_button.emit_clicked();
+    let copied_path = glib::MainContext::default()
+        .block_on(parent.clipboard().read_text_future())
+        .unwrap();
+    assert_eq!(
+        copied_path.as_deref(),
+        Some(script_a.display().to_string().as_str())
+    );
+
+    // Test two-click arming and disarming between delete actions in the sidebar context menu.
+    assert!(state.save_preset_from_current("Armed test"));
+    let alpha_row = state.sidebar_list.row_at_index(0).unwrap();
+    state.open_script_context_menu(&alpha_row, &script_a, 8.0, 8.0);
+    let armed_menu = alpha_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    let delete_all_btn = armed_menu
+        .child()
+        .unwrap()
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    let delete_only_btn = delete_all_btn
+        .prev_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert!(delete_all_btn.is_visible());
+    assert_eq!(
+        delete_only_btn
+            .child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text(),
+        "Delete script only"
+    );
+    delete_only_btn.emit_clicked();
+    assert!(delete_only_btn.has_css_class("error"));
+    assert!(!delete_all_btn.has_css_class("error"));
+    assert!(armed_menu.is_visible());
+    assert!(script_a.exists());
+    delete_all_btn.emit_clicked();
+    assert!(!delete_only_btn.has_css_class("error"));
+    assert!(delete_all_btn.has_css_class("error"));
+    assert!(armed_menu.is_visible());
+    assert!(script_a.exists());
+    armed_menu.popdown();
+    state.delete_preset("Armed test");
 
     // The desktop may not support trashing files on the temporary filesystem.
     let probe = temp_root.join("trash-probe");
@@ -901,17 +995,20 @@ struct DialogState {
     rebuilding_sidebar: Cell<bool>,
     running_cancel: RefCell<Option<CancelHandle>>,
     on_open_docs: OpenDocsCallback,
+    on_open_script: OpenScriptCallback,
     on_output: OutputCallback,
     on_pins_changed: PinsChangedCallback,
 }
 
 impl DialogState {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         _parent: &adw::ApplicationWindow,
         current_file: Option<PathBuf>,
         sidebar_root: Option<PathBuf>,
         state_store: ScriptStateStore,
         on_open_docs: OpenDocsCallback,
+        on_open_script: OpenScriptCallback,
         on_output: OutputCallback,
         on_pins_changed: PinsChangedCallback,
     ) -> Self {
@@ -1105,6 +1202,7 @@ impl DialogState {
             rebuilding_sidebar: Cell::new(false),
             running_cancel: RefCell::new(None),
             on_open_docs,
+            on_open_script,
             on_output,
             on_pins_changed,
         }
@@ -1397,15 +1495,12 @@ impl DialogState {
 
         let home = glib::home_dir();
         let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let title_group = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        title_group.set_hexpand(true);
         let heading = gtk::Label::new(Some(&script.display_name()));
         heading.set_xalign(0.0);
+        heading.set_hexpand(true);
         heading.set_wrap(true);
         heading.add_css_class("title-2");
-        title_group.append(&heading);
-        title_group.append(&self.script_delete_button(&script.path));
-        title_row.append(&title_group);
+        title_row.append(&heading);
 
         if script.metadata.is_ok() {
             let presets_btn = gtk::MenuButton::builder().label("Presets").build();
@@ -1433,10 +1528,28 @@ impl DialogState {
         let path_label = gtk::Label::new(Some(&display_path(&script.path, &home)));
         path_label.set_xalign(0.0);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        path_label.set_tooltip_text(Some(&script.path.display().to_string()));
         path_label.add_css_class("caption");
         path_label.add_css_class("dim-label");
-        self.form_box.append(&path_label);
+        let path_button = gtk::Button::new();
+        path_button.set_child(Some(&path_label));
+        path_button.set_halign(gtk::Align::Start);
+        path_button.add_css_class("flat");
+        path_button.add_css_class("script-path-button");
+        path_button.set_cursor_from_name(Some("pointer"));
+        path_button.update_property(&[gtk::accessible::Property::Label("Copy script path")]);
+        {
+            let full_path = script.path.display().to_string();
+            let toasts = self.toasts.downgrade();
+            path_button.connect_clicked(move |button| {
+                button.clipboard().set_text(&full_path);
+                if let Some(toasts) = toasts.upgrade() {
+                    let toast = toast::new(ToastKind::Success, "Copied full path");
+                    toast.set_timeout(2);
+                    toasts.add_toast(toast);
+                }
+            });
+        }
+        self.form_box.append(&path_button);
 
         if !script.executable {
             let pill = Self::script_pill("chmod +x", "Make executable (chmod +x)");
@@ -1652,7 +1765,7 @@ impl DialogState {
         y: f64,
     ) {
         self.sidebar_list.select_row(Some(row));
-        let popover = self.script_actions_popover(path, true);
+        let popover = self.script_actions_popover(path);
         popover.set_has_arrow(false);
         popover.set_parent(row);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -1917,19 +2030,7 @@ impl DialogState {
         });
     }
 
-    fn script_delete_button(self: &Rc<Self>, path: &Path) -> gtk::MenuButton {
-        let button = gtk::MenuButton::builder()
-            .icon_name("user-trash-symbolic")
-            .valign(gtk::Align::Center)
-            .build();
-        button.update_property(&[gtk::accessible::Property::Label("Delete script")]);
-        button.add_css_class("flat");
-        button.add_css_class("script-delete");
-        button.set_popover(Some(&self.script_actions_popover(path, false)));
-        button
-    }
-
-    fn script_actions_popover(self: &Rc<Self>, path: &Path, sidebar: bool) -> gtk::Popover {
+    fn script_actions_popover(self: &Rc<Self>, path: &Path) -> gtk::Popover {
         let popover = gtk::Popover::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.set_margin_top(8);
@@ -1957,41 +2058,75 @@ impl DialogState {
             });
             (choice, label)
         };
-        if sidebar {
-            let directory = scripts::scripts_directory();
-            if !scripts::is_installed(path, &directory) {
-                add_action("Install script", Self::install_script);
-            } else if scripts::differs_from_bundled(path, &directory).is_some() {
-                add_action("Reinstall script", Self::confirm_reinstall_script);
-            }
-            if self
-                .scripts
-                .borrow()
-                .iter()
-                .any(|script| script.path == path && !script.executable)
-            {
-                add_action("Make executable", Self::make_script_executable);
-            }
+        add_action("Open script in tab", |this, path| {
+            (this.on_open_script)(path);
+        });
+        let directory = scripts::scripts_directory();
+        if !scripts::is_installed(path, &directory) {
+            add_action("Install script", Self::install_script);
+        } else if scripts::differs_from_bundled(path, &directory).is_some() {
+            add_action("Reinstall script", Self::confirm_reinstall_script);
         }
-        let add_delete_all = || {
-            add_action(
-                "Delete script and presets",
-                Self::confirm_delete_script_and_presets,
-            )
-            .0
+        if self
+            .scripts
+            .borrow()
+            .iter()
+            .any(|script| script.path == path && !script.executable)
+        {
+            add_action("Make executable", Self::make_script_executable);
+        }
+        let armed: Rc<RefCell<Option<(u8, gtk::Button)>>> = Rc::new(RefCell::new(None));
+        let add_armed_action = |id: u8, text, action: fn(&Rc<Self>, &Path)| {
+            let choice = gtk::Button::new();
+            let label = gtk::Label::new(Some(text));
+            label.set_xalign(0.0);
+            choice.set_child(Some(&label));
+            choice.add_css_class("flat");
+            content.append(&choice);
+            let weak = Rc::downgrade(self);
+            let popover = popover.downgrade();
+            let path = path.to_path_buf();
+            let armed = armed.clone();
+            choice.connect_clicked(move |btn| {
+                let is_armed = armed
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(armed_id, _)| *armed_id == id);
+                if is_armed {
+                    armed.borrow_mut().take();
+                    btn.remove_css_class("error");
+                    if let Some(popover) = popover.upgrade() {
+                        popover.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        action(&this, &path);
+                    }
+                } else {
+                    if let Some((_, previous)) = armed.borrow_mut().take() {
+                        previous.remove_css_class("error");
+                    }
+                    btn.add_css_class("error");
+                    *armed.borrow_mut() = Some((id, btn.clone()));
+                }
+            });
+            (choice, label)
         };
-        let add_delete_only =
-            || add_action("Delete script", |this, path| this.trash_script(path, None)).1;
-        let (delete_all, delete_only_label) = if sidebar {
-            let delete_only = add_delete_only();
-            (add_delete_all(), delete_only)
-        } else {
-            (add_delete_all(), add_delete_only())
-        };
+        let delete_only_label = add_armed_action(0, "Delete script", |this, path| {
+            this.trash_script(path, None)
+        })
+        .1;
+        let delete_all = add_armed_action(1, "Delete script and presets", |this, path| {
+            let key = script_state::canonical_script_key(path);
+            this.trash_script(path, Some(&key));
+        })
+        .0;
 
         let weak = Rc::downgrade(self);
         let path = path.to_path_buf();
         popover.connect_show(move |_| {
+            if let Some((_, previous)) = armed.borrow_mut().take() {
+                previous.remove_css_class("error");
+            }
             let key = script_state::canonical_script_key(&path);
             let has_presets = weak
                 .upgrade()
@@ -2005,40 +2140,6 @@ impl DialogState {
         });
         popover.set_child(Some(&content));
         popover
-    }
-
-    fn confirm_delete_script_and_presets(self: &Rc<Self>, path: &Path) {
-        let key = script_state::canonical_script_key(path);
-        let count = self
-            .saved_state
-            .borrow()
-            .presets_for(&key)
-            .map_or(0, |presets| presets.len());
-        let presets = if count == 1 { "preset" } else { "presets" };
-        let body = format!(
-            "Move this script to Trash and permanently delete its {count} saved {presets}?\n\n{}",
-            path.display()
-        );
-        let weak = Rc::downgrade(self);
-        let path = path.to_path_buf();
-        dialogs::ask(
-            &self.dialog,
-            "Delete script and presets?",
-            &body,
-            &[
-                Response::new("cancel", "Cancel"),
-                Response::destructive("delete", "Delete script and presets"),
-            ],
-            "cancel",
-            "cancel",
-            move |response| {
-                if response == "delete"
-                    && let Some(this) = weak.upgrade()
-                {
-                    this.trash_script(&path, Some(&key));
-                }
-            },
-        );
     }
 
     fn trash_script(self: &Rc<Self>, path: &Path, preset_key: Option<&Path>) {

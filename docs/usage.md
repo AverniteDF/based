@@ -1126,7 +1126,8 @@ the script executable without running it, just like **Make executable**.
 After restoring the files beside the script, reselect it or reopen Run Script.
 
 Right-click a script in the list to select it and open its context menu.
-**Install script**
+**Open script in tab** opens the script file in a tab behind the dialog (or
+focuses its existing tab). **Install script**
 copies a script from outside the Based scripts folder, makes the copy executable
 and selects it. Dependencies must be copied separately. If the filename is
 already taken, Based asks for a different
@@ -1155,13 +1156,17 @@ again deletes the preset, and closing the popover or arming another row disarms
 it), or choose **Reset to Defaults**. **No Sandbox** still asks for
 confirmation before every run even when remembered or loaded from a preset.
 
-The row context menu and the trash-can button beside the title in the right-hand
-pane offer the same delete actions. **Delete script** moves the file to Trash.
-If the script has saved presets, the popover instead offers **Delete script
-only** and **Delete script and presets**. The first keeps saved presets and
-pins so they become available again when the script is restored to the same
-path. The second permanently removes them after confirmation. The button is
-unavailable while the dialog is running a script.
+Click the script path shown below the title in the right-hand pane to copy the
+full path to the clipboard (showing a **Copied full path** toast).
+
+The sidebar row context menu offers **Delete script** (moving the file to
+Trash). If the script has saved presets, it instead offers **Delete script
+only** (keeping saved presets and pins so they become available again when the
+script is restored to the same path) and **Delete script and presets**
+(permanently removing its saved presets and pins as well). Each delete action
+requires two clicks: the first click keeps the menu open and turns the item red
+to arm it (clicking the other delete item disarms the first, and closing the
+menu disarms it); clicking the armed item again performs the deletion.
 
 When at least one preset is pinned, a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),

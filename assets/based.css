@@ -292,8 +292,11 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
     font-variant-numeric: tabular-nums;
 }
 
-menubutton.script-delete > button image {
-    opacity: 0.45;
+button.script-path-button {
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    font-weight: normal;
 }
 
 .about-app-name {

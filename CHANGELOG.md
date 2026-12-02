@@ -106,12 +106,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   apply.
 
 - Added a Run Script sidebar context menu for installing, making executable,
-  or deleting scripts. Right-clicking a row selects it and opens the menu.
-  A red square marks non-executable scripts and a yellow dot marks executable
-  scripts that aren't installed.
-
-- Added a trash-can button beside the selected script's title in Run Script,
-  with options to move the script to Trash and keep or delete its saved presets.
+  or deleting scripts (with options to keep or delete saved presets).
+  Right-clicking a row selects it and opens the menu. A red square marks
+  non-executable scripts and a yellow dot marks executable scripts that aren't
+  installed.
 
 - Added **Open folder in sidebar** at the end of saved tabs' context menus.
   It opens the containing folder without switching tabs and is omitted if
@@ -201,6 +199,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Delete** in the sidebar context menu when browsing Trash.
 
 ### Changed
+
+- In the Run Script dialog, removed the trash-can button beside the selected
+  script’s title, added **Open script in tab** to the sidebar row context menu
+  to open the script file in a tab behind the dialog, made **Delete script** /
+  **Delete script only** and **Delete script and presets** two-click armed
+  actions in that menu (removing the confirmation dialog), and made the script
+  path below the title clickable to copy the full path to the clipboard (with
+  its tooltip removed).
 
 - Replaced the system file and folder chooser dialogs across the app (Open File,
   Save As, Rename or Move, Open Folder, Insert Path / Folder Path / Text from

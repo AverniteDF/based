@@ -1669,6 +1669,7 @@ impl AppWindow {
         let current_file = self.active_tab().doc.borrow().path().map(Path::to_path_buf);
         let sidebar_root = self.explorer.root_folder();
         let weak_docs = Rc::downgrade(self);
+        let weak_script = Rc::downgrade(self);
         let weak_out = Rc::downgrade(self);
         let weak_pins = Rc::downgrade(self);
         crate::ui::run_script_dialog::present_with_preset(
@@ -1679,6 +1680,11 @@ impl AppWindow {
             move || {
                 if let Some(this) = weak_docs.upgrade() {
                     this.open_reference_tab("scripts.md", include_str!("../../docs/scripts.md"));
+                }
+            },
+            move |path| {
+                if let Some(this) = weak_script.upgrade() {
+                    this.open_path_in_tab(path, false);
                 }
             },
             move |title, output| {
