@@ -197,6 +197,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Replaced the system file and folder chooser dialogs across the app (Open File,
+  Save As, Rename or Move, Open Folder, Insert Path / Folder Path / Text from
+  File, Find in Files, and Run Script) with a built-in themed `adw::Dialog`
+  chooser featuring Back/Forward/Up navigation, clickable breadcrumbs and an
+  editable path bar (`Ctrl+L`), live folder filtering (`Ctrl+F`), **Show Hidden
+  Files** (`Ctrl+H`), **New Folder** (`Ctrl+Shift+N`), a Places sidebar with
+  ChromeOS `/mnt/chromeos` mounts and recent folders, sortable **Name / Size /
+  Modified** columns, and persisted sort and hidden-file preferences.
+
 - Markdown Preview horizontal rules, table borders, and table corner radii now
   scale with the content font size (1 px up to 23 pt, 2 px at 24–35 pt, 3 px at
   36–47 pt, and 4 px at 48 pt).

@@ -224,6 +224,7 @@ fn gtk_window_smoke() {
     tab_switcher_scenario(&app, &dir, &store);
     tab_history_scenario(&app, &dir, &store);
     insert_symbol_scenario(&app, &store);
+    file_chooser_dialog_scenario(&app, &dir, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
     duplicate_open_scenario(&app, &dir, &store);
@@ -2693,13 +2694,13 @@ fn tab_open_and_new_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     assert_eq!(window.tab_view.n_pages(), 1);
 
     // Opening a file reuses the initial untouched empty untitled tab.
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&f1)));
+    AppWindow::finish_open_dialog(&window, Some(f1.clone()));
     assert_eq!(window.tab_view.n_pages(), 1);
     assert_eq!(window.current_text(), "first\n");
 
     // Opening a second file creates a new tab without disturbing the first.
     window.active_tab().editor_buffer.insert_at_cursor("dirty ");
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&f2)));
+    AppWindow::finish_open_dialog(&window, Some(f2.clone()));
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.current_text(), "second\n");
 
@@ -4885,13 +4886,7 @@ fn search_replace_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     gtk::prelude::GtkWindowExt::set_focus(&editor.window, None::<&gtk::Widget>);
     assert!(gtk::prelude::GtkWindowExt::focus(&editor.window).is_none());
     let before = editor.current_text();
-    AppWindow::finish_open_dialog(
-        &editor,
-        Err(gtk::glib::Error::new(
-            gtk::DialogError::Dismissed,
-            "Cancelled",
-        )),
-    );
+    AppWindow::finish_open_dialog(&editor, None);
     assert_eq!(
         gtk::prelude::GtkWindowExt::focus(&editor.window),
         Some(
@@ -6304,20 +6299,20 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.new_tab_and_select();
     window.set_editor_text("draft\n");
     assert_eq!(window.tab_view.n_pages(), 2);
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.active_tab().id, tab1.id);
 
     // Re-opening the active tab's own path is a reload, not a duplicate.
     std::fs::write(&shared, "changed on disk\n").unwrap();
     assert_eq!(window.current_text(), "shared\n");
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     assert_eq!(window.current_text(), "changed on disk\n");
     assert!(!window.active_tab().flags.dirty.get());
 
     // Identical content is left untouched, preserving cursor, scroll and undo history.
     let before_text = window.current_text();
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     assert_eq!(window.current_text(), before_text);
     assert_toast(
         &window,
@@ -6328,7 +6323,7 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     // A changed mtime with identical text is acknowledged without replacing the buffer.
     window.active_tab().doc.borrow_mut().set_last_mtime(None);
     assert!(window.active_tab().doc.borrow().disk_timestamp_changed());
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     assert_eq!(window.current_text(), before_text);
     assert!(!window.active_tab().doc.borrow().disk_timestamp_changed());
 
@@ -6340,7 +6335,7 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         tab.editor_buffer.insert_at_cursor("dirty");
     }
     assert!(window.active_tab().flags.dirty.get());
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     wait_for(|| {
         window
             .window
@@ -6360,7 +6355,7 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.active_tab().flags.dirty.get());
 
     // Confirming reloads the saved disk text and clears the dirty state.
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&shared)));
+    AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     wait_for(|| {
         window
             .window
@@ -6389,7 +6384,7 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         Some(renamed.as_path())
     );
     window.select_relative_tab(1);
-    AppWindow::finish_open_dialog(&window, Ok(gio::File::for_path(&renamed)));
+    AppWindow::finish_open_dialog(&window, Some(renamed.clone()));
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.active_tab().id, tab1.id);
 
@@ -9396,6 +9391,75 @@ fn tab_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
     assert!(window.navigate_tab_history_back());
     assert_eq!(window.active_tab().id, untitled_tab.id);
     assert!(window.tab_by_id(scratch_tab.id).is_none());
+
+    window.window.destroy();
+}
+
+fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let chooser_dir = dir.join("custom-chooser-smoke");
+    let sub_dir = chooser_dir.join("sub-folder");
+    let file_path = chooser_dir.join("hello.txt");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(&file_path, "hello\n").unwrap();
+    let canonical_dir = chooser_dir.canonicalize().unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    // 1. Open file chooser: entries load into the ListView, and Cancel closes it.
+    let result: Rc<std::cell::RefCell<Option<Option<PathBuf>>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let result_cb = result.clone();
+    let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Open File")
+        .initial_folder(Some(chooser_dir.clone()));
+    let dialog =
+        crate::ui::file_chooser_dialog::choose_file(&window.window, request, move |picked| {
+            *result_cb.borrow_mut() = Some(picked);
+        });
+    wait_for(|| dialog.is_mapped());
+    let content = dialog.child().unwrap();
+    let list_view = widgets(&content)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::ListView>().ok())
+        .unwrap();
+    wait_for(|| list_view.model().is_some_and(|m| m.n_items() == 2));
+
+    let cancel_btn = widgets(&content)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|b| b.label().as_deref() == Some("Cancel"))
+        .unwrap();
+    cancel_btn.emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(*result.borrow(), Some(None));
+
+    // 2. Select folder chooser: clicking Select returns the current folder.
+    let folder_result: Rc<std::cell::RefCell<Option<Option<PathBuf>>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let folder_cb = folder_result.clone();
+    let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Open Folder")
+        .initial_folder(Some(chooser_dir.clone()));
+    let dialog =
+        crate::ui::file_chooser_dialog::choose_folder(&window.window, request, move |picked| {
+            *folder_cb.borrow_mut() = Some(picked);
+        });
+    wait_for(|| dialog.is_mapped());
+    let content = dialog.child().unwrap();
+    let list_view = widgets(&content)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::ListView>().ok())
+        .unwrap();
+    wait_for(|| list_view.model().is_some_and(|m| m.n_items() == 2));
+
+    let select_btn = widgets(&content)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|b| b.label().as_deref() == Some("Select"))
+        .unwrap();
+    select_btn.emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(*folder_result.borrow(), Some(Some(canonical_dir)));
 
     window.window.destroy();
 }

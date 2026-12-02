@@ -870,7 +870,6 @@ fn default_option_index(spec: &FieldSpec, options: &[String]) -> usize {
 }
 
 struct DialogState {
-    parent: adw::ApplicationWindow,
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     browse_button: gtk::Button,
@@ -907,7 +906,7 @@ struct DialogState {
 
 impl DialogState {
     fn new(
-        parent: &adw::ApplicationWindow,
+        _parent: &adw::ApplicationWindow,
         current_file: Option<PathBuf>,
         sidebar_root: Option<PathBuf>,
         state_store: ScriptStateStore,
@@ -1061,7 +1060,6 @@ impl DialogState {
         dialog.set_child(Some(&toasts));
 
         Self {
-            parent: parent.clone(),
             dialog,
             toasts,
             browse_button,
@@ -2401,68 +2399,54 @@ impl DialogState {
             .unwrap_or_else(glib::home_dir)
     }
 
+    fn chooser_context_folders(&self) -> Vec<(String, PathBuf)> {
+        let mut out = Vec::new();
+        if let Some(ref root) = self.sidebar_root {
+            out.push(("Sidebar Folder".to_string(), root.clone()));
+        }
+        if let Some(ref dir) = self.current_dir {
+            out.push(("Current Document".to_string(), dir.clone()));
+        }
+        out
+    }
+
     fn pick_single_path(&self, entry: &gtk::Entry, is_dir: bool) {
-        let dialog = gtk::FileDialog::builder()
-            .title(if is_dir {
-                "Select Folder"
-            } else {
-                "Select File"
-            })
-            .modal(true)
-            .initial_folder(&gio::File::for_path(self.initial_folder()))
-            .build();
         let entry = entry.clone();
         if is_dir {
-            dialog.select_folder(
-                Some(&self.parent),
-                None::<&gio::Cancellable>,
-                move |result| {
-                    if let Ok(file) = result
-                        && let Some(path) = file.path()
-                    {
-                        entry.set_text(&path.display().to_string());
-                    }
-                },
-            );
+            let request =
+                crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Select Folder")
+                    .initial_folder(Some(self.initial_folder()))
+                    .context_folders(self.chooser_context_folders());
+            crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
+                if let Some(path) = result {
+                    entry.set_text(&path.display().to_string());
+                }
+            });
         } else {
-            dialog.open(
-                Some(&self.parent),
-                None::<&gio::Cancellable>,
-                move |result| {
-                    if let Ok(file) = result
-                        && let Some(path) = file.path()
-                    {
-                        entry.set_text(&path.display().to_string());
-                    }
-                },
-            );
+            let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Select File")
+                .initial_folder(Some(self.initial_folder()))
+                .context_folders(self.chooser_context_folders());
+            crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
+                if let Some(path) = result {
+                    entry.set_text(&path.display().to_string());
+                }
+            });
         }
     }
 
     fn pick_multiple_files(self: &Rc<Self>, paths: Rc<RefCell<Vec<PathBuf>>>, list: gtk::ListBox) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Add Files")
-            .modal(true)
-            .initial_folder(&gio::File::for_path(self.initial_folder()))
-            .build();
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_multiple("Add Files")
+            .initial_folder(Some(self.initial_folder()))
+            .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
-        dialog.open_multiple(
-            Some(&self.parent),
-            None::<&gio::Cancellable>,
-            move |result| {
-                let (Some(this), Ok(model)) = (weak.upgrade(), result) else {
-                    return;
-                };
-                for i in 0..model.n_items() {
-                    if let Some(item) = model.item(i)
-                        && let Ok(file) = item.downcast::<gio::File>()
-                        && let Some(path) = file.path()
-                    {
-                        this.append_path(&paths, &list, path);
-                    }
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_files(&self.dialog, request, move |result| {
+            let (Some(this), Some(selected)) = (weak.upgrade(), result) else {
+                return;
+            };
+            for path in selected {
+                this.append_path(&paths, &list, path);
+            }
+        });
     }
 
     fn pick_folder_into_list(
@@ -2470,23 +2454,15 @@ impl DialogState {
         paths: Rc<RefCell<Vec<PathBuf>>>,
         list: gtk::ListBox,
     ) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Add Folder")
-            .modal(true)
-            .initial_folder(&gio::File::for_path(self.initial_folder()))
-            .build();
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Add Folder")
+            .initial_folder(Some(self.initial_folder()))
+            .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
-        dialog.select_folder(
-            Some(&self.parent),
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let (Some(this), Ok(file)) = (weak.upgrade(), result)
-                    && let Some(path) = file.path()
-                {
-                    this.append_path(&paths, &list, path);
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
+            if let (Some(this), Some(path)) = (weak.upgrade(), result) {
+                this.append_path(&paths, &list, path);
+            }
+        });
     }
 
     fn browse_for_script(self: &Rc<Self>) {
@@ -2495,37 +2471,28 @@ impl DialogState {
         } else {
             self.initial_folder()
         };
-        let dialog = gtk::FileDialog::builder()
-            .title("Choose Script")
-            .modal(true)
-            .initial_folder(&gio::File::for_path(start))
-            .build();
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Choose Script")
+            .initial_folder(Some(start))
+            .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
-        dialog.open(
-            Some(&self.parent),
-            None::<&gio::Cancellable>,
-            move |result| {
-                let (Some(this), Ok(file)) = (weak.upgrade(), result) else {
-                    return;
-                };
-                let Some(path) = file.path() else {
-                    return;
-                };
-                this.capture_current_script_state();
-                let inspected = scripts::inspect_script(&path);
-                let idx = {
-                    let mut scripts = this.scripts.borrow_mut();
-                    if let Some(pos) = scripts.iter().position(|s| s.path == inspected.path) {
-                        scripts[pos] = inspected;
-                        pos
-                    } else {
-                        scripts.push(inspected);
-                        scripts.len() - 1
-                    }
-                };
-                this.rebuild_sidebar(Some(idx));
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
+            let (Some(this), Some(path)) = (weak.upgrade(), result) else {
+                return;
+            };
+            this.capture_current_script_state();
+            let inspected = scripts::inspect_script(&path);
+            let idx = {
+                let mut scripts = this.scripts.borrow_mut();
+                if let Some(pos) = scripts.iter().position(|s| s.path == inspected.path) {
+                    scripts[pos] = inspected;
+                    pos
+                } else {
+                    scripts.push(inspected);
+                    scripts.len() - 1
+                }
+            };
+            this.rebuild_sidebar(Some(idx));
+        });
     }
 
     fn effective_writable_dir(&self) -> Option<PathBuf> {
@@ -2706,23 +2673,17 @@ impl DialogState {
         let current = self
             .effective_writable_dir()
             .unwrap_or_else(|| self.initial_folder());
-        let dialog = gtk::FileDialog::builder()
-            .title("Allow Writing to Folder")
-            .modal(true)
-            .initial_folder(&gio::File::for_path(current))
-            .build();
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder(
+            "Allow Writing to Folder",
+        )
+        .initial_folder(Some(current))
+        .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
-        dialog.select_folder(
-            Some(&self.parent),
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let (Some(this), Ok(file)) = (weak.upgrade(), result)
-                    && let Some(path) = file.path()
-                {
-                    this.set_writable_dir(path);
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
+            if let (Some(this), Some(path)) = (weak.upgrade(), result) {
+                this.set_writable_dir(path);
+            }
+        });
     }
 
     fn selected_sandbox_default(&self) -> SandboxDefault {

@@ -1008,34 +1008,38 @@ impl AppWindow {
         dialog
     }
 
-    fn open_folder_dialog(self: &Rc<Self>) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Open Folder")
-            .modal(true)
-            .build();
+    pub(super) fn chooser_context_folders(&self) -> Vec<(String, PathBuf)> {
+        let mut folders = Vec::new();
         if let Some(root) = self.explorer.root_folder() {
-            dialog.set_initial_folder(Some(&gio::File::for_path(root)));
-        } else if let Some(folder) = self
+            folders.push(("Sidebar Folder".to_string(), root));
+        }
+        if let Some(doc_dir) = self
             .try_active_tab()
             .and_then(|t| t.path_for_snapshot())
             .and_then(|p| p.parent().map(Path::to_path_buf))
         {
-            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+            folders.push(("Current Document".to_string(), doc_dir));
         }
+        folders
+    }
+
+    fn open_folder_dialog(self: &Rc<Self>) {
+        let initial_folder = self.explorer.root_folder().or_else(|| {
+            self.try_active_tab()
+                .and_then(|t| t.path_for_snapshot())
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+        });
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Open Folder")
+            .initial_folder(initial_folder)
+            .context_folders(self.chooser_context_folders());
         let this = self.clone();
-        dialog.select_folder(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let Ok(file) = result
-                    && let Some(path) = file.path()
-                {
-                    this.set_explorer_folder(&path);
-                } else {
-                    this.restore_content_focus();
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
+            if let Some(path) = result {
+                this.set_explorer_folder(&path);
+            } else {
+                this.restore_content_focus();
+            }
+        });
     }
 
     pub(super) fn set_explorer_folder(&self, dir: &Path) {

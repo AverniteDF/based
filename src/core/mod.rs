@@ -12,6 +12,7 @@ pub mod edit_history;
 pub mod elapsed;
 pub mod eol;
 pub mod explorer;
+pub mod file_chooser;
 pub mod find_in_files;
 pub mod fsutil;
 pub mod indent;

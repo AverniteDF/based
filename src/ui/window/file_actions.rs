@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 
 use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::document::{DiskChange, Document};
@@ -340,28 +340,27 @@ impl AppWindow {
     }
 
     fn show_open_dialog_with(self: &Rc<Self>, folder: Option<&Path>, file: Option<&Path>) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Open File")
-            .modal(true)
-            .build();
-        if let Some(folder) = folder {
-            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-        }
-        if let Some(file) = file {
-            dialog.set_initial_file(Some(&gio::File::for_path(file)));
-        }
+        let initial_folder = folder
+            .map(Path::to_path_buf)
+            .or_else(|| file.and_then(|f| f.parent().map(Path::to_path_buf)))
+            .or_else(|| {
+                self.try_active_tab()
+                    .and_then(|t| t.path_for_snapshot())
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+            })
+            .or_else(|| self.explorer.root_folder());
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Open File")
+            .initial_folder(initial_folder)
+            .initial_file(file.map(Path::to_path_buf))
+            .context_folders(self.chooser_context_folders());
         let this = self.clone();
-        dialog.open(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| Self::finish_open_dialog(&this, result),
-        );
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
+            Self::finish_open_dialog(&this, result)
+        });
     }
 
-    pub(super) fn finish_open_dialog(this: &Rc<Self>, result: Result<gio::File, glib::Error>) {
-        if let Ok(file) = result
-            && let Some(path) = file.path()
-        {
+    pub(super) fn finish_open_dialog(this: &Rc<Self>, result: Option<PathBuf>) {
+        if let Some(path) = result {
             this.open_path_in_tab(&path, true);
         } else {
             this.restore_content_focus();
@@ -509,38 +508,32 @@ impl AppWindow {
             .or_else(|| tab.untitled_name.borrow().clone())
             .unwrap_or_else(|| "untitled.md".to_string());
 
-        let dialog = gtk::FileDialog::builder()
-            .title(if scratchpad.is_some() {
-                SAVE_COPY_LABEL
-            } else {
-                "Save As"
-            })
-            .modal(true)
-            .initial_name(&initial_name)
-            .build();
+        let initial_folder = tab
+            .doc
+            .borrow()
+            .path()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .or_else(|| self.explorer.root_folder());
+        let title = if scratchpad.is_some() {
+            SAVE_COPY_LABEL
+        } else {
+            "Save As"
+        };
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::save_file(title, true)
+            .initial_folder(initial_folder)
+            .initial_name(Some(initial_name))
+            .context_folders(self.chooser_context_folders());
 
         let this = self.clone();
         let tab = tab.clone();
-        dialog.save(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                let file = match result {
-                    Ok(file) => file,
-                    Err(_) => {
-                        this.cancel_pending_close(then.as_ref());
-                        tab.editor_view.grab_focus();
-                        return;
-                    }
-                };
-                let Some(path) = file.path() else {
-                    this.cancel_pending_close(then.as_ref());
-                    tab.editor_view.grab_focus();
-                    return;
-                };
-                this.save_as_path_for(&tab, &path, then);
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+            let Some(path) = result else {
+                this.cancel_pending_close(then.as_ref());
+                tab.editor_view.grab_focus();
+                return;
+            };
+            this.save_as_path_for(&tab, &path, then);
+        });
     }
 
     pub(super) fn save_as_path_for(
@@ -950,32 +943,26 @@ impl AppWindow {
         let Some(current) = tab.path_for_snapshot() else {
             return;
         };
-        let dialog = gtk::FileDialog::builder()
-            .title("Choose New Location")
-            .accept_label("Select")
-            .modal(true)
-            .build();
-        if let Some(folder) = current.parent() {
-            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-        }
-        if let Some(name) = current.file_name().and_then(|name| name.to_str()) {
-            dialog.set_initial_name(Some(name));
-        }
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::save_file("Choose New Location", false)
+                .accept_label("Select")
+                .initial_folder(current.parent().map(Path::to_path_buf))
+                .initial_name(
+                    current
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(ToOwned::to_owned),
+                )
+                .context_folders(self.chooser_context_folders());
 
         let entry = entry.clone();
-        dialog.save(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let Ok(file) = result
-                    && let Some(path) = file.path()
-                {
-                    entry.set_text(&path.display().to_string());
-                    entry.set_position(-1);
-                    entry.grab_focus();
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+            if let Some(path) = result {
+                entry.set_text(&path.display().to_string());
+                entry.set_position(-1);
+                entry.grab_focus();
+            }
+        });
     }
 
     pub(super) fn rename_file_for(&self, tab: &DocumentTab, input: &str) {

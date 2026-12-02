@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 
 use crate::core::find_in_files::{
     self, DEFAULT_MAX_MATCHES, FileMatch, MatchQuery, SearchOptions, SearchReport,
@@ -101,7 +101,6 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
 }
 
 struct DialogState {
-    parent: adw::ApplicationWindow,
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     query_entry: gtk::SearchEntry,
@@ -126,7 +125,7 @@ struct DialogState {
 
 impl DialogState {
     fn new(
-        parent: &adw::ApplicationWindow,
+        _parent: &adw::ApplicationWindow,
         initial_folder: PathBuf,
         initial_query: Option<String>,
         snapshot_dirty: DirtyBuffersCallback,
@@ -316,7 +315,6 @@ impl DialogState {
         search_button.set_sensitive(!query_entry.text().is_empty());
 
         Self {
-            parent: parent.clone(),
             dialog,
             toasts,
             query_entry,
@@ -444,16 +442,12 @@ impl DialogState {
         } else {
             glib::home_dir()
         };
-        let dialog = gtk::FileDialog::builder()
-            .title("Search Folder")
-            .modal(true)
-            .initial_folder(&gio::File::for_path(initial))
-            .build();
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Search Folder")
+                .initial_folder(Some(initial));
         let weak = Rc::downgrade(self);
-        dialog.select_folder(Some(&self.parent), None::<&gio::Cancellable>, move |res| {
-            if let (Some(this), Ok(file)) = (weak.upgrade(), res)
-                && let Some(path) = file.path()
-            {
+        crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |res| {
+            if let (Some(this), Some(path)) = (weak.upgrade(), res) {
                 this.folder_entry
                     .set_text(&display_path(&path, &glib::home_dir()));
             }

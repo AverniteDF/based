@@ -394,32 +394,26 @@ impl AppWindow {
     }
 
     fn browse_rename_path(&self, current: &Path, entry: &gtk::Entry) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Choose New Location")
-            .accept_label("Select")
-            .modal(true)
-            .build();
-        if let Some(folder) = current.parent() {
-            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-        }
-        if let Some(name) = current.file_name().and_then(|n| n.to_str()) {
-            dialog.set_initial_name(Some(name));
-        }
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::save_file("Choose New Location", false)
+                .accept_label("Select")
+                .initial_folder(current.parent().map(Path::to_path_buf))
+                .initial_name(
+                    current
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(ToOwned::to_owned),
+                )
+                .context_folders(self.chooser_context_folders());
 
         let entry = entry.clone();
-        dialog.save(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                if let Ok(file) = result
-                    && let Some(path) = file.path()
-                {
-                    entry.set_text(&path.display().to_string());
-                    entry.set_position(-1);
-                    entry.grab_focus();
-                }
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+            if let Some(path) = result {
+                entry.set_text(&path.display().to_string());
+                entry.set_position(-1);
+                entry.grab_focus();
+            }
+        });
     }
 
     pub(super) fn rename_explorer_file(&self, path: &Path, input: &str) {

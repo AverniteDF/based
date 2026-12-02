@@ -235,10 +235,19 @@ notes for details and workarounds.
   Paths on a temporarily unavailable shared volume are kept; renaming or
   moving a file or using Save As updates the list to its new path. Only
   absolute UTF-8 paths without control characters are remembered.
-- The system file chooser's **Open files read-only** checkbox belongs to the
-  desktop portal and only restricts file access for sandboxed apps. It does not
-  put Based into Read-Only mode and does not stop changes from being saved;
-  use the status-bar **Read Only** toggle to lock a document instead.
+- **File and Folder Chooser:** All file and folder browsing actions (Open File,
+  Save As, Rename or Move browse, Open Folder, Insert Path / Folder Path / Text
+  from File, Find in Files, and Run Script) use Based's built-in themed chooser
+  dialog instead of the system file chooser. It provides Back/Forward/Up
+  navigation (`Alt+Left`, `Alt+Right`, `Alt+Up`), clickable path breadcrumbs
+  that switch to an editable path entry (`Ctrl+L`), live folder filtering
+  (`Ctrl+F`), a **Show Hidden Files** toggle (`Ctrl+H`), **New Folder**
+  (`Ctrl+Shift+N`), a Places sidebar (including current sidebar/document
+  folders, ChromeOS shared mounts under `/mnt/chromeos` when present, and
+  recent folders), and sortable **Name**, **Size**, and **Modified** columns.
+  Sort column, sort direction, and **Show Hidden Files** are persisted in
+  `$XDG_DATA_HOME/based/file-chooser`. Save As asks **Replace Existing File?**
+  before overwriting an existing file.
 - **Copy Selected Text** (copy icon immediately right of Open File) copies the
   editor selection, or the selection in the last-focused visible Diff Mode or
   inspection pane, through the clipboard API. It omits display-only diff markers

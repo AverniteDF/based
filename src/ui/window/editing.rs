@@ -3,7 +3,7 @@
 //! conversion, word wrap and the read-only state.
 
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -772,29 +772,19 @@ impl AppWindow {
         true
     }
 
-    fn build_insert_dialog(&self, tab: &DocumentTab, title: &str) -> Option<gtk::FileDialog> {
-        if !self.can_insert_text_for(tab) {
-            return None;
-        }
-        let dialog = gtk::FileDialog::builder().title(title).modal(true).build();
-        if let Some(folder) = tab
-            .path_for_snapshot()
+    fn insert_initial_folder(&self, tab: &DocumentTab) -> Option<PathBuf> {
+        tab.path_for_snapshot()
             .and_then(|path| path.parent().map(Path::to_path_buf))
-        {
-            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-        }
-        Some(dialog)
+            .or_else(|| self.explorer.root_folder())
     }
 
     fn finish_insert_dialog(
         this: &Rc<Self>,
         tab: &Rc<DocumentTab>,
-        result: Result<gio::File, glib::Error>,
+        result: Option<PathBuf>,
         apply: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>, &Path),
     ) {
-        if let Ok(file) = result
-            && let Some(path) = file.path()
-        {
+        if let Some(path) = result {
             apply(this, tab, &path);
         } else if this.is_active_tab(tab) {
             tab.editor_view.grab_focus();
@@ -820,53 +810,52 @@ impl AppWindow {
 
     pub(super) fn request_insert_path(self: &Rc<Self>) {
         let tab = self.active_tab();
-        let Some(dialog) = self.build_insert_dialog(&tab, "Insert File Path") else {
+        if !self.can_insert_text_for(&tab) {
             return;
-        };
+        }
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Insert File Path")
+            .initial_folder(self.insert_initial_folder(&tab))
+            .context_folders(self.chooser_context_folders());
         let this = self.clone();
-        dialog.open(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
-                    this.insert_path_for(tab, p)
-                })
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
+            Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                this.insert_path_for(tab, p)
+            })
+        });
     }
 
     pub(super) fn request_insert_folder_path(self: &Rc<Self>) {
         let tab = self.active_tab();
-        let Some(dialog) = self.build_insert_dialog(&tab, "Insert Directory Path") else {
+        if !self.can_insert_text_for(&tab) {
             return;
-        };
+        }
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Insert Directory Path")
+                .initial_folder(self.insert_initial_folder(&tab))
+                .context_folders(self.chooser_context_folders());
         let this = self.clone();
-        dialog.select_folder(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
-                    this.insert_path_for(tab, p)
-                })
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
+            Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                this.insert_path_for(tab, p)
+            })
+        });
     }
 
     pub(super) fn request_insert_file(self: &Rc<Self>) {
         let tab = self.active_tab();
-        let Some(dialog) = self.build_insert_dialog(&tab, "Add Text from File") else {
+        if !self.can_insert_text_for(&tab) {
             return;
-        };
+        }
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::open_file("Add Text from File")
+                .initial_folder(self.insert_initial_folder(&tab))
+                .context_folders(self.chooser_context_folders());
         let this = self.clone();
-        dialog.open(
-            Some(&self.window),
-            None::<&gio::Cancellable>,
-            move |result| {
-                Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
-                    this.insert_file_checked_for(tab, p)
-                })
-            },
-        );
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
+            Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
+                this.insert_file_checked_for(tab, p)
+            })
+        });
     }
 
     fn insert_file_checked_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, path: &Path) {

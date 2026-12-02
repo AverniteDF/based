@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod diff_page;
 mod diff_toolbar;
 pub mod explorer;
+pub mod file_chooser_dialog;
 pub mod find_in_files_dialog;
 pub(crate) mod gutter_selection;
 mod insert_symbol_dialog;

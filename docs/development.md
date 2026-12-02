@@ -41,6 +41,8 @@ src/
     elapsed.rs          last-edit status text and its refresh schedule
     textlines.rs        GTK-compatible line breaks, splitting and byte offsets
     eol.rs              line-ending conversion (LF / CRLF, including lone CR/U+2029)
+    file_chooser.rs     custom file/folder chooser listing, sorting, filtering,
+                        Places discovery, navigation history and persisted prefs
     find_in_files.rs    optionally recursive UTF-8 literal search with glob filters,
                         cancellable matching and bounded hit previews
     indent.rs           per-line space/tab indentation edits:
@@ -115,6 +117,7 @@ src/
     diff_toolbar.rs     GTK-free toolbar state derived from the review session
     explorer.rs         optional, collapsible folder-scoped File Explorer sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
+    file_chooser_dialog.rs custom themed adw::Dialog file and folder chooser
     gutter_selection.rs whole-line selection from left line-number gutters
     line_numbers.rs     shared line-number gutter renderer for editor and Diff Mode
     markdown_page.rs    read-only Markdown Preview view (`sourceview5::View` +
