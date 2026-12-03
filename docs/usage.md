@@ -1202,10 +1202,6 @@ The repository includes these example scripts under `examples/scripts/`:
   `.tar.xz`, or `.tar` archives of selected files and folders inside a chosen
   writable directory, with optional `strftime` / `{sec}` timestamping, glob
   exclusions, and the executed `tar` command recorded in the Markdown report.
-- `folder-search.py` — recursively searches UTF-8 text files in a folder for a
-  literal or regex query and outputs a grouped or tabular Markdown report.
-- `file-stats.py` — summarizes line, word, character and byte counts plus the
-  top words of a text file; useful as a compact template for your own scripts.
 
 `./install.sh` copies any missing example scripts into
 `$XDG_DATA_HOME/based/scripts/` automatically (without overwriting existing

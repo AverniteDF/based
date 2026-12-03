@@ -46,14 +46,6 @@ pub const BUNDLED_SCRIPTS: &[BundledScript] = &[
         bytes: include_bytes!("../../examples/scripts/create-archive.sh"),
     },
     BundledScript {
-        filename: "file-stats.py",
-        bytes: include_bytes!("../../examples/scripts/file-stats.py"),
-    },
-    BundledScript {
-        filename: "folder-search.py",
-        bytes: include_bytes!("../../examples/scripts/folder-search.py"),
-    },
-    BundledScript {
         filename: "prompt-packer.py",
         bytes: include_bytes!("../../examples/scripts/prompt-packer.py"),
     },

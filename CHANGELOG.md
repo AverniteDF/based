@@ -199,6 +199,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Removed `folder-search.py` and `file-stats.py` from the bundled example
+  scripts.
+
 - Streamlined the main hamburger menu by removing **New File**, **Open…**,
   **Markdown Preview**, **Close Tab**, and **Quit** (all keyboard shortcuts
   remain active). Changed the primary **Markdown Preview** shortcut to `Alt+V`
