@@ -80,6 +80,9 @@ pub fn present(
     toolbar.set_content(Some(&stack));
     toasts.set_child(Some(&toolbar));
     dialog.set_child(Some(&toasts));
+    if let Some(button) = active_switcher_button(&switcher) {
+        dialog.set_focus(Some(&button));
+    }
     // Sole strong owner of the tab state, released with the dialog.
     let closed_stack = stack.clone();
     dialog.connect_closed(move |_| {
@@ -89,4 +92,17 @@ pub fn present(
         ));
     });
     dialog.present(Some(parent));
+}
+
+fn active_switcher_button(switcher: &gtk::StackSwitcher) -> Option<gtk::ToggleButton> {
+    let mut child = switcher.first_child();
+    while let Some(widget) = child {
+        if let Ok(button) = widget.clone().downcast::<gtk::ToggleButton>()
+            && button.is_active()
+        {
+            return Some(button);
+        }
+        child = widget.next_sibling();
+    }
+    None
 }

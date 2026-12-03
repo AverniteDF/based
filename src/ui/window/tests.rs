@@ -3958,6 +3958,16 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let dialog = explicit_folder.window.visible_dialog().unwrap();
     let stack = app_data_stack(&dialog);
     assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
+    let focused_tab = dialog
+        .focus()
+        .and_then(|w| w.downcast::<gtk::ToggleButton>().ok())
+        .unwrap();
+    assert!(focused_tab.is_active());
+    let focused_label = widgets(focused_tab.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Label>().ok())
+        .map(|l| l.text().to_string());
+    assert_eq!(focused_label.as_deref(), Some("Appearance"));
     stack.set_visible_child_name("behavior");
     let page = stack.child_by_name("behavior").unwrap();
     let restore = find_response_button(&page, "Restore Defaults").unwrap();
@@ -3979,6 +3989,16 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let dialog = explicit_folder.window.visible_dialog().unwrap();
     let stack = app_data_stack(&dialog);
     assert_eq!(stack.visible_child_name().as_deref(), Some("behavior"));
+    let focused_tab = dialog
+        .focus()
+        .and_then(|w| w.downcast::<gtk::ToggleButton>().ok())
+        .unwrap();
+    assert!(focused_tab.is_active());
+    let focused_label = widgets(focused_tab.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Label>().ok())
+        .map(|l| l.text().to_string());
+    assert_eq!(focused_label.as_deref(), Some("Behavior"));
     let page = stack.child_by_name("behavior").unwrap();
     assert!(
         !find_response_button(&page, "Restore Defaults")
