@@ -61,6 +61,12 @@
 # [field.change_latitude.option.redesign]
 # label = Radical Redesign
 #
+# [field.trim_legacy]
+# type = bool
+# label = Flag legacy compatibility code and obsolete references for removal
+# default = false
+# visible_when = value("change_latitude") == "migration" || value("change_latitude") == "redesign"
+#
 # [field.review_depth]
 # type = slider
 # label = Review Depth
@@ -226,6 +232,13 @@ def based_input(field, default=""):
 def build_prompt(args, focuses):
     latitude_title, latitude_guidance = LATITUDE[args.change_latitude]
     depth_title, depth_guidance = DEPTH[args.review_depth]
+    latitude_section = f"## Change Latitude\n\n**{latitude_title}:** {latitude_guidance}"
+    if args.trim_legacy and args.change_latitude in ("migration", "redesign"):
+        latitude_section += (
+            "\n\n**Legacy Cleanup:** Actively flag compatibility shims, deprecated paths, "
+            "dead fallbacks, and obsolete historical references in code or docs for outright "
+            "removal rather than preservation."
+        )
     sections = [
         "# Coding Project Report",
         "Review the attached project as a senior software engineer and architect. Treat the "
@@ -236,7 +249,7 @@ def build_prompt(args, focuses):
         "(use brief snippets only where they clarify a finding).",
         "## Focus\n\n"
         + "\n".join(f"- **{title}:** {guidance}" for title, guidance in focuses),
-        f"## Change Latitude\n\n**{latitude_title}:** {latitude_guidance}",
+        latitude_section,
         f"## Review Depth\n\n**{depth_title}:** {depth_guidance}",
     ]
     if args.context.strip():
@@ -281,6 +294,12 @@ def main():
         choices=LATITUDE,
         default=based_input("change_latitude") or "incremental",
         help="how much structural or breaking change recommendations may propose",
+    )
+    parser.add_argument(
+        "--trim-legacy",
+        action=argparse.BooleanOptionalAction,
+        default=based_input("trim_legacy", "0") == "1",
+        help="flag compatibility shims, dead fallbacks, and obsolete references for removal",
     )
     parser.add_argument(
         "--review-depth",

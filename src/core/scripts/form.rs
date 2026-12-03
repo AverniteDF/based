@@ -686,9 +686,15 @@ mod tests {
                 .any(|(key, _)| key == "BASED_INPUT_PRODUCT_GOALS")
         );
         preset.insert("new_features", SavedFieldValue::Text("true".into()));
+        preset.insert("trim_legacy", SavedFieldValue::Text("true".into()));
         let form = evaluate(&meta, |id| preset.get(id).cloned());
         let (_, env) = build_invocation(&meta, &form.values, &context);
         assert!(env.contains(&("BASED_INPUT_PRODUCT_GOALS".into(), "A saved draft".into())));
+        assert!(!env.iter().any(|(key, _)| key == "BASED_INPUT_TRIM_LEGACY"));
+        preset.insert("change_latitude", SavedFieldValue::Text("migration".into()));
+        let form = evaluate(&meta, |id| preset.get(id).cloned());
+        let (_, env) = build_invocation(&meta, &form.values, &context);
+        assert!(env.contains(&("BASED_INPUT_TRIM_LEGACY".into(), "1".into())));
         preset.insert(
             "change_latitude",
             SavedFieldValue::Text("removed_option".into()),
