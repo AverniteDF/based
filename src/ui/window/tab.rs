@@ -49,6 +49,19 @@ pub(super) struct BaselineCache {
     pub(super) unreadable: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TabSortKey {
+    Scratchpad(Scratchpad),
+    Named {
+        folded_name: String,
+        folded_path: String,
+        name: String,
+        path: String,
+        id: u64,
+    },
+    Untitled(u64),
+}
+
 pub(super) struct DocumentTab {
     pub(super) id: u64,
     page: OnceCell<adw::TabPage>,
@@ -288,6 +301,39 @@ impl DocumentTab {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| self.untitled_name.borrow().clone())
             .unwrap_or_else(|| "Untitled".to_string())
+    }
+
+    /// Sort key for alphabetical tab ordering: scratchpads first in fixed color
+    /// order, then named tabs (case-insensitive by display name, tie-broken by
+    /// path), then plain untitled tabs in creation order.
+    pub(super) fn sort_key(&self) -> TabSortKey {
+        if let Some(pad) = self.scratchpad.get() {
+            return TabSortKey::Scratchpad(pad);
+        }
+        if let Some(path) = self.doc.borrow().path() {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Untitled".to_string());
+            let path_str = path.to_string_lossy().into_owned();
+            return TabSortKey::Named {
+                folded_name: glib::casefold(&name).into(),
+                folded_path: glib::casefold(&path_str).into(),
+                name,
+                path: path_str,
+                id: self.id,
+            };
+        }
+        if let Some(name) = self.untitled_name.borrow().clone() {
+            return TabSortKey::Named {
+                folded_name: glib::casefold(&name).into(),
+                folded_path: String::new(),
+                name,
+                path: String::new(),
+                id: self.id,
+            };
+        }
+        TabSortKey::Untitled(self.id)
     }
 
     /// Sync the `adw::TabPage` title (including change indicators) and tooltip.

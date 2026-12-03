@@ -11,7 +11,7 @@ use super::document::ensure_save_size;
 use super::fsutil::{self, ReadError};
 use journal::{Edit, State};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scratchpad {
     Red,
     Amber,

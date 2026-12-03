@@ -97,6 +97,7 @@ impl AppWindow {
         tab.reset_cursor_to_top();
         self.set_read_only_for(&tab, false);
         self.set_tab_widget_tooltip_enabled(&tab, false);
+        self.sort_tabs_if_enabled();
         Ok(tab)
     }
 

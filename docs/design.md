@@ -260,7 +260,11 @@ the source of truth.
 
 Behavior preferences are saved immediately to `$XDG_DATA_HOME/based/behavior`.
 Auto Indentation, Tab Width, Spaces per Indent, and Indentation Character
-are global editing preferences.
+are global editing preferences; Sort tabs alphabetically is a tab-bar
+ordering preference (off by default) that groups scratchpads at the start in
+fixed color order, sorts named tabs case-insensitively by display name
+(tie-breaking by path), keeps plain untitled tabs at the end, and disables
+manual tab reordering while enabled.
 The Behavior footer restores all Behavior defaults in one application and
 save. Both Behavior and Appearance disable **Restore Defaults** at their
 defaults; Appearance also accounts for the current dialog's font drafts.

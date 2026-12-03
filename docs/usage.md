@@ -818,6 +818,13 @@ together. It is disabled when the settings are already at their defaults.
   folder, whether it was open or collapsed, and its width. Expanded branches
   and selection are not restored. A folder opened from the command line or
    file manager takes precedence over the remembered folder.
+- **Sort tabs alphabetically** (**Tabs** section, off by default): keep open
+  tabs sorted in alphabetical order and disable manual tab reordering (both
+  dragging and keyboard reorder shortcuts). Open scratchpads stay grouped at
+  the start in fixed color order (Red, Amber, Green, Blue, Violet), named tabs
+  are sorted case-insensitively by display name (ignoring unsaved/review
+  markers, tie-breaking same-named files by path), and plain **Untitled** tabs
+  stay at the end.
 - **Auto Indentation** (on by default): **Enter** copies the previous line's
   indentation into the new line. Turn it off to insert only a line break.
 - **Indentation Character** (**Space** by default): sets whether the Tab key

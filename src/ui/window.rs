@@ -145,6 +145,7 @@ pub struct AppWindow {
     tab_markdown_row: RefCell<Option<gtk::Button>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    sorting_tabs: Cell<bool>,
     tab_history: RefCell<crate::core::tab_history::TabHistory>,
     navigating_tab_history: Cell<bool>,
     edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
@@ -450,6 +451,7 @@ impl AppWindow {
             tab_markdown_row: RefCell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
+            sorting_tabs: Cell::new(false),
             tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
             navigating_tab_history: Cell::new(false),
             edit_history: Rc::default(),
@@ -497,7 +499,9 @@ impl AppWindow {
         Self::connect_copy_button(&this, &copy_button);
         Self::connect_open_menu(&this);
         Self::connect_title_menu(&this);
+        this.sync_tab_reorder_shortcuts();
         Self::connect_tab_menu(&this);
+        Self::connect_tab_drag_block(&this);
         Self::connect_tab_area_file_drop(&this, &tab_area);
         let mut popovers = Vec::new();
         if let Some(popover) = main_menu.popover() {
@@ -531,6 +535,7 @@ impl AppWindow {
 
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
+        self.sort_tabs_if_enabled();
         self.update_status_for(&tab);
         self.refresh_pinned_scripts_for(&tab);
         tab
@@ -622,6 +627,14 @@ impl AppWindow {
             this.tab_view.connect_selected_page_notify(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.on_selected_page_changed();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            this.tab_view.connect_page_reordered(move |_, _, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.sort_tabs_if_enabled();
                 }
             });
         }
@@ -880,6 +893,35 @@ impl AppWindow {
             }
         }
         out
+    }
+
+    pub(super) fn sync_tab_reorder_shortcuts(&self) {
+        let shortcuts = adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_UP
+            | adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_DOWN;
+        if self.behavior.get().sort_tabs_alphabetically {
+            self.tab_view.remove_shortcuts(shortcuts);
+        } else {
+            self.tab_view.add_shortcuts(shortcuts);
+        }
+    }
+
+    pub(super) fn sort_tabs_if_enabled(&self) {
+        if !self.behavior.get().sort_tabs_alphabetically || self.sorting_tabs.get() {
+            return;
+        }
+        if self.tab_view.n_pages() <= 1 {
+            return;
+        }
+        let mut desired = self.ordered_tabs();
+        desired.sort_by_key(|tab| tab.sort_key());
+        self.sorting_tabs.set(true);
+        for (index, tab) in desired.iter().enumerate() {
+            let target = index as i32;
+            if self.tab_view.page_position(tab.page()) != target {
+                self.tab_view.reorder_page(tab.page(), target);
+            }
+        }
+        self.sorting_tabs.set(false);
     }
 
     fn tab_for_canonical_path(&self, canonical: &Path) -> Option<Rc<DocumentTab>> {
@@ -1167,6 +1209,57 @@ impl AppWindow {
             }
         });
         this.tab_bar.add_controller(gesture);
+    }
+
+    /// Block pointer drag-reordering on the tab bar while alphabetical sorting
+    /// is enabled, without interfering with tab clicks or close/scroll buttons.
+    fn connect_tab_drag_block(this: &Rc<Self>) {
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let active_on_tab = Rc::new(Cell::new(false));
+        {
+            let weak = Rc::downgrade(this);
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_begin(move |_, x, y| {
+                let on_tab = weak.upgrade().is_some_and(|this| {
+                    this.behavior.get().sort_tabs_alphabetically
+                        && tab_page_at(&this.tab_bar, x, y).is_some()
+                });
+                active_on_tab.set(on_tab);
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+                if !active_on_tab.get() {
+                    return;
+                }
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                if !this.behavior.get().sort_tabs_alphabetically {
+                    active_on_tab.set(false);
+                    return;
+                }
+                if this.tab_bar.drag_check_threshold(
+                    0,
+                    0,
+                    offset_x.round() as i32,
+                    offset_y.round() as i32,
+                ) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+        }
+        {
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_end(move |_, _, _| {
+                active_on_tab.set(false);
+            });
+        }
+        this.tab_bar.add_controller(drag);
     }
 
     /// Dropping a file (from the Folder Sidebar or an external file manager)
@@ -1545,6 +1638,7 @@ impl AppWindow {
 
     fn update_title_for(&self, tab: &DocumentTab) {
         tab.update_tab_page();
+        self.sort_tabs_if_enabled();
         if tab.markdown_active() && !tab.is_markdown() {
             self.leave_markdown_preview_for(tab);
         }

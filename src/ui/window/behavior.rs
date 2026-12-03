@@ -63,6 +63,12 @@ impl AppWindow {
                 self.schedule_scratchpad_save(tab);
             }
         }
+        if previous.sort_tabs_alphabetically != settings.sort_tabs_alphabetically {
+            self.sync_tab_reorder_shortcuts();
+            if settings.sort_tabs_alphabetically {
+                self.sort_tabs_if_enabled();
+            }
+        }
         if let Some(dir) = &self.behavior_dir {
             settings.save(&dir.join("behavior"))?;
         }
@@ -112,6 +118,7 @@ impl AppWindow {
                     skipped += 1;
                 }
             }
+            self.sort_tabs_if_enabled();
             if let Some(page) = active.or(first) {
                 self.tab_view.set_selected_page(&page);
                 self.sync_active_tab_chrome();

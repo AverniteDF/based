@@ -233,6 +233,7 @@ fn gtk_window_smoke() {
     tab_history_scenario(&app, &dir, &store);
     insert_symbol_scenario(&app, &store);
     file_chooser_dialog_scenario(&app, &dir, &store);
+    sort_tabs_alphabetically_scenario(&app, &dir, &store);
     search_replace_scenario(&app, &dir, &store);
     file_actions_scenario(&app, &dir, &store);
     duplicate_open_scenario(&app, &dir, &store);
@@ -9469,5 +9470,135 @@ fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &Snap
     wait_for(|| window.window.visible_dialog().is_none());
     assert_eq!(*folder_result.borrow(), Some(Some(canonical_dir)));
 
+    window.window.destroy();
+}
+
+fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    use crate::core::scratchpads::Scratchpad;
+
+    let sort_dir = dir.join("sort-tabs-smoke");
+    let sub_a = sort_dir.join("dir_a");
+    let sub_b = sort_dir.join("dir_b");
+    std::fs::create_dir_all(&sub_a).unwrap();
+    std::fs::create_dir_all(&sub_b).unwrap();
+    let zebra = sort_dir.join("zebra.txt");
+    let alpha = sort_dir.join("Alpha.txt");
+    let beta = sort_dir.join("beta.txt");
+    let dup_b = sub_b.join("dup.txt");
+    let dup_a = sub_a.join("dup.txt");
+    for file in [&zebra, &alpha, &beta, &dup_b, &dup_a] {
+        std::fs::write(file, "content\n").unwrap();
+    }
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    let reorder_shortcuts = adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_UP
+        | adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_DOWN;
+    assert!(!window.behavior.get().sort_tabs_alphabetically);
+    assert!(window.tab_view.shortcuts().contains(reorder_shortcuts));
+
+    // Open files, scratchpads, and plain untitled tabs out of order.
+    window.open_path_in_tab(&zebra, false);
+    let untitled_1 = window.new_tab_and_select();
+    untitled_1.editor_buffer.insert_at_cursor("draft");
+    window.open_scratchpad(Scratchpad::Violet);
+    window.open_path_in_tab(&dup_b, false);
+    window.open_path_in_tab(&alpha, false);
+    window.open_scratchpad(Scratchpad::Red);
+    window.open_path_in_tab(&beta, false);
+    window.open_path_in_tab(&dup_a, false);
+    let untitled_2 = window.new_tab_and_select();
+
+    // Enable "Sort tabs alphabetically" via Manage App -> Behavior -> Tabs.
+    window
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    let dialog = window.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&dialog);
+    stack.set_visible_child_name("behavior");
+    let page = stack.child_by_name("behavior").unwrap();
+    let rows = widgets(&page);
+    let sort_switch = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| row.title() == "Sort tabs alphabetically")
+        .unwrap();
+    assert!(!sort_switch.is_active());
+    sort_switch.set_active(true);
+    assert!(window.behavior.get().sort_tabs_alphabetically);
+    assert!(!window.tab_view.shortcuts().intersects(reorder_shortcuts));
+
+    let ordered_labels = || -> Vec<String> {
+        window
+            .ordered_tabs()
+            .into_iter()
+            .map(|tab| {
+                if let Some(pad) = tab.scratchpad.get() {
+                    pad.name().to_string()
+                } else if let Some(path) = tab.path_for_snapshot() {
+                    let parent = path
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .unwrap()
+                        .to_string_lossy();
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    format!("{parent}/{name}")
+                } else {
+                    format!("Untitled#{}", tab.id)
+                }
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        ordered_labels(),
+        vec![
+            "Red Tab".to_string(),
+            "Violet Tab".to_string(),
+            "sort-tabs-smoke/Alpha.txt".to_string(),
+            "sort-tabs-smoke/beta.txt".to_string(),
+            "dir_a/dup.txt".to_string(),
+            "dir_b/dup.txt".to_string(),
+            "sort-tabs-smoke/zebra.txt".to_string(),
+            format!("Untitled#{}", untitled_1.id),
+            format!("Untitled#{}", untitled_2.id),
+        ]
+    );
+
+    // Manual reorder is immediately snapped back while sorting is enabled.
+    let alpha_tab = window.tab_for_open_path(&alpha).unwrap();
+    window.tab_view.reorder_page(alpha_tab.page(), 0);
+    assert_eq!(ordered_labels()[2], "sort-tabs-smoke/Alpha.txt".to_string());
+
+    // Dirtying a tab does not change its sorted position.
+    let beta_tab = window.tab_for_open_path(&beta).unwrap();
+    beta_tab.editor_buffer.insert_at_cursor("edited ");
+    assert!(beta_tab.flags.dirty.get());
+    assert_eq!(ordered_labels()[3], "sort-tabs-smoke/beta.txt".to_string());
+
+    // Renaming zebra.txt -> aardvark.txt moves it before Alpha.txt.
+    let zebra_tab = window.tab_for_open_path(&zebra).unwrap();
+    window.rename_file_for(&zebra_tab, "aardvark.txt");
+    assert_eq!(
+        ordered_labels()[2..4],
+        [
+            "sort-tabs-smoke/aardvark.txt".to_string(),
+            "sort-tabs-smoke/Alpha.txt".to_string(),
+        ]
+    );
+
+    // Disabling re-enables reorder shortcuts and permits manual reordering.
+    sort_switch.set_active(false);
+    assert!(!window.behavior.get().sort_tabs_alphabetically);
+    assert!(window.tab_view.shortcuts().contains(reorder_shortcuts));
+    window.tab_view.reorder_page(alpha_tab.page(), 0);
+    assert_eq!(ordered_labels()[0], "sort-tabs-smoke/Alpha.txt".to_string());
+
+    find_response_button(&page, "Close").unwrap().emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
     window.window.destroy();
 }

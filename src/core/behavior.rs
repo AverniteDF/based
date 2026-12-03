@@ -43,6 +43,7 @@ impl ScratchpadAutosave {
 pub struct Behavior {
     pub remember_tabs: bool,
     pub remember_sidebar: bool,
+    pub sort_tabs_alphabetically: bool,
     pub auto_indentation: bool,
     pub indentation_character: IndentStyle,
     pub spaces_per_indent: u32,
@@ -55,6 +56,7 @@ impl Default for Behavior {
         Self {
             remember_tabs: false,
             remember_sidebar: false,
+            sort_tabs_alphabetically: false,
             auto_indentation: true,
             indentation_character: IndentStyle::Spaces,
             spaces_per_indent: 2,
@@ -80,6 +82,11 @@ impl Behavior {
                 Some(("remember-sidebar", value)) => {
                     if let Ok(value) = value.parse() {
                         settings.remember_sidebar = value;
+                    }
+                }
+                Some(("sort-tabs-alphabetically", value)) => {
+                    if let Ok(value) = value.parse() {
+                        settings.sort_tabs_alphabetically = value;
                     }
                 }
                 Some(("auto-indentation", value)) => {
@@ -124,9 +131,10 @@ impl Behavior {
 
     pub fn save(self, path: &Path) -> io::Result<()> {
         let text = format!(
-            "remember-tabs={}\nremember-sidebar={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
+            "remember-tabs={}\nremember-sidebar={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
             self.remember_tabs,
             self.remember_sidebar,
+            self.sort_tabs_alphabetically,
             self.auto_indentation,
             self.tab_width,
             self.indentation_character.setting(),
@@ -136,5 +144,42 @@ impl Behavior {
                 .map_or(0, |delay| delay.as_secs()),
         );
         fsutil::atomic_write_if_changed(path, &text, true).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn behavior_defaults_and_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "based-behavior-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("behavior");
+
+        assert_eq!(Behavior::load(&path), Behavior::default());
+        assert!(!Behavior::default().sort_tabs_alphabetically);
+
+        let custom = Behavior {
+            remember_tabs: true,
+            remember_sidebar: true,
+            sort_tabs_alphabetically: true,
+            auto_indentation: false,
+            indentation_character: IndentStyle::Tabs,
+            spaces_per_indent: 4,
+            tab_width: 8,
+            scratchpad_autosave: ScratchpadAutosave::OnClose,
+        };
+        custom.save(&path).unwrap();
+        assert_eq!(Behavior::load(&path), custom);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

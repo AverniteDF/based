@@ -34,6 +34,15 @@ pub(super) fn build(
         .build();
     session.add(&sidebar);
 
+    let tabs_group = adw::PreferencesGroup::builder().title("Tabs").build();
+    groups.append(&tabs_group);
+    let sort_tabs = adw::SwitchRow::builder()
+        .title("Sort tabs alphabetically")
+        .subtitle("Keep open tabs in alphabetical order and disable manual tab reordering.")
+        .active(initial.sort_tabs_alphabetically)
+        .build();
+    tabs_group.add(&sort_tabs);
+
     let editing = adw::PreferencesGroup::builder().title("Editing").build();
     groups.append(&editing);
     let auto_indent = adw::SwitchRow::builder()
@@ -157,6 +166,10 @@ pub(super) fn build(
         change(&|settings| settings.remember_sidebar = row.is_active());
     });
     let change = apply.clone();
+    sort_tabs.connect_active_notify(move |row| {
+        change(&|settings| settings.sort_tabs_alphabetically = row.is_active());
+    });
+    let change = apply.clone();
     auto_indent.connect_active_notify(move |row| {
         change(&|settings| settings.auto_indentation = row.is_active());
     });
@@ -185,6 +198,7 @@ pub(super) fn build(
         resetting.set(true);
         tabs.set_active(defaults.remember_tabs);
         sidebar.set_active(defaults.remember_sidebar);
+        sort_tabs.set_active(defaults.sort_tabs_alphabetically);
         auto_indent.set_active(defaults.auto_indentation);
         indentation_character.set_selected(u32::from(
             defaults.indentation_character == IndentStyle::Tabs,

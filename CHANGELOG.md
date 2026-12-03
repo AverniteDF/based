@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Manage App… → Behavior** now includes a **Tabs** section with a **Sort
+  tabs alphabetically** toggle (off by default) that keeps open scratchpads at
+  the start in fixed color order, sorts named tabs case-insensitively by
+  display name (ignoring change markers, tie-breaking same-named files by
+  path), keeps plain **Untitled** tabs at the end, and disables manual tab
+  reordering while enabled.
+
 - Run Script’s sidebar context menu now offers **Reinstall script** (with
   confirmation) when an installed script’s filename matches a bundled script
   whose contents differ, and an **Install** menu button appears beside
