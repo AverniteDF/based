@@ -137,6 +137,7 @@ impl AppearanceTab {
         for def in theme::catalog() {
             let check = gtk::CheckButton::new();
             check.set_valign(gtk::Align::Center);
+            check.set_focusable(false);
             if let Some(first) = &group {
                 check.set_group(Some(first));
             } else {

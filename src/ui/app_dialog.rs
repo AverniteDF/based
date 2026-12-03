@@ -78,6 +78,7 @@ pub fn present(
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&stack));
+    install_keyboard_navigation(&toolbar, &switcher, &stack);
     toasts.set_child(Some(&toolbar));
     dialog.set_child(Some(&toasts));
     if let Some(button) = active_switcher_button(&switcher) {
@@ -105,4 +106,304 @@ fn active_switcher_button(switcher: &gtk::StackSwitcher) -> Option<gtk::ToggleBu
         child = widget.next_sibling();
     }
     None
+}
+
+fn install_keyboard_navigation(
+    toolbar: &adw::ToolbarView,
+    switcher: &gtk::StackSwitcher,
+    stack: &gtk::Stack,
+) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak_toolbar = toolbar.downgrade();
+    let weak_switcher = switcher.downgrade();
+    let weak_stack = stack.downgrade();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        let (Some(toolbar), Some(switcher), Some(stack)) = (
+            weak_toolbar.upgrade(),
+            weak_switcher.upgrade(),
+            weak_stack.upgrade(),
+        ) else {
+            return gtk::glib::Propagation::Proceed;
+        };
+        let Some(focus) = toolbar.root().and_then(|root| root.focus()) else {
+            return gtk::glib::Propagation::Proceed;
+        };
+        handle_navigation_key(&switcher, &stack, &focus, key, state)
+    });
+    toolbar.add_controller(keys);
+}
+
+pub(crate) fn handle_navigation_key(
+    switcher: &gtk::StackSwitcher,
+    stack: &gtk::Stack,
+    focus: &gtk::Widget,
+    key: gtk::gdk::Key,
+    state: gtk::gdk::ModifierType,
+) -> gtk::glib::Propagation {
+    use gtk::gdk::{Key, ModifierType};
+    use gtk::glib::Propagation;
+
+    let blocked = ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK;
+    if state.intersects(blocked) {
+        return Propagation::Proceed;
+    }
+    if focus.ancestor(gtk::Popover::static_type()).is_some() {
+        return Propagation::Proceed;
+    }
+
+    let is_tab = matches!(key, Key::Tab | Key::KP_Tab | Key::ISO_Left_Tab);
+    let is_up = matches!(key, Key::Up | Key::KP_Up);
+    let is_down = matches!(key, Key::Down | Key::KP_Down);
+    let is_left = matches!(key, Key::Left | Key::KP_Left);
+    let is_right = matches!(key, Key::Right | Key::KP_Right);
+
+    if !is_tab && !(is_up || is_down || is_left || is_right) {
+        return Propagation::Proceed;
+    }
+    if !is_tab && state.contains(ModifierType::SHIFT_MASK) {
+        return Propagation::Proceed;
+    }
+
+    let Some(page) = stack.visible_child() else {
+        return Propagation::Proceed;
+    };
+    let targets = collect_page_targets(&page);
+
+    if is_same_or_descendant(focus, switcher.upcast_ref()) {
+        if is_down {
+            if let Some(first) = targets.first() {
+                focus_target(first);
+            }
+            return Propagation::Stop;
+        }
+        if is_up {
+            // Stay on the tab header instead of letting GtkToggleButton's radio
+            // group cycle sideways across the tabs.
+            return Propagation::Stop;
+        }
+        if is_tab {
+            let backward = key == Key::ISO_Left_Tab || state.contains(ModifierType::SHIFT_MASK);
+            let target = if backward {
+                targets.last()
+            } else {
+                targets.first()
+            };
+            if let Some(target) = target {
+                focus_target(target);
+            }
+            return Propagation::Stop;
+        }
+        return Propagation::Proceed;
+    }
+
+    if !is_same_or_descendant(focus, &page) {
+        return Propagation::Proceed;
+    }
+
+    let Some(flat_idx) = targets
+        .iter()
+        .position(|target| is_same_or_descendant(focus, target))
+    else {
+        return Propagation::Proceed;
+    };
+    let current = &targets[flat_idx];
+
+    if is_tab {
+        let backward = key == Key::ISO_Left_Tab || state.contains(ModifierType::SHIFT_MASK);
+        if backward {
+            if flat_idx > 0 {
+                focus_target(&targets[flat_idx - 1]);
+            } else if let Some(button) = active_switcher_button(switcher) {
+                button.grab_focus();
+            }
+        } else if flat_idx + 1 < targets.len() {
+            focus_target(&targets[flat_idx + 1]);
+        } else if let Some(button) = active_switcher_button(switcher) {
+            button.grab_focus();
+        }
+        return Propagation::Stop;
+    }
+
+    let rows = group_into_rows(&page, &targets);
+    let Some((row_idx, col_idx)) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(r, row)| row.iter().position(|&idx| idx == flat_idx).map(|c| (r, c)))
+    else {
+        return Propagation::Proceed;
+    };
+
+    if is_up || is_down {
+        if consumes_vertical_arrows(current) {
+            return Propagation::Proceed;
+        }
+        if is_up {
+            if row_idx > 0 {
+                let next_idx = closest_in_row(&page, &targets, flat_idx, &rows[row_idx - 1]);
+                focus_target(&targets[next_idx]);
+            } else if let Some(button) = active_switcher_button(switcher) {
+                button.grab_focus();
+            }
+        } else if row_idx + 1 < rows.len() {
+            let next_idx = closest_in_row(&page, &targets, flat_idx, &rows[row_idx + 1]);
+            focus_target(&targets[next_idx]);
+        }
+        return Propagation::Stop;
+    }
+
+    if is_left || is_right {
+        if consumes_horizontal_arrows(current) {
+            return Propagation::Proceed;
+        }
+        if is_left {
+            if col_idx > 0 {
+                focus_target(&targets[rows[row_idx][col_idx - 1]]);
+            }
+        } else if col_idx + 1 < rows[row_idx].len() {
+            focus_target(&targets[rows[row_idx][col_idx + 1]]);
+        }
+        return Propagation::Stop;
+    }
+
+    Propagation::Proceed
+}
+
+fn is_same_or_descendant(widget: &gtk::Widget, ancestor: &gtk::Widget) -> bool {
+    widget == ancestor || widget.is_ancestor(ancestor)
+}
+
+fn focus_target(widget: &gtk::Widget) {
+    if !widget.grab_focus() {
+        let _ = widget.child_focus(gtk::DirectionType::TabForward);
+    }
+}
+
+fn consumes_vertical_arrows(target: &gtk::Widget) -> bool {
+    target.is::<gtk::SpinButton>() || target.is::<adw::SpinRow>()
+}
+
+fn consumes_horizontal_arrows(target: &gtk::Widget) -> bool {
+    target.is::<gtk::Entry>()
+        || target.is::<gtk::SearchEntry>()
+        || target.is::<gtk::SpinButton>()
+        || target.is::<adw::SpinRow>()
+        || target.is::<adw::EntryRow>()
+        || target
+            .downcast_ref::<gtk::Label>()
+            .is_some_and(gtk::Label::is_selectable)
+}
+
+fn collect_page_targets(page: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut out = Vec::new();
+    collect_targets_rec(page, &mut out);
+    out
+}
+
+fn collect_targets_rec(widget: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
+    if !widget.is_visible() || !widget.is_sensitive() || widget.is::<gtk::Popover>() {
+        return;
+    }
+    if let Some(expander) = widget.downcast_ref::<gtk::Expander>() {
+        out.push(widget.clone());
+        if expander.is_expanded()
+            && let Some(child) = expander.child()
+        {
+            collect_targets_rec(&child, out);
+        }
+        return;
+    }
+    if is_atomic_target(widget) {
+        out.push(widget.clone());
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        collect_targets_rec(&current, out);
+        child = current.next_sibling();
+    }
+}
+
+fn is_atomic_target(widget: &gtk::Widget) -> bool {
+    if widget.is::<gtk::Entry>()
+        || widget.is::<gtk::SearchEntry>()
+        || widget.is::<gtk::SpinButton>()
+        || widget.is::<adw::SpinRow>()
+        || widget.is::<adw::EntryRow>()
+        || widget.is::<adw::SwitchRow>()
+        || widget.is::<adw::ComboRow>()
+    {
+        return true;
+    }
+    if widget.is::<adw::ActionRow>()
+        || widget.is::<gtk::Button>()
+        || widget.is::<gtk::CheckButton>()
+    {
+        return widget.is_focusable();
+    }
+    widget
+        .downcast_ref::<gtk::Label>()
+        .is_some_and(|label| label.is_selectable() && label.is_focusable())
+}
+
+fn group_into_rows(page: &gtk::Widget, targets: &[gtk::Widget]) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for (idx, target) in targets.iter().enumerate() {
+        let same_row = rows
+            .last()
+            .and_then(|row| row.last())
+            .is_some_and(|&prev| same_visual_row(page, &targets[prev], target));
+        if same_row {
+            rows.last_mut().expect("row exists").push(idx);
+        } else {
+            rows.push(vec![idx]);
+        }
+    }
+    rows
+}
+
+fn same_visual_row(page: &gtk::Widget, a: &gtk::Widget, b: &gtk::Widget) -> bool {
+    // Never merge a scrolled content item with a footer button outside the scroller.
+    if a.ancestor(gtk::ScrolledWindow::static_type())
+        != b.ancestor(gtk::ScrolledWindow::static_type())
+    {
+        return false;
+    }
+    let (Some(ra), Some(rb)) = (a.compute_bounds(page), b.compute_bounds(page)) else {
+        return false;
+    };
+    if ra.width() <= 0.0 || rb.width() <= 0.0 || ra.height() <= 0.0 || rb.height() <= 0.0 {
+        return false;
+    }
+    let vertical_overlap =
+        ra.y() < rb.y() + rb.height() - 2.0 && rb.y() < ra.y() + ra.height() - 2.0;
+    let side_by_side = ra.x() + ra.width() <= rb.x() + 2.0 || rb.x() + rb.width() <= ra.x() + 2.0;
+    vertical_overlap && side_by_side
+}
+
+fn closest_in_row(
+    page: &gtk::Widget,
+    targets: &[gtk::Widget],
+    current_idx: usize,
+    row: &[usize],
+) -> usize {
+    if row.len() == 1 {
+        return row[0];
+    }
+    let Some(cur_bounds) = targets[current_idx].compute_bounds(page) else {
+        return row[0];
+    };
+    let cur_cx = cur_bounds.x() + cur_bounds.width() / 2.0;
+    row.iter()
+        .copied()
+        .min_by(|&a, &b| {
+            let da = targets[a]
+                .compute_bounds(page)
+                .map_or(f32::INFINITY, |r| (r.x() + r.width() / 2.0 - cur_cx).abs());
+            let db = targets[b]
+                .compute_bounds(page)
+                .map_or(f32::INFINITY, |r| (r.x() + r.width() / 2.0 - cur_cx).abs());
+            da.total_cmp(&db)
+        })
+        .unwrap_or(row[0])
 }

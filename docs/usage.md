@@ -845,6 +845,12 @@ Cancelling quit leaves the previous session record in place.
 Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearance**
 the first time it is opened in a session and remembers the last selected tab
 when reopened, with **Fonts**, **Editor**, and **Themes** sections.
+Keyboard navigation starts on the active tab header: **Left** and **Right**
+switch tabs, **Down** or **Tab** enters the tab's controls, **Up** and **Down**
+move row by row across sections and the footer (returning to the active tab
+header from the top row, while spin fields keep **Up**/**Down** for value
+stepping), **Left** and **Right** move between side-by-side controls on the
+same row, and **Tab**/**Shift+Tab** step through every control in order.
 Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect

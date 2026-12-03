@@ -216,6 +216,7 @@ fn gtk_window_smoke() {
     crate::ui::app_dialog::snapshots_tab::link_buttons_smoke(&store, &dir);
     gobject_cycles_scenario();
     transient_focus_scenario(&app, &store);
+    manage_app_keyboard_navigation_scenario(&app, &store);
     context_menu_focus_scenario(&app, &dir, &store);
     trim_whitespace_scenario(&app, &store);
     gutter_selection_scenario(&app, store.clone());
@@ -9638,6 +9639,226 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
     assert_eq!(ordered_labels()[0], "sort-tabs-smoke/Alpha.txt".to_string());
 
     find_response_button(&page, "Close").unwrap().emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    window.window.destroy();
+}
+
+fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &SnapshotStore) {
+    use gtk::gdk::{Key, ModifierType};
+    use gtk::glib::Propagation;
+
+    fn pump() {
+        let ctx = gtk::glib::MainContext::default();
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+    }
+
+    fn find_descendant(
+        root: &impl IsA<gtk::Widget>,
+        pred: impl Fn(&gtk::Widget) -> bool,
+    ) -> Option<gtk::Widget> {
+        let mut queue = vec![root.as_ref().clone()];
+        let mut idx = 0;
+        while idx < queue.len() {
+            if pred(&queue[idx]) {
+                return Some(queue[idx].clone());
+            }
+            let mut child = queue[idx].first_child();
+            while let Some(w) = child {
+                child = w.next_sibling();
+                queue.push(w);
+            }
+            idx += 1;
+        }
+        None
+    }
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    pump();
+
+    window
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    wait_for(|| window.window.visible_dialog().is_some());
+    let dialog = window.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&dialog);
+    let switcher = find_descendant(&dialog, |w| w.is::<gtk::StackSwitcher>())
+        .unwrap()
+        .downcast::<gtk::StackSwitcher>()
+        .unwrap();
+    let current_focus = || gtk::prelude::GtkWindowExt::focus(&window.window).unwrap();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| focus.is_ancestor(&switcher))
+    });
+    pump();
+
+    let send = |key: Key, mods: ModifierType| -> Propagation {
+        let focus = current_focus();
+        let res =
+            crate::ui::app_dialog::handle_navigation_key(&switcher, &stack, &focus, key, mods);
+        pump();
+        res
+    };
+
+    // Up on the tab header stays on the active tab instead of cycling tabs.
+    let initial_tab = current_focus();
+    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
+
+    // Down enters the Appearance tab at Font family, and Up returns to the tab header.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert!(
+        current_focus()
+            .ancestor(gtk::Entry::static_type())
+            .is_some()
+            || current_focus().is::<gtk::Entry>()
+    );
+    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+
+    // Walk down Appearance: Font family -> Font size (SpinButton keeps Up/Down)
+    // -> Tab to Apply Font -> Highlight current line -> Themes -> Close.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert!(
+        current_focus()
+            .ancestor(gtk::SpinButton::static_type())
+            .is_some()
+            || current_focus().is::<gtk::SpinButton>()
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Proceed);
+    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Apply Font")
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<adw::SwitchRow>()
+            .map(|r| r.title().to_string())
+            .as_deref(),
+        Some("Highlight current line")
+    );
+    // Walk through theme ActionRows (single focus stop each, no radio trap) to Close.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    let first_theme = current_focus();
+    assert!(first_theme.is::<adw::ActionRow>());
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    let second_theme = current_focus();
+    assert!(second_theme.is::<adw::ActionRow>());
+    assert_ne!(first_theme, second_theme);
+    for _ in 0..20 {
+        if current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref()
+            == Some("Close")
+        {
+            break;
+        }
+        assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    }
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
+    // Up from Close returns into the Themes group (diagnostics label if present,
+    // then the last theme row) instead of skipping PreferencesGroups.
+    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    if current_focus().is::<gtk::Label>() {
+        assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    }
+    assert!(current_focus().is::<adw::ActionRow>());
+
+    // Switch to Behavior and walk across all PreferencesGroup boundaries.
+    stack.set_visible_child_name("behavior");
+    pump();
+    let behavior_tab = find_descendant(&switcher, |w| {
+        w.downcast_ref::<gtk::ToggleButton>()
+            .is_some_and(gtk::ToggleButton::is_active)
+    })
+    .unwrap();
+    behavior_tab.grab_focus();
+    pump();
+
+    let expected_titles = [
+        "Remember open tabs",
+        "Remember sidebar state",
+        "Sort tabs alphabetically",
+        "Auto Indentation",
+        "Indentation Character",
+    ];
+    for title in expected_titles {
+        assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+        assert_eq!(
+            current_focus()
+                .downcast_ref::<adw::PreferencesRow>()
+                .map(|r| r.title().to_string())
+                .as_deref(),
+            Some(title)
+        );
+    }
+    // Down enters Spaces per Indent (SpinRow), which keeps Up/Down for value stepping.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert!(
+        current_focus()
+            .ancestor(adw::SpinRow::static_type())
+            .is_some()
+            || current_focus().is::<adw::SpinRow>()
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Proceed);
+    // Tab steps through Tab Width -> Scratchpad autosave -> Close -> back to Behavior tab.
+    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    assert!(
+        current_focus()
+            .ancestor(adw::SpinRow::static_type())
+            .is_some()
+            || current_focus().is::<adw::SpinRow>()
+    );
+    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<adw::ComboRow>()
+            .map(|r| r.title().to_string())
+            .as_deref(),
+        Some("Scratchpad autosave")
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
+    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), behavior_tab);
+    assert_eq!(
+        send(Key::ISO_Left_Tab, ModifierType::SHIFT_MASK),
+        Propagation::Stop
+    );
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
+
+    dialog.close();
     wait_for(|| window.window.visible_dialog().is_none());
     window.window.destroy();
 }

@@ -70,6 +70,7 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     family_row.set_subtitle("First installed family is used");
     family_row.add_suffix(&family);
     family_row.set_activatable_widget(Some(&family));
+    family_row.set_focusable(false);
     group.add(&family_row);
 
     let size = gtk::SpinButton::with_range(MIN_FONT_SIZE_PT as f64, MAX_FONT_SIZE_PT as f64, 1.0);
@@ -83,6 +84,7 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     size_row.set_subtitle("Editor, diff panes and line numbers");
     size_row.add_suffix(&size);
     size_row.set_activatable_widget(Some(&size));
+    size_row.set_focusable(false);
     group.add(&size_row);
 
     let apply = gtk::Button::with_label("Apply Font");
