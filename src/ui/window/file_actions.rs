@@ -158,7 +158,7 @@ impl AppWindow {
         }
         let tab = match self.try_active_tab() {
             Some(tab) if tab.is_empty_untitled() => tab,
-            _ => self.create_tab(),
+            _ => self.create_tab_with_key(|id| super::tab::TabSortKey::for_path(canonical, id)),
         };
         self.load_document_into(&tab, document);
         Some(tab)
@@ -211,12 +211,15 @@ impl AppWindow {
             return;
         }
 
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
             _ => {
-                let tab = self.create_tab();
-                self.tab_view.set_selected_page(tab.page());
-                tab
+                let tab = match document.path() {
+                    Some(canonical) => self
+                        .create_tab_with_key(|id| super::tab::TabSortKey::for_path(canonical, id)),
+                    None => self.create_tab(),
+                };
+                (tab, true)
             }
         };
         let large = document.text().len() as u64 > LARGE_FILE_WARNING_BYTES;
@@ -224,6 +227,9 @@ impl AppWindow {
             self.recent.record(canonical);
         }
         self.load_document_into(&tab, document);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
         if large {
             self.toast(
                 ToastKind::Warning,

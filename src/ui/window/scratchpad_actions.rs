@@ -88,7 +88,7 @@ impl AppWindow {
         let text = pad.load(&self.scratchpad_root)?.unwrap_or_default();
         let tab = match self.try_active_tab() {
             Some(tab) if tab.is_empty_untitled() => tab,
-            _ => self.create_tab(),
+            _ => self.create_tab_with_key(|_| super::tab::TabSortKey::Scratchpad(pad)),
         };
         tab.scratchpad.set(Some(pad));
         tab.page().set_icon(Some(&swatch_icon(pad)));

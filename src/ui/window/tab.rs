@@ -62,6 +62,33 @@ pub(super) enum TabSortKey {
     Untitled(u64),
 }
 
+impl TabSortKey {
+    pub(super) fn for_path(path: &Path, id: u64) -> Self {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".to_string());
+        let path_str = path.to_string_lossy().into_owned();
+        Self::Named {
+            folded_name: glib::casefold(&name).into(),
+            folded_path: glib::casefold(&path_str).into(),
+            name,
+            path: path_str,
+            id,
+        }
+    }
+
+    pub(super) fn for_name(name: &str, id: u64) -> Self {
+        Self::Named {
+            folded_name: glib::casefold(name).into(),
+            folded_path: String::new(),
+            name: name.to_owned(),
+            path: String::new(),
+            id,
+        }
+    }
+}
+
 pub(super) struct DocumentTab {
     pub(super) id: u64,
     page: OnceCell<adw::TabPage>,
@@ -311,27 +338,10 @@ impl DocumentTab {
             return TabSortKey::Scratchpad(pad);
         }
         if let Some(path) = self.doc.borrow().path() {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Untitled".to_string());
-            let path_str = path.to_string_lossy().into_owned();
-            return TabSortKey::Named {
-                folded_name: glib::casefold(&name).into(),
-                folded_path: glib::casefold(&path_str).into(),
-                name,
-                path: path_str,
-                id: self.id,
-            };
+            return TabSortKey::for_path(path, self.id);
         }
-        if let Some(name) = self.untitled_name.borrow().clone() {
-            return TabSortKey::Named {
-                folded_name: glib::casefold(&name).into(),
-                folded_path: String::new(),
-                name,
-                path: String::new(),
-                id: self.id,
-            };
+        if let Some(name) = self.untitled_name.borrow().as_deref() {
+            return TabSortKey::for_name(name, self.id);
         }
         TabSortKey::Untitled(self.id)
     }

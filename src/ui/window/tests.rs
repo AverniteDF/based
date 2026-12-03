@@ -9591,6 +9591,24 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
         ]
     );
 
+    // Opening a new file while sorted inserts it directly at its sorted slot
+    // without triggering a page-reordered slide across the tab bar.
+    window.tab_view.set_selected_page(alpha_tab.page());
+    let mid = sort_dir.join("middle.txt");
+    std::fs::write(&mid, "mid\n").unwrap();
+    let reorders = Rc::new(std::cell::Cell::new(0usize));
+    let reorders_cb = reorders.clone();
+    let reorder_handler = window.tab_view.connect_page_reordered(move |_, _, _| {
+        reorders_cb.set(reorders_cb.get() + 1);
+    });
+    window.open_path_in_tab(&mid, false);
+    window.tab_view.disconnect(reorder_handler);
+    assert_eq!(reorders.get(), 0);
+    assert_eq!(
+        ordered_labels()[7],
+        "sort-tabs-smoke/middle.txt".to_string()
+    );
+
     // Disabling re-enables reorder shortcuts and permits manual reordering.
     sort_switch.set_active(false);
     assert!(!window.behavior.get().sort_tabs_alphabetically);

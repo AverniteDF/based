@@ -66,7 +66,7 @@ use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
 
 use self::diff_actions::AfterDiscardReview;
-use self::tab::DocumentTab;
+use self::tab::{DocumentTab, TabSortKey};
 
 const REVIEW_LABEL: &str = "Review Changes (F5)";
 const CREATE_LABEL: &str = "Create Baseline";
@@ -528,14 +528,33 @@ impl AppWindow {
     /// Create a new empty untitled tab, wire its per-tab signals, and append it
     /// to `tab_view`.
     fn create_tab(self: &Rc<Self>) -> Rc<DocumentTab> {
+        self.create_tab_with_key(TabSortKey::Untitled)
+    }
+
+    /// Create a new tab inserted directly at its sorted slot (when alphabetical
+    /// tab sorting is enabled) so it appears in place without sliding across
+    /// the tab bar.
+    fn create_tab_with_key(
+        self: &Rc<Self>,
+        make_key: impl FnOnce(u64) -> TabSortKey,
+    ) -> Rc<DocumentTab> {
         let tab = DocumentTab::new(self.edit_history.clone(), self.behavior.get());
-        let page = self.tab_view.append(&tab.stack);
+        let position = if self.behavior.get().sort_tabs_alphabetically {
+            let key = make_key(tab.id);
+            let ordered = self.ordered_tabs();
+            ordered
+                .iter()
+                .position(|existing| key < existing.sort_key())
+                .map_or(ordered.len() as i32, |idx| idx as i32)
+        } else {
+            self.tab_view.n_pages()
+        };
+        let page = self.tab_view.insert(&tab.stack, position);
         tab.set_page(page);
         self.tabs.borrow_mut().push(tab.clone());
 
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
-        self.sort_tabs_if_enabled();
         self.update_status_for(&tab);
         self.refresh_pinned_scripts_for(&tab);
         tab
@@ -2306,13 +2325,12 @@ impl AppWindow {
             }
             return;
         }
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
-            _ => {
-                let tab = self.create_tab();
-                self.tab_view.set_selected_page(tab.page());
-                tab
-            }
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
+            _ => (
+                self.create_tab_with_key(|id| TabSortKey::for_name(title, id)),
+                true,
+            ),
         };
         tab.doc
             .borrow_mut()
@@ -2324,6 +2342,9 @@ impl AppWindow {
         self.set_read_only_for(&tab, true);
         tab.reset_cursor_to_top();
         self.update_title_for(&tab);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
         self.update_diff_button();
         self.update_status_for(&tab);
         self.window.present();
@@ -2338,15 +2359,17 @@ impl AppWindow {
     /// Show a script's stdout: reuse the active tab if it is empty and untitled,
     /// otherwise open a new tab.
     pub(super) fn open_script_output_tab(self: &Rc<Self>, title: String, output: ScriptOutput) {
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
-            _ => {
-                let tab = self.create_tab();
-                self.tab_view.set_selected_page(tab.page());
-                tab
-            }
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
+            _ => (
+                self.create_tab_with_key(|id| TabSortKey::for_name(&title, id)),
+                true,
+            ),
         };
         self.load_script_output_into(&tab, title, output);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
         self.window.present();
     }
     #[cfg(test)]
