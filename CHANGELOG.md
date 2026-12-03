@@ -297,6 +297,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed clicking a line in a read-only Diff Mode pane causing its line number
+  to turn bold after scrolling.
+
 - Run Script sliders display their current value below the track so changing
   values no longer resizes the track while dragging.
 

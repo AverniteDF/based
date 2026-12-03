@@ -2673,7 +2673,7 @@ mod tests {
         };
         assert_eq!(
             line_number_markup(3, false, &style),
-            r##"<span foreground="#111111">3</span>"##
+            r##"<span foreground="#111111" weight="normal">3</span>"##
         );
         assert_eq!(
             line_number_markup(4, true, &style),
@@ -2686,7 +2686,7 @@ mod tests {
         };
         assert_eq!(
             line_number_markup(5, true, &unbold),
-            r##"<span foreground="#eeeeee">5</span>"##
+            r##"<span foreground="#eeeeee" weight="normal">5</span>"##
         );
     }
 

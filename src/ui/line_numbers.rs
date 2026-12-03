@@ -210,9 +210,10 @@ fn digit_count(buffer: &gtk::TextBuffer) -> usize {
 
 pub(crate) fn line_number_markup(number: usize, strong: bool, style: &LineNumberStyle) -> String {
     let color = if strong { &style.strong } else { &style.normal };
-    if strong && style.strong_bold {
-        format!(r#"<span foreground="{color}" weight="bold">{number}</span>"#)
+    let weight = if strong && style.strong_bold {
+        "bold"
     } else {
-        format!(r#"<span foreground="{color}">{number}</span>"#)
-    }
+        "normal"
+    };
+    format!(r#"<span foreground="{color}" weight="{weight}">{number}</span>"#)
 }
