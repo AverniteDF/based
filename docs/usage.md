@@ -1188,10 +1188,10 @@ The repository includes these example scripts under `examples/scripts/`:
 - `coding-project-report.py` — prepares a Markdown prompt for a project review.
   Select project files, one or more focuses (**Restructuring**,
   **Correctness**, **Security**, **Performance**, **Documentation**, and
-  **Development**), a **Change Latitude** from **Strict Backwards
+  **Features**), a **Change Latitude** from **Strict Backwards
   Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
   Triage**, **Standard Review**, or **Deep Audit**). Add project constraints if relevant. **Product Goals**
-  appears when **Development** is checked, and non-blocking warnings nudge you
+  appears when **Features** is checked, and non-blocking warnings nudge you
   to add product goals or redesign constraints when left blank. Prompt Packer
   must be in the same folder; the bundled installer installs both. The script
   opens the prompt in Based without contacting a model.
