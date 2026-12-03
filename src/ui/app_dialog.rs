@@ -14,15 +14,43 @@ use crate::core::snapshot_store::SnapshotStore;
 use crate::core::themes;
 use crate::ui::app_dialog::snapshots_tab::{LinkTarget, SnapshotsTab};
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Snapshots,
+    #[default]
+    Appearance,
+    Behavior,
+}
+
+impl Page {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Snapshots => "snapshots",
+            Self::Appearance => "appearance",
+            Self::Behavior => "behavior",
+        }
+    }
+
+    fn from_name(name: Option<&str>) -> Self {
+        match name {
+            Some("snapshots") => Self::Snapshots,
+            Some("behavior") => Self::Behavior,
+            _ => Self::Appearance,
+        }
+    }
+}
+
 /// Build Manage App and connect its settings pages.
+#[allow(clippy::too_many_arguments)]
 pub fn present(
     parent: &adw::ApplicationWindow,
     store: SnapshotStore,
     target: Option<LinkTarget>,
     persist_settings: bool,
     behavior: Behavior,
+    initial_page: Page,
     on_behavior_changed: impl Fn(Behavior) -> std::io::Result<()> + 'static,
-    on_closed: impl Fn() + 'static,
+    on_closed: impl Fn(Page) + 'static,
 ) {
     let dialog = adw::Dialog::builder()
         .title("Manage App")
@@ -42,7 +70,7 @@ pub fn present(
     stack.add_titled(&appearance.root, Some("appearance"), "Appearance");
     let behavior = behavior_tab::build(&dialog, &toasts, behavior, on_behavior_changed);
     stack.add_titled(&behavior, Some("behavior"), "Behavior");
-    stack.set_visible_child(&appearance.root);
+    stack.set_visible_child_name(initial_page.name());
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     let header = adw::HeaderBar::new();
@@ -53,9 +81,12 @@ pub fn present(
     toasts.set_child(Some(&toolbar));
     dialog.set_child(Some(&toasts));
     // Sole strong owner of the tab state, released with the dialog.
+    let closed_stack = stack.clone();
     dialog.connect_closed(move |_| {
         let _keep_alive = &snapshots;
-        on_closed();
+        on_closed(Page::from_name(
+            closed_stack.visible_child_name().as_deref(),
+        ));
     });
     dialog.present(Some(parent));
 }

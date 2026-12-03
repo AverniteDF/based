@@ -206,6 +206,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **Manage App…** now remembers the last selected tab for the rest of the
+  session after closing, opening on **Appearance** only on first open.
+
 - Removed `folder-search.py` and `file-stats.py` from the bundled example
   scripts.
 

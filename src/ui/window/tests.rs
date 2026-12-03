@@ -3957,6 +3957,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         .activate(None);
     let dialog = explicit_folder.window.visible_dialog().unwrap();
     let stack = app_data_stack(&dialog);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
     stack.set_visible_child_name("behavior");
     let page = stack.child_by_name("behavior").unwrap();
     let restore = find_response_button(&page, "Restore Defaults").unwrap();
@@ -3977,7 +3978,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
         .activate(None);
     let dialog = explicit_folder.window.visible_dialog().unwrap();
     let stack = app_data_stack(&dialog);
-    stack.set_visible_child_name("behavior");
+    assert_eq!(stack.visible_child_name().as_deref(), Some("behavior"));
     let page = stack.child_by_name("behavior").unwrap();
     assert!(
         !find_response_button(&page, "Restore Defaults")

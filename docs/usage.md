@@ -842,8 +842,9 @@ Cancelling quit leaves the previous session record in place.
 
 ## Appearance settings
 
-Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearance**,
-with **Fonts**, **Editor**, and **Themes** sections.
+Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearance**
+the first time it is opened in a session and remembers the last selected tab
+when reopened, with **Fonts**, **Editor**, and **Themes** sections.
 Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect

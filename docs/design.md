@@ -467,7 +467,7 @@ The button state is refreshed when a file is opened or saved, after a baseline i
 
 ### 5.6 Baseline Snapshots
 
-**Manage App.** The main menu has one **Manage App…** entry (no submenu), which opens a single dialog (`ui::app_dialog`) with **Baselines**, **Appearance**, and **Behavior** tabs. It opens on **Appearance** (section 5.7), which combines theme selection with font family and size controls. The tabs share the dialog's toast overlay. A `GtkStackSwitcher` provides text-only tabs without placeholder icons. When the dialog closes, the main window refreshes its header button.
+**Manage App.** The main menu has one **Manage App…** entry (no submenu), which opens a single dialog (`ui::app_dialog`) with **Baselines**, **Appearance**, and **Behavior** tabs. It opens on **Appearance** (section 5.7) the first time it is opened in a session and remembers the last selected tab when reopened; **Appearance** combines theme selection with font family and size controls. The tabs share the dialog's toast overlay. A `GtkStackSwitcher` provides text-only tabs without placeholder icons. When the dialog closes, the main window refreshes its header button.
 
 Orphan handling is on demand (menu: **Manage App…**, **Baselines** tab), not a launch-time step. Since breaking the association is the user’s responsibility, this is a convenience for tidying up, not a safety mechanism.
 

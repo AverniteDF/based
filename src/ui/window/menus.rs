@@ -34,13 +34,15 @@ impl AppWindow {
                 this.link_target(),
                 this.persist_settings,
                 this.behavior.get(),
+                this.manage_app_page.get(),
                 move |settings| {
                     behavior_window
                         .upgrade()
                         .map_or(Ok(()), |window| window.apply_behavior(settings))
                 },
-                move || {
+                move |page| {
                     if let Some(this) = weak.upgrade() {
+                        this.manage_app_page.set(page);
                         this.invalidate_all_baseline_caches();
                         this.update_diff_button();
                     }
