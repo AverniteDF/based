@@ -235,6 +235,11 @@ label.script-path-tag-pill {
     opacity: 0.72;
 }
 
+label.script-path-tag-pill.script-path-tag-unmatched {
+    color: #f5c211;
+    opacity: 1;
+}
+
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }

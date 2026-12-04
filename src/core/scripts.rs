@@ -335,42 +335,124 @@ pub(super) fn path_is_excluded(path: &str, excludes: &[String]) -> bool {
     let file_name = Path::new(norm_path).file_name().and_then(|n| n.to_str());
     let is_existing_file = Path::new(norm_path).is_file();
 
-    for raw in excludes {
-        let pat = raw.trim();
-        if pat.is_empty() {
-            continue;
-        }
-        let dir_only = pat.ends_with('/');
-        if dir_only && is_existing_file {
-            continue;
-        }
-        let mut pat = pat.trim_end_matches('/');
-        while let Some(rest) = pat.strip_prefix("./") {
-            pat = rest;
-        }
-        if pat.is_empty() {
-            continue;
-        }
-        if pat.starts_with('/') {
-            if norm_path == pat
-                || norm_path
-                    .strip_prefix(pat)
-                    .is_some_and(|rest| rest.starts_with('/'))
-                || crate::core::find_in_files::glob_match(pat, norm_path)
-            {
-                return true;
+    excludes
+        .iter()
+        .any(|raw| path_matches_exclude_pattern(norm_path, file_name, is_existing_file, raw))
+}
+
+fn path_matches_exclude_pattern(
+    norm_path: &str,
+    file_name: Option<&str>,
+    is_file: bool,
+    raw_pat: &str,
+) -> bool {
+    let pat = raw_pat.trim();
+    if pat.is_empty() {
+        return false;
+    }
+    let dir_only = pat.ends_with('/');
+    if dir_only && is_file {
+        return false;
+    }
+    let mut pat = pat.trim_end_matches('/');
+    while let Some(rest) = pat.strip_prefix("./") {
+        pat = rest;
+    }
+    if pat.is_empty() {
+        return false;
+    }
+    if pat.starts_with('/') {
+        norm_path == pat
+            || norm_path
+                .strip_prefix(pat)
+                .is_some_and(|rest| rest.starts_with('/'))
+            || crate::core::find_in_files::glob_match(pat, norm_path)
+    } else if pat.contains('/') {
+        crate::core::find_in_files::glob_match(pat, norm_path.trim_start_matches('/'))
+            || crate::core::find_in_files::glob_match(&format!("*/{pat}"), norm_path)
+    } else {
+        file_name.is_some_and(|name| crate::core::find_in_files::glob_match(pat, name))
+    }
+}
+
+/// Returns a `Vec<bool>` parallel to `patterns` where `true` means the pattern
+/// matched zero files or folders under `include`.
+///
+/// When `include` is empty or the walk hits `max_entries`, returns `false` for
+/// any still-unmatched patterns to avoid false positives on empty lists or huge
+/// directory trees.
+pub fn unmatched_exclude_patterns(
+    include: &[PathBuf],
+    patterns: &[String],
+    max_entries: usize,
+) -> Vec<bool> {
+    if include.is_empty() || patterns.is_empty() {
+        return vec![false; patterns.len()];
+    }
+    let mut matched = vec![false; patterns.len()];
+    let mut remaining = patterns.len();
+
+    let mut check_path = |path: &Path, is_file: bool| -> bool {
+        let path_str = path.to_string_lossy();
+        let norm_path = if path_str == "/" {
+            "/"
+        } else {
+            path_str.trim_end_matches('/')
+        };
+        let file_name = path.file_name().and_then(|n| n.to_str());
+        for (idx, pat) in patterns.iter().enumerate() {
+            if !matched[idx] && path_matches_exclude_pattern(norm_path, file_name, is_file, pat) {
+                matched[idx] = true;
+                remaining -= 1;
             }
-        } else if pat.contains('/') {
-            if crate::core::find_in_files::glob_match(pat, norm_path.trim_start_matches('/'))
-                || crate::core::find_in_files::glob_match(&format!("*/{pat}"), norm_path)
-            {
-                return true;
-            }
-        } else if file_name.is_some_and(|name| crate::core::find_in_files::glob_match(pat, name)) {
-            return true;
+        }
+        remaining == 0
+    };
+
+    let mut dir_stack = Vec::new();
+    for root in include {
+        let Ok(meta) = fs::metadata(root) else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        if check_path(root, !is_dir) {
+            return vec![false; patterns.len()];
+        }
+        if is_dir {
+            dir_stack.push(root.clone());
         }
     }
-    false
+
+    let mut visited = 0usize;
+    let mut truncated = false;
+    while let Some(dir) = dir_stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > max_entries {
+                truncated = true;
+                break;
+            }
+            let entry_path = entry.path();
+            let is_dir = entry.file_type().ok().is_some_and(|ft| ft.is_dir());
+            if check_path(&entry_path, !is_dir) {
+                return vec![false; patterns.len()];
+            }
+            if is_dir {
+                dir_stack.push(entry_path);
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    if truncated {
+        return vec![false; patterns.len()];
+    }
+    matched.into_iter().map(|m| !m).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -2136,6 +2218,45 @@ print("ok")
             0o700
         );
         assert!(differs_from_bundled(&installed, &scripts_dir).is_none());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unmatched_exclude_patterns_detects_zero_matches_and_respects_cap() {
+        let dir = temp_dir("unmatched-excludes");
+        let src = dir.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("main.rs"), b"fn main() {}\n").unwrap();
+        fs::write(dir.join("Cargo.lock"), b"").unwrap();
+
+        let patterns = vec![
+            "*.lock".to_owned(),
+            "src/".to_owned(),
+            "src/*.rs".to_owned(),
+            "main.rs/".to_owned(),
+            "*.py".to_owned(),
+            "missing".to_owned(),
+        ];
+
+        // Empty include list stays neutral (all false).
+        assert_eq!(
+            unmatched_exclude_patterns(&[], &patterns, 1_000),
+            vec![false; patterns.len()]
+        );
+
+        // Matched patterns are false; zero-match patterns (including dir-only
+        // pattern against a file) are true.
+        assert_eq!(
+            unmatched_exclude_patterns(std::slice::from_ref(&dir), &patterns, 1_000),
+            vec![false, false, false, true, true, true]
+        );
+
+        // Hitting the entry cap returns all false (no false-positive warnings).
+        assert_eq!(
+            unmatched_exclude_patterns(std::slice::from_ref(&dir), &patterns, 1),
+            vec![false; patterns.len()]
+        );
 
         fs::remove_dir_all(dir).unwrap();
     }

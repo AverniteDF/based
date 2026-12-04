@@ -3155,6 +3155,8 @@ impl DialogState {
             return;
         }
 
+        let mut pattern_pills: Vec<(String, glib::WeakRef<gtk::Label>)> = Vec::new();
+
         for (idx, entry) in snapshot.exclude.iter().enumerate() {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             row.set_margin_top(4);
@@ -3236,6 +3238,7 @@ impl DialogState {
                 pill.add_css_class("script-path-tag-pill");
                 pill.set_valign(gtk::Align::Center);
                 row.append(&pill);
+                pattern_pills.push((entry.clone(), pill.downgrade()));
             }
 
             let row_idx = snapshot.include.len() + idx;
@@ -3362,6 +3365,37 @@ impl DialogState {
                 }
             }
             list.append(&list_row);
+        }
+
+        if !pattern_pills.is_empty() && !snapshot.include.is_empty() {
+            let include = snapshot.include;
+            let patterns: Vec<String> = pattern_pills.iter().map(|(p, _)| p.clone()).collect();
+            let pills: Vec<glib::WeakRef<gtk::Label>> =
+                pattern_pills.into_iter().map(|(_, w)| w).collect();
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let unmatched = scripts::unmatched_exclude_patterns(&include, &patterns, 50_000);
+                let _ = tx.send(unmatched);
+            });
+            glib::timeout_add_local(Duration::from_millis(20), move || match rx.try_recv() {
+                Ok(unmatched) => {
+                    for (pill_weak, is_unmatched) in pills.iter().zip(unmatched) {
+                        if is_unmatched && let Some(pill) = pill_weak.upgrade() {
+                            pill.add_css_class("script-path-tag-unmatched");
+                            pill.set_tooltip_text(Some("No matches"));
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    if pills.iter().any(|w| w.upgrade().is_some()) {
+                        glib::ControlFlow::Continue
+                    } else {
+                        glib::ControlFlow::Break
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
         }
     }
 

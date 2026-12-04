@@ -29,7 +29,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   placeholder to `Enter path or glob to skip` and the pickers to **− File…** /
   **− Folder…**), green eye / red eye-with-slash row indicators (clickable on
   existing paths to flip Include ↔ Exclude), `glob` / `pattern` tags on
-  non-path exclude entries, inline editing via double-click or right-click → **Edit**, and
+  non-path exclude entries (highlighted yellow with a `No matches` tooltip
+  when a pattern matches no included files or folders), inline editing via double-click or right-click → **Edit**, and
   `BASED_INPUT_<ID>_EXCLUDE`. The bundled `prompt-packer.py`,
   `coding-project-report.py`, and `create-archive.sh` scripts now use this
   unified widget instead of a separate **Exclude Patterns** field and support

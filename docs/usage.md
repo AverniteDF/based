@@ -1300,7 +1300,9 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   entry placeholder to `Enter path or glob to skip` and the pickers to
   **− File…** / **− Folder…**, shows a green eye / red eye-with-slash icon
   beside **×** on each row that clicks to flip path rows between Include and
-  Exclude, labels glob/pattern entries with a `glob` or `pattern` tag, and offers **Edit** and
+  Exclude, labels glob/pattern entries with a `glob` or `pattern` tag (shown in
+  yellow with a `No matches` tooltip when it matches no included files or
+  folders), and offers **Edit** and
   **Copy pattern** on them), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`),
