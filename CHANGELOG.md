@@ -16,9 +16,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   packed LLM chat prompts. Run Script also automatically hides any form section
   whose fields are all hidden and that has no visible section diagnostic.
 
-- Run Script `slider` controls now use **Up**/**Down** arrow keys to navigate
-  focus to adjacent form fields instead of adjusting the slider's value
-  (**Left**/**Right** continue to adjust the value).
+- Run Script `slider` and `int` controls now use **Up**/**Down** arrow keys to
+  navigate focus to adjacent form fields instead of adjusting their values
+  (**Left**/**Right** continue to adjust sliders; `int` fields restrict input to
+  digits plus a leading `-` when `min < 0`, and step by ±1 on **+**/**-** when
+  `min >= 0`), and `multiline` / `list` text boxes move focus out on
+  **Up**/**Down** when the cursor is on the first or last visual line with no
+  selection.
 
 - Run Script `paths` (**Files and Folders**) widgets now support full keyboard
   navigation: focusable rows, **Up**/**Down** traversal between rows, the bottom

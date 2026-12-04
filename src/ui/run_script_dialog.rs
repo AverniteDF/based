@@ -885,6 +885,18 @@ enum PathRowColumn {
     Remove,
 }
 
+fn is_valid_int_input(text: &str, allow_negative: bool) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let digits = if allow_negative {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn has_nav_modifier(state: gtk::gdk::ModifierType) -> bool {
     !(state
         & (gtk::gdk::ModifierType::SHIFT_MASK
@@ -2434,6 +2446,53 @@ impl DialogState {
                     .build();
                 scroll.add_css_class("script-text-frame");
                 buffer.connect_changed(move |_| changed());
+                {
+                    let key_ctl = gtk::EventControllerKey::new();
+                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
+                    let weak = Rc::downgrade(self);
+                    let view_weak = view.downgrade();
+                    let container_weak = container.downgrade();
+                    key_ctl.connect_key_pressed(move |_, key, _, state| {
+                        if has_nav_modifier(state) {
+                            return glib::Propagation::Proceed;
+                        }
+                        let forward = match key {
+                            gtk::gdk::Key::Up => false,
+                            gtk::gdk::Key::Down => true,
+                            _ => return glib::Propagation::Proceed,
+                        };
+                        let (Some(this), Some(view), Some(container)) = (
+                            weak.upgrade(),
+                            view_weak.upgrade(),
+                            container_weak.upgrade(),
+                        ) else {
+                            return glib::Propagation::Proceed;
+                        };
+                        let buf = view.buffer();
+                        if buf.has_selection() {
+                            return glib::Propagation::Proceed;
+                        }
+                        let mut probe = buf.iter_at_mark(&buf.get_insert());
+                        let at_boundary = if forward {
+                            view.forward_display_line_end(&mut probe);
+                            probe.is_end()
+                        } else {
+                            view.backward_display_line_start(&mut probe);
+                            probe.is_start()
+                        };
+                        if !at_boundary {
+                            return glib::Propagation::Proceed;
+                        }
+                        if this.focus_adjacent_field(&container, forward) {
+                            return glib::Propagation::Stop;
+                        }
+                        if forward && this.focus_footer() {
+                            return glib::Propagation::Stop;
+                        }
+                        glib::Propagation::Proceed
+                    });
+                    view.add_controller(key_ctl);
+                }
                 container.append(&scroll);
                 if let Some(ref ph) = spec.placeholder {
                     let ph_label = gtk::Label::new(Some(ph));
@@ -2460,10 +2519,88 @@ impl DialogState {
                 let adj = gtk::Adjustment::new(initial, lo as f64, hi as f64, 1.0, 10.0, 0.0);
                 let spin = gtk::SpinButton::new(Some(&adj), 1.0, 0);
                 spin.set_halign(gtk::Align::Start);
+                spin.set_numeric(true);
                 if invalid_saved.borrow().is_some()
                     && let Some(text) = saved_text
                 {
                     spin.set_text(text);
+                }
+                if let Some(delegate) = spin.delegate() {
+                    let allow_negative = lo < 0;
+                    delegate.connect_insert_text(move |editable, new_text, position| {
+                        let existing = editable.text();
+                        let chars: Vec<char> = existing.chars().collect();
+                        let (del_start, del_end) = editable
+                            .selection_bounds()
+                            .map(|(a, b)| {
+                                let a = (a.max(0) as usize).min(chars.len());
+                                let b = (b.max(0) as usize).min(chars.len());
+                                (a.min(b), a.max(b))
+                            })
+                            .unwrap_or_else(|| {
+                                let pos = ((*position).max(0) as usize).min(chars.len());
+                                (pos, pos)
+                            });
+                        let mut result = String::with_capacity(existing.len() + new_text.len());
+                        for &ch in &chars[..del_start] {
+                            result.push(ch);
+                        }
+                        result.push_str(new_text);
+                        for &ch in &chars[del_end..] {
+                            result.push(ch);
+                        }
+                        if !is_valid_int_input(&result, allow_negative) {
+                            editable.stop_signal_emission_by_name("insert-text");
+                        }
+                    });
+                }
+                {
+                    let key_ctl = gtk::EventControllerKey::new();
+                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
+                    let weak = Rc::downgrade(self);
+                    let spin_weak = spin.downgrade();
+                    let container_weak = container.downgrade();
+                    let allow_sign_step = lo >= 0;
+                    key_ctl.connect_key_pressed(move |_, key, _, state| {
+                        let cmd_mods = state
+                            & (gtk::gdk::ModifierType::CONTROL_MASK
+                                | gtk::gdk::ModifierType::ALT_MASK
+                                | gtk::gdk::ModifierType::SUPER_MASK);
+                        if allow_sign_step && cmd_mods.is_empty() {
+                            match key {
+                                gtk::gdk::Key::plus | gtk::gdk::Key::KP_Add => {
+                                    if let Some(spin) = spin_weak.upgrade() {
+                                        spin.spin(gtk::SpinType::StepForward, 1.0);
+                                    }
+                                    return glib::Propagation::Stop;
+                                }
+                                gtk::gdk::Key::minus | gtk::gdk::Key::KP_Subtract => {
+                                    if let Some(spin) = spin_weak.upgrade() {
+                                        spin.spin(gtk::SpinType::StepBackward, 1.0);
+                                    }
+                                    return glib::Propagation::Stop;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if has_nav_modifier(state) {
+                            return glib::Propagation::Proceed;
+                        }
+                        let forward = match key {
+                            gtk::gdk::Key::Up => false,
+                            gtk::gdk::Key::Down => true,
+                            _ => return glib::Propagation::Proceed,
+                        };
+                        if let (Some(this), Some(container)) =
+                            (weak.upgrade(), container_weak.upgrade())
+                            && !this.focus_adjacent_field(&container, forward)
+                            && forward
+                        {
+                            this.focus_footer();
+                        }
+                        glib::Propagation::Stop
+                    });
+                    spin.add_controller(key_ctl);
                 }
                 spin.connect_changed(move |_| changed());
                 crate::ui::disable_scroll_wheel(&spin);
@@ -2573,20 +2710,44 @@ impl DialogState {
                     let key_ctl = gtk::EventControllerKey::new();
                     key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
                     let weak = Rc::downgrade(self);
+                    let scale_weak = scale.downgrade();
                     let container_weak = container.downgrade();
                     key_ctl.connect_key_pressed(move |_, key, _, state| {
-                        if has_nav_modifier(state) {
-                            return glib::Propagation::Proceed;
-                        }
                         let forward = match key {
                             gtk::gdk::Key::Up => false,
                             gtk::gdk::Key::Down => true,
                             _ => return glib::Propagation::Proceed,
                         };
+                        let mods = state
+                            & (gtk::gdk::ModifierType::SHIFT_MASK
+                                | gtk::gdk::ModifierType::CONTROL_MASK
+                                | gtk::gdk::ModifierType::ALT_MASK
+                                | gtk::gdk::ModifierType::SUPER_MASK);
+                        if mods == gtk::gdk::ModifierType::CONTROL_MASK {
+                            if let Some(scroll) = scale_weak
+                                .upgrade()
+                                .and_then(|s| s.ancestor(gtk::ScrolledWindow::static_type()))
+                                .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+                            {
+                                let scroll_type = if forward {
+                                    gtk::ScrollType::StepForward
+                                } else {
+                                    gtk::ScrollType::StepBackward
+                                };
+                                let _ = scroll
+                                    .emit_by_name::<bool>("scroll-child", &[&scroll_type, &false]);
+                            }
+                            return glib::Propagation::Stop;
+                        }
+                        if !mods.is_empty() {
+                            return glib::Propagation::Proceed;
+                        }
                         if let (Some(this), Some(container)) =
                             (weak.upgrade(), container_weak.upgrade())
+                            && !this.focus_adjacent_field(&container, forward)
+                            && forward
                         {
-                            this.focus_adjacent_field(&container, forward);
+                            this.focus_footer();
                         }
                         glib::Propagation::Stop
                     });
@@ -3863,6 +4024,18 @@ impl DialogState {
         moved
     }
 
+    fn focus_footer(&self) -> bool {
+        if self.bwrap_ok && self.sandbox_dropdown.is_visible() {
+            grab_keyboard_focus(&self.sandbox_dropdown);
+            return true;
+        }
+        if self.run_button.is_sensitive() {
+            grab_keyboard_focus(&self.run_button);
+            return true;
+        }
+        false
+    }
+
     fn initial_folder(&self) -> PathBuf {
         self.current_dir
             .clone()
@@ -5112,5 +5285,23 @@ mod tests {
             format_bool_label_markup("**One** and **Two**"),
             "<b>One</b> and <b>Two</b>"
         );
+    }
+
+    #[test]
+    fn is_valid_int_input_respects_sign_and_digits() {
+        use super::is_valid_int_input;
+        assert!(is_valid_int_input("", false));
+        assert!(is_valid_int_input("1500", false));
+        assert!(!is_valid_int_input("-1", false));
+        assert!(!is_valid_int_input("+1", false));
+        assert!(!is_valid_int_input("12a", false));
+        assert!(!is_valid_int_input("1.5", false));
+
+        assert!(is_valid_int_input("", true));
+        assert!(is_valid_int_input("-", true));
+        assert!(is_valid_int_input("-42", true));
+        assert!(!is_valid_int_input("--42", true));
+        assert!(!is_valid_int_input("4-2", true));
+        assert!(!is_valid_int_input("+42", true));
     }
 }

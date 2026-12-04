@@ -1282,7 +1282,10 @@ easier to scan. Labels directly below a separator use the regular spacing.
 
 Each `[field.<id>]` section defines one input widget in declaration order:
 
-- `type` (required): `text`, `multiline`, `int`, `bool`, `choice`, `slider`
+- `type` (required): `text`, `multiline` (**Up**/**Down** on the first or last
+  visual line moves focus to adjacent form fields), `int` (digits only, plus
+  leading `-` when `min < 0`; **+**/**-** steps by 1 when `min >= 0`;
+  **Up**/**Down** moves focus to adjacent fields), `bool`, `choice`, `slider`
   (stepped scale with its current value displayed below the track; **Left**/**Right**
   adjusts the value while **Up**/**Down** moves focus to adjacent form fields), `file`,
   `dir`, `paths` (multi-path
