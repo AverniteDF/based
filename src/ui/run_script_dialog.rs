@@ -861,6 +861,23 @@ impl PathFilterState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExcludeEntryKind {
+    Path,
+    Glob,
+    Pattern,
+}
+
+fn classify_exclude_entry(entry: &str) -> ExcludeEntryKind {
+    if entry.contains('*') || entry.contains('?') || entry.contains('[') {
+        ExcludeEntryKind::Glob
+    } else if Path::new(entry).is_absolute() {
+        ExcludeEntryKind::Path
+    } else {
+        ExcludeEntryKind::Pattern
+    }
+}
+
 enum FieldWidget {
     Text(gtk::Entry),
     Multiline(gtk::TextBuffer),
@@ -2793,12 +2810,51 @@ impl DialogState {
             row.set_margin_start(8);
             row.set_margin_end(4);
 
-            let label = gtk::Label::new(Some(&display_path(path, &home)));
+            let display_text = display_path(path, &home);
+            let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            slot.set_hexpand(true);
+            let label = gtk::Label::new(Some(&display_text));
             label.set_xalign(0.0);
             label.set_hexpand(true);
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             label.set_tooltip_text(Some(&path.display().to_string()));
-            row.append(&label);
+            slot.append(&label);
+            row.append(&slot);
+
+            let start_edit: Rc<dyn Fn()> = {
+                let weak = Rc::downgrade(self);
+                let paths_ref = paths.clone();
+                let list_ref = list.clone();
+                let slot = slot.clone();
+                let label = label.clone();
+                let initial_text = display_text.clone();
+                Rc::new(move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.begin_inline_path_edit(
+                            &slot,
+                            &label,
+                            &initial_text,
+                            &paths_ref,
+                            &list_ref,
+                            idx,
+                            false,
+                            supports_excludes,
+                        );
+                    }
+                })
+            };
+            {
+                let dbl_click = gtk::GestureClick::new();
+                dbl_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+                let start_edit = start_edit.clone();
+                dbl_click.connect_pressed(move |gesture, n_press, _, _| {
+                    if n_press == 2 {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        start_edit();
+                    }
+                });
+                slot.add_controller(dbl_click);
+            }
 
             if supports_excludes {
                 let toggle = gtk::Button::from_icon_name("view-reveal-symbolic");
@@ -2857,10 +2913,12 @@ impl DialogState {
 
             {
                 let weak = Rc::downgrade(self);
-                crate::ui::attach_copy_path_menu(
+                let start_edit = start_edit.clone();
+                crate::ui::attach_editable_copy_path_menu(
                     &list_row,
                     path.clone(),
                     path.is_dir(),
+                    move || start_edit(),
                     move |kind| {
                         if let Some(this) = weak.upgrade() {
                             let t = toast::new(ToastKind::Success, kind.toast_message());
@@ -2877,7 +2935,6 @@ impl DialogState {
             return;
         }
 
-        let base_dir = self.initial_folder();
         for (idx, entry) in snapshot.exclude.iter().enumerate() {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             row.set_margin_top(4);
@@ -2885,8 +2942,10 @@ impl DialogState {
             row.set_margin_start(8);
             row.set_margin_end(4);
 
+            let kind = classify_exclude_entry(entry);
+            let is_concrete_path = kind == ExcludeEntryKind::Path;
             let entry_path = Path::new(entry);
-            let resolved_existing = if entry_path.is_absolute() {
+            let resolved_existing = if is_concrete_path {
                 entry_path
                     .canonicalize()
                     .ok()
@@ -2894,27 +2953,72 @@ impl DialogState {
             } else {
                 None
             };
-            let display_text = if entry_path.is_absolute() {
+            let display_text = if is_concrete_path {
                 display_path(entry_path, &home)
             } else {
                 entry.clone()
             };
+
+            let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            slot.set_hexpand(true);
             let label = gtk::Label::new(Some(&display_text));
             label.set_xalign(0.0);
             label.set_hexpand(true);
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             label.add_css_class("script-path-excluded-label");
-            if entry_path.is_absolute() {
+            if is_concrete_path {
                 label.set_tooltip_text(Some(entry));
-            } else {
-                label.set_tooltip_text(Some(&format!("Exclude pattern: {entry}")));
             }
-            row.append(&label);
+            slot.append(&label);
+            row.append(&slot);
 
-            let toggle_target = resolved_existing
-                .clone()
-                .or_else(|| resolve_existing_path(entry, &base_dir, &home));
-            if let Some(target_path) = toggle_target {
+            let start_edit: Rc<dyn Fn()> = {
+                let weak = Rc::downgrade(self);
+                let paths_ref = paths.clone();
+                let list_ref = list.clone();
+                let slot = slot.clone();
+                let label = label.clone();
+                let initial_text = display_text.clone();
+                Rc::new(move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.begin_inline_path_edit(
+                            &slot,
+                            &label,
+                            &initial_text,
+                            &paths_ref,
+                            &list_ref,
+                            idx,
+                            true,
+                            true,
+                        );
+                    }
+                })
+            };
+            {
+                let dbl_click = gtk::GestureClick::new();
+                dbl_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+                let start_edit = start_edit.clone();
+                dbl_click.connect_pressed(move |gesture, n_press, _, _| {
+                    if n_press == 2 {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        start_edit();
+                    }
+                });
+                slot.add_controller(dbl_click);
+            }
+
+            if let Some(tag_text) = match kind {
+                ExcludeEntryKind::Glob => Some("glob"),
+                ExcludeEntryKind::Pattern => Some("pattern"),
+                ExcludeEntryKind::Path => None,
+            } {
+                let pill = gtk::Label::new(Some(tag_text));
+                pill.add_css_class("script-path-tag-pill");
+                pill.set_valign(gtk::Align::Center);
+                row.append(&pill);
+            }
+
+            if let Some(target_path) = resolved_existing.clone() {
                 let toggle = gtk::Button::from_icon_name("view-conceal-symbolic");
                 toggle.add_css_class("flat");
                 toggle.add_css_class("script-path-exclude-icon");
@@ -2976,11 +3080,17 @@ impl DialogState {
 
             {
                 let weak = Rc::downgrade(self);
-                if let Some(existing_path) = resolved_existing {
-                    crate::ui::attach_copy_path_menu(
+                let start_edit = start_edit.clone();
+                if is_concrete_path {
+                    let path_for_menu = resolved_existing
+                        .clone()
+                        .unwrap_or_else(|| entry_path.to_path_buf());
+                    let is_dir = path_for_menu.is_dir();
+                    crate::ui::attach_editable_copy_path_menu(
                         &list_row,
-                        existing_path.clone(),
-                        existing_path.is_dir(),
+                        path_for_menu,
+                        is_dir,
+                        move || start_edit(),
                         move |kind| {
                             if let Some(this) = weak.upgrade() {
                                 let t = toast::new(ToastKind::Success, kind.toast_message());
@@ -2994,6 +3104,7 @@ impl DialogState {
                         &list_row,
                         "Copy pattern",
                         entry.clone(),
+                        move || start_edit(),
                         move || {
                             if let Some(this) = weak.upgrade() {
                                 let t = toast::new(ToastKind::Success, "Pattern copied");
@@ -3005,6 +3116,238 @@ impl DialogState {
                 }
             }
             list.append(&list_row);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn begin_inline_path_edit(
+        self: &Rc<Self>,
+        slot: &gtk::Box,
+        label: &gtk::Label,
+        initial_text: &str,
+        paths: &Rc<RefCell<PathFilterState>>,
+        list: &gtk::ListBox,
+        idx: usize,
+        is_exclude: bool,
+        supports_excludes: bool,
+    ) {
+        if !label.is_visible() {
+            return;
+        }
+        label.set_visible(false);
+        let entry = gtk::Entry::new();
+        entry.set_hexpand(true);
+        entry.set_text(initial_text);
+        slot.append(&entry);
+        entry.grab_focus();
+        entry.select_region(0, -1);
+
+        let done = Rc::new(Cell::new(false));
+        let cancel: Rc<dyn Fn()> = {
+            let done = done.clone();
+            let slot_weak = slot.downgrade();
+            let entry_weak = entry.downgrade();
+            let label_weak = label.downgrade();
+            Rc::new(move || {
+                if done.replace(true) {
+                    return;
+                }
+                let slot_weak = slot_weak.clone();
+                let entry_weak = entry_weak.clone();
+                let label_weak = label_weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let (Some(slot), Some(entry)) = (slot_weak.upgrade(), entry_weak.upgrade())
+                        && entry.parent().as_ref() == Some(slot.upcast_ref::<gtk::Widget>())
+                    {
+                        entry.select_region(0, 0);
+                        slot.remove(&entry);
+                    }
+                    if let Some(label) = label_weak.upgrade() {
+                        label.set_visible(true);
+                    }
+                });
+            })
+        };
+
+        {
+            let outside_click = gtk::GestureClick::new();
+            outside_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            outside_click.set_button(0);
+            let dialog_weak = self.dialog.downgrade();
+            let entry_weak = entry.downgrade();
+            let cancel = cancel.clone();
+            outside_click.connect_pressed(move |_, _, x, y| {
+                let (Some(dialog), Some(entry)) = (dialog_weak.upgrade(), entry_weak.upgrade())
+                else {
+                    return;
+                };
+                let entry_widget = entry.upcast_ref::<gtk::Widget>();
+                let inside = dialog
+                    .pick(x, y, gtk::PickFlags::DEFAULT)
+                    .is_some_and(|picked| {
+                        &picked == entry_widget || picked.is_ancestor(entry_widget)
+                    });
+                if !inside {
+                    cancel();
+                }
+            });
+            self.dialog.add_controller(outside_click.clone());
+            let dialog_weak = self.dialog.downgrade();
+            entry.connect_destroy(move |_| {
+                if let Some(dialog) = dialog_weak.upgrade() {
+                    dialog.remove_controller(&outside_click);
+                }
+            });
+        }
+
+        {
+            let key_ctl = gtk::EventControllerKey::new();
+            let cancel = cancel.clone();
+            key_ctl.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    cancel();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            entry.add_controller(key_ctl);
+        }
+
+        {
+            let focus_ctl = gtk::EventControllerFocus::new();
+            let cancel = cancel.clone();
+            focus_ctl.connect_leave(move |_| {
+                cancel();
+            });
+            entry.add_controller(focus_ctl);
+        }
+
+        {
+            let weak = Rc::downgrade(self);
+            let paths = paths.clone();
+            let list = list.clone();
+            let done = done.clone();
+            let cancel = cancel.clone();
+            let flash_gen = Rc::new(Cell::new(0u64));
+            entry.connect_activate(move |entry| {
+                if done.get() {
+                    return;
+                }
+                let Some(this) = weak.upgrade() else {
+                    cancel();
+                    return;
+                };
+                let text = entry.text();
+                if text.trim().is_empty() {
+                    cancel();
+                    return;
+                }
+                let home = glib::home_dir();
+                if is_exclude {
+                    let Some(new_entry) = normalize_exclude_entry(text.as_str(), &home) else {
+                        cancel();
+                        return;
+                    };
+                    let outcome = {
+                        let mut state = paths.borrow_mut();
+                        if idx >= state.exclude.len() || state.exclude[idx] == new_entry {
+                            Err(None)
+                        } else if let Some(dup) = state
+                            .exclude
+                            .iter()
+                            .enumerate()
+                            .find(|&(i, e)| i != idx && e == &new_entry)
+                            .map(|(i, _)| state.include.len() + i)
+                        {
+                            Err(Some(dup))
+                        } else {
+                            let new_path = Path::new(&new_entry);
+                            state.include.retain(|p| p != new_path);
+                            state.exclude[idx] = new_entry;
+                            Ok(())
+                        }
+                    };
+                    match outcome {
+                        Ok(()) => {
+                            done.set(true);
+                            let weak = Rc::downgrade(&this);
+                            let paths = paths.clone();
+                            let list = list.clone();
+                            glib::idle_add_local_once(move || {
+                                if let Some(this) = weak.upgrade() {
+                                    this.rebuild_paths_list(&paths, &list, true);
+                                    this.paths_changed(&paths);
+                                }
+                            });
+                        }
+                        Err(Some(dup_row)) => {
+                            cancel();
+                            if let Some(row) = list.row_at_index(dup_row as i32) {
+                                this.flash_duplicate_path_row(&row);
+                            }
+                        }
+                        Err(None) => cancel(),
+                    }
+                } else {
+                    let base_dir = this.initial_folder();
+                    let Some(resolved) = resolve_existing_path(text.as_str(), &base_dir, &home)
+                    else {
+                        entry.add_css_class("based-open-location-error");
+                        let generation = flash_gen.get().wrapping_add(1);
+                        flash_gen.set(generation);
+                        let entry_weak = entry.downgrade();
+                        let flash_ref = flash_gen.clone();
+                        glib::timeout_add_local_once(Duration::from_secs(1), move || {
+                            if flash_ref.get() == generation
+                                && let Some(entry) = entry_weak.upgrade()
+                            {
+                                entry.remove_css_class("based-open-location-error");
+                            }
+                        });
+                        return;
+                    };
+                    let outcome = {
+                        let mut state = paths.borrow_mut();
+                        if idx >= state.include.len() || state.include[idx] == resolved {
+                            Err(None)
+                        } else if let Some(dup) = state
+                            .include
+                            .iter()
+                            .enumerate()
+                            .find(|&(i, p)| i != idx && p == &resolved)
+                            .map(|(i, _)| i)
+                        {
+                            Err(Some(dup))
+                        } else {
+                            let resolved_str = resolved.to_string_lossy();
+                            state.exclude.retain(|e| e != resolved_str.as_ref());
+                            state.include[idx] = resolved;
+                            Ok(())
+                        }
+                    };
+                    match outcome {
+                        Ok(()) => {
+                            done.set(true);
+                            let weak = Rc::downgrade(&this);
+                            let paths = paths.clone();
+                            let list = list.clone();
+                            glib::idle_add_local_once(move || {
+                                if let Some(this) = weak.upgrade() {
+                                    this.rebuild_paths_list(&paths, &list, supports_excludes);
+                                    this.paths_changed(&paths);
+                                }
+                            });
+                        }
+                        Err(Some(dup_row)) => {
+                            cancel();
+                            if let Some(row) = list.row_at_index(dup_row as i32) {
+                                this.flash_duplicate_path_row(&row);
+                            }
+                        }
+                        Err(None) => cancel(),
+                    }
+                }
+            });
         }
     }
 

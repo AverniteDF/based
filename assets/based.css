@@ -222,6 +222,15 @@ label.script-path-excluded-label {
     opacity: 0.78;
 }
 
+label.script-path-tag-pill {
+    font-size: 0.75em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    background-color: transparent;
+    opacity: 0.72;
+}
+
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }

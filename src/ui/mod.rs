@@ -226,50 +226,188 @@ pub(crate) fn attach_copy_path_menu(
     widget.add_controller(right_click);
 }
 
-/// Attach a right-click single-item copy menu (e.g. `Copy pattern`) to `widget`.
-pub(crate) fn attach_copy_text_menu(
+/// Attach a right-click `Edit` + `Copy file/folder name` + `Copy full path` menu to `widget`.
+pub(crate) fn attach_editable_copy_path_menu(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
-    label: &'static str,
-    text: String,
-    on_copied: impl Fn() + 'static,
+    path: std::path::PathBuf,
+    is_dir: bool,
+    on_edit: impl Fn() + 'static,
+    on_copied: impl Fn(CopyPathKind) + 'static,
 ) {
     use gtk::prelude::*;
+    use gtk::{gio, glib};
     use std::rc::Rc;
 
     let right_click = gtk::GestureClick::new();
     right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
     let widget_weak = widget.as_ref().downgrade();
+    let on_edit = Rc::new(on_edit);
     let on_copied = Rc::new(on_copied);
     right_click.connect_pressed(move |gesture, _, x, y| {
         let Some(target) = widget_weak.upgrade() else {
             return;
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        let popover = gtk::Popover::new();
+
+        let name_kind = if is_dir {
+            CopyPathKind::FolderName
+        } else {
+            CopyPathKind::FileName
+        };
+        let name_label = if is_dir {
+            "Copy folder name"
+        } else {
+            "Copy file name"
+        };
+        let name_text = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let full_text = path.display().to_string();
+
+        let saved_tooltips = suppress_subtree_tooltips(&target);
+
+        let menu = gio::Menu::new();
+        let edit_section = gio::Menu::new();
+        edit_section.append(Some("Edit"), Some("path.edit"));
+        menu.append_section(None, &edit_section);
+
+        let copy = gio::Menu::new();
+        copy.append(Some(name_label), Some("path.copy-name"));
+        copy.append(Some("Copy full path"), Some("path.copy-full-path"));
+        menu.append_section(None, &copy);
+
+        let actions = gio::SimpleActionGroup::new();
+        let display = target.display();
+        {
+            let edit_action = gio::SimpleAction::new("edit", None);
+            let on_edit = on_edit.clone();
+            edit_action.connect_activate(move |_, _| {
+                let on_edit = on_edit.clone();
+                glib::idle_add_local_once(move || {
+                    on_edit();
+                });
+            });
+            actions.add_action(&edit_action);
+        }
+        {
+            let copy_name = gio::SimpleAction::new("copy-name", None);
+            let display = display.clone();
+            let on_copied = on_copied.clone();
+            copy_name.connect_activate(move |_, _| {
+                display.clipboard().set_text(&name_text);
+                on_copied(name_kind);
+            });
+            actions.add_action(&copy_name);
+        }
+        {
+            let copy_full = gio::SimpleAction::new("copy-full-path", None);
+            let on_copied = on_copied.clone();
+            copy_full.connect_activate(move |_, _| {
+                display.clipboard().set_text(&full_text);
+                on_copied(CopyPathKind::FullPath);
+            });
+            actions.add_action(&copy_full);
+        }
+
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.insert_action_group("path", Some(&actions));
         popover.set_parent(&target);
         popover.set_has_arrow(false);
+        popover.set_autohide(true);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.add_css_class("menu");
-        popover.connect_closed(|p| p.unparent());
-
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let btn = gtk::Button::with_label(label);
-        btn.add_css_class("flat");
-        if let Some(child) = btn.child().and_downcast::<gtk::Label>() {
-            child.set_xalign(0.0);
-        }
-        let popover_weak = popover.downgrade();
-        let text = text.clone();
-        let cb = on_copied.clone();
-        btn.connect_clicked(move |b| {
-            b.display().clipboard().set_text(&text);
-            cb();
-            if let Some(p) = popover_weak.upgrade() {
-                p.popdown();
+        popover.connect_closed(move |pop| {
+            for (w_weak, prev_text) in &saved_tooltips {
+                if let Some(w) = w_weak.upgrade() {
+                    if let Some(prev) = prev_text {
+                        w.set_tooltip_text(Some(prev.as_str()));
+                    } else {
+                        w.set_has_tooltip(true);
+                    }
+                }
             }
+            let pop_weak = pop.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.unparent();
+                }
+            });
         });
-        box_.append(&btn);
-        popover.set_child(Some(&box_));
+        popover.popup();
+    });
+    widget.add_controller(right_click);
+}
+
+/// Attach a right-click `Edit` + single-item copy menu (e.g. `Copy pattern`) to `widget`.
+pub(crate) fn attach_copy_text_menu(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    label: &'static str,
+    text: String,
+    on_edit: impl Fn() + 'static,
+    on_copied: impl Fn() + 'static,
+) {
+    use gtk::prelude::*;
+    use gtk::{gio, glib};
+    use std::rc::Rc;
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let on_edit = Rc::new(on_edit);
+    let on_copied = Rc::new(on_copied);
+    right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+
+        let menu = gio::Menu::new();
+        let edit_section = gio::Menu::new();
+        edit_section.append(Some("Edit"), Some("item.edit"));
+        menu.append_section(None, &edit_section);
+
+        let copy_section = gio::Menu::new();
+        copy_section.append(Some(label), Some("item.copy"));
+        menu.append_section(None, &copy_section);
+
+        let actions = gio::SimpleActionGroup::new();
+        let display = target.display();
+        {
+            let edit_action = gio::SimpleAction::new("edit", None);
+            let on_edit = on_edit.clone();
+            edit_action.connect_activate(move |_, _| {
+                let on_edit = on_edit.clone();
+                glib::idle_add_local_once(move || {
+                    on_edit();
+                });
+            });
+            actions.add_action(&edit_action);
+        }
+        {
+            let copy_action = gio::SimpleAction::new("copy", None);
+            let text = text.clone();
+            let on_copied = on_copied.clone();
+            copy_action.connect_activate(move |_, _| {
+                display.clipboard().set_text(&text);
+                on_copied();
+            });
+            actions.add_action(&copy_action);
+        }
+
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.insert_action_group("item", Some(&actions));
+        popover.set_parent(&target);
+        popover.set_has_arrow(false);
+        popover.set_autohide(true);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|pop| {
+            let pop_weak = pop.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.unparent();
+                }
+            });
+        });
         popover.popup();
     });
     widget.add_controller(right_click);

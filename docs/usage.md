@@ -1281,7 +1281,8 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   picker with a path entry — press **Enter** to add an existing file or folder,
   expanding `~` and resolving relative paths from the current document's folder,
   open Folder Sidebar root, or home; trying to add a path already in the list
-  flashes that row green; right-click any listed row for **Copy file/folder
+  flashes that row green; double-click any listed row or right-click → **Edit**
+  to edit it in place, and right-click a path row for **Copy file/folder
   name** and **Copy full path** —
   plus **+ File…** and
   **+ Folder…** buttons; when the field sets `excludes = true` or
@@ -1289,7 +1290,8 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   entry placeholder to `Enter path or glob to skip` and the pickers to
   **− File…** / **− Folder…**, shows a green eye / red eye-with-slash icon
   beside **×** on each row that clicks to flip path rows between Include and
-  Exclude, and offers **Copy pattern** on glob rows), or `list` (newline- or
+  Exclude, labels glob/pattern entries with a `glob` or `pattern` tag, and offers **Edit** and
+  **Copy pattern** on them), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`),
   `writable` (`true`/`false`, for `dir` fields checked against the allowed
