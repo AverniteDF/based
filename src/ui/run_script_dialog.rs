@@ -2569,6 +2569,30 @@ impl DialogState {
                     changed();
                 });
 
+                {
+                    let key_ctl = gtk::EventControllerKey::new();
+                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
+                    let weak = Rc::downgrade(self);
+                    let container_weak = container.downgrade();
+                    key_ctl.connect_key_pressed(move |_, key, _, state| {
+                        if has_nav_modifier(state) {
+                            return glib::Propagation::Proceed;
+                        }
+                        let forward = match key {
+                            gtk::gdk::Key::Up => false,
+                            gtk::gdk::Key::Down => true,
+                            _ => return glib::Propagation::Proceed,
+                        };
+                        if let (Some(this), Some(container)) =
+                            (weak.upgrade(), container_weak.upgrade())
+                        {
+                            this.focus_adjacent_field(&container, forward);
+                        }
+                        glib::Propagation::Stop
+                    });
+                    scale.add_controller(key_ctl);
+                }
+
                 container.append(&scale);
                 container.append(&value_label);
                 FieldWidget::Slider {

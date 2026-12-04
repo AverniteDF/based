@@ -10,11 +10,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - `coding-project-report.py` now includes an **Add project files as inline
-  attachments** toggle (checked by default) to switch between classic packed
-  LLM chat prompts and agentic workspace prompts (omitting file attachments,
-  hiding **Files and Folders** and **Source Options**, and showing a character/token
-  summary toast). Run Script also automatically hides any form section whose
-  fields are all hidden and that has no visible section diagnostic.
+  attachments** toggle (unchecked by default) to switch between agentic
+  workspace prompts (omitting file attachments, hiding **Files and Folders** and
+  **Source Options**, and showing a character/token summary toast) and classic
+  packed LLM chat prompts. Run Script also automatically hides any form section
+  whose fields are all hidden and that has no visible section diagnostic.
+
+- Run Script `slider` controls now use **Up**/**Down** arrow keys to navigate
+  focus to adjacent form fields instead of adjusting the slider's value
+  (**Left**/**Right** continue to adjust the value).
 
 - Run Script `paths` (**Files and Folders**) widgets now support full keyboard
   navigation: focusable rows, **Up**/**Down** traversal between rows, the bottom

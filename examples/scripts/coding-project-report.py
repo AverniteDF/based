@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # --- based-script ---
 # name = Coding Project Report
-# description = Prepare a project review prompt from selected files and review goals.
+# description = Prepare a project review prompt tailored to specific goals.
 # sandbox = read-only
 # output_ext = md
 #
@@ -11,7 +11,7 @@
 # [field.inline_attachments]
 # type = bool
 # label = Add project files as inline attachments
-# default = true
+# default = false
 #
 # [field.paths]
 # label = Files and Folders
@@ -363,10 +363,11 @@ def main():
         action="store_true",
         help="pass --quiet to Prompt Packer to suppress its stderr summary",
     )
+    env_inline = os.environ.get("BASED_INPUT_INLINE_ATTACHMENTS")
     parser.add_argument(
         "--inline-attachments",
         action=argparse.BooleanOptionalAction,
-        default=based_input("inline_attachments", "1") == "1",
+        default=None if env_inline is None else env_inline == "1",
         help="pack selected project files as inline attachments (disable for agentic workspace prompts)",
     )
     parser.add_argument(
@@ -376,6 +377,8 @@ def main():
     )
     parser.add_argument("paths", nargs="*", metavar="PATH", help="files and/or folders to include")
     args = parser.parse_args()
+    if args.inline_attachments is None:
+        args.inline_attachments = bool(args.paths)
 
     focuses = [spec for field, spec in FOCUSES.items() if getattr(args, field)]
     if not focuses:

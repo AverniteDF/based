@@ -1200,12 +1200,13 @@ The repository includes these example scripts under `examples/scripts/`:
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `coding-project-report.py` — prepares a Markdown prompt for a project review.
-  By default, **Add project files as inline attachments** is checked so the
-  script packs your selected files via Prompt Packer for classic LLM chat
-  sessions; unchecking it hides **Files and Folders** and **Source Options** and
-  generates an agentic workspace prompt (instructing the agent to inspect the
-  repository directly without modifying files or running destructive commands)
-  without invoking Prompt Packer. Choose one or more focuses (**Restructuring**,
+  By default, **Add project files as inline attachments** is unchecked, hiding
+  **Files and Folders** and **Source Options** and generating an agentic
+  workspace prompt (instructing the agent to inspect the repository directly
+  without modifying files or running destructive commands) without invoking
+  Prompt Packer. Checking it reveals **Files and Folders** and **Source
+  Options** and packs your selected files via Prompt Packer for classic LLM chat
+  sessions. Choose one or more focuses (**Restructuring**,
   **Correctness**, **Security**, **Performance**, **Documentation**, and
   **Features**), a **Change Latitude** from **Strict Backwards
   Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
@@ -1282,7 +1283,8 @@ easier to scan. Labels directly below a separator use the regular spacing.
 Each `[field.<id>]` section defines one input widget in declaration order:
 
 - `type` (required): `text`, `multiline`, `int`, `bool`, `choice`, `slider`
-  (stepped scale with its current value displayed below the track), `file`,
+  (stepped scale with its current value displayed below the track; **Left**/**Right**
+  adjusts the value while **Up**/**Down** moves focus to adjacent form fields), `file`,
   `dir`, `paths` (multi-path
   picker with a path entry — press **Enter** to add an existing file or folder,
   expanding `~` and resolving relative paths from the current document's folder,

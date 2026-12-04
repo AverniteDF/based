@@ -730,22 +730,9 @@ mod tests {
             current_dir: None,
             sandbox: SandboxMode::ReadOnly,
         };
-        let (args, env) = build_invocation(&meta, &form.values, &context);
-        assert!(env.contains(&("BASED_INPUT_INLINE_ATTACHMENTS".into(), "1".into())));
-        assert!(args.iter().any(|a| a == "/src"));
-        assert!(args.iter().any(|a| a.starts_with("--max-file-size=")));
-        assert!(env.contains(&("BASED_INPUT_CHANGE_LATITUDE".into(), "incremental".into())));
-        assert!(
-            !env.iter()
-                .any(|(key, _)| key == "BASED_INPUT_PRODUCT_GOALS")
-        );
-        // Unchecking inline_attachments hides paths and source options and omits
-        // them from the invocation without requiring paths or losing saved drafts.
-        preset.insert("inline_attachments", SavedFieldValue::Text("false".into()));
-        let agentic_with_draft = evaluate(&meta, |id| preset.get(id).cloned());
-        assert!(agentic_with_draft.first_error().is_none());
-        let (agentic_args, agentic_env) =
-            build_invocation(&meta, &agentic_with_draft.values, &context);
+        // By default inline_attachments is unchecked: paths and source options
+        // are hidden and omitted from the invocation without losing saved drafts.
+        let (agentic_args, agentic_env) = build_invocation(&meta, &form.values, &context);
         assert!(agentic_env.contains(&("BASED_INPUT_INLINE_ATTACHMENTS".into(), "0".into())));
         assert!(!agentic_args.iter().any(|a| a == "/src"));
         assert!(!agentic_args.iter().any(|a| a.starts_with("--max-")));
@@ -754,6 +741,14 @@ mod tests {
                 .iter()
                 .any(|(key, _)| key == "BASED_INPUT_PATHS")
         );
+        assert!(
+            agentic_env.contains(&("BASED_INPUT_CHANGE_LATITUDE".into(), "incremental".into()))
+        );
+        assert!(
+            !agentic_env
+                .iter()
+                .any(|(key, _)| key == "BASED_INPUT_PRODUCT_GOALS")
+        );
         let mut agentic_no_paths = preset.clone();
         agentic_no_paths.remove("paths");
         assert!(
@@ -761,12 +756,18 @@ mod tests {
                 .first_error()
                 .is_none()
         );
-        // Re-enabling inline_attachments restores the saved paths draft.
+        // Enabling inline_attachments restores the saved paths draft and source options.
         preset.insert("inline_attachments", SavedFieldValue::Text("true".into()));
         let restored = evaluate(&meta, |id| preset.get(id).cloned());
         assert!(restored.first_error().is_none());
-        let (restored_args, _) = build_invocation(&meta, &restored.values, &context);
+        let (restored_args, restored_env) = build_invocation(&meta, &restored.values, &context);
+        assert!(restored_env.contains(&("BASED_INPUT_INLINE_ATTACHMENTS".into(), "1".into())));
         assert!(restored_args.iter().any(|a| a == "/src"));
+        assert!(
+            restored_args
+                .iter()
+                .any(|a| a.starts_with("--max-file-size="))
+        );
         preset.insert("new_features", SavedFieldValue::Text("true".into()));
         preset.insert("trim_legacy", SavedFieldValue::Text("true".into()));
         let form = evaluate(&meta, |id| preset.get(id).cloned());
