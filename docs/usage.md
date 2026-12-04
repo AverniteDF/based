@@ -1200,7 +1200,12 @@ The repository includes these example scripts under `examples/scripts/`:
 - `prompt-packer.py` — packs selected files and project folders into a single
   Markdown prompt, with optional prompt text, exclude globs and size limits.
 - `coding-project-report.py` — prepares a Markdown prompt for a project review.
-  Select project files, one or more focuses (**Restructuring**,
+  By default, **Add project files as inline attachments** is checked so the
+  script packs your selected files via Prompt Packer for classic LLM chat
+  sessions; unchecking it hides **Files and Folders** and **Source Options** and
+  generates an agentic workspace prompt (instructing the agent to inspect the
+  repository directly without modifying files or running destructive commands)
+  without invoking Prompt Packer. Choose one or more focuses (**Restructuring**,
   **Correctness**, **Security**, **Performance**, **Documentation**, and
   **Features**), a **Change Latitude** from **Strict Backwards
   Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
@@ -1269,7 +1274,8 @@ Script authors can [group fields, define stable slider values, and add form
 rules](scripts.md#sections-labeled-options-and-validation). Rules update the
 form immediately, without starting the script. Errors block Run and pinned
 launches; warnings are advisory. Hidden and disabled fields keep their draft
-values but are omitted from the run.
+values but are omitted from the run; sections whose fields are all hidden (with
+no visible section diagnostic) hide automatically.
 Section headings and labels above controls have extra spacing to make the form
 easier to scan. Labels directly below a separator use the regular spacing.
 
@@ -1281,8 +1287,12 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   picker with a path entry — press **Enter** to add an existing file or folder,
   expanding `~` and resolving relative paths from the current document's folder,
   open Folder Sidebar root, or home; trying to add a path already in the list
-  flashes that row green; double-click any listed row or right-click → **Edit**
-  to edit it in place, and right-click a path row for **Copy file/folder
+  flashes that row green; double-click any listed row, press **Enter** or **F2**
+  on a focused row, or right-click → **Edit** to edit it in place; press
+  **Delete** or **BackSpace** on a focused row to remove it, **Space** to flip
+  Include ↔ Exclude on a path row, **Up**/**Down** to move between rows, the
+  action bar, and adjacent form fields, and **Left**/**Right** across row
+  buttons and the action bar; and right-click a path row for **Copy file/folder
   name** and **Copy full path** —
   plus **+ File…** and
   **+ Folder…** buttons; when the field sets `excludes = true` or

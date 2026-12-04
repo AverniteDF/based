@@ -194,6 +194,10 @@ list.boxed-list > row.script-path-row {
     transition: outline-color 200ms ease-out;
 }
 
+list.boxed-list > row.script-path-row:focus-visible {
+    outline-color: alpha(@accent_color, 0.7);
+}
+
 list.boxed-list > row.script-path-row.script-path-duplicate {
     outline-color: #2ec27e;
 }

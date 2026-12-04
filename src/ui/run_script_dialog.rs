@@ -878,6 +878,85 @@ fn classify_exclude_entry(entry: &str) -> ExcludeEntryKind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathRowColumn {
+    Row,
+    Toggle,
+    Remove,
+}
+
+fn has_nav_modifier(state: gtk::gdk::ModifierType) -> bool {
+    !(state
+        & (gtk::gdk::ModifierType::SHIFT_MASK
+            | gtk::gdk::ModifierType::CONTROL_MASK
+            | gtk::gdk::ModifierType::ALT_MASK
+            | gtk::gdk::ModifierType::SUPER_MASK))
+        .is_empty()
+}
+
+fn grab_keyboard_focus(widget: &impl IsA<gtk::Widget>) -> bool {
+    if let Some(window) = widget
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        window.set_focus_visible(true);
+    }
+    widget.grab_focus()
+}
+
+fn focus_path_row(list: &gtk::ListBox, row_idx: i32, column: PathRowColumn) -> bool {
+    let Some(list_row) = list.row_at_index(row_idx) else {
+        return false;
+    };
+    match column {
+        PathRowColumn::Row => grab_keyboard_focus(&list_row),
+        PathRowColumn::Remove => list_row.child().and_then(|c| c.last_child()).map_or_else(
+            || grab_keyboard_focus(&list_row),
+            |w| grab_keyboard_focus(&w),
+        ),
+        PathRowColumn::Toggle => {
+            if let Some(row_box) = list_row.child() {
+                let mut child = row_box.first_child();
+                while let Some(widget) = child {
+                    if widget.is::<gtk::Button>()
+                        && (widget.has_css_class("script-path-include-icon")
+                            || widget.has_css_class("script-path-exclude-icon"))
+                    {
+                        return grab_keyboard_focus(&widget);
+                    }
+                    child = widget.next_sibling();
+                }
+            }
+            grab_keyboard_focus(&list_row)
+        }
+    }
+}
+
+fn find_path_entry_for_list(list: &gtk::ListBox) -> Option<gtk::Entry> {
+    let actions = list.next_sibling()?;
+    let mut child = actions.first_child();
+    while let Some(widget) = child {
+        if let Ok(entry) = widget.clone().downcast::<gtk::Entry>() {
+            return Some(entry);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+fn focus_after_list_mutation(list: &gtk::ListBox, target_row: usize, column: PathRowColumn) {
+    let mut count = 0i32;
+    while list.row_at_index(count).is_some() {
+        count += 1;
+    }
+    if count > 0 {
+        let clamped = (target_row as i32).min(count - 1);
+        focus_path_row(list, clamped, column);
+    } else if let Some(entry) = find_path_entry_for_list(list) {
+        entry.grab_focus_without_selecting();
+    }
+}
+
 enum FieldWidget {
     Text(gtk::Entry),
     Multiline(gtk::TextBuffer),
@@ -1019,6 +1098,7 @@ struct DialogState {
     scripts: RefCell<Vec<DiscoveredScript>>,
     selected_index: Cell<Option<usize>>,
     controls: RefCell<Vec<FieldControl>>,
+    sections: RefCell<Vec<(String, gtk::Box)>>,
     diagnostics: RefCell<HashMap<FormTarget, gtk::Label>>,
     presets_button: RefCell<Option<gtk::MenuButton>>,
     state_store: ScriptStateStore,
@@ -1226,6 +1306,7 @@ impl DialogState {
             scripts: RefCell::new(Vec::new()),
             selected_index: Cell::new(None),
             controls: RefCell::new(Vec::new()),
+            sections: RefCell::new(Vec::new()),
             diagnostics: RefCell::new(HashMap::new()),
             presets_button: RefCell::new(None),
             state_store,
@@ -1480,6 +1561,7 @@ impl DialogState {
 
     fn clear_form(&self) {
         self.controls.borrow_mut().clear();
+        self.sections.borrow_mut().clear();
         self.diagnostics.borrow_mut().clear();
         *self.presets_button.borrow_mut() = None;
         while let Some(child) = self.form_box.first_child() {
@@ -1663,6 +1745,7 @@ impl DialogState {
                     self.form_box
                         .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
                     let mut controls = Vec::with_capacity(meta.fields.len());
+                    let mut sections = Vec::with_capacity(meta.sections.len());
                     for section in std::iter::once(None).chain(meta.sections.iter().map(Some)) {
                         let group = if let Some(section) = section {
                             let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -1680,6 +1763,7 @@ impl DialogState {
                                 group.append(&caption);
                             }
                             self.form_box.append(&group);
+                            sections.push((section.id.clone(), group.clone()));
                             group
                         } else {
                             self.form_box.clone()
@@ -1707,6 +1791,7 @@ impl DialogState {
                         }
                     }
                     *self.controls.borrow_mut() = controls;
+                    *self.sections.borrow_mut() = sections;
                 }
             }
         }
@@ -2555,6 +2640,7 @@ impl DialogState {
                 let add_files = gtk::Button::with_label("+ File…");
                 let add_folder = gtk::Button::with_label("+ Folder…");
 
+                let mut action_stops: Vec<gtk::Widget> = Vec::with_capacity(4);
                 if supports_excludes {
                     let mode_toggle = gtk::ToggleButton::new();
                     let mode_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -2592,11 +2678,119 @@ impl DialogState {
                         }
                     });
                     actions.append(&mode_toggle);
+                    action_stops.push(mode_toggle.upcast());
                 }
 
                 actions.append(&path_entry);
                 actions.append(&add_files);
                 actions.append(&add_folder);
+                action_stops.push(path_entry.clone().upcast());
+                action_stops.push(add_files.clone().upcast());
+                action_stops.push(add_folder.clone().upcast());
+
+                {
+                    let key_ctl = gtk::EventControllerKey::new();
+                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
+                    let weak = Rc::downgrade(self);
+                    let actions_weak = actions.downgrade();
+                    let container_weak = container.downgrade();
+                    let list_weak = list.downgrade();
+                    let paths_ref = paths.clone();
+                    let path_entry_ref = path_entry.clone();
+                    key_ctl.connect_key_pressed(move |_, key, _, state| {
+                        if has_nav_modifier(state) {
+                            return glib::Propagation::Proceed;
+                        }
+                        let (Some(this), Some(actions)) = (weak.upgrade(), actions_weak.upgrade())
+                        else {
+                            return glib::Propagation::Proceed;
+                        };
+                        let Some(focus) = actions.root().and_then(|root| root.focus()) else {
+                            return glib::Propagation::Proceed;
+                        };
+                        let Some(idx) = action_stops
+                            .iter()
+                            .position(|w| &focus == w || focus.is_ancestor(w))
+                        else {
+                            return glib::Propagation::Proceed;
+                        };
+                        let entry_widget = path_entry_ref.upcast_ref::<gtk::Widget>();
+                        let in_entry = &action_stops[idx] == entry_widget;
+                        match key {
+                            gtk::gdk::Key::Left => {
+                                if in_entry
+                                    && (path_entry_ref.selection_bounds().is_some()
+                                        || path_entry_ref.position() > 0)
+                                {
+                                    return glib::Propagation::Proceed;
+                                }
+                                if idx > 0 {
+                                    let target = &action_stops[idx - 1];
+                                    if target == entry_widget {
+                                        path_entry_ref.grab_focus_without_selecting();
+                                        path_entry_ref.set_position(-1);
+                                    } else {
+                                        grab_keyboard_focus(target);
+                                    }
+                                }
+                                glib::Propagation::Stop
+                            }
+                            gtk::gdk::Key::Right => {
+                                if in_entry {
+                                    let len = path_entry_ref.text().chars().count() as i32;
+                                    if path_entry_ref.selection_bounds().is_some()
+                                        || path_entry_ref.position() < len
+                                    {
+                                        return glib::Propagation::Proceed;
+                                    }
+                                }
+                                if idx + 1 < action_stops.len() {
+                                    let target = &action_stops[idx + 1];
+                                    if target == entry_widget {
+                                        path_entry_ref.grab_focus_without_selecting();
+                                        path_entry_ref.set_position(0);
+                                    } else {
+                                        grab_keyboard_focus(target);
+                                    }
+                                }
+                                glib::Propagation::Stop
+                            }
+                            gtk::gdk::Key::Up => {
+                                let count = {
+                                    let st = paths_ref.borrow();
+                                    st.include.len()
+                                        + if supports_excludes {
+                                            st.exclude.len()
+                                        } else {
+                                            0
+                                        }
+                                };
+                                if count > 0
+                                    && let Some(list) = list_weak.upgrade()
+                                    && focus_path_row(&list, (count - 1) as i32, PathRowColumn::Row)
+                                {
+                                    return glib::Propagation::Stop;
+                                }
+                                if let Some(container) = container_weak.upgrade()
+                                    && this.focus_adjacent_field(&container, false)
+                                {
+                                    return glib::Propagation::Stop;
+                                }
+                                glib::Propagation::Proceed
+                            }
+                            gtk::gdk::Key::Down => {
+                                if let Some(container) = container_weak.upgrade()
+                                    && this.focus_adjacent_field(&container, true)
+                                {
+                                    return glib::Propagation::Stop;
+                                }
+                                glib::Propagation::Proceed
+                            }
+                            _ => glib::Propagation::Proceed,
+                        }
+                    });
+                    actions.add_controller(key_ctl);
+                }
 
                 {
                     let weak = Rc::downgrade(self);
@@ -2856,16 +3050,22 @@ impl DialogState {
                 slot.add_controller(dbl_click);
             }
 
-            if supports_excludes {
+            let toggle_button = if supports_excludes {
                 let toggle = gtk::Button::from_icon_name("view-reveal-symbolic");
                 toggle.add_css_class("flat");
                 toggle.add_css_class("script-path-include-icon");
                 toggle.set_valign(gtk::Align::Center);
+                toggle.update_property(&[gtk::accessible::Property::Label("Exclude path")]);
                 let weak = Rc::downgrade(self);
                 let paths_ref = paths.clone();
                 let list_ref = list.clone();
-                toggle.connect_clicked(move |_| {
+                toggle.connect_clicked(move |btn| {
                     if let Some(this) = weak.upgrade() {
+                        let col = if btn.has_focus() {
+                            PathRowColumn::Toggle
+                        } else {
+                            PathRowColumn::Row
+                        };
                         let moved = {
                             let mut state = paths_ref.borrow_mut();
                             if idx < state.include.len() {
@@ -2882,25 +3082,36 @@ impl DialogState {
                         if moved {
                             this.rebuild_paths_list(&paths_ref, &list_ref, true);
                             this.paths_changed(&paths_ref);
+                            focus_after_list_mutation(&list_ref, idx, col);
                         }
                     }
                 });
                 row.append(&toggle);
-            }
+                Some(toggle)
+            } else {
+                None
+            };
 
             let remove = gtk::Button::from_icon_name("window-close-symbolic");
             remove.add_css_class("flat");
             remove.set_valign(gtk::Align::Center);
+            remove.update_property(&[gtk::accessible::Property::Label("Remove path")]);
             let weak = Rc::downgrade(self);
             let paths_ref = paths.clone();
             let list_ref = list.clone();
-            remove.connect_clicked(move |_| {
+            remove.connect_clicked(move |btn| {
                 if let Some(this) = weak.upgrade() {
+                    let col = if btn.has_focus() {
+                        PathRowColumn::Remove
+                    } else {
+                        PathRowColumn::Row
+                    };
                     if idx < paths_ref.borrow().include.len() {
                         paths_ref.borrow_mut().include.remove(idx);
                     }
                     this.rebuild_paths_list(&paths_ref, &list_ref, supports_excludes);
                     this.paths_changed(&paths_ref);
+                    focus_after_list_mutation(&list_ref, idx, col);
                 }
             });
             row.append(&remove);
@@ -2909,7 +3120,16 @@ impl DialogState {
             list_row.add_css_class("script-path-row");
             list_row.set_activatable(false);
             list_row.set_selectable(false);
+            list_row.set_focusable(true);
             list_row.set_child(Some(&row));
+            self.attach_path_row_key_controller(
+                &list_row,
+                list,
+                &label,
+                toggle_button.as_ref(),
+                &remove,
+                start_edit.clone(),
+            );
 
             {
                 let weak = Rc::downgrade(self);
@@ -3018,16 +3238,23 @@ impl DialogState {
                 row.append(&pill);
             }
 
-            if let Some(target_path) = resolved_existing.clone() {
+            let row_idx = snapshot.include.len() + idx;
+            let toggle_button = if let Some(target_path) = resolved_existing.clone() {
                 let toggle = gtk::Button::from_icon_name("view-conceal-symbolic");
                 toggle.add_css_class("flat");
                 toggle.add_css_class("script-path-exclude-icon");
                 toggle.set_valign(gtk::Align::Center);
+                toggle.update_property(&[gtk::accessible::Property::Label("Include path")]);
                 let weak = Rc::downgrade(self);
                 let paths_ref = paths.clone();
                 let list_ref = list.clone();
-                toggle.connect_clicked(move |_| {
+                toggle.connect_clicked(move |btn| {
                     if let Some(this) = weak.upgrade() {
+                        let col = if btn.has_focus() {
+                            PathRowColumn::Toggle
+                        } else {
+                            PathRowColumn::Row
+                        };
                         let moved = {
                             let mut state = paths_ref.borrow_mut();
                             if idx < state.exclude.len() {
@@ -3043,31 +3270,41 @@ impl DialogState {
                         if moved {
                             this.rebuild_paths_list(&paths_ref, &list_ref, true);
                             this.paths_changed(&paths_ref);
+                            focus_after_list_mutation(&list_ref, row_idx, col);
                         }
                     }
                 });
                 row.append(&toggle);
+                Some(toggle)
             } else {
                 let icon = gtk::Image::from_icon_name("view-conceal-symbolic");
                 icon.add_css_class("script-path-exclude-icon");
                 icon.add_css_class("script-path-status-icon");
                 icon.set_valign(gtk::Align::Center);
                 row.append(&icon);
-            }
+                None
+            };
 
             let remove = gtk::Button::from_icon_name("window-close-symbolic");
             remove.add_css_class("flat");
             remove.set_valign(gtk::Align::Center);
+            remove.update_property(&[gtk::accessible::Property::Label("Remove exclude entry")]);
             let weak = Rc::downgrade(self);
             let paths_ref = paths.clone();
             let list_ref = list.clone();
-            remove.connect_clicked(move |_| {
+            remove.connect_clicked(move |btn| {
                 if let Some(this) = weak.upgrade() {
+                    let col = if btn.has_focus() {
+                        PathRowColumn::Remove
+                    } else {
+                        PathRowColumn::Row
+                    };
                     if idx < paths_ref.borrow().exclude.len() {
                         paths_ref.borrow_mut().exclude.remove(idx);
                     }
                     this.rebuild_paths_list(&paths_ref, &list_ref, true);
                     this.paths_changed(&paths_ref);
+                    focus_after_list_mutation(&list_ref, row_idx, col);
                 }
             });
             row.append(&remove);
@@ -3076,7 +3313,16 @@ impl DialogState {
             list_row.add_css_class("script-path-row");
             list_row.set_activatable(false);
             list_row.set_selectable(false);
+            list_row.set_focusable(true);
             list_row.set_child(Some(&row));
+            self.attach_path_row_key_controller(
+                &list_row,
+                list,
+                &label,
+                toggle_button.as_ref(),
+                &remove,
+                start_edit.clone(),
+            );
 
             {
                 let weak = Rc::downgrade(self);
@@ -3143,12 +3389,12 @@ impl DialogState {
         entry.select_region(0, -1);
 
         let done = Rc::new(Cell::new(false));
-        let cancel: Rc<dyn Fn()> = {
+        let cancel: Rc<dyn Fn(bool)> = {
             let done = done.clone();
             let slot_weak = slot.downgrade();
             let entry_weak = entry.downgrade();
             let label_weak = label.downgrade();
-            Rc::new(move || {
+            Rc::new(move |restore_focus| {
                 if done.replace(true) {
                     return;
                 }
@@ -3156,6 +3402,14 @@ impl DialogState {
                 let entry_weak = entry_weak.clone();
                 let label_weak = label_weak.clone();
                 glib::idle_add_local_once(move || {
+                    let row_to_focus = if restore_focus {
+                        slot_weak.upgrade().and_then(|slot| {
+                            slot.ancestor(gtk::ListBoxRow::static_type())
+                                .and_then(|w| w.downcast::<gtk::ListBoxRow>().ok())
+                        })
+                    } else {
+                        None
+                    };
                     if let (Some(slot), Some(entry)) = (slot_weak.upgrade(), entry_weak.upgrade())
                         && entry.parent().as_ref() == Some(slot.upcast_ref::<gtk::Widget>())
                     {
@@ -3164,6 +3418,9 @@ impl DialogState {
                     }
                     if let Some(label) = label_weak.upgrade() {
                         label.set_visible(true);
+                    }
+                    if let Some(row) = row_to_focus {
+                        grab_keyboard_focus(&row);
                     }
                 });
             })
@@ -3188,7 +3445,7 @@ impl DialogState {
                         &picked == entry_widget || picked.is_ancestor(entry_widget)
                     });
                 if !inside {
-                    cancel();
+                    cancel(false);
                 }
             });
             self.dialog.add_controller(outside_click.clone());
@@ -3205,7 +3462,7 @@ impl DialogState {
             let cancel = cancel.clone();
             key_ctl.connect_key_pressed(move |_, key, _, _| {
                 if key == gtk::gdk::Key::Escape {
-                    cancel();
+                    cancel(true);
                     return glib::Propagation::Stop;
                 }
                 glib::Propagation::Proceed
@@ -3217,7 +3474,7 @@ impl DialogState {
             let focus_ctl = gtk::EventControllerFocus::new();
             let cancel = cancel.clone();
             focus_ctl.connect_leave(move |_| {
-                cancel();
+                cancel(false);
             });
             entry.add_controller(focus_ctl);
         }
@@ -3234,18 +3491,18 @@ impl DialogState {
                     return;
                 }
                 let Some(this) = weak.upgrade() else {
-                    cancel();
+                    cancel(false);
                     return;
                 };
                 let text = entry.text();
                 if text.trim().is_empty() {
-                    cancel();
+                    cancel(true);
                     return;
                 }
                 let home = glib::home_dir();
                 if is_exclude {
                     let Some(new_entry) = normalize_exclude_entry(text.as_str(), &home) else {
-                        cancel();
+                        cancel(true);
                         return;
                     };
                     let outcome = {
@@ -3275,18 +3532,24 @@ impl DialogState {
                             let list = list.clone();
                             glib::idle_add_local_once(move || {
                                 if let Some(this) = weak.upgrade() {
+                                    let target_row = paths.borrow().include.len() + idx;
                                     this.rebuild_paths_list(&paths, &list, true);
                                     this.paths_changed(&paths);
+                                    focus_after_list_mutation(
+                                        &list,
+                                        target_row,
+                                        PathRowColumn::Row,
+                                    );
                                 }
                             });
                         }
                         Err(Some(dup_row)) => {
-                            cancel();
+                            cancel(true);
                             if let Some(row) = list.row_at_index(dup_row as i32) {
                                 this.flash_duplicate_path_row(&row);
                             }
                         }
-                        Err(None) => cancel(),
+                        Err(None) => cancel(true),
                     }
                 } else {
                     let base_dir = this.initial_folder();
@@ -3335,20 +3598,211 @@ impl DialogState {
                                 if let Some(this) = weak.upgrade() {
                                     this.rebuild_paths_list(&paths, &list, supports_excludes);
                                     this.paths_changed(&paths);
+                                    focus_after_list_mutation(&list, idx, PathRowColumn::Row);
                                 }
                             });
                         }
                         Err(Some(dup_row)) => {
-                            cancel();
+                            cancel(true);
                             if let Some(row) = list.row_at_index(dup_row as i32) {
                                 this.flash_duplicate_path_row(&row);
                             }
                         }
-                        Err(None) => cancel(),
+                        Err(None) => cancel(true),
                     }
                 }
             });
         }
+    }
+
+    fn attach_path_row_key_controller(
+        self: &Rc<Self>,
+        list_row: &gtk::ListBoxRow,
+        list: &gtk::ListBox,
+        label: &gtk::Label,
+        toggle: Option<&gtk::Button>,
+        remove: &gtk::Button,
+        start_edit: Rc<dyn Fn()>,
+    ) {
+        let key_ctl = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        let row_weak = list_row.downgrade();
+        let list_weak = list.downgrade();
+        let label_weak = label.downgrade();
+        let toggle_weak = toggle.map(glib::object::ObjectExt::downgrade);
+        let remove_weak = remove.downgrade();
+        key_ctl.connect_key_pressed(move |_, key, _, state| {
+            if has_nav_modifier(state) {
+                return glib::Propagation::Proceed;
+            }
+            let (Some(this), Some(list_row), Some(list), Some(label), Some(remove)) = (
+                weak.upgrade(),
+                row_weak.upgrade(),
+                list_weak.upgrade(),
+                label_weak.upgrade(),
+                remove_weak.upgrade(),
+            ) else {
+                return glib::Propagation::Proceed;
+            };
+            // Do not intercept keys while an inline Entry is active in this row.
+            if !label.is_visible() {
+                return glib::Propagation::Proceed;
+            }
+            let toggle = toggle_weak.as_ref().and_then(|w| w.upgrade());
+            let focus = list_row.root().and_then(|root| root.focus());
+            let column = match focus {
+                Some(ref w)
+                    if w == remove.upcast_ref::<gtk::Widget>()
+                        || w.is_ancestor(remove.upcast_ref::<gtk::Widget>()) =>
+                {
+                    PathRowColumn::Remove
+                }
+                Some(ref w)
+                    if toggle.as_ref().is_some_and(|t| {
+                        w == t.upcast_ref::<gtk::Widget>()
+                            || w.is_ancestor(t.upcast_ref::<gtk::Widget>())
+                    }) =>
+                {
+                    PathRowColumn::Toggle
+                }
+                _ => PathRowColumn::Row,
+            };
+            match key {
+                gtk::gdk::Key::Left => {
+                    match column {
+                        PathRowColumn::Remove => {
+                            if let Some(toggle) = toggle {
+                                grab_keyboard_focus(&toggle);
+                            } else {
+                                grab_keyboard_focus(&list_row);
+                            }
+                        }
+                        PathRowColumn::Toggle => {
+                            grab_keyboard_focus(&list_row);
+                        }
+                        PathRowColumn::Row => {}
+                    }
+                    glib::Propagation::Stop
+                }
+                gtk::gdk::Key::Right => {
+                    match column {
+                        PathRowColumn::Row => {
+                            if let Some(toggle) = toggle {
+                                grab_keyboard_focus(&toggle);
+                            } else {
+                                grab_keyboard_focus(&remove);
+                            }
+                        }
+                        PathRowColumn::Toggle => {
+                            grab_keyboard_focus(&remove);
+                        }
+                        PathRowColumn::Remove => {}
+                    }
+                    glib::Propagation::Stop
+                }
+                gtk::gdk::Key::Up => {
+                    let row_idx = list_row.index();
+                    if row_idx > 0 {
+                        focus_path_row(&list, row_idx - 1, column);
+                        return glib::Propagation::Stop;
+                    }
+                    if let Some(container) =
+                        list.parent().and_then(|p| p.downcast::<gtk::Box>().ok())
+                        && this.focus_adjacent_field(&container, false)
+                    {
+                        return glib::Propagation::Stop;
+                    }
+                    glib::Propagation::Proceed
+                }
+                gtk::gdk::Key::Down => {
+                    let row_idx = list_row.index();
+                    if list.row_at_index(row_idx + 1).is_some() {
+                        focus_path_row(&list, row_idx + 1, column);
+                        return glib::Propagation::Stop;
+                    }
+                    if let Some(entry) = find_path_entry_for_list(&list) {
+                        entry.grab_focus_without_selecting();
+                        return glib::Propagation::Stop;
+                    }
+                    glib::Propagation::Proceed
+                }
+                gtk::gdk::Key::F2 => {
+                    start_edit();
+                    glib::Propagation::Stop
+                }
+                gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
+                    if column == PathRowColumn::Row {
+                        start_edit();
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
+                }
+                gtk::gdk::Key::space => {
+                    if column == PathRowColumn::Row {
+                        if let Some(toggle) = toggle {
+                            toggle.emit_clicked();
+                        }
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
+                }
+                gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete => {
+                    remove.emit_clicked();
+                    glib::Propagation::Stop
+                }
+                gtk::gdk::Key::BackSpace => {
+                    if column == PathRowColumn::Row {
+                        remove.emit_clicked();
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        list_row.add_controller(key_ctl);
+    }
+
+    fn focus_adjacent_field(&self, container: &gtk::Box, forward: bool) -> bool {
+        let controls = self.controls.borrow();
+        let Some(index) = controls
+            .iter()
+            .position(|control| control.container == *container)
+        else {
+            return false;
+        };
+        let direction = if forward {
+            gtk::DirectionType::TabForward
+        } else {
+            gtk::DirectionType::TabBackward
+        };
+        let moved = if forward {
+            controls[index + 1..]
+                .iter()
+                .filter(|control| {
+                    control.container.is_visible() && control.container.is_sensitive()
+                })
+                .any(|control| control.container.child_focus(direction))
+        } else {
+            controls[..index]
+                .iter()
+                .rev()
+                .filter(|control| {
+                    control.container.is_visible() && control.container.is_sensitive()
+                })
+                .any(|control| control.container.child_focus(direction))
+        };
+        if moved
+            && let Some(window) = container
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok())
+        {
+            window.set_focus_visible(true);
+        }
+        moved
     }
 
     fn initial_folder(&self) -> PathBuf {
@@ -4202,6 +4656,23 @@ impl DialogState {
                 label.set_text(&text);
             }
             label.set_visible(!text.is_empty());
+        }
+        for (section_id, group) in self.sections.borrow().iter() {
+            let mut has_fields = false;
+            let mut any_visible = false;
+            for control in controls.iter() {
+                if control.spec.section.as_deref() == Some(section_id.as_str()) {
+                    has_fields = true;
+                    if control.container.is_visible() {
+                        any_visible = true;
+                        break;
+                    }
+                }
+            }
+            let has_visible_diag = labels
+                .get(&FormTarget::Section(section_id.clone()))
+                .is_some_and(|label| label.is_visible());
+            group.set_visible(!has_fields || any_visible || has_visible_diag);
         }
         self.run_button.set_sensitive(
             script.executable

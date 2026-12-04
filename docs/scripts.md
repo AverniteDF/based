@@ -142,7 +142,7 @@ order.
 | `slider` | Stepped horizontal scale with tick marks and a live value readout below the track | Selected option value | `options` or explicit option sections, `default` |
 | `file` | Text entry + **Browse…** file picker | Trimmed path string | `default`, `placeholder` |
 | `dir` | Text entry + **Browse…** folder picker | Trimmed path string | `default`, `placeholder` |
-| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green; double-click a row or right-click → **Edit** to edit in place; right-click a path row for **Copy file/folder name** and **Copy full path**) plus **+ File…** and **+ Folder…**. When `excludes = true` or `exclude_arg` is set, adds an **Include** / **Exclude** mode toggle (switching the entry placeholder to `Enter path or glob to skip` and the pickers to **− File…** / **− Folder…**), shows a green eye / red eye-with-slash status icon beside **×** on each row (clickable on path rows to flip Include ↔ Exclude), marks glob/pattern entries with a `glob` or `pattern` tag, and offers **Edit** / **Copy pattern** on them | List of absolute paths (plus optional excluded paths/globs) | `excludes`, `exclude_arg` |
+| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green; double-click a row, press **Enter**/**F2** on a focused row, or right-click → **Edit** to edit in place; press **Delete**/**BackSpace** to remove a focused row, **Space** to toggle Include/Exclude on a path row, **Up**/**Down** to move between rows, the action bar, and adjacent fields, and **Left**/**Right** across row buttons and the action bar; right-click a path row for **Copy file/folder name** and **Copy full path**) plus **+ File…** and **+ Folder…**. When `excludes = true` or `exclude_arg` is set, adds an **Include** / **Exclude** mode toggle (switching the entry placeholder to `Enter path or glob to skip` and the pickers to **− File…** / **− Folder…**), shows a green eye / red eye-with-slash status icon beside **×** on each row (clickable on path rows to flip Include ↔ Exclude), marks glob/pattern entries with a `glob` or `pattern` tag, and offers **Edit** / **Copy pattern** on them | List of absolute paths (plus optional excluded paths/globs) | `excludes`, `exclude_arg` |
 | `list` | Multi-line text box split on newlines and commas | List of trimmed non-empty strings | `default`, `placeholder` |
 
 ### Field Keys
@@ -176,7 +176,9 @@ options = 2, 4, 8
 
 `[section.<id>]` groups subsequent fields until the next section. Fields
 before the first section appear ungrouped. Sections accept `label` (defaults to
-the ID) and `help`. To separate a choice or slider's stable value from its
+the ID) and `help`. When every field in a section is hidden by `visible_when`
+(and the section has no visible rule diagnostic), the section heading and
+container hide automatically. To separate a choice or slider's stable value from its
 display label, use `[field.<id>.option.<value>]` sections after the field
 instead of `options`. Values have 1–64 ASCII letters, digits, hyphens, or
 underscores. The widget uses `label`; defaults, expressions, presets, and
