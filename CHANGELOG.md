@@ -310,6 +310,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed large files in Diff Mode ignoring mouse wheel scrolling for a couple of
+  seconds on entry while background layout validation completed.
+
 - Fixed keyboard navigation in **Manage App…**: **Down** from the tab header now
   enters the active tab's controls instead of cycling across the tab headers,
   **Up** and **Down** move cleanly row by row across all sections and the footer

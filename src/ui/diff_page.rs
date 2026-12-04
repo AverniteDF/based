@@ -441,6 +441,20 @@ impl DiffPage {
                     }
                 });
             }
+            // User wheel/touchpad scrolling supersedes any in-flight
+            // programmatic placement so we never snap the viewport back.
+            let scroll =
+                gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+            scroll.set_name(Some("based-diff-pane-scroll"));
+            scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&page);
+            scroll.connect_scroll(move |_, _, _| {
+                if let Some(page) = weak.upgrade() {
+                    page.cancel_full_scroll();
+                }
+                glib::Propagation::Proceed
+            });
+            scroller.add_controller(scroll);
         }
         for view in [&page.inspection_left, &page.inspection_right] {
             let weak = Rc::downgrade(&page);
@@ -1399,6 +1413,15 @@ impl DiffPage {
     #[cfg(test)]
     pub fn full_scroll_requests(&self) -> u64 {
         self.scroll_generation.get()
+    }
+
+    /// Cancel any pending full-pane scroll placement (for example, when the
+    /// user starts scrolling manually).
+    fn cancel_full_scroll(&self) {
+        if self.scroll_pending.replace(false) {
+            self.scroll_generation
+                .set(self.scroll_generation.get().wrapping_add(1));
+        }
     }
 
     /// Move both panes to the top-left corner for a new review or excerpt.
@@ -2591,8 +2614,8 @@ fn place_scroll(
     let mut geometry = Vec::new();
     for ((view, scroller), target) in panes.into_iter().zip(targets) {
         let adjustment = scroller.vadjustment();
-        let position = match target {
-            ScrollTarget::Position(value) => value,
+        let (position, anchor_y) = match target {
+            ScrollTarget::Position(value) => (value, value),
             ScrollTarget::Line(_) | ScrollTarget::Offset(_) => {
                 let buffer = view.buffer();
                 let iter = match target {
@@ -2608,22 +2631,23 @@ fn place_scroll(
                 let height = adjustment.page_size();
                 let y = f64::from(location.y());
                 let margin = height * 0.15;
-                if y >= adjustment.value() + margin
+                let position = if y >= adjustment.value() + margin
                     && y + f64::from(location.height()) <= adjustment.value() + height - margin
                 {
                     adjustment.value()
                 } else {
                     y - height * 0.35
-                }
+                };
+                (position, y)
             }
         };
         let max = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
         adjustment.set_value(position.clamp(adjustment.lower(), max));
-        geometry.extend([
-            adjustment.value(),
-            adjustment.upper(),
-            adjustment.page_size(),
-        ]);
+        // Track placement and viewport height rather than `adjustment.upper()`:
+        // on large files GtkTextView validates off-screen lines incrementally
+        // over seconds, changing `upper()` every frame even after the target
+        // position has already settled.
+        geometry.extend([adjustment.value(), adjustment.page_size(), anchor_y]);
     }
     geometry
 }

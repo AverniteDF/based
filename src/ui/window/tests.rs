@@ -1423,7 +1423,7 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let visible_frames = Rc::new(std::cell::Cell::new(0));
     let frames = visible_frames.clone();
     let weak = Rc::downgrade(&window);
-    window.diff().root.add_tick_callback(move |_, _| {
+    let focus_guard = window.diff().root.add_tick_callback(move |_, _| {
         let Some(window) = weak.upgrade() else {
             return gtk::glib::ControlFlow::Break;
         };
@@ -1530,6 +1530,22 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     }
     wait_for(|| window.diff().panes_ready());
     assert_focus_visible(&window);
+    focus_guard.remove();
+
+    // User wheel scrolling immediately cancels an in-flight programmatic
+    // scroll reset instead of being snapped back to 0.0.
+    let diff = window.diff();
+    diff.reset_scroll();
+    assert!(!diff.panes_ready());
+    let scroller = diff.full_scrollers()[0];
+    let scroll_ctrl = (0..scroller.observe_controllers().n_items())
+        .filter_map(|index| scroller.observe_controllers().item(index))
+        .filter_map(|controller| controller.downcast::<gtk::EventControllerScroll>().ok())
+        .find(|controller| controller.name().as_deref() == Some("based-diff-pane-scroll"))
+        .unwrap();
+    let _ = scroll_ctrl.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+    assert!(diff.panes_ready());
+
     window.window.destroy();
 }
 
