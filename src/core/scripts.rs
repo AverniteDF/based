@@ -314,9 +314,63 @@ impl FieldValue {
             Self::Text(s) => s.trim().is_empty(),
             Self::Int(_) | Self::Bool(_) => false,
             Self::List(items) => items.iter().all(|item| item.trim().is_empty()),
-            Self::Paths { include, .. } => include.iter().all(|item| item.trim().is_empty()),
+            Self::Paths { include, exclude } => !include
+                .iter()
+                .any(|item| !item.trim().is_empty() && !path_is_excluded(item, exclude)),
         }
     }
+}
+
+/// Returns `true` if `path` is matched by any pattern or path in `excludes`.
+pub(super) fn path_is_excluded(path: &str, excludes: &[String]) -> bool {
+    let trimmed_path = path.trim();
+    if trimmed_path.is_empty() || excludes.is_empty() {
+        return false;
+    }
+    let norm_path = if trimmed_path == "/" {
+        "/"
+    } else {
+        trimmed_path.trim_end_matches('/')
+    };
+    let file_name = Path::new(norm_path).file_name().and_then(|n| n.to_str());
+    let is_existing_file = Path::new(norm_path).is_file();
+
+    for raw in excludes {
+        let pat = raw.trim();
+        if pat.is_empty() {
+            continue;
+        }
+        let dir_only = pat.ends_with('/');
+        if dir_only && is_existing_file {
+            continue;
+        }
+        let mut pat = pat.trim_end_matches('/');
+        while let Some(rest) = pat.strip_prefix("./") {
+            pat = rest;
+        }
+        if pat.is_empty() {
+            continue;
+        }
+        if pat.starts_with('/') {
+            if norm_path == pat
+                || norm_path
+                    .strip_prefix(pat)
+                    .is_some_and(|rest| rest.starts_with('/'))
+                || crate::core::find_in_files::glob_match(pat, norm_path)
+            {
+                return true;
+            }
+        } else if pat.contains('/') {
+            if crate::core::find_in_files::glob_match(pat, norm_path.trim_start_matches('/'))
+                || crate::core::find_in_files::glob_match(&format!("*/{pat}"), norm_path)
+            {
+                return true;
+            }
+        } else if file_name.is_some_and(|name| crate::core::find_in_files::glob_match(pat, name)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Clone, Debug)]

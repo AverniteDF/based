@@ -866,6 +866,31 @@ mod tests {
         });
         assert!(only_excludes.first_error().unwrap().missing_required);
 
+        // Included paths that are all matched by exclude patterns do not satisfy `required = true`.
+        let all_excluded = evaluate(&meta, |_| {
+            Some(SavedFieldValue::Paths {
+                include: vec!["/home/tester/z.md".into()],
+                exclude: vec!["*.md".into()],
+            })
+        });
+        assert!(all_excluded.first_error().unwrap().missing_required);
+
+        let ancestor_excluded = evaluate(&meta, |_| {
+            Some(SavedFieldValue::Paths {
+                include: vec!["/home/tester/proj/sub/a.rs".into()],
+                exclude: vec!["/home/tester/proj".into()],
+            })
+        });
+        assert!(ancestor_excluded.first_error().unwrap().missing_required);
+
+        let partially_excluded = evaluate(&meta, |_| {
+            Some(SavedFieldValue::Paths {
+                include: vec!["/home/tester/z.md".into(), "/home/tester/a.txt".into()],
+                exclude: vec!["*.md".into()],
+            })
+        });
+        assert!(partially_excluded.first_error().is_none());
+
         let valid = evaluate(&meta, |_| {
             Some(SavedFieldValue::Paths {
                 include: vec!["/proj/src".into()],
