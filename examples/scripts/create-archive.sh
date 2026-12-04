@@ -10,7 +10,8 @@
 # type = paths
 # required = true
 # positional = true
-# help = Select one or more files or folders to include in the archive
+# exclude_arg = --exclude
+# help = Select files or folders to include, or switch to Exclude to skip paths and globs
 #
 # [field.name]
 # label = Archive Name
@@ -31,12 +32,6 @@
 # arg = --timestamp-format=
 # default = _%Y-%m-%d_%H%M
 # placeholder = Leave blank for none (strftime or {sec} for seconds since midnight)
-#
-# [field.exclude]
-# label = Exclude Patterns
-# type = list
-# arg = --exclude
-# placeholder = Globs to skip (e.g. *.o, target, .git)
 #
 # [field.dest]
 # label = Destination Folder
@@ -275,10 +270,24 @@ for raw_pat in "${excludes[@]}"; do
   pat="$(trim "$raw_pat")"
   [[ -n "$pat" ]] || continue
   pat="${pat%/}"
-  while [[ "$pat" == "./"* ]]; do
-    pat="${pat#./}"
-  done
-  pat="${pat#/}"
+  if [[ "$pat" == /* ]]; then
+    if [[ -e "$pat" || -L "$pat" ]]; then
+      exc_real="$(realpath "$pat")"
+    else
+      exc_real="$(realpath -m "$pat")"
+    fi
+    if [[ "$exc_real" == "$common_real/"* ]]; then
+      pat="${exc_real#"$common_real"/}"
+    elif [[ -e "$pat" || -L "$pat" ]]; then
+      continue
+    else
+      pat="${pat#/}"
+    fi
+  else
+    while [[ "$pat" == "./"* ]]; do
+      pat="${pat#./}"
+    done
+  fi
   [[ -n "$pat" ]] || continue
   exclude_args+=("--exclude=$pat")
 done

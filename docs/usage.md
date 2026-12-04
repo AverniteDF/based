@@ -1284,11 +1284,18 @@ Each `[field.<id>]` section defines one input widget in declaration order:
   flashes that row green; right-click any listed row for **Copy file/folder
   name** and **Copy full path** —
   plus **+ File…** and
-  **+ Folder…** buttons), or `list` (newline- or
+  **+ Folder…** buttons; when the field sets `excludes = true` or
+  `exclude_arg`, adds an **Include** / **Exclude** toggle that switches the
+  entry placeholder to `Enter path or glob to skip` and the pickers to
+  **− File…** / **− Folder…**, shows a green eye / red eye-with-slash icon
+  beside **×** on each row that clicks to flip path rows between Include and
+  Exclude, and offers **Copy pattern** on glob rows), or `list` (newline- or
   comma-separated values).
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`),
   `writable` (`true`/`false`, for `dir` fields checked against the allowed
-  writable folder before running).
+  writable folder before running), `excludes` (`true`/`false`, for `paths`
+  fields), `exclude_arg` (CLI flag for excluded `paths` entries, implying
+  `excludes = true`).
 - `arg` (CLI flag such as `--prompt`, `-x`, `--verbose`, or `--key=`) or
   `positional = true` (mutually exclusive). Flags are passed first, followed by
   positional values; empty optional values are omitted.
@@ -1297,6 +1304,7 @@ Each `[field.<id>]` section defines one input widget in declaration order:
 
 Every active field value is also passed via `BASED_INPUT_<UPPER_ID>` (with `-`
 replaced by `_`; `1`/`0` for `bool`, newline-joined for `list`/`paths`),
+with `BASED_INPUT_<UPPER_ID>_EXCLUDE` for `paths` fields that enable excludes,
 alongside `BASED_CURRENT_FILE`, `BASED_CURRENT_DIR`, `BASED_SANDBOX`,
 and `BASED_WRITABLE_DIR` (when applicable).
 

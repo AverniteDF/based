@@ -9,6 +9,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Run Script `paths` fields now support unified **Include** / **Exclude**
+  filtering via `excludes = true` or `exclude_arg = <flag>`, adding an
+  **Include** / **Exclude** mode toggle beside the path entry (switching the
+  placeholder to `Enter path or glob to skip` and the pickers to **− File…** /
+  **− Folder…**), green eye / red eye-with-slash row indicators (clickable on
+  existing paths to flip Include ↔ Exclude), and `BASED_INPUT_<ID>_EXCLUDE`.
+  The bundled `prompt-packer.py`, `coding-project-report.py`, and
+  `create-archive.sh` scripts now use this unified widget instead of a separate
+  **Exclude Patterns** field and support excluding absolute paths picked via
+  the file/folder chooser.
+
 - **Manage App… → Behavior** now includes a **Tabs** section with a **Sort
   tabs alphabetically** toggle (off by default) that keeps open scratchpads at
   the start in fixed color order, sorts named tabs case-insensitively by

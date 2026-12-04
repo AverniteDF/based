@@ -10,19 +10,14 @@
 # type = paths
 # required = true
 # positional = true
-# help = Select one or more files or folders to include
+# exclude_arg = --exclude
+# help = Select files or folders to include, or switch to Exclude to skip paths and globs
 #
 # [field.prompt]
 # label = Prompt Text
 # type = multiline
 # arg = --prompt=
 # placeholder = Placed above attachments (optional)
-#
-# [field.exclude]
-# label = Exclude Patterns
-# type = list
-# arg = --exclude
-# placeholder = Glob patterns to skip, one per line or comma-separated (e.g. *.test.js, docs)
 #
 # [field.max_file_size]
 # label = Max File Size
@@ -267,18 +262,20 @@ def parse_exclude_pattern(raw):
         return None
     dir_only = p.endswith('/')
     p = p.rstrip('/')
+    abs_pat = None
     anchored = False
     while p.startswith('./'):
         p = p[2:]
         anchored = True
     if p.startswith('/'):
+        abs_pat = os.path.normpath(p)
         p = p.lstrip('/')
         anchored = True
     if not p:
         return None
     if '/' in p:
         anchored = True
-    return (p, anchored, dir_only)
+    return (p, anchored, dir_only, abs_pat)
 
 
 class Collector(object):
@@ -290,10 +287,15 @@ class Collector(object):
         self.notes = []     # (path, reason)
         self.truncated = False
 
-    def is_excluded(self, name, rel_in_root, is_dir=False):
-        for pat, anchored, dir_only in self.excludes:
+    def is_excluded(self, name, rel_in_root, full_path, is_dir=False):
+        for pat, anchored, dir_only, abs_pat in self.excludes:
             if dir_only and not is_dir:
                 continue
+            if abs_pat is not None:
+                if (full_path == abs_pat
+                        or full_path.startswith(abs_pat + os.sep)
+                        or fnmatch.fnmatchcase(full_path, abs_pat)):
+                    return True
             if anchored:
                 if fnmatch.fnmatchcase(rel_in_root, pat):
                     return True
@@ -309,7 +311,7 @@ def add_file(col, fs_path, rel, rel_in_root, size):
         return False
     name = os.path.basename(fs_path)
     reason = file_skip_reason(name)
-    if not reason and col.is_excluded(name, rel_in_root):
+    if not reason and col.is_excluded(name, rel_in_root, fs_path):
         reason = 'excluded by --exclude'
     if reason:
         col.skipped.append((rel, reason))
@@ -357,7 +359,7 @@ def walk_dir(col, dirpath, rel, rel_in_root):
 
         if stat.S_ISDIR(mode):
             reason = dir_skip_reason(name)
-            if not reason and col.is_excluded(name, child_in_root, is_dir=True):
+            if not reason and col.is_excluded(name, child_in_root, full, is_dir=True):
                 reason = 'excluded by --exclude'
             if reason:
                 col.skipped.append((child_rel + '/', reason))

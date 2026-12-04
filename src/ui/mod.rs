@@ -226,6 +226,55 @@ pub(crate) fn attach_copy_path_menu(
     widget.add_controller(right_click);
 }
 
+/// Attach a right-click single-item copy menu (e.g. `Copy pattern`) to `widget`.
+pub(crate) fn attach_copy_text_menu(
+    widget: &impl gtk::prelude::IsA<gtk::Widget>,
+    label: &'static str,
+    text: String,
+    on_copied: impl Fn() + 'static,
+) {
+    use gtk::prelude::*;
+    use std::rc::Rc;
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let on_copied = Rc::new(on_copied);
+    right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let popover = gtk::Popover::new();
+        popover.set_parent(&target);
+        popover.set_has_arrow(false);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.add_css_class("menu");
+        popover.connect_closed(|p| p.unparent());
+
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let btn = gtk::Button::with_label(label);
+        btn.add_css_class("flat");
+        if let Some(child) = btn.child().and_downcast::<gtk::Label>() {
+            child.set_xalign(0.0);
+        }
+        let popover_weak = popover.downgrade();
+        let text = text.clone();
+        let cb = on_copied.clone();
+        btn.connect_clicked(move |b| {
+            b.display().clipboard().set_text(&text);
+            cb();
+            if let Some(p) = popover_weak.upgrade() {
+                p.popdown();
+            }
+        });
+        box_.append(&btn);
+        popover.set_child(Some(&box_));
+        popover.popup();
+    });
+    widget.add_controller(right_click);
+}
+
 /// Attach a secondary-click gesture that immediately copies `path`'s full path
 /// to the clipboard and invokes `on_copied`, without opening a nested popover.
 pub(crate) fn attach_right_click_copy_full_path(

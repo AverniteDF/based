@@ -218,6 +218,8 @@ pub struct FieldSpec {
     pub arg: Option<String>,
     pub positional: bool,
     pub writable: bool,
+    pub excludes: bool,
+    pub exclude_arg: Option<String>,
     pub options: Vec<String>,
     pub option_labels: Vec<String>,
     pub section: Option<String>,
@@ -260,7 +262,7 @@ mod form;
 mod rules;
 pub use form::{
     FormEvaluation, FormSection, FormTarget, default_int, evaluate, int_max, int_min, normalize,
-    resolve_existing_path, validate_paths,
+    normalize_exclude_entry, resolve_existing_path, validate_paths,
 };
 
 #[derive(Clone, Debug)]
@@ -300,6 +302,10 @@ pub enum FieldValue {
     Int(i64),
     Bool(bool),
     List(Vec<String>),
+    Paths {
+        include: Vec<String>,
+        exclude: Vec<String>,
+    },
 }
 
 impl FieldValue {
@@ -308,6 +314,7 @@ impl FieldValue {
             Self::Text(s) => s.trim().is_empty(),
             Self::Int(_) | Self::Bool(_) => false,
             Self::List(items) => items.iter().all(|item| item.trim().is_empty()),
+            Self::Paths { include, .. } => include.iter().all(|item| item.trim().is_empty()),
         }
     }
 }
@@ -755,6 +762,8 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "arg",
                 "positional",
                 "writable",
+                "excludes",
+                "exclude_arg",
                 "options",
                 "min",
                 "max",
@@ -861,6 +870,22 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "line {section_line} ([field.{id}]): `writable = true` is only valid for `dir` fields"
             ));
         }
+        let exclude_arg = map.get("exclude_arg").filter(|s| !s.is_empty()).cloned();
+        let excludes = parse_bool_opt(map.get("excludes"), "excludes", section_line, &id)?
+            || exclude_arg.is_some();
+        if excludes && field_type != FieldType::Paths {
+            return Err(format!(
+                "line {section_line} ([field.{id}]): `excludes` and `exclude_arg` are only valid for `paths` fields"
+            ));
+        }
+        if excludes {
+            let exclude_env_key = format!("{}_EXCLUDE", input_env_key(&id));
+            if !field_env_keys.insert(exclude_env_key.clone()) {
+                return Err(format!(
+                    "line {section_line} ([field.{id}]): exclude environment variable `{exclude_env_key}` collides with another field"
+                ));
+            }
+        }
         let arg = map.get("arg").filter(|s| !s.is_empty()).cloned();
         if positional && arg.is_some() {
             return Err(format!(
@@ -949,6 +974,8 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             arg,
             positional,
             writable,
+            excludes,
+            exclude_arg,
             options,
             option_labels,
             section,
@@ -1087,13 +1114,7 @@ pub fn build_invocation(
             FieldValue::List(items) => {
                 let cleaned: Vec<String> = items
                     .iter()
-                    .map(|s| {
-                        if field.field_type == FieldType::Paths {
-                            s.as_str()
-                        } else {
-                            s.trim()
-                        }
-                    })
+                    .map(|s| s.trim())
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned)
                     .collect();
@@ -1103,6 +1124,32 @@ pub fn build_invocation(
                         push_flag_value(&mut flag_args, arg, &item);
                     } else if field.positional {
                         positional_args.push(item);
+                    }
+                }
+            }
+            FieldValue::Paths { include, exclude } => {
+                let cleaned_include: Vec<String> =
+                    include.iter().filter(|s| !s.is_empty()).cloned().collect();
+                env_vars.push((env_key.clone(), cleaned_include.join("\n")));
+                for item in cleaned_include {
+                    if let Some(ref arg) = field.arg {
+                        push_flag_value(&mut flag_args, arg, &item);
+                    } else if field.positional {
+                        positional_args.push(item);
+                    }
+                }
+                if field.excludes {
+                    let cleaned_exclude: Vec<String> = exclude
+                        .iter()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
+                    env_vars.push((format!("{env_key}_EXCLUDE"), cleaned_exclude.join("\n")));
+                    if let Some(ref exclude_arg) = field.exclude_arg {
+                        for item in cleaned_exclude {
+                            push_flag_value(&mut flag_args, exclude_arg, &item);
+                        }
                     }
                 }
             }

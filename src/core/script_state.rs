@@ -29,11 +29,14 @@ pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Scalar, multiline, list, integer, boolean, choice and slider fields are
 /// stored as [`SavedFieldValue::Text`] (preserving raw buffer text and
 /// distinguishing an explicitly cleared field from an unset default). Multi-path
-/// fields (`type = paths`) are stored as [`SavedFieldValue::List`].
+/// fields (`type = paths`) are stored as [`SavedFieldValue::Paths`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SavedFieldValue {
     Text(String),
-    List(Vec<String>),
+    Paths {
+        include: Vec<String>,
+        exclude: Vec<String>,
+    },
 }
 
 /// Persisted overrides for a single script.
@@ -364,11 +367,33 @@ fn apply_param_entry(entry: &mut ScriptParams, key: &str, val: &str) {
         let item = unescape_value(val);
         if !item.is_empty() {
             match entry.fields.get_mut(field_id) {
-                Some(SavedFieldValue::List(items)) => items.push(item),
+                Some(SavedFieldValue::Paths { include, .. }) => include.push(item),
                 _ => {
-                    entry
-                        .fields
-                        .insert(field_id.to_string(), SavedFieldValue::List(vec![item]));
+                    entry.fields.insert(
+                        field_id.to_string(),
+                        SavedFieldValue::Paths {
+                            include: vec![item],
+                            exclude: Vec::new(),
+                        },
+                    );
+                }
+            }
+        }
+    } else if let Some(field_id) = key.strip_prefix("exclude.")
+        && !field_id.is_empty()
+    {
+        let item = unescape_value(val);
+        if !item.is_empty() {
+            match entry.fields.get_mut(field_id) {
+                Some(SavedFieldValue::Paths { exclude, .. }) => exclude.push(item),
+                _ => {
+                    entry.fields.insert(
+                        field_id.to_string(),
+                        SavedFieldValue::Paths {
+                            include: Vec::new(),
+                            exclude: vec![item],
+                        },
+                    );
                 }
             }
         }
@@ -506,10 +531,19 @@ fn render_params(out: &mut String, params: &ScriptParams) {
                 out.push_str(&escape_value(text));
                 out.push('\n');
             }
-            SavedFieldValue::List(items) => {
-                for item in items {
+            SavedFieldValue::Paths { include, exclude } => {
+                for item in include {
                     if !item.is_empty() {
                         out.push_str("item.");
+                        out.push_str(id);
+                        out.push_str(" = ");
+                        out.push_str(&escape_value(item));
+                        out.push('\n');
+                    }
+                }
+                for item in exclude {
+                    if !item.is_empty() {
+                        out.push_str("exclude.");
                         out.push_str(id);
                         out.push_str(" = ");
                         out.push_str(&escape_value(item));
@@ -671,10 +705,13 @@ mod tests {
             .insert("count".into(), SavedFieldValue::Text("42".into()));
         params.fields.insert(
             "paths".into(),
-            SavedFieldValue::List(vec![
-                "/home/user/a.md".into(),
-                "/home/user/dir with spaces/b.rs".into(),
-            ]),
+            SavedFieldValue::Paths {
+                include: vec![
+                    "/home/user/a.md".into(),
+                    "/home/user/dir with spaces/b.rs".into(),
+                ],
+                exclude: vec!["*.test.js".into(), "/home/user/docs".into()],
+            },
         );
 
         state.set_script_params(PathBuf::from("/home/user/scripts/prompt [v2].py"), params);
@@ -704,6 +741,7 @@ field.name = hello
 unknown_key = whatever
 item.paths = /one
 item.paths = /two
+exclude.paths = *.tmp
 ";
         let parsed = parse(text);
         assert_eq!(
@@ -719,7 +757,10 @@ item.paths = /two
         );
         assert_eq!(
             params.fields.get("paths"),
-            Some(&SavedFieldValue::List(vec!["/one".into(), "/two".into()]))
+            Some(&SavedFieldValue::Paths {
+                include: vec!["/one".into(), "/two".into()],
+                exclude: vec!["*.tmp".into()],
+            })
         );
     }
 

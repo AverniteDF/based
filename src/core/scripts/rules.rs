@@ -116,6 +116,7 @@ impl Expr {
                     Read::Empty => Value::Bool(value.is_none_or(FieldValue::is_empty)),
                     Read::Count => Value::Int(match value {
                         Some(FieldValue::List(items)) => items.len() as i64,
+                        Some(FieldValue::Paths { include, .. }) => include.len() as i64,
                         _ => 0,
                     }),
                 }

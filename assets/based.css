@@ -198,6 +198,30 @@ list.boxed-list > row.script-path-row.script-path-duplicate {
     outline-color: #2ec27e;
 }
 
+.script-path-include-icon {
+    color: #2ec27e;
+}
+
+.script-path-exclude-icon {
+    color: #e01b24;
+}
+
+.script-path-mode-include image {
+    color: #2ec27e;
+}
+
+.script-path-mode-exclude image {
+    color: #e01b24;
+}
+
+image.script-path-status-icon {
+    min-width: 34px;
+}
+
+label.script-path-excluded-label {
+    opacity: 0.78;
+}
+
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }

@@ -474,12 +474,26 @@ pub fn normalize(
     saved: Option<SavedFieldValue>,
 ) -> Result<FieldValue, &'static str> {
     let text = match saved {
-        Some(SavedFieldValue::List(items)) if spec.field_type == FieldType::Paths => {
-            return Ok(FieldValue::List(
-                items.into_iter().filter(|item| !item.is_empty()).collect(),
-            ));
+        Some(SavedFieldValue::Paths { include, exclude })
+            if spec.field_type == FieldType::Paths =>
+        {
+            return Ok(FieldValue::Paths {
+                include: include
+                    .into_iter()
+                    .filter(|item| !item.is_empty())
+                    .collect(),
+                exclude: if spec.excludes {
+                    exclude
+                        .into_iter()
+                        .map(|item| item.trim().to_owned())
+                        .filter(|item| !item.is_empty())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+            });
         }
-        Some(SavedFieldValue::List(_)) => return Err("saved value has the wrong type."),
+        Some(SavedFieldValue::Paths { .. }) => return Err("saved value has the wrong type."),
         Some(SavedFieldValue::Text(_)) if spec.field_type == FieldType::Paths => {
             return Err("saved value has the wrong type.");
         }
@@ -509,7 +523,10 @@ pub fn normalize(
         {
             Err("select an available option.")
         }
-        FieldType::Paths => Ok(FieldValue::List(Vec::new())),
+        FieldType::Paths => Ok(FieldValue::Paths {
+            include: Vec::new(),
+            exclude: Vec::new(),
+        }),
         FieldType::List => Ok(FieldValue::List(parse_list_items(text))),
         _ => Ok(FieldValue::Text(text.to_owned())),
     }
@@ -553,6 +570,29 @@ pub fn resolve_existing_path(input: &str, base: &Path, home: &Path) -> Option<Pa
         base.join(input)
     };
     path.canonicalize().ok()
+}
+
+pub fn normalize_exclude_entry(input: &str, home: &Path) -> Option<String> {
+    let input = input.trim();
+    let input = input
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            input
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(input);
+    if input.is_empty() || input.contains('\0') {
+        return None;
+    }
+    if input == "~" {
+        return home.to_str().map(ToOwned::to_owned);
+    }
+    if let Some(rest) = input.strip_prefix("~/") {
+        return home.join(rest).to_str().map(ToOwned::to_owned);
+    }
+    Some(input.to_owned())
 }
 
 pub fn validate_paths(
@@ -616,8 +656,8 @@ pub fn validate_paths(
                     .ok_or_else(|| error("Path is not valid UTF-8"))?
                     .to_owned();
             }
-            (FieldType::Paths, FieldValue::List(items)) => {
-                for raw in items {
+            (FieldType::Paths, FieldValue::Paths { include, exclude }) => {
+                for raw in include {
                     let path = Path::new(raw);
                     let resolved = if path.is_absolute() {
                         path.canonicalize().ok()
@@ -630,6 +670,11 @@ pub fn validate_paths(
                         .to_str()
                         .ok_or_else(|| error("Path is not valid UTF-8"))?
                         .to_owned();
+                }
+                for raw in exclude {
+                    let expanded = normalize_exclude_entry(raw, home)
+                        .ok_or_else(|| error("Exclude pattern is invalid"))?;
+                    *raw = expanded;
                 }
             }
             _ => {}
@@ -659,7 +704,13 @@ mod tests {
             "Breaking Changes with a Migration Path"
         );
         let mut preset = BTreeMap::from([
-            ("paths", SavedFieldValue::List(vec!["/src".into()])),
+            (
+                "paths",
+                SavedFieldValue::Paths {
+                    include: vec!["/src".into()],
+                    exclude: Vec::new(),
+                },
+            ),
             ("correctness", SavedFieldValue::Text("false".into())),
             (
                 "product_goals",
@@ -788,6 +839,82 @@ mod tests {
             parse_metadata(&depth, path)
                 .unwrap_err()
                 .contains("nesting")
+        );
+    }
+
+    #[test]
+    fn paths_excludes_validate_and_emit_args_and_env() {
+        let source = r#"# --- based-script ---
+# [field.paths]
+# label = Files and Folders
+# type = paths
+# required = true
+# positional = true
+# exclude_arg = --exclude=
+# --- end-based-script ---
+"#;
+        let meta = parse_metadata(source, Path::new("pack.py")).unwrap();
+        assert!(meta.fields[0].excludes);
+        assert_eq!(meta.fields[0].exclude_arg.as_deref(), Some("--exclude="));
+
+        // Excludes alone do not satisfy `required = true`.
+        let only_excludes = evaluate(&meta, |_| {
+            Some(SavedFieldValue::Paths {
+                include: Vec::new(),
+                exclude: vec!["*.test.js".into()],
+            })
+        });
+        assert!(only_excludes.first_error().unwrap().missing_required);
+
+        let valid = evaluate(&meta, |_| {
+            Some(SavedFieldValue::Paths {
+                include: vec!["/proj/src".into()],
+                exclude: vec!["*.test.js".into(), "/proj/src/vendor".into()],
+            })
+        });
+        assert!(valid.first_error().is_none());
+        let context = InvocationContext {
+            current_file: None,
+            current_dir: None,
+            sandbox: SandboxMode::ReadOnly,
+        };
+        let (args, env) = build_invocation(&meta, &valid.values, &context);
+        assert_eq!(
+            args,
+            vec![
+                "--exclude=*.test.js",
+                "--exclude=/proj/src/vendor",
+                "/proj/src"
+            ]
+        );
+        assert!(env.contains(&("BASED_INPUT_PATHS".into(), "/proj/src".into())));
+        assert!(env.contains(&(
+            "BASED_INPUT_PATHS_EXCLUDE".into(),
+            "*.test.js\n/proj/src/vendor".into()
+        )));
+
+        // Non-paths fields reject `excludes` / `exclude_arg`.
+        let bad = r#"# --- based-script ---
+# [field.name]
+# type = text
+# exclude_arg = --exclude
+# --- end-based-script ---
+"#;
+        assert!(
+            parse_metadata(bad, Path::new("bad.py"))
+                .unwrap_err()
+                .contains("only valid for `paths`")
+        );
+
+        // `normalize_exclude_entry` expands `~/` but keeps globs verbatim.
+        let home = Path::new("/home/tester");
+        assert_eq!(
+            normalize_exclude_entry("  '*.test.js' ", home).as_deref(),
+            Some("*.test.js")
+        );
+        assert_eq!(
+            normalize_exclude_entry("~/docs/private", home).as_deref(),
+            Some("/home/tester/docs/private")
         );
     }
 }

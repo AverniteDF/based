@@ -142,7 +142,7 @@ order.
 | `slider` | Stepped horizontal scale with tick marks and a live value readout below the track | Selected option value | `options` or explicit option sections, `default` |
 | `file` | Text entry + **Browse…** file picker | Trimmed path string | `default`, `placeholder` |
 | `dir` | Text entry + **Browse…** folder picker | Trimmed path string | `default`, `placeholder` |
-| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green; right-click a row for **Copy file/folder name** and **Copy full path**) plus **+ File…** and **+ Folder…** | List of absolute paths | *(none)* |
+| `paths` | Multi-path list with a path entry (press **Enter** to add an existing path; supports `~` and relative paths; duplicates flash the existing row green; right-click a row for **Copy file/folder name** and **Copy full path**) plus **+ File…** and **+ Folder…**. When `excludes = true` or `exclude_arg` is set, adds an **Include** / **Exclude** mode toggle (switching the entry placeholder to `Enter path or glob to skip` and the pickers to **− File…** / **− Folder…**), shows a green eye / red eye-with-slash status icon beside **×** on each row (clickable on path rows to flip Include ↔ Exclude), and offers **Copy pattern** on glob rows | List of absolute paths (plus optional excluded paths/globs) | `excludes`, `exclude_arg` |
 | `list` | Multi-line text box split on newlines and commas | List of trimmed non-empty strings | `default`, `placeholder` |
 
 ### Field Keys
@@ -158,6 +158,8 @@ order.
 | `arg` | No | CLI flag to pass this field (for example `--prompt`, `-x`, `--verbose`, or `--format=`). Mutually exclusive with `positional = true` |
 | `positional` | No | `true` or `false` (default `false`). Appends value(s) as positional CLI arguments after all flags. Mutually exclusive with `arg` |
 | `writable` | No (`dir`) | `true` or `false` (default `false`). Marks a `dir` field as an output directory so Run Script verifies before launching that a non-empty value exists and stays inside the allowed writable folder |
+| `excludes` | No (`paths`) | `true` or `false` (default `false`). Enables Include/Exclude mode on a `paths` field so users can also add excluded paths or glob patterns (also implied by `exclude_arg`) |
+| `exclude_arg` | No (`paths`) | CLI flag used to pass each excluded path or glob from a `paths` field (for example `--exclude` or `--exclude=`). Implies `excludes = true` |
 | `options` | For `choice` & `slider` without explicit option sections | Discrete choices separated by bare pipe characters (see example below), or by commas if no pipe is present. Duplicate entries are ignored |
 | `min` / `max` | No (`int`) | Optional integer lower/upper bounds (`min` must be `<= max`) |
 | `visible_when` / `enabled_when` | No | Boolean expressions controlling whether the field is shown or editable (default `true`) |
@@ -277,6 +279,8 @@ variables.
    - **`list`, `paths`:**
      - Emits `[<arg>, <item>]` (or `<arg><item>` if `arg` ends with `=`) once
        for each non-empty item, or `[<item>]` per item when `positional = true`.
+     - For `paths` fields with `exclude_arg`, each excluded path or glob is
+       also emitted using `exclude_arg` (with the same `=` rule).
    - **Neither `arg` nor `positional = true`:**
      - No CLI arguments are emitted; read the value from its environment
        variable instead.
@@ -287,7 +291,8 @@ Every invocation receives:
 
 | Variable | Value |
 | --- | --- |
-| `BASED_INPUT_<UPPER_ID>` | Value of field `<id>` (`-` replaced by `_`, uppercased). `1` or `0` for `bool`; newline-joined (`\n`) for `list` and `paths`; empty string if unset |
+| `BASED_INPUT_<UPPER_ID>` | Value of field `<id>` (`-` replaced by `_`, uppercased). `1` or `0` for `bool`; newline-joined (`\n`) for `list` and included `paths`; empty string if unset |
+| `BASED_INPUT_<UPPER_ID>_EXCLUDE` | Newline-joined (`\n`) excluded paths and globs for a `paths` field with `excludes = true` or `exclude_arg` (omitted otherwise) |
 | `BASED_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
 | `BASED_CURRENT_DIR` | Parent directory of `BASED_CURRENT_FILE` (omitted for untitled windows) |
 | `BASED_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |

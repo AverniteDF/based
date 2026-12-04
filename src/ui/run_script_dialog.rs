@@ -26,7 +26,7 @@ use crate::core::scripts::FieldValue;
 use crate::core::scripts::{
     self, CancelHandle, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget,
     InvocationContext, SandboxDefault, SandboxMode, ScriptMetadata, ScriptOutput, ScriptRunError,
-    resolve_existing_path,
+    normalize_exclude_entry, resolve_existing_path,
 };
 use crate::ui::dialogs::{self, Response};
 use crate::ui::display_path;
@@ -849,6 +849,18 @@ echo ok
     move || weak.upgrade().is_none()
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PathFilterState {
+    include: Vec<PathBuf>,
+    exclude: Vec<String>,
+}
+
+impl PathFilterState {
+    fn is_empty(&self) -> bool {
+        self.include.is_empty() && self.exclude.is_empty()
+    }
+}
+
 enum FieldWidget {
     Text(gtk::Entry),
     Multiline(gtk::TextBuffer),
@@ -863,7 +875,7 @@ enum FieldWidget {
         options: Vec<String>,
     },
     PathEntry(gtk::Entry),
-    Paths(Rc<RefCell<Vec<PathBuf>>>),
+    Paths(Rc<RefCell<PathFilterState>>),
     List(gtk::TextBuffer),
 }
 
@@ -904,13 +916,17 @@ impl FieldControl {
             FieldWidget::Slider { scale, options } => {
                 SavedFieldValue::Text(slider_option(scale, options).cloned().unwrap_or_default())
             }
-            FieldWidget::Paths(paths) => SavedFieldValue::List(
-                paths
-                    .borrow()
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect(),
-            ),
+            FieldWidget::Paths(paths) => {
+                let state = paths.borrow();
+                SavedFieldValue::Paths {
+                    include: state
+                        .include
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                    exclude: state.exclude.clone(),
+                }
+            }
         }
     }
 
@@ -2486,30 +2502,81 @@ impl DialogState {
                 FieldWidget::PathEntry(entry)
             }
             FieldType::Paths => {
-                let mut initial_paths = Vec::<PathBuf>::new();
-                if let Some(SavedFieldValue::List(items)) = saved {
-                    for item in items {
+                let supports_excludes = spec.excludes;
+                let mut initial = PathFilterState::default();
+                if let Some(SavedFieldValue::Paths { include, exclude }) = saved {
+                    for item in include {
                         let p = PathBuf::from(item);
-                        if !initial_paths.contains(&p) {
-                            initial_paths.push(p);
+                        if !initial.include.contains(&p) {
+                            initial.include.push(p);
+                        }
+                    }
+                    if supports_excludes {
+                        for item in exclude {
+                            let trimmed = item.trim();
+                            if !trimmed.is_empty() && !initial.exclude.iter().any(|e| e == trimmed)
+                            {
+                                initial.exclude.push(trimmed.to_owned());
+                            }
                         }
                     }
                 }
-                let paths = Rc::new(RefCell::new(initial_paths));
+                let paths = Rc::new(RefCell::new(initial));
                 let list = gtk::ListBox::new();
                 list.set_selection_mode(gtk::SelectionMode::None);
                 list.add_css_class("boxed-list");
                 list.set_visible(false);
                 if !paths.borrow().is_empty() {
-                    self.rebuild_paths_list(&paths, &list);
+                    self.rebuild_paths_list(&paths, &list, supports_excludes);
                 }
 
                 let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let exclude_mode = Rc::new(Cell::new(false));
                 let path_entry = gtk::Entry::new();
                 path_entry.set_placeholder_text(Some("Enter a path"));
                 path_entry.set_hexpand(true);
                 let add_files = gtk::Button::with_label("+ File…");
                 let add_folder = gtk::Button::with_label("+ Folder…");
+
+                if supports_excludes {
+                    let mode_toggle = gtk::ToggleButton::new();
+                    let mode_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    let mode_icon = gtk::Image::from_icon_name("view-reveal-symbolic");
+                    let mode_label = gtk::Label::new(Some("Include"));
+                    mode_box.append(&mode_icon);
+                    mode_box.append(&mode_label);
+                    mode_toggle.set_child(Some(&mode_box));
+                    mode_toggle.add_css_class("script-path-mode-include");
+
+                    let exclude_mode_ref = exclude_mode.clone();
+                    let path_entry_ref = path_entry.clone();
+                    let add_files_ref = add_files.clone();
+                    let add_folder_ref = add_folder.clone();
+                    mode_toggle.connect_toggled(move |btn| {
+                        let is_exclude = btn.is_active();
+                        exclude_mode_ref.set(is_exclude);
+                        if is_exclude {
+                            mode_icon.set_icon_name(Some("view-conceal-symbolic"));
+                            mode_label.set_text("Exclude");
+                            btn.remove_css_class("script-path-mode-include");
+                            btn.add_css_class("script-path-mode-exclude");
+                            path_entry_ref.set_placeholder_text(Some("Enter path or glob to skip"));
+                            path_entry_ref.remove_css_class("based-open-location-error");
+                            add_files_ref.set_label("− File…");
+                            add_folder_ref.set_label("− Folder…");
+                        } else {
+                            mode_icon.set_icon_name(Some("view-reveal-symbolic"));
+                            mode_label.set_text("Include");
+                            btn.remove_css_class("script-path-mode-exclude");
+                            btn.add_css_class("script-path-mode-include");
+                            path_entry_ref.set_placeholder_text(Some("Enter a path"));
+                            add_files_ref.set_label("+ File…");
+                            add_folder_ref.set_label("+ Folder…");
+                        }
+                    });
+                    actions.append(&mode_toggle);
+                }
+
                 actions.append(&path_entry);
                 actions.append(&add_files);
                 actions.append(&add_folder);
@@ -2518,6 +2585,7 @@ impl DialogState {
                     let weak = Rc::downgrade(self);
                     let paths = paths.clone();
                     let list = list.clone();
+                    let exclude_mode = exclude_mode.clone();
                     let flash_gen = Rc::new(Cell::new(0u64));
                     path_entry.connect_activate(move |entry| {
                         let Some(this) = weak.upgrade() else {
@@ -2527,12 +2595,21 @@ impl DialogState {
                         if text.trim().is_empty() {
                             return;
                         }
-                        let base_dir = this.initial_folder();
                         let home = glib::home_dir();
+                        if exclude_mode.get() {
+                            if let Some(pattern) = normalize_exclude_entry(text.as_str(), &home) {
+                                flash_gen.set(flash_gen.get().wrapping_add(1));
+                                entry.remove_css_class("based-open-location-error");
+                                this.append_exclude_entry(&paths, &list, pattern);
+                                entry.set_text("");
+                            }
+                            return;
+                        }
+                        let base_dir = this.initial_folder();
                         if let Some(path) = resolve_existing_path(text.as_str(), &base_dir, &home) {
                             flash_gen.set(flash_gen.get().wrapping_add(1));
                             entry.remove_css_class("based-open-location-error");
-                            this.append_path(&paths, &list, path);
+                            this.append_path(&paths, &list, path, supports_excludes);
                             entry.set_text("");
                         } else {
                             entry.add_css_class("based-open-location-error");
@@ -2554,9 +2631,15 @@ impl DialogState {
                     let weak = Rc::downgrade(self);
                     let paths = paths.clone();
                     let list = list.clone();
+                    let exclude_mode = exclude_mode.clone();
                     add_files.connect_clicked(move |_| {
                         if let Some(this) = weak.upgrade() {
-                            this.pick_multiple_files(paths.clone(), list.clone());
+                            this.pick_multiple_files(
+                                paths.clone(),
+                                list.clone(),
+                                exclude_mode.get(),
+                                supports_excludes,
+                            );
                         }
                     });
                 }
@@ -2564,9 +2647,15 @@ impl DialogState {
                     let weak = Rc::downgrade(self);
                     let paths = paths.clone();
                     let list = list.clone();
+                    let exclude_mode = exclude_mode.clone();
                     add_folder.connect_clicked(move |_| {
                         if let Some(this) = weak.upgrade() {
-                            this.pick_folder_into_list(paths.clone(), list.clone());
+                            this.pick_folder_into_list(
+                                paths.clone(),
+                                list.clone(),
+                                exclude_mode.get(),
+                                supports_excludes,
+                            );
                         }
                     });
                 }
@@ -2597,16 +2686,19 @@ impl DialogState {
 
     fn append_path(
         self: &Rc<Self>,
-        paths: &Rc<RefCell<Vec<PathBuf>>>,
+        paths: &Rc<RefCell<PathFilterState>>,
         list: &gtk::ListBox,
         path: PathBuf,
+        supports_excludes: bool,
     ) {
         let existing_idx = {
-            let mut vec = paths.borrow_mut();
-            if let Some(idx) = vec.iter().position(|p| p == &path) {
+            let mut state = paths.borrow_mut();
+            if let Some(idx) = state.include.iter().position(|p| p == &path) {
                 Some(idx)
             } else {
-                vec.push(path);
+                let path_str = path.to_string_lossy();
+                state.exclude.retain(|e| e != path_str.as_ref());
+                state.include.push(path);
                 None
             }
         };
@@ -2616,11 +2708,38 @@ impl DialogState {
             }
             return;
         }
-        self.rebuild_paths_list(paths, list);
+        self.rebuild_paths_list(paths, list, supports_excludes);
         self.paths_changed(paths);
     }
 
-    fn paths_changed(&self, paths: &Rc<RefCell<Vec<PathBuf>>>) {
+    fn append_exclude_entry(
+        self: &Rc<Self>,
+        paths: &Rc<RefCell<PathFilterState>>,
+        list: &gtk::ListBox,
+        entry: String,
+    ) {
+        let existing_row_idx = {
+            let mut state = paths.borrow_mut();
+            if let Some(idx) = state.exclude.iter().position(|e| e == &entry) {
+                Some(state.include.len() + idx)
+            } else {
+                let entry_path = Path::new(&entry);
+                state.include.retain(|p| p != entry_path);
+                state.exclude.push(entry);
+                None
+            }
+        };
+        if let Some(idx) = existing_row_idx {
+            if let Some(row) = list.row_at_index(idx as i32) {
+                self.flash_duplicate_path_row(&row);
+            }
+            return;
+        }
+        self.rebuild_paths_list(paths, list, true);
+        self.paths_changed(paths);
+    }
+
+    fn paths_changed(&self, paths: &Rc<RefCell<PathFilterState>>) {
         if let Some(control) = self.controls.borrow().iter().find(|control| {
             matches!(&control.widget, FieldWidget::Paths(field) if Rc::ptr_eq(field, paths))
         }) {
@@ -2654,15 +2773,21 @@ impl DialogState {
         });
     }
 
-    fn rebuild_paths_list(self: &Rc<Self>, paths: &Rc<RefCell<Vec<PathBuf>>>, list: &gtk::ListBox) {
+    fn rebuild_paths_list(
+        self: &Rc<Self>,
+        paths: &Rc<RefCell<PathFilterState>>,
+        list: &gtk::ListBox,
+        supports_excludes: bool,
+    ) {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
         let home = glib::home_dir();
         let snapshot = paths.borrow().clone();
         list.set_visible(!snapshot.is_empty());
-        for (idx, path) in snapshot.iter().enumerate() {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+        for (idx, path) in snapshot.include.iter().enumerate() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             row.set_margin_top(4);
             row.set_margin_bottom(4);
             row.set_margin_start(8);
@@ -2673,6 +2798,39 @@ impl DialogState {
             label.set_hexpand(true);
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             label.set_tooltip_text(Some(&path.display().to_string()));
+            row.append(&label);
+
+            if supports_excludes {
+                let toggle = gtk::Button::from_icon_name("view-reveal-symbolic");
+                toggle.add_css_class("flat");
+                toggle.add_css_class("script-path-include-icon");
+                toggle.set_valign(gtk::Align::Center);
+                let weak = Rc::downgrade(self);
+                let paths_ref = paths.clone();
+                let list_ref = list.clone();
+                toggle.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        let moved = {
+                            let mut state = paths_ref.borrow_mut();
+                            if idx < state.include.len() {
+                                let p = state.include.remove(idx);
+                                let s = p.to_string_lossy().into_owned();
+                                if !state.exclude.iter().any(|e| e == &s) {
+                                    state.exclude.push(s);
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if moved {
+                            this.rebuild_paths_list(&paths_ref, &list_ref, true);
+                            this.paths_changed(&paths_ref);
+                        }
+                    }
+                });
+                row.append(&toggle);
+            }
 
             let remove = gtk::Button::from_icon_name("window-close-symbolic");
             remove.add_css_class("flat");
@@ -2682,16 +2840,15 @@ impl DialogState {
             let list_ref = list.clone();
             remove.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    if idx < paths_ref.borrow().len() {
-                        paths_ref.borrow_mut().remove(idx);
+                    if idx < paths_ref.borrow().include.len() {
+                        paths_ref.borrow_mut().include.remove(idx);
                     }
-                    this.rebuild_paths_list(&paths_ref, &list_ref);
+                    this.rebuild_paths_list(&paths_ref, &list_ref, supports_excludes);
                     this.paths_changed(&paths_ref);
                 }
             });
-
-            row.append(&label);
             row.append(&remove);
+
             let list_row = gtk::ListBoxRow::new();
             list_row.add_css_class("script-path-row");
             list_row.set_activatable(false);
@@ -2712,6 +2869,140 @@ impl DialogState {
                         }
                     },
                 );
+            }
+            list.append(&list_row);
+        }
+
+        if !supports_excludes {
+            return;
+        }
+
+        let base_dir = self.initial_folder();
+        for (idx, entry) in snapshot.exclude.iter().enumerate() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            row.set_margin_top(4);
+            row.set_margin_bottom(4);
+            row.set_margin_start(8);
+            row.set_margin_end(4);
+
+            let entry_path = Path::new(entry);
+            let resolved_existing = if entry_path.is_absolute() {
+                entry_path
+                    .canonicalize()
+                    .ok()
+                    .filter(|p| p.is_file() || p.is_dir())
+            } else {
+                None
+            };
+            let display_text = if entry_path.is_absolute() {
+                display_path(entry_path, &home)
+            } else {
+                entry.clone()
+            };
+            let label = gtk::Label::new(Some(&display_text));
+            label.set_xalign(0.0);
+            label.set_hexpand(true);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            label.add_css_class("script-path-excluded-label");
+            if entry_path.is_absolute() {
+                label.set_tooltip_text(Some(entry));
+            } else {
+                label.set_tooltip_text(Some(&format!("Exclude pattern: {entry}")));
+            }
+            row.append(&label);
+
+            let toggle_target = resolved_existing
+                .clone()
+                .or_else(|| resolve_existing_path(entry, &base_dir, &home));
+            if let Some(target_path) = toggle_target {
+                let toggle = gtk::Button::from_icon_name("view-conceal-symbolic");
+                toggle.add_css_class("flat");
+                toggle.add_css_class("script-path-exclude-icon");
+                toggle.set_valign(gtk::Align::Center);
+                let weak = Rc::downgrade(self);
+                let paths_ref = paths.clone();
+                let list_ref = list.clone();
+                toggle.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        let moved = {
+                            let mut state = paths_ref.borrow_mut();
+                            if idx < state.exclude.len() {
+                                state.exclude.remove(idx);
+                                if !state.include.contains(&target_path) {
+                                    state.include.push(target_path.clone());
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if moved {
+                            this.rebuild_paths_list(&paths_ref, &list_ref, true);
+                            this.paths_changed(&paths_ref);
+                        }
+                    }
+                });
+                row.append(&toggle);
+            } else {
+                let icon = gtk::Image::from_icon_name("view-conceal-symbolic");
+                icon.add_css_class("script-path-exclude-icon");
+                icon.add_css_class("script-path-status-icon");
+                icon.set_valign(gtk::Align::Center);
+                row.append(&icon);
+            }
+
+            let remove = gtk::Button::from_icon_name("window-close-symbolic");
+            remove.add_css_class("flat");
+            remove.set_valign(gtk::Align::Center);
+            let weak = Rc::downgrade(self);
+            let paths_ref = paths.clone();
+            let list_ref = list.clone();
+            remove.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    if idx < paths_ref.borrow().exclude.len() {
+                        paths_ref.borrow_mut().exclude.remove(idx);
+                    }
+                    this.rebuild_paths_list(&paths_ref, &list_ref, true);
+                    this.paths_changed(&paths_ref);
+                }
+            });
+            row.append(&remove);
+
+            let list_row = gtk::ListBoxRow::new();
+            list_row.add_css_class("script-path-row");
+            list_row.set_activatable(false);
+            list_row.set_selectable(false);
+            list_row.set_child(Some(&row));
+
+            {
+                let weak = Rc::downgrade(self);
+                if let Some(existing_path) = resolved_existing {
+                    crate::ui::attach_copy_path_menu(
+                        &list_row,
+                        existing_path.clone(),
+                        existing_path.is_dir(),
+                        move |kind| {
+                            if let Some(this) = weak.upgrade() {
+                                let t = toast::new(ToastKind::Success, kind.toast_message());
+                                t.set_timeout(2);
+                                this.toasts.add_toast(t);
+                            }
+                        },
+                    );
+                } else {
+                    crate::ui::attach_copy_text_menu(
+                        &list_row,
+                        "Copy pattern",
+                        entry.clone(),
+                        move || {
+                            if let Some(this) = weak.upgrade() {
+                                let t = toast::new(ToastKind::Success, "Pattern copied");
+                                t.set_timeout(2);
+                                this.toasts.add_toast(t);
+                            }
+                        },
+                    );
+                }
             }
             list.append(&list_row);
         }
@@ -2759,8 +3050,19 @@ impl DialogState {
         }
     }
 
-    fn pick_multiple_files(self: &Rc<Self>, paths: Rc<RefCell<Vec<PathBuf>>>, list: gtk::ListBox) {
-        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_multiple("Add Files")
+    fn pick_multiple_files(
+        self: &Rc<Self>,
+        paths: Rc<RefCell<PathFilterState>>,
+        list: gtk::ListBox,
+        exclude_mode: bool,
+        supports_excludes: bool,
+    ) {
+        let title = if exclude_mode {
+            "Exclude Files"
+        } else {
+            "Add Files"
+        };
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_multiple(title)
             .initial_folder(Some(self.initial_folder()))
             .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
@@ -2769,23 +3071,48 @@ impl DialogState {
                 return;
             };
             for path in selected {
-                this.append_path(&paths, &list, path);
+                if exclude_mode {
+                    let canonical = path.canonicalize().unwrap_or(path);
+                    this.append_exclude_entry(
+                        &paths,
+                        &list,
+                        canonical.to_string_lossy().into_owned(),
+                    );
+                } else {
+                    this.append_path(&paths, &list, path, supports_excludes);
+                }
             }
         });
     }
 
     fn pick_folder_into_list(
         self: &Rc<Self>,
-        paths: Rc<RefCell<Vec<PathBuf>>>,
+        paths: Rc<RefCell<PathFilterState>>,
         list: gtk::ListBox,
+        exclude_mode: bool,
+        supports_excludes: bool,
     ) {
-        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Add Folder")
+        let title = if exclude_mode {
+            "Exclude Folder"
+        } else {
+            "Add Folder"
+        };
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder(title)
             .initial_folder(Some(self.initial_folder()))
             .context_folders(self.chooser_context_folders());
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
             if let (Some(this), Some(path)) = (weak.upgrade(), result) {
-                this.append_path(&paths, &list, path);
+                if exclude_mode {
+                    let canonical = path.canonicalize().unwrap_or(path);
+                    this.append_exclude_entry(
+                        &paths,
+                        &list,
+                        canonical.to_string_lossy().into_owned(),
+                    );
+                } else {
+                    this.append_path(&paths, &list, path, supports_excludes);
+                }
             }
         });
     }

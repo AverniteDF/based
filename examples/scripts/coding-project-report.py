@@ -13,7 +13,8 @@
 # type = paths
 # positional = true
 # required = true
-# help = Select one or more files or folders to include.
+# exclude_arg = --exclude=
+# help = Select files or folders to include, or switch to Exclude to skip paths and globs.
 #
 # [section.focus]
 # label = Focus (check all that apply)
@@ -93,12 +94,6 @@
 #
 # [section.sources]
 # label = Source Options
-#
-# [field.exclude]
-# label = Exclude Patterns
-# type = list
-# arg = --exclude=
-# placeholder = Glob patterns to skip, one per line or comma-separated (e.g. *.test.js, docs).
 #
 # [field.max_file_size]
 # label = Max File Size
