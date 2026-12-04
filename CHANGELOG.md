@@ -310,6 +310,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed **Ctrl+End** followed by clicking a Diff Mode pane jumping back to an
+  earlier clicked line (or stopping partway down) when clicked before large-file
+  layout validation finishes.
+
 - Fixed large files in Diff Mode ignoring mouse wheel scrolling for a couple of
   seconds on entry while background layout validation completed.
 

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 use sourceview5::prelude::*;
 
 use crate::core::diff::{DiffResult, Hunk, InlineSpan, LineIndex};
@@ -455,6 +455,51 @@ impl DiffPage {
                 glib::Propagation::Proceed
             });
             scroller.add_controller(scroll);
+        }
+        // Diff panes hide the caret (`cursor_visible = false`), which makes
+        // GTK's default Ctrl+Home/Ctrl+End scroll the viewport without moving
+        // the hidden `insert` mark. Handle them directly so the mark stays in
+        // sync with the viewport, any stale GTK `pending_scroll` is cleared,
+        // and Ctrl+End tracks the true EOF while large files finish validating.
+        for (view, scroller) in [
+            (&page.left_view, &page.left_scroller),
+            (&page.right_view, &page.right_scroller),
+        ] {
+            let click = gtk::GestureClick::new();
+            click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&page);
+            click.connect_pressed(move |_, _, _, _| {
+                if let Some(page) = weak.upgrade() {
+                    page.cancel_full_scroll();
+                }
+            });
+            view.add_controller(click);
+
+            let keys = gtk::EventControllerKey::new();
+            keys.set_name(Some("based-diff-pane-keys"));
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&page);
+            let view_weak = view.downgrade();
+            let scroller_weak = scroller.downgrade();
+            keys.connect_key_pressed(move |_, keyval, _, modifiers| {
+                let mods = modifiers & gtk::accelerator_get_default_mod_mask();
+                if mods != gdk::ModifierType::CONTROL_MASK {
+                    return glib::Propagation::Proceed;
+                }
+                let to_end = match keyval {
+                    gdk::Key::Home | gdk::Key::KP_Home => false,
+                    gdk::Key::End | gdk::Key::KP_End => true,
+                    _ => return glib::Propagation::Proceed,
+                };
+                let (Some(page), Some(view), Some(scroller)) =
+                    (weak.upgrade(), view_weak.upgrade(), scroller_weak.upgrade())
+                else {
+                    return glib::Propagation::Proceed;
+                };
+                page.jump_pane_to_boundary(&view, &scroller, to_end);
+                glib::Propagation::Stop
+            });
+            view.add_controller(keys);
         }
         for view in [&page.inspection_left, &page.inspection_right] {
             let weak = Rc::downgrade(&page);
@@ -1415,8 +1460,63 @@ impl DiffPage {
         self.scroll_generation.get()
     }
 
+    /// Jump a single full diff pane to its start or end. On `Ctrl+End`, keep
+    /// tracking the growing `upper()` across frames until GtkTextView finishes
+    /// incremental validation so the pane reaches the true EOF rather than
+    /// stopping partway down (and cancel immediately on any user interaction).
+    fn jump_pane_to_boundary(
+        self: &Rc<Self>,
+        view: &sourceview5::View,
+        scroller: &gtk::ScrolledWindow,
+        to_end: bool,
+    ) {
+        self.cancel_full_scroll();
+        let buffer = view.buffer();
+        let vadj = scroller.vadjustment();
+        if !to_end {
+            buffer.place_cursor(&buffer.start_iter());
+            vadj.set_value(vadj.lower());
+            scroller
+                .hadjustment()
+                .set_value(scroller.hadjustment().lower());
+            view.scroll_to_mark(&buffer.get_insert(), 0.0, false, 0.0, 0.0);
+            return;
+        }
+        buffer.place_cursor(&buffer.end_iter());
+        let max = (vadj.upper() - vadj.page_size()).max(vadj.lower());
+        vadj.set_value(max);
+        // Clear any deferred `pending_scroll` queued by an earlier click
+        // before layout validation finished.
+        view.scroll_to_mark(&buffer.get_insert(), 0.0, false, 0.0, 1.0);
+
+        let generation = self.scroll_generation.get().wrapping_add(1);
+        self.scroll_generation.set(generation);
+        self.scroll_pending.set(true);
+        let weak = Rc::downgrade(self);
+        let scroller_weak = scroller.downgrade();
+        let previous = Cell::new(None);
+        self.root.add_tick_callback(move |_, _| {
+            let (Some(page), Some(scroller)) = (weak.upgrade(), scroller_weak.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            if page.scroll_generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let vadj = scroller.vadjustment();
+            let max = (vadj.upper() - vadj.page_size()).max(vadj.lower());
+            vadj.set_value(max);
+            let bounds = (vadj.upper(), vadj.page_size());
+            if previous.replace(Some(bounds)) == Some(bounds) {
+                page.scroll_pending.set(false);
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
     /// Cancel any pending full-pane scroll placement (for example, when the
-    /// user starts scrolling manually).
+    /// user starts scrolling manually or jumps via Ctrl+Home/Ctrl+End).
     fn cancel_full_scroll(&self) {
         if self.scroll_pending.replace(false) {
             self.scroll_generation
@@ -1427,6 +1527,10 @@ impl DiffPage {
     /// Move both panes to the top-left corner for a new review or excerpt.
     /// Use layout-aware placement so this supersedes older scroll requests.
     pub fn reset_scroll(self: &Rc<Self>) {
+        self.left_buffer
+            .place_cursor(&self.left_buffer.start_iter());
+        self.right_buffer
+            .place_cursor(&self.right_buffer.start_iter());
         self.left_scroller.hadjustment().set_value(0.0);
         self.right_scroller.hadjustment().set_value(0.0);
         self.schedule_scroll([ScrollTarget::Position(0.0); 2]);

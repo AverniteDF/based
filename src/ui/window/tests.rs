@@ -1546,6 +1546,45 @@ fn long_diff_scroll_scenario(app: &adw::Application, dir: &Path, store: &Snapsho
     let _ = scroll_ctrl.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
     assert!(diff.panes_ready());
 
+    // Ctrl+End and Ctrl+Home on a diff pane move the hidden `insert` mark
+    // alongside the viewport so a subsequent click never jumps back to an
+    // earlier clicked line.
+    let left_buf = diff.left_view.buffer();
+    left_buf.place_cursor(&left_buf.iter_at_line(5).unwrap());
+    let pane_keys = named_key_controller(diff.left_view.upcast_ref(), "based-diff-pane-keys");
+    assert!(pane_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::End,
+            &0u32,
+            &gtk::gdk::ModifierType::CONTROL_MASK,
+        ],
+    ));
+    wait_for(|| diff.panes_ready());
+    assert_eq!(
+        left_buf.iter_at_mark(&left_buf.get_insert()).offset(),
+        left_buf.end_iter().offset(),
+        "Ctrl+End must move the hidden insert mark to EOF"
+    );
+    assert!(
+        left.value() > 0.0,
+        "Ctrl+End must scroll the pane toward EOF"
+    );
+    assert!(pane_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Home,
+            &0u32,
+            &gtk::gdk::ModifierType::CONTROL_MASK,
+        ],
+    ));
+    assert_eq!(
+        left_buf.iter_at_mark(&left_buf.get_insert()).offset(),
+        0,
+        "Ctrl+Home must move the hidden insert mark to start"
+    );
+    assert!((left.value() - left.lower()).abs() < 1.0);
+
     window.window.destroy();
 }
 
