@@ -40,7 +40,7 @@ never the document.
 - **Find in Files… (`Ctrl+Shift+F`)**: search a folder (defaulting to the open
   Folder Sidebar folder, then the active tab's folder) with or without its subfolders,
   including unsaved edits in open tabs, and jump to results.
-- **Run Script… (`F6`)**: run local scripts with a dynamic parameter form
+- **Run Script… (`F9`)**: run local scripts with a dynamic parameter form
   defined in a `--- based-script ---` comment header, with optional bubblewrap
   (`bwrap`) filesystem write restrictions. Standard output opens in the active
   tab if it is empty and untitled, or in a new tab otherwise. Run trusted
@@ -121,16 +121,15 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
 | `F2` | Rename or Move |
-| `F4` | Manage App… |
+| `Ctrl+,` | Manage App… |
 | `F5` | Review Changes (Diff Mode) |
-| `F6` | Run Script… |
+| `F9` | Run Script… |
 | `Ctrl+T` | Open Terminal |
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |
 | `F3` / `Shift+F3` | Next / Previous match |
 | `Ctrl+G` / `Ctrl+L` | Go to Line |
-| `Ctrl+]` / `Ctrl+[` | Increase / Decrease indentation |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Double / Halve indentation |
+| `Ctrl+]` / `Ctrl+[` | Double / Halve indentation |
 | `Alt+Z` / `Alt+W` | Toggle word wrap |
 | `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
 | `F1` | Open built-in User Guide |
@@ -151,7 +150,7 @@ Changes; New File and Open File remain available so you can open other tabs.
 - [Using Based](docs/usage.md) — the full editor, tabs, Explorer, Diff Mode and
   appearance behaviour.
 - [Writing Scripts](docs/scripts.md) — full specification for authoring Run
-  Script (`F6`) scripts.
+  Script (`F9`) scripts.
 - [Design](docs/design.md) — architecture, invariants and product decisions.
 - [Development](docs/development.md) — module layout, tests and CI.
 - [Releasing](docs/releasing.md) — versioning, release checks and publishing.

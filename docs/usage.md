@@ -267,17 +267,10 @@ notes for details and workarounds.
   a text selection. In the editor native Ctrl+C is unchanged and shows no
   toast; Diff Mode panes intercept the copy signal only to leave out
   display-only markers.
-- Start a new document with **Ctrl+N** or the header-bar button beside Open. It replaces the document in the current window; an
-  unsaved document first shows the same **Save changes?** prompt with
-  **Open New Window**, **Discard Changes** and **Save**. Choosing
-  **Open New Window** opens an empty window and keeps this document; Esc
-  leaves everything as it is. The file and its baseline on disk are untouched.
-  Shift-clicking the header New button opens a new window instead. New File is
-  unavailable in Diff Mode.
-- Open another empty window with **Ctrl+Shift+N** or **New Window** in the File
-  menu. The current window and document are left alone. New Window remains
-  available in Diff Mode, so another file can be opened without disturbing the
-  review.
+- Start a new document with **Ctrl+N** or the header-bar button beside Open.
+  It opens a new empty untitled tab and selects it; no prompt is shown and no
+  existing document is touched. New File also works in Diff Mode, because it
+  opens another tab.
 - Save with **Ctrl+S**, Save As with **Ctrl+Shift+S**. Successful saves clear
   the unsaved indicator without showing a toast. Save As and Rename or Move
   are unavailable on the tab while Diff Mode is showing. When a file that has a baseline is saved
@@ -556,8 +549,7 @@ notes for details and workarounds.
   matches what is on disk (for example after undoing every edit) is not
   considered modified either.
 - Based starts with a dark, low-glare theme. Choose Light or an installed user theme in
-  **Manage App…**, **Appearance** tab; it applies to every window at
-  once and is remembered. Editor and diff text (and their line numbers) are
+  **Manage App…**, **Appearance** tab; it applies immediately and is remembered. Editor and diff text (and their line numbers) are
   slightly larger than the rest of the interface and use JetBrains Mono when it is
   installed, falling back to the system monospace font (see Appearance settings).
 - On window focus and before entering Diff Mode, a new modification timestamp
@@ -574,13 +566,9 @@ notes for details and workarounds.
   contents changed on disk. If the file is missing or unavailable, **Could
   not save** leaves the draft intact; use **Save As** to save to a different
   path, leaving Diff Mode first if needed.
-- Quit with **Ctrl+Q**. Every window is handled at
-  once through the normal close flow: a clean window with no accepted review
-  changes closes immediately, while a dirty document gets its save prompt and a
-  window with accepted review changes is asked before they are discarded. Each
-  affected window shows its own prompt without waiting for the others.
-  Cancelling a prompt leaves that window open; windows that already closed stay
-  closed, and the application keeps running until every window closes.
+- Quit with **Ctrl+Q**. It goes through the normal window close flow: dirty
+  tabs get their save prompt and tabs with accepted review changes are asked
+  before those are discarded. Cancelling a prompt leaves the window open.
 
 Files are read and written as UTF-8. CRLF, LF and mixed endings are preserved
 exactly. Files containing a NUL byte are refused. Files above 1 MiB show a
@@ -653,7 +641,7 @@ writing anything; **Back** returns from inspection to the full diff. In the full
 editor; with nothing accepted it returns immediately. **Left** is the undo key.
 Closing the window asks the same before discarding uncommitted in-memory hunks,
 without touching the last confirmed baseline; a dirty live document still gets
-the usual save prompt first. Quit prompts every affected window at once.
+the usual save prompt first. Quit prompts for each affected tab.
 New File and Open File remain available in Diff Mode. They work in other tabs
 and leave the current review intact.
 

@@ -369,6 +369,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Opening a Trash entry with a malformed `DeletionDate` no longer crashes
+  the Trash popover, and entries whose recorded original path is not absolute
+  are no longer restorable.
+
+- Manage App no longer scans the snapshot store when it opens on another tab;
+  Baselines is scanned the first time it is shown.
+
+- Left/Right in the Manage App footer no longer depends on widget layout
+  having settled.
+
 - Fixed **Ctrl+End** followed by clicking a Diff Mode pane jumping back to an
   earlier clicked line (or stopping partway down) when clicked before large-file
   layout validation finishes.

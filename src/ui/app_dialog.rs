@@ -7,6 +7,7 @@ mod font_controls;
 pub(crate) mod snapshots_tab;
 
 use adw::prelude::*;
+use std::rc::Rc;
 
 use self::appearance_tab::AppearanceTab;
 use crate::core::behavior::Behavior;
@@ -71,6 +72,20 @@ pub fn present(
     let behavior = behavior_tab::build(&dialog, &toasts, behavior, on_behavior_changed);
     stack.add_titled(&behavior, Some("behavior"), "Behavior");
     stack.set_visible_child_name(initial_page.name());
+    let snapshots = Rc::new(snapshots);
+    if stack.visible_child_name().as_deref() == Some("snapshots") {
+        snapshots.ensure_built();
+    }
+    {
+        let snapshots = Rc::downgrade(&snapshots);
+        stack.connect_visible_child_name_notify(move |stack| {
+            if stack.visible_child_name().as_deref() == Some("snapshots")
+                && let Some(snapshots) = snapshots.upgrade()
+            {
+                snapshots.ensure_built();
+            }
+        });
+    }
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     let header = adw::HeaderBar::new();
@@ -486,7 +501,27 @@ fn group_into_rows(page: &gtk::Widget, targets: &[gtk::Widget]) -> Vec<Vec<usize
     rows
 }
 
+/// Widget name of every page footer row. Its controls always form one
+/// semantic row, independent of how far layout has progressed.
+pub(crate) const PAGE_FOOTER_NAME: &str = "page-footer";
+
+fn footer_of(widget: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut current = widget.parent();
+    while let Some(w) = current {
+        if w.widget_name() == PAGE_FOOTER_NAME {
+            return Some(w);
+        }
+        current = w.parent();
+    }
+    None
+}
+
 fn same_visual_row(page: &gtk::Widget, a: &gtk::Widget, b: &gtk::Widget) -> bool {
+    if let (Some(fa), Some(fb)) = (footer_of(a), footer_of(b))
+        && fa == fb
+    {
+        return true;
+    }
     // Never merge a scrolled content item with a footer button outside the scroller.
     if a.ancestor(gtk::ScrolledWindow::static_type())
         != b.ancestor(gtk::ScrolledWindow::static_type())

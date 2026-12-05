@@ -234,7 +234,10 @@ fn parse_trashinfo(text: &str) -> (Option<PathBuf>, Option<String>) {
             continue;
         }
         if let Some(rest) = line.strip_prefix("Path=") {
-            path = Some(percent_decode_path(rest));
+            let decoded = percent_decode_path(rest);
+            // The home Trash records absolute paths only; anything else would
+            // make a restore land relative to the process's working directory.
+            path = decoded.is_absolute().then_some(decoded);
         } else if let Some(rest) = line.strip_prefix("DeletionDate=") {
             date = Some(rest.to_string());
         }
@@ -344,8 +347,10 @@ pub fn sort_entries(entries: &mut [TrashEntry], column: TrashSortColumn, directi
 /// Format an optional deletion timestamp (`YYYY-MM-DDTHH:MM:SS`) for display.
 pub fn format_deletion_date(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
-    if raw.len() >= 16 && raw.as_bytes()[10] == b'T' {
-        Some(format!("{} {}", &raw[..10], &raw[11..16]))
+    if raw.as_bytes().get(10) == Some(&b'T')
+        && let (Some(date), Some(time)) = (raw.get(..10), raw.get(11..16))
+    {
+        Some(format!("{date} {time}"))
     } else {
         Some(raw.to_string())
     }
@@ -361,6 +366,25 @@ pub fn original_parent_display(original: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deletion_date_with_multibyte_text_does_not_panic() {
+        let raw = "0000000000T\u{1F642}\u{e9}";
+        assert_eq!(format_deletion_date(Some(raw)).as_deref(), Some(raw));
+        assert_eq!(
+            format_deletion_date(Some("2024-01-02T03:04:05")).as_deref(),
+            Some("2024-01-02 03:04")
+        );
+    }
+
+    #[test]
+    fn trashinfo_rejects_relative_original_paths() {
+        let (path, date) = parse_trashinfo("[Trash Info]\nPath=rel/file.txt\nDeletionDate=x\n");
+        assert_eq!(path, None);
+        assert_eq!(date.as_deref(), Some("x"));
+        let (path, _) = parse_trashinfo("[Trash Info]\nPath=/home/u/file.txt\n");
+        assert_eq!(path, Some(PathBuf::from("/home/u/file.txt")));
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 

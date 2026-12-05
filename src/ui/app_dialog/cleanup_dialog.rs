@@ -165,6 +165,7 @@ fn page_scroller(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 
 pub(super) fn page_footer(action: &gtk::Button, close: &gtk::Button) -> gtk::Box {
     let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    bottom.set_widget_name(super::PAGE_FOOTER_NAME);
     bottom.set_margin_start(12);
     bottom.set_margin_end(12);
     bottom.set_margin_top(8);

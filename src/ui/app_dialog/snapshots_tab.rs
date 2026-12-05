@@ -51,6 +51,9 @@ struct State {
     copy_rows: RefCell<Vec<(String, gtk::Widget)>>,
     filter: RefCell<String>,
     copy_expanded: Cell<bool>,
+    /// Whether the store has been scanned yet; the scan is deferred until the
+    /// tab is first shown.
+    built: Cell<bool>,
 }
 
 /// The tab widget and state, kept alive by the dialog shell.
@@ -82,12 +85,19 @@ impl SnapshotsTab {
             copy_rows: RefCell::new(Vec::new()),
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
+            built: Cell::new(false),
         });
-        state.rebuild();
         connect_weak(&delete_button, &state, |state| state.confirm_delete());
         Self {
             root,
             _state: state,
+        }
+    }
+
+    /// Scan the snapshot store the first time the tab is shown.
+    pub fn ensure_built(&self) {
+        if !self._state.built.replace(true) {
+            self._state.rebuild();
         }
     }
 }
@@ -461,6 +471,7 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
             copy_rows: RefCell::new(Vec::new()),
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
+            built: Cell::new(true),
         });
         let button = state.link_button(&entry, mode);
         assert!(button.tooltip_text().is_none());

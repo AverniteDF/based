@@ -230,10 +230,9 @@ insertions and deletions, and long-document scroll placement after repeated
 and rapid Accept/Undo operations. It compares incrementally updated panes
 against a fresh render, including marker tags, mixed endings and copied text.
 It also covers the external-change overwrite
-prompt on save, simultaneous multi-window Quit across dirty, accepted-review
+prompt on save, Quit across dirty, accepted-review
 and clean windows, Esc and window-close review-discard confirmations, the Open
-File save prompt after the chooser (including Open New Window and no Cancel
-button),
+File save prompt after the chooser (with no Cancel button),
 recent-menu ordering, lazy pruning, open-recent and per-entry removal, the
 document title tooltip and copy menu (including tooltip suppression while the
 menu is open and focus restoration after dismissing it or choosing either copy
@@ -335,12 +334,10 @@ so a launch does not fsync them again.
 - Change notification relies on modification times, which is the portable
   approach for ChromeOS shared folders. A missing or inaccessible current path
   is treated separately, and in-place saves are refused while it is unavailable.
-- Quit handles every window at once: clean windows close immediately, while
-  dirty windows and windows with accepted review changes each show their prompt.
-  Cancelling a prompt leaves that window open; windows already closed stay
-  closed, and the application keeps running until every window closes.
-- Diff Mode disables New File, Open File, Save As and Rename or Move. New Window
-  remains available; finish or close the review to replace the current document.
+- Quit goes through the window's normal close flow: dirty tabs and tabs with
+  accepted review changes each show their prompt; cancelling leaves the window open.
+- Diff Mode disables Save As and Rename or Move on that tab. New File and Open
+  File remain enabled because they open tabs.
 - Sanitized copies of user theme XML are cached under
   `$XDG_DATA_HOME/based/styles` for the process lifetime and are not pruned
   when a bundle is removed.
