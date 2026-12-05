@@ -73,6 +73,12 @@ message.
 - Run Script requires explicit confirmation before unsandboxed execution.
   Its bubblewrap modes restrict filesystem writes, not access to secrets,
   networking or desktop services.
+- Dialogs and forms follow the shared UI and keyboard navigation conventions
+  in `docs/development.md` → UI & Keyboard Conventions (`Tab`/`Shift+Tab` for
+  field order, `Up`/`Down` row traversal without trapping in spin/slider
+  controls, `Ctrl+Up`/`Ctrl+Down` pane scrolling, `Ctrl+Tab`/`Ctrl+PageUp`/
+  `Ctrl+PageDown` tab switching, `disable_scroll_wheel`, `restrict_int_input`,
+  and `set_focus_visible(true)` on programmatic focus moves).
 - User-visible labels and messages are documented in `docs/usage.md`. Update the
   docs in the same change as behavioural code.
 - User-visible behaviour also gets one bullet under `## [Unreleased]` in

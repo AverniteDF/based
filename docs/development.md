@@ -162,6 +162,51 @@ edits, run `cargo test --release --locked gtk_accept_benchmark -- --ignored
 --nocapture` in a graphical session. It reports medians for the model operation
 and synchronous GTK updates separately; it does not time compositor frames.
 
+## UI & Keyboard Conventions
+
+Dialogs and forms follow a consistent set of keyboard and widget rules across
+`src/ui/` (see `src/ui/app_dialog.rs`, `src/ui/run_script_dialog.rs`, and the
+shared helpers in `src/ui/mod.rs`):
+
+- **Field and row navigation:** `Tab` / `Shift+Tab` always step through form
+  controls in order. `Up` / `Down` move between rows or fields rather than
+  trapping focus inside sliders, spin controls, or single-line inputs; in
+  multiline text views (`gtk::TextView`), `Up` / `Down` move focus out when
+  the caret is on the first or last visual line with no selection.
+- **Horizontal traversal and wraparound:** `Left` / `Right` cycle between
+  side-by-side controls on the same row (wrapping within multi-control rows)
+  while leaving caret movement intact inside text/spin inputs. In horizontal
+  action bars containing a text entry (such as Run Script's `paths` widget),
+  `Left` at position `0` and `Right` at end-of-text (with no selection) step
+  out to the adjacent control.
+- **Boundary fallthrough and cycling:** Avoid dead ends when navigating with
+  arrow keys. In Manage App, `Down` on the bottom row falls through to the
+  next control to the right (e.g. `Restore Defaults` → `Close`) before
+  wrapping to the active tab header, and `Up` from the active tab header wraps
+  to the bottom control.
+- **Tabbed dialogs:** `Left` / `Right` on the tab header switch tabs with
+  wraparound. `Ctrl+Tab` / `Ctrl+Shift+Tab` and `Ctrl+PageDown` /
+  `Ctrl+PageUp` switch tabs from anywhere in the dialog and move focus to the
+  newly active tab header.
+- **Vertical pane scrolling:** `Ctrl+Up` / `Ctrl+Down` scroll the active
+  pane's `gtk::ScrolledWindow` vertically (`ScrollType::StepBackward` /
+  `ScrollType::StepForward`), even when focus is on a header, footer, slider,
+  or input widget.
+- **Spin controls and sliders:** Disable scroll-wheel value changes on
+  `gtk::SpinButton` and `gtk::Scale` with `crate::ui::disable_scroll_wheel` so
+  wheel events scroll the enclosing `ScrolledWindow`. Restrict integer spin
+  controls (`gtk::SpinButton` and `adw::SpinRow`) with
+  `crate::ui::restrict_int_input`, and step non-negative integer spins by ±1
+  on `+` / `-` (including numpad `+` / `-`). Sliders adjust with `Left` /
+  `Right` and navigate focus with `Up` / `Down`.
+- **Visible focus ring:** Whenever keyboard navigation moves focus
+  programmatically, call `window.set_focus_visible(true)` on the enclosing
+  `gtk::Window` so GTK always renders the focus outline.
+- **Popovers:** Never intercept dialog navigation keys while focus is inside
+  an open `gtk::Popover`. Use `crate::ui::ratchet_min_width` /
+  `ratchet_min_height` for live-filtered popovers that should not shrink while
+  open.
+
 ## Tests
 
 ```sh
