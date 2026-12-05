@@ -36,10 +36,19 @@ impl Candidate {
     }
 }
 
+/// Time budget shared by every similarity measurement in one [`rank`] pass.
+const RANK_BUDGET: Duration = Duration::from_millis(250);
+
 /// Line-based similarity of two texts, from 0.0 (nothing in common) to 1.0.
+#[cfg(test)]
 pub fn similarity(a: &str, b: &str) -> f64 {
+    similarity_until(a, b, Instant::now() + RANK_BUDGET)
+}
+
+/// Like [`similarity`], but the diff gives up and approximates at `deadline`.
+fn similarity_until(a: &str, b: &str, deadline: Instant) -> f64 {
     let mut config = TextDiffConfig::default();
-    config.deadline(Instant::now() + Duration::from_millis(250));
+    config.deadline(deadline);
     f64::from(config.diff_lines(a, b).ratio())
 }
 
@@ -52,12 +61,30 @@ pub fn read_limited(path: &Path) -> Option<String> {
 /// Order `entries` as link candidates for the document at `target` whose
 /// current text is `live_text`. Same file name comes first, then higher
 /// similarity, then newer modification time, then path. `read` supplies a
-/// snapshot's text (see [`read_limited`]).
+/// snapshot's text (see [`read_limited`]). One time budget covers the whole
+/// pass, so the worst case does not grow with the number of candidates.
 pub fn rank(
     entries: &[SnapshotEntry],
     target: &Path,
     live_text: &str,
     read: impl Fn(&Path) -> Option<String>,
+) -> Vec<Candidate> {
+    rank_until(
+        entries,
+        target,
+        live_text,
+        read,
+        Instant::now() + RANK_BUDGET,
+    )
+}
+
+/// [`rank`] with an explicit `deadline` shared by every measurement.
+fn rank_until(
+    entries: &[SnapshotEntry],
+    target: &Path,
+    live_text: &str,
+    read: impl Fn(&Path) -> Option<String>,
+    deadline: Instant,
 ) -> Vec<Candidate> {
     let target_name = target.file_name();
     let measure = !live_text.is_empty() && live_text.len() as u64 <= LARGE_FILE_WARNING_BYTES;
@@ -66,7 +93,7 @@ pub fn rank(
         .iter()
         .map(|entry| {
             let similarity = if measure {
-                read(&entry.snapshot_path).map(|text| similarity(&text, live_text))
+                read(&entry.snapshot_path).map(|text| similarity_until(&text, live_text, deadline))
             } else {
                 None
             };
@@ -156,6 +183,34 @@ mod tests {
         assert!(ranked[0].same_name);
         assert!(!ranked[1].same_name);
         assert!(ranked[1].similarity.unwrap() > ranked[2].similarity.unwrap());
+    }
+
+    #[test]
+    fn expired_shared_deadline_keeps_ordering_semantics() {
+        let entries = [
+            entry("/a/other.md"),
+            entry("/b/notes.md"),
+            entry("/c/close.md"),
+        ];
+        let map = texts(&[
+            ("/a/other.md", "zzz\n"),
+            ("/b/notes.md", "unrelated\n"),
+            ("/c/close.md", "one\ntwo\nthree\nfour\n"),
+        ]);
+        let expired = Instant::now();
+        let ranked = rank_until(
+            &entries,
+            Path::new("/z/notes.md"),
+            "one\ntwo\nthree\n",
+            |path| map.get(path).cloned(),
+            expired,
+        );
+        assert_eq!(ranked.len(), 3);
+        assert_eq!(ranked[0].entry.live_path, Path::new("/b/notes.md"));
+        for candidate in &ranked {
+            let value = candidate.similarity.expect("measured");
+            assert!((0.0..=1.0).contains(&value));
+        }
     }
 
     #[test]
