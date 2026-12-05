@@ -1126,6 +1126,16 @@ parameter passing, sandboxing details and language examples), see
 [Writing Scripts](scripts.md) or click **ℹ️** (**Open the script authoring
 guide**) in the Run Script dialog header.
 
+Keyboard navigation in the Run Script dialog follows the same conventions as
+Manage App: **Ctrl+Tab**/**Ctrl+Shift+Tab** and
+**Ctrl+PageUp**/**Ctrl+PageDown** switch scripts in the sidebar with
+wraparound, **Ctrl+Up**/**Ctrl+Down** scroll the active pane vertically,
+**Tab**/**Shift+Tab** step through controls in order, **Up** and **Down** move
+row by row across form fields and the footer (falling through across footer
+controls and wrapping between the top and bottom of the form), and **Left**
+and **Right** cycle within multi-control rows (including `file`/`dir` rows,
+`paths` rows and action bars, and the footer).
+
 ### Discovering and choosing scripts
 
 Based scans `$XDG_DATA_HOME/based/scripts/` (normally

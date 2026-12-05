@@ -904,6 +904,41 @@ fn grab_keyboard_focus(widget: &impl IsA<gtk::Widget>) -> bool {
     widget.grab_focus()
 }
 
+fn grab_entry_focus_without_selecting(entry: &gtk::Entry) -> bool {
+    if let Some(window) = entry
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        window.set_focus_visible(true);
+    }
+    entry.grab_focus_without_selecting()
+}
+
+fn focus_widget(widget: &gtk::Widget) -> bool {
+    if let Some(window) = widget
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        window.set_focus_visible(true);
+    }
+    widget.grab_focus() || widget.child_focus(gtk::DirectionType::TabForward)
+}
+
+fn is_same_or_descendant(widget: &gtk::Widget, ancestor: &gtk::Widget) -> bool {
+    widget == ancestor || widget.is_ancestor(ancestor)
+}
+
+fn find_paths_list(container: &gtk::Box) -> Option<gtk::ListBox> {
+    let mut child = container.first_child();
+    while let Some(widget) = child {
+        if let Ok(list) = widget.clone().downcast::<gtk::ListBox>() {
+            return Some(list);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 fn focus_path_row(list: &gtk::ListBox, row_idx: i32, column: PathRowColumn) -> bool {
     let Some(list_row) = list.row_at_index(row_idx) else {
         return false;
@@ -953,7 +988,7 @@ fn focus_after_list_mutation(list: &gtk::ListBox, target_row: usize, column: Pat
         let clamped = (target_row as i32).min(count - 1);
         focus_path_row(list, clamped, column);
     } else if let Some(entry) = find_path_entry_for_list(list) {
-        entry.grab_focus_without_selecting();
+        grab_entry_focus_without_selecting(&entry);
     }
 }
 
@@ -1077,14 +1112,18 @@ fn default_option_index(spec: &FieldSpec, options: &[String]) -> usize {
 
 struct DialogState {
     dialog: adw::Dialog,
+    toolbar: adw::ToolbarView,
     toasts: adw::ToastOverlay,
     browse_button: gtk::Button,
     install_bundled_button: gtk::MenuButton,
     guide_button: gtk::Button,
     run_button: gtk::Button,
+    sidebar_scroll: gtk::ScrolledWindow,
     sidebar_list: gtk::ListBox,
     dependency_markers: RefCell<Vec<gtk::Box>>,
+    form_scroll: gtk::ScrolledWindow,
     form_box: gtk::Box,
+    footer: gtk::Box,
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
     writable_dir_popover: gtk::Popover,
@@ -1285,14 +1324,18 @@ impl DialogState {
 
         Self {
             dialog,
+            toolbar,
             toasts,
             browse_button,
             install_bundled_button,
             guide_button,
             run_button,
+            sidebar_scroll,
             sidebar_list,
             dependency_markers: RefCell::new(Vec::new()),
+            form_scroll,
             form_box,
+            footer,
             sandbox_dropdown,
             writable_dir_button,
             writable_dir_popover,
@@ -1349,6 +1392,8 @@ impl DialogState {
     }
 
     fn wire_signals(self: &Rc<Self>) {
+        self.install_keyboard_navigation();
+
         // Sidebar selection.
         {
             let weak = Rc::downgrade(self);
@@ -2434,53 +2479,6 @@ impl DialogState {
                     .build();
                 scroll.add_css_class("script-text-frame");
                 buffer.connect_changed(move |_| changed());
-                {
-                    let key_ctl = gtk::EventControllerKey::new();
-                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
-                    let weak = Rc::downgrade(self);
-                    let view_weak = view.downgrade();
-                    let container_weak = container.downgrade();
-                    key_ctl.connect_key_pressed(move |_, key, _, state| {
-                        if has_nav_modifier(state) {
-                            return glib::Propagation::Proceed;
-                        }
-                        let forward = match key {
-                            gtk::gdk::Key::Up => false,
-                            gtk::gdk::Key::Down => true,
-                            _ => return glib::Propagation::Proceed,
-                        };
-                        let (Some(this), Some(view), Some(container)) = (
-                            weak.upgrade(),
-                            view_weak.upgrade(),
-                            container_weak.upgrade(),
-                        ) else {
-                            return glib::Propagation::Proceed;
-                        };
-                        let buf = view.buffer();
-                        if buf.has_selection() {
-                            return glib::Propagation::Proceed;
-                        }
-                        let mut probe = buf.iter_at_mark(&buf.get_insert());
-                        let at_boundary = if forward {
-                            view.forward_display_line_end(&mut probe);
-                            probe.is_end()
-                        } else {
-                            view.backward_display_line_start(&mut probe);
-                            probe.is_start()
-                        };
-                        if !at_boundary {
-                            return glib::Propagation::Proceed;
-                        }
-                        if this.focus_adjacent_field(&container, forward) {
-                            return glib::Propagation::Stop;
-                        }
-                        if forward && this.focus_footer() {
-                            return glib::Propagation::Stop;
-                        }
-                        glib::Propagation::Proceed
-                    });
-                    view.add_controller(key_ctl);
-                }
                 container.append(&scroll);
                 if let Some(ref ph) = spec.placeholder {
                     let ph_label = gtk::Label::new(Some(ph));
@@ -2514,19 +2512,16 @@ impl DialogState {
                     spin.set_text(text);
                 }
                 crate::ui::restrict_int_input(&spin, lo < 0);
-                {
+                if lo >= 0 {
                     let key_ctl = gtk::EventControllerKey::new();
                     key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
-                    let weak = Rc::downgrade(self);
                     let spin_weak = spin.downgrade();
-                    let container_weak = container.downgrade();
-                    let allow_sign_step = lo >= 0;
                     key_ctl.connect_key_pressed(move |_, key, _, state| {
                         let cmd_mods = state
                             & (gtk::gdk::ModifierType::CONTROL_MASK
                                 | gtk::gdk::ModifierType::ALT_MASK
                                 | gtk::gdk::ModifierType::SUPER_MASK);
-                        if allow_sign_step && cmd_mods.is_empty() {
+                        if cmd_mods.is_empty() {
                             match key {
                                 gtk::gdk::Key::plus | gtk::gdk::Key::KP_Add => {
                                     if let Some(spin) = spin_weak.upgrade() {
@@ -2543,22 +2538,7 @@ impl DialogState {
                                 _ => {}
                             }
                         }
-                        if has_nav_modifier(state) {
-                            return glib::Propagation::Proceed;
-                        }
-                        let forward = match key {
-                            gtk::gdk::Key::Up => false,
-                            gtk::gdk::Key::Down => true,
-                            _ => return glib::Propagation::Proceed,
-                        };
-                        if let (Some(this), Some(container)) =
-                            (weak.upgrade(), container_weak.upgrade())
-                            && !this.focus_adjacent_field(&container, forward)
-                            && forward
-                        {
-                            this.focus_footer();
-                        }
-                        glib::Propagation::Stop
+                        glib::Propagation::Proceed
                     });
                     spin.add_controller(key_ctl);
                 }
@@ -2665,54 +2645,6 @@ impl DialogState {
                     scale.update_property(&[gtk::accessible::Property::ValueText(text)]);
                     changed();
                 });
-
-                {
-                    let key_ctl = gtk::EventControllerKey::new();
-                    key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
-                    let weak = Rc::downgrade(self);
-                    let scale_weak = scale.downgrade();
-                    let container_weak = container.downgrade();
-                    key_ctl.connect_key_pressed(move |_, key, _, state| {
-                        let forward = match key {
-                            gtk::gdk::Key::Up => false,
-                            gtk::gdk::Key::Down => true,
-                            _ => return glib::Propagation::Proceed,
-                        };
-                        let mods = state
-                            & (gtk::gdk::ModifierType::SHIFT_MASK
-                                | gtk::gdk::ModifierType::CONTROL_MASK
-                                | gtk::gdk::ModifierType::ALT_MASK
-                                | gtk::gdk::ModifierType::SUPER_MASK);
-                        if mods == gtk::gdk::ModifierType::CONTROL_MASK {
-                            if let Some(scroll) = scale_weak
-                                .upgrade()
-                                .and_then(|s| s.ancestor(gtk::ScrolledWindow::static_type()))
-                                .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok())
-                            {
-                                let scroll_type = if forward {
-                                    gtk::ScrollType::StepForward
-                                } else {
-                                    gtk::ScrollType::StepBackward
-                                };
-                                let _ = scroll
-                                    .emit_by_name::<bool>("scroll-child", &[&scroll_type, &false]);
-                            }
-                            return glib::Propagation::Stop;
-                        }
-                        if !mods.is_empty() {
-                            return glib::Propagation::Proceed;
-                        }
-                        if let (Some(this), Some(container)) =
-                            (weak.upgrade(), container_weak.upgrade())
-                            && !this.focus_adjacent_field(&container, forward)
-                            && forward
-                        {
-                            this.focus_footer();
-                        }
-                        glib::Propagation::Stop
-                    });
-                    scale.add_controller(key_ctl);
-                }
 
                 container.append(&scale);
                 container.append(&value_label);
@@ -2862,25 +2794,24 @@ impl DialogState {
                         let entry_widget = path_entry_ref.upcast_ref::<gtk::Widget>();
                         let in_entry = &action_stops[idx] == entry_widget;
                         match key {
-                            gtk::gdk::Key::Left => {
+                            gtk::gdk::Key::Left | gtk::gdk::Key::KP_Left => {
                                 if in_entry
                                     && (path_entry_ref.selection_bounds().is_some()
                                         || path_entry_ref.position() > 0)
                                 {
                                     return glib::Propagation::Proceed;
                                 }
-                                if idx > 0 {
-                                    let target = &action_stops[idx - 1];
-                                    if target == entry_widget {
-                                        path_entry_ref.grab_focus_without_selecting();
-                                        path_entry_ref.set_position(-1);
-                                    } else {
-                                        grab_keyboard_focus(target);
-                                    }
+                                let next_idx = (idx + action_stops.len() - 1) % action_stops.len();
+                                let target = &action_stops[next_idx];
+                                if target == entry_widget {
+                                    grab_entry_focus_without_selecting(&path_entry_ref);
+                                    path_entry_ref.set_position(-1);
+                                } else {
+                                    grab_keyboard_focus(target);
                                 }
                                 glib::Propagation::Stop
                             }
-                            gtk::gdk::Key::Right => {
+                            gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => {
                                 if in_entry {
                                     let len = path_entry_ref.text().chars().count() as i32;
                                     if path_entry_ref.selection_bounds().is_some()
@@ -2889,18 +2820,17 @@ impl DialogState {
                                         return glib::Propagation::Proceed;
                                     }
                                 }
-                                if idx + 1 < action_stops.len() {
-                                    let target = &action_stops[idx + 1];
-                                    if target == entry_widget {
-                                        path_entry_ref.grab_focus_without_selecting();
-                                        path_entry_ref.set_position(0);
-                                    } else {
-                                        grab_keyboard_focus(target);
-                                    }
+                                let next_idx = (idx + 1) % action_stops.len();
+                                let target = &action_stops[next_idx];
+                                if target == entry_widget {
+                                    grab_entry_focus_without_selecting(&path_entry_ref);
+                                    path_entry_ref.set_position(0);
+                                } else {
+                                    grab_keyboard_focus(target);
                                 }
                                 glib::Propagation::Stop
                             }
-                            gtk::gdk::Key::Up => {
+                            gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => {
                                 let count = {
                                     let st = paths_ref.borrow();
                                     st.include.len()
@@ -2917,15 +2847,15 @@ impl DialogState {
                                     return glib::Propagation::Stop;
                                 }
                                 if let Some(container) = container_weak.upgrade()
-                                    && this.focus_adjacent_field(&container, false)
+                                    && this.navigate_from_field(&container, false)
                                 {
                                     return glib::Propagation::Stop;
                                 }
                                 glib::Propagation::Proceed
                             }
-                            gtk::gdk::Key::Down => {
+                            gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => {
                                 if let Some(container) = container_weak.upgrade()
-                                    && this.focus_adjacent_field(&container, true)
+                                    && this.navigate_from_field(&container, true)
                                 {
                                     return glib::Propagation::Stop;
                                 }
@@ -3847,7 +3777,7 @@ impl DialogState {
                 _ => PathRowColumn::Row,
             };
             match key {
-                gtk::gdk::Key::Left => {
+                gtk::gdk::Key::Left | gtk::gdk::Key::KP_Left => {
                     match column {
                         PathRowColumn::Remove => {
                             if let Some(toggle) = toggle {
@@ -3859,11 +3789,13 @@ impl DialogState {
                         PathRowColumn::Toggle => {
                             grab_keyboard_focus(&list_row);
                         }
-                        PathRowColumn::Row => {}
+                        PathRowColumn::Row => {
+                            grab_keyboard_focus(&remove);
+                        }
                     }
                     glib::Propagation::Stop
                 }
-                gtk::gdk::Key::Right => {
+                gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => {
                     match column {
                         PathRowColumn::Row => {
                             if let Some(toggle) = toggle {
@@ -3875,11 +3807,13 @@ impl DialogState {
                         PathRowColumn::Toggle => {
                             grab_keyboard_focus(&remove);
                         }
-                        PathRowColumn::Remove => {}
+                        PathRowColumn::Remove => {
+                            grab_keyboard_focus(&list_row);
+                        }
                     }
                     glib::Propagation::Stop
                 }
-                gtk::gdk::Key::Up => {
+                gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => {
                     let row_idx = list_row.index();
                     if row_idx > 0 {
                         focus_path_row(&list, row_idx - 1, column);
@@ -3887,20 +3821,20 @@ impl DialogState {
                     }
                     if let Some(container) =
                         list.parent().and_then(|p| p.downcast::<gtk::Box>().ok())
-                        && this.focus_adjacent_field(&container, false)
+                        && this.navigate_from_field(&container, false)
                     {
                         return glib::Propagation::Stop;
                     }
                     glib::Propagation::Proceed
                 }
-                gtk::gdk::Key::Down => {
+                gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => {
                     let row_idx = list_row.index();
                     if list.row_at_index(row_idx + 1).is_some() {
                         focus_path_row(&list, row_idx + 1, column);
                         return glib::Propagation::Stop;
                     }
                     if let Some(entry) = find_path_entry_for_list(&list) {
-                        entry.grab_focus_without_selecting();
+                        grab_entry_focus_without_selecting(&entry);
                         return glib::Propagation::Stop;
                     }
                     glib::Propagation::Proceed
@@ -3945,55 +3879,375 @@ impl DialogState {
         list_row.add_controller(key_ctl);
     }
 
-    fn focus_adjacent_field(&self, container: &gtk::Box, forward: bool) -> bool {
-        let controls = self.controls.borrow();
-        let Some(index) = controls
-            .iter()
-            .position(|control| control.container == *container)
-        else {
-            return false;
-        };
-        let direction = if forward {
-            gtk::DirectionType::TabForward
-        } else {
-            gtk::DirectionType::TabBackward
-        };
-        let moved = if forward {
-            controls[index + 1..]
-                .iter()
-                .filter(|control| {
-                    control.container.is_visible() && control.container.is_sensitive()
-                })
-                .any(|control| control.container.child_focus(direction))
-        } else {
-            controls[..index]
-                .iter()
-                .rev()
-                .filter(|control| {
-                    control.container.is_visible() && control.container.is_sensitive()
-                })
-                .any(|control| control.container.child_focus(direction))
-        };
-        if moved
-            && let Some(window) = container
-                .root()
-                .and_then(|root| root.downcast::<gtk::Window>().ok())
-        {
-            window.set_focus_visible(true);
-        }
-        moved
+    fn install_keyboard_navigation(self: &Rc<Self>) {
+        let key_ctl = gtk::EventControllerKey::new();
+        key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        key_ctl.connect_key_pressed(move |_, key, _, state| {
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let Some(focus) = this.toolbar.root().and_then(|root| root.focus()) else {
+                return glib::Propagation::Proceed;
+            };
+            this.handle_navigation_key(&focus, key, state)
+        });
+        self.toolbar.add_controller(key_ctl);
     }
 
-    fn focus_footer(&self) -> bool {
-        if self.bwrap_ok && self.sandbox_dropdown.is_visible() {
-            grab_keyboard_focus(&self.sandbox_dropdown);
-            return true;
+    fn handle_navigation_key(
+        self: &Rc<Self>,
+        focus: &gtk::Widget,
+        key: gtk::gdk::Key,
+        state: gtk::gdk::ModifierType,
+    ) -> glib::Propagation {
+        use gtk::gdk::{Key, ModifierType};
+
+        if focus.ancestor(gtk::Popover::static_type()).is_some() {
+            return glib::Propagation::Proceed;
         }
-        if self.run_button.is_sensitive() {
-            grab_keyboard_focus(&self.run_button);
-            return true;
+
+        let mods = state
+            & (ModifierType::SHIFT_MASK
+                | ModifierType::CONTROL_MASK
+                | ModifierType::ALT_MASK
+                | ModifierType::SUPER_MASK);
+
+        let is_tab = matches!(key, Key::Tab | Key::KP_Tab | Key::ISO_Left_Tab);
+        let is_up = matches!(key, Key::Up | Key::KP_Up);
+        let is_down = matches!(key, Key::Down | Key::KP_Down);
+        let is_left = matches!(key, Key::Left | Key::KP_Left);
+        let is_right = matches!(key, Key::Right | Key::KP_Right);
+        let is_page_up = matches!(key, Key::Page_Up | Key::KP_Page_Up);
+        let is_page_down = matches!(key, Key::Page_Down | Key::KP_Page_Down);
+
+        let in_sidebar = is_same_or_descendant(focus, self.sidebar_scroll.upcast_ref());
+
+        if mods.contains(ModifierType::CONTROL_MASK)
+            && !mods.intersects(ModifierType::ALT_MASK | ModifierType::SUPER_MASK)
+        {
+            if is_tab {
+                let backward = key == Key::ISO_Left_Tab || mods.contains(ModifierType::SHIFT_MASK);
+                self.switch_script_by(if backward { -1 } else { 1 }, in_sidebar);
+                return glib::Propagation::Stop;
+            }
+            if !mods.contains(ModifierType::SHIFT_MASK) && (is_page_up || is_page_down) {
+                self.switch_script_by(if is_page_up { -1 } else { 1 }, in_sidebar);
+                return glib::Propagation::Stop;
+            }
+            if !mods.contains(ModifierType::SHIFT_MASK) && (is_up || is_down) {
+                let scroller = if in_sidebar {
+                    &self.sidebar_scroll
+                } else {
+                    &self.form_scroll
+                };
+                let scroll_type = if is_down {
+                    gtk::ScrollType::StepForward
+                } else {
+                    gtk::ScrollType::StepBackward
+                };
+                let _ = scroller.emit_by_name::<bool>("scroll-child", &[&scroll_type, &false]);
+                return glib::Propagation::Stop;
+            }
         }
-        false
+
+        if mods.intersects(
+            ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK,
+        ) {
+            return glib::Propagation::Proceed;
+        }
+
+        if is_tab {
+            if let Some(window) = self
+                .toolbar
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok())
+            {
+                window.set_focus_visible(true);
+            }
+            return glib::Propagation::Proceed;
+        }
+
+        if mods.contains(ModifierType::SHIFT_MASK) || !(is_up || is_down || is_left || is_right) {
+            return glib::Propagation::Proceed;
+        }
+
+        if in_sidebar {
+            return glib::Propagation::Proceed;
+        }
+
+        let in_form = is_same_or_descendant(focus, self.form_box.upcast_ref());
+        let in_footer = is_same_or_descendant(focus, self.footer.upcast_ref());
+        if !in_form && !in_footer {
+            return glib::Propagation::Proceed;
+        }
+
+        // Let Paths fields handle their own internal row/column traversal,
+        // inline editing, and Left/Right wraparound.
+        if in_form && self.is_inside_paths_field(focus) {
+            return glib::Propagation::Proceed;
+        }
+
+        let rows = self.collect_form_rows();
+        let Some((row_idx, col_idx)) = rows.iter().enumerate().find_map(|(r, row)| {
+            row.iter()
+                .position(|w| is_same_or_descendant(focus, w))
+                .map(|c| (r, c))
+        }) else {
+            return glib::Propagation::Proceed;
+        };
+
+        if is_up || is_down {
+            if let Some(view) = focus.downcast_ref::<gtk::TextView>() {
+                let buf = view.buffer();
+                if buf.has_selection() {
+                    return glib::Propagation::Proceed;
+                }
+                let mut probe = buf.iter_at_mark(&buf.get_insert());
+                let at_boundary = if is_down {
+                    view.forward_display_line_end(&mut probe);
+                    probe.is_end()
+                } else {
+                    view.backward_display_line_start(&mut probe);
+                    probe.is_start()
+                };
+                if !at_boundary {
+                    return glib::Propagation::Proceed;
+                }
+            }
+            if is_down {
+                if row_idx + 1 < rows.len() {
+                    self.focus_form_row(&rows[row_idx + 1], true);
+                } else if col_idx + 1 < rows[row_idx].len() {
+                    focus_widget(&rows[row_idx][col_idx + 1]);
+                } else if let Some(first_row) = rows.first() {
+                    self.focus_form_row(first_row, true);
+                }
+            } else if row_idx > 0 {
+                self.focus_form_row(&rows[row_idx - 1], false);
+            } else if col_idx > 0 {
+                focus_widget(&rows[row_idx][col_idx - 1]);
+            } else if let Some(last_row) = rows.last() {
+                self.focus_form_row(last_row, false);
+            }
+            return glib::Propagation::Stop;
+        }
+
+        if is_left || is_right {
+            let row = &rows[row_idx];
+            if row.len() <= 1 {
+                return glib::Propagation::Proceed;
+            }
+            let current = &row[col_idx];
+            if let Some(entry) = current.downcast_ref::<gtk::Entry>() {
+                if is_left {
+                    if entry.selection_bounds().is_some() || entry.position() > 0 {
+                        return glib::Propagation::Proceed;
+                    }
+                } else {
+                    let len = entry.text().chars().count() as i32;
+                    if entry.selection_bounds().is_some() || entry.position() < len {
+                        return glib::Propagation::Proceed;
+                    }
+                }
+            }
+            let next_col = if is_left {
+                (col_idx + row.len() - 1) % row.len()
+            } else {
+                (col_idx + 1) % row.len()
+            };
+            let target = &row[next_col];
+            if let Some(entry) = target.downcast_ref::<gtk::Entry>() {
+                grab_entry_focus_without_selecting(entry);
+                entry.set_position(if is_left { -1 } else { 0 });
+            } else {
+                focus_widget(target);
+            }
+            return glib::Propagation::Stop;
+        }
+
+        glib::Propagation::Proceed
+    }
+
+    fn switch_script_by(self: &Rc<Self>, delta: isize, keep_sidebar_focus: bool) {
+        let count = self.scripts.borrow().len();
+        if count <= 1 {
+            return;
+        }
+        let current = self.selected_index.get().unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(count as isize) as usize;
+        if let Some(row) = self.sidebar_list.row_at_index(next as i32) {
+            self.sidebar_list.select_row(Some(&row));
+            if keep_sidebar_focus {
+                grab_keyboard_focus(&row);
+            } else {
+                let rows = self.collect_form_rows();
+                if let Some(first_row) = rows.first() {
+                    self.focus_form_row(first_row, true);
+                } else {
+                    grab_keyboard_focus(&row);
+                }
+            }
+        }
+    }
+
+    fn is_inside_paths_field(&self, focus: &gtk::Widget) -> bool {
+        self.controls.borrow().iter().any(|control| {
+            matches!(control.widget, FieldWidget::Paths(_))
+                && is_same_or_descendant(focus, control.container.upcast_ref())
+        })
+    }
+
+    fn collect_form_rows(&self) -> Vec<Vec<gtk::Widget>> {
+        let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
+        let controls = self.controls.borrow();
+        let field_containers: Vec<gtk::Widget> = controls
+            .iter()
+            .map(|c| c.container.clone().upcast())
+            .collect();
+
+        // Collect interactive header/empty/error controls inside form_box that
+        // live outside the field containers (such as Presets and Copy path).
+        Self::collect_non_field_form_rows(&self.form_box, &field_containers, &mut rows);
+
+        // Append each visible, sensitive field control in form order.
+        for control in controls.iter() {
+            if !control.container.is_visible() || !control.container.is_sensitive() {
+                continue;
+            }
+            // Skip controls inside a hidden parent section.
+            if let Some(parent) = control.container.parent()
+                && !parent.is_visible()
+            {
+                continue;
+            }
+            match &control.widget {
+                FieldWidget::PathEntry(entry) => {
+                    let mut row_widgets = Vec::new();
+                    if let Some(parent) = entry.parent() {
+                        let mut child = parent.first_child();
+                        while let Some(w) = child {
+                            if w.is_visible() && w.is_sensitive() && w.is_focusable() {
+                                row_widgets.push(w.clone());
+                            }
+                            child = w.next_sibling();
+                        }
+                    }
+                    if row_widgets.is_empty() {
+                        row_widgets.push(entry.clone().upcast());
+                    }
+                    rows.push(row_widgets);
+                }
+                FieldWidget::Paths(_) => {
+                    rows.push(vec![control.container.clone().upcast()]);
+                }
+                FieldWidget::Text(entry) => rows.push(vec![entry.clone().upcast()]),
+                FieldWidget::Int(spin) => rows.push(vec![spin.clone().upcast()]),
+                FieldWidget::Bool(check) => rows.push(vec![check.clone().upcast()]),
+                FieldWidget::Choice { dropdown, .. } => rows.push(vec![dropdown.clone().upcast()]),
+                FieldWidget::Slider { scale, .. } => rows.push(vec![scale.clone().upcast()]),
+                FieldWidget::Multiline(_) | FieldWidget::List(_) => {
+                    if let Some(view) = Self::find_text_view(&control.container) {
+                        rows.push(vec![view.upcast()]);
+                    }
+                }
+            }
+        }
+
+        // Footer row: visible and sensitive footer controls left-to-right.
+        let mut footer_row: Vec<gtk::Widget> = Vec::new();
+        for widget in [
+            self.sandbox_dropdown.clone().upcast::<gtk::Widget>(),
+            self.writable_dir_button.clone().upcast::<gtk::Widget>(),
+            self.run_button.clone().upcast::<gtk::Widget>(),
+        ] {
+            if widget.is_visible() && widget.is_sensitive() {
+                footer_row.push(widget);
+            }
+        }
+        if !footer_row.is_empty() {
+            rows.push(footer_row);
+        }
+        rows
+    }
+
+    fn collect_non_field_form_rows(
+        root: &impl IsA<gtk::Widget>,
+        field_containers: &[gtk::Widget],
+        rows: &mut Vec<Vec<gtk::Widget>>,
+    ) {
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if widget.is_visible()
+                && widget.is_sensitive()
+                && !widget.is::<gtk::Popover>()
+                && !field_containers.contains(&widget)
+            {
+                if widget.is::<gtk::Button>() || widget.is::<gtk::MenuButton>() {
+                    rows.push(vec![widget.clone()]);
+                } else {
+                    Self::collect_non_field_form_rows(&widget, field_containers, rows);
+                }
+            }
+            child = widget.next_sibling();
+        }
+    }
+
+    fn find_text_view(widget: &impl IsA<gtk::Widget>) -> Option<gtk::TextView> {
+        if let Ok(view) = widget
+            .clone()
+            .upcast::<gtk::Widget>()
+            .downcast::<gtk::TextView>()
+        {
+            return Some(view);
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(view) = Self::find_text_view(&current) {
+                return Some(view);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    fn focus_form_row(&self, row: &[gtk::Widget], from_above: bool) -> bool {
+        let Some(target) = (if from_above { row.first() } else { row.last() }) else {
+            return false;
+        };
+        if row.len() == 1
+            && let Some(container) = target.downcast_ref::<gtk::Box>()
+            && self
+                .controls
+                .borrow()
+                .iter()
+                .any(|c| matches!(c.widget, FieldWidget::Paths(_)) && c.container == *container)
+            && let Some(list) = find_paths_list(container)
+        {
+            if from_above && focus_path_row(&list, 0, PathRowColumn::Row) {
+                return true;
+            }
+            if let Some(entry) = find_path_entry_for_list(&list) {
+                return grab_entry_focus_without_selecting(&entry);
+            }
+        }
+        focus_widget(target)
+    }
+
+    fn navigate_from_field(&self, container: &gtk::Box, forward: bool) -> bool {
+        let rows = self.collect_form_rows();
+        let Some(row_idx) = rows.iter().position(|row| {
+            row.iter()
+                .any(|w| is_same_or_descendant(w, container.upcast_ref()))
+        }) else {
+            return false;
+        };
+        let next_idx = if forward {
+            (row_idx + 1) % rows.len()
+        } else {
+            (row_idx + rows.len() - 1) % rows.len()
+        };
+        self.focus_form_row(&rows[next_idx], forward)
     }
 
     fn initial_folder(&self) -> PathBuf {

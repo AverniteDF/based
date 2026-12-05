@@ -245,6 +245,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **Run Script…** now uses a dialog-level keyboard navigation controller
+  matching Manage App: **Ctrl+Tab**/**Ctrl+Shift+Tab** and
+  **Ctrl+PageUp**/**Ctrl+PageDown** cycle scripts in the sidebar,
+  **Ctrl+Up**/**Ctrl+Down** scroll the active pane vertically from anywhere in
+  the dialog, **Up**/**Down** move uniformly across all form fields and footer
+  controls with bottom-row fallthrough and top/bottom wraparound, **Left** and
+  **Right** wrap across footer controls, `file`/`dir` rows, and `paths` rows
+  and action bars, keypad arrow keys are supported, and programmatic focus
+  moves always show the focus ring.
+
 - **Manage App…** keyboard navigation now aligns with Run Script and supports
   full cycling: spin controls (**Font size (pt)**, **Spaces per Indent**, and
   **Tab Width**) use **Up**/**Down** for row navigation, **+**/**-** for ±1
