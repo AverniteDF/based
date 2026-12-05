@@ -1154,7 +1154,7 @@ the script executable without running it, just like **Make executable**.
 After restoring the files beside the script, reselect it or reopen Run Script.
 
 Right-click a script in the list to select it and open its context menu.
-**Open script in tab** opens the script file in a tab behind the dialog (or
+**Open in editor** opens the script file in a tab behind the dialog (or
 focuses its existing tab). **Install script**
 copies a script from outside the Based scripts folder, makes the copy executable
 and selects it. Dependencies must be copied separately. If the filename is
@@ -1221,9 +1221,9 @@ The repository includes these example scripts under `examples/scripts/`:
   without modifying files or running destructive commands) without invoking
   Prompt Packer. Checking it reveals **Files and Folders** and **Source
   Options** and packs your selected files via Prompt Packer for classic LLM chat
-  sessions. Choose one or more focuses (**Restructuring**,
-  **Correctness**, **Security**, **Performance**, **Documentation**, **UI/UX**,
-  and **Features**), a **Change Latitude** from **Strict Backwards
+  sessions. Choose one or more focuses (**Correctness**, **Security**,
+  **Performance**, **UI/UX**, **Restructuring**, **Documentation**, and
+  **Features**), a **Change Latitude** from **Strict Backwards
   Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
   Triage**, **Standard Review**, or **Deep Audit**). Choosing **Breaking Changes
   with a Migration Path** or **Radical Redesign** reveals an option to flag

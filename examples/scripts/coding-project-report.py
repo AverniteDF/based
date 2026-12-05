@@ -25,10 +25,6 @@
 # [section.focus]
 # label = Focus (check all that apply)
 #
-# [field.refactoring]
-# type = bool
-# label = **Restructuring:** Identify refactoring and architectural cleanup opportunities
-#
 # [field.correctness]
 # type = bool
 # label = **Correctness:** Find bugs, edge cases, and design flaws
@@ -42,13 +38,17 @@
 # type = bool
 # label = **Performance:** Analyze hot paths, allocations, and resource usage
 #
-# [field.documentation]
-# type = bool
-# label = **Documentation:** Review docs, developer clarity, and doc-to-code drift
-#
 # [field.ui_ux]
 # type = bool
 # label = **UI/UX:** Evaluate usability, workflows, accessibility, and interface consistency
+#
+# [field.refactoring]
+# type = bool
+# label = **Restructuring:** Identify refactoring and architectural cleanup opportunities
+#
+# [field.documentation]
+# type = bool
+# label = **Documentation:** Review docs, developer clarity, and doc-to-code drift
 #
 # [field.new_features]
 # type = bool
@@ -131,7 +131,7 @@
 # visible_when = checked("inline_attachments")
 #
 # [rule.focus_required]
-# assert = checked("refactoring") || checked("correctness") || checked("security") || checked("performance") || checked("documentation") || checked("ui_ux") || checked("new_features")
+# assert = checked("correctness") || checked("security") || checked("performance") || checked("ui_ux") || checked("refactoring") || checked("documentation") || checked("new_features")
 # target = section.focus
 # message = Select at least one focus.
 #
@@ -197,11 +197,6 @@ DEPTH = {
 }
 
 FOCUSES = {
-    "refactoring": (
-        "Restructuring",
-        "Identify refactoring and architectural cleanup opportunities. Explain what would become "
-        "simpler, easier to maintain, or easier to test.",
-    ),
     "correctness": (
         "Correctness",
         "Find bugs, edge cases, and design flaws. Explain the impact and distinguish confirmed "
@@ -219,18 +214,23 @@ FOCUSES = {
         "complexity, and scaling bottlenecks). Distinguish clear bottlenecks from speculative "
         "micro-optimizations.",
     ),
-    "documentation": (
-        "Documentation",
-        "Review documentation, comments, and developer clarity (README, user and API docs, "
-        "docstrings, setup/usage instructions, and doc-to-code drift). Identify misleading, "
-        "outdated, or missing documentation that would trip up users or contributors.",
-    ),
     "ui_ux": (
         "UI/UX",
         "Evaluate user workflows, discoverability, accessibility, keyboard and interaction "
         "ergonomics, error and empty states, and interface/copy consistency. Focus on issues "
         "verifiable from the code and note where running the app would be needed to confirm "
         "visual or interactive behavior.",
+    ),
+    "refactoring": (
+        "Restructuring",
+        "Identify refactoring and architectural cleanup opportunities. Explain what would become "
+        "simpler, easier to maintain, or easier to test.",
+    ),
+    "documentation": (
+        "Documentation",
+        "Review documentation, comments, and developer clarity (README, user and API docs, "
+        "docstrings, setup/usage instructions, and doc-to-code drift). Identify misleading, "
+        "outdated, or missing documentation that would trip up users or contributors.",
     ),
     "new_features": (
         "Features",

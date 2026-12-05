@@ -670,7 +670,7 @@ echo ok
             .downcast::<gtk::Label>()
             .unwrap()
             .text(),
-        "Open script in tab"
+        "Open in editor"
     );
     open_in_tab.emit_clicked();
     assert_eq!(
@@ -2221,7 +2221,7 @@ impl DialogState {
             });
             (choice, label)
         };
-        add_action("Open script in tab", |this, path| {
+        add_action("Open in editor", |this, path| {
             (this.on_open_script)(path);
         });
         let directory = scripts::scripts_directory();

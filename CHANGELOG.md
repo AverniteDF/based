@@ -279,7 +279,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `Ctrl+L` as an alias for **Go to Line** (`Ctrl+G`).
 
 - In the Run Script dialog, removed the trash-can button beside the selected
-  script’s title, added **Open script in tab** to the sidebar row context menu
+  script’s title, added **Open in editor** to the sidebar row context menu
   to open the script file in a tab behind the dialog, made **Delete script** /
   **Delete script only** and **Delete script and presets** two-click armed
   actions in that menu (removing the confirmation dialog), and made the script
