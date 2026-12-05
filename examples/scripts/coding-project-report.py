@@ -46,6 +46,10 @@
 # type = bool
 # label = **Documentation:** Review docs, developer clarity, and doc-to-code drift
 #
+# [field.ui_ux]
+# type = bool
+# label = **UI/UX:** Evaluate usability, workflows, accessibility, and interface consistency
+#
 # [field.new_features]
 # type = bool
 # label = **Features:** Propose new features and meaningful improvements
@@ -127,7 +131,7 @@
 # visible_when = checked("inline_attachments")
 #
 # [rule.focus_required]
-# assert = checked("refactoring") || checked("correctness") || checked("security") || checked("performance") || checked("documentation") || checked("new_features")
+# assert = checked("refactoring") || checked("correctness") || checked("security") || checked("performance") || checked("documentation") || checked("ui_ux") || checked("new_features")
 # target = section.focus
 # message = Select at least one focus.
 #
@@ -220,6 +224,13 @@ FOCUSES = {
         "Review documentation, comments, and developer clarity (README, user and API docs, "
         "docstrings, setup/usage instructions, and doc-to-code drift). Identify misleading, "
         "outdated, or missing documentation that would trip up users or contributors.",
+    ),
+    "ui_ux": (
+        "UI/UX",
+        "Evaluate user workflows, discoverability, accessibility, keyboard and interaction "
+        "ergonomics, error and empty states, and interface/copy consistency. Focus on issues "
+        "verifiable from the code and note where running the app would be needed to confirm "
+        "visual or interactive behavior.",
     ),
     "new_features": (
         "Features",

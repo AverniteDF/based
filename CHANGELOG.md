@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `coding-project-report.py` now includes a **UI/UX** focus option to review
+  user workflows, discoverability, accessibility, interaction ergonomics, error
+  and empty states, and interface/copy consistency.
+
 - `coding-project-report.py` now includes an **Add project files as inline
   attachments** toggle (unchecked by default) to switch between agentic
   workspace prompts (omitting file attachments, hiding **Files and Folders** and

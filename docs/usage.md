@@ -1207,8 +1207,8 @@ The repository includes these example scripts under `examples/scripts/`:
   Prompt Packer. Checking it reveals **Files and Folders** and **Source
   Options** and packs your selected files via Prompt Packer for classic LLM chat
   sessions. Choose one or more focuses (**Restructuring**,
-  **Correctness**, **Security**, **Performance**, **Documentation**, and
-  **Features**), a **Change Latitude** from **Strict Backwards
+  **Correctness**, **Security**, **Performance**, **Documentation**, **UI/UX**,
+  and **Features**), a **Change Latitude** from **Strict Backwards
   Compatibility** to **Radical Redesign**, and a **Review Depth** (**Concise
   Triage**, **Standard Review**, or **Deep Audit**). Choosing **Breaking Changes
   with a Migration Path** or **Radical Redesign** reveals an option to flag
