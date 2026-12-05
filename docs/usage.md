@@ -102,6 +102,10 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   appear faded (`0.5` opacity), and top-level trashed items replace
   **Rename or Move…** with **Restore** and label their two-click armed delete
   button **Delete Permanently** (removing `.trashinfo` metadata as well).
+  The Trash popover covers only the home Trash
+  (`$XDG_DATA_HOME/Trash`, normally `~/.local/share/Trash`). Items that GLib
+  moves to a per-volume trash on another mount (such as a mounted drive's
+  `.Trash-$uid`) are not listed there.
   Single-clicking an item selects it (keeping focus in the sidebar
   for keyboard shortcuts); clicking an item's leading icon (which shows a
   pointer cursor on hover) focuses that row and enters checkmark selection mode
@@ -1060,7 +1064,9 @@ user rather than waiting for another write. Also check any backups or copies
 of the store.
 
 The **Baselines** tab in **Manage App…** (menu or **Ctrl+,**) walks the
-store and lists:
+store in the background the first time it is shown (a spinner and
+**Scanning baselines…** appear meanwhile; the rest of the dialog stays
+responsive, and the result is reused until a link or delete rescans) and lists:
 
 - snapshots whose live file no longer exists (orphans), with a checkbox and
   last-modified date;

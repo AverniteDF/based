@@ -7,11 +7,17 @@
 //!
 //! Widget closures hold only a weak reference to `State`, and `State` holds the
 //! dialog weakly, so nothing keeps the dialog alive after it closes.
+//!
+//! The store walk and candidate ranking run on a worker thread that owns only
+//! plain data. The result is applied on the main thread, and is dropped when
+//! the dialog has closed or a newer scan has been started since.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -24,6 +30,7 @@ use crate::core::snapshot_store::{LinkMode, LivePathState, SnapshotEntry, Snapsh
 use crate::ui::toast::{self, ToastKind};
 
 /// The document that linking would give a baseline to.
+#[derive(Clone)]
 pub struct LinkTarget {
     /// Canonical path of the open document.
     pub path: PathBuf,
@@ -41,6 +48,14 @@ enum LinkState {
     Ready,
 }
 
+/// The outcome of one store walk, ready to render.
+struct Scan {
+    link: LinkState,
+    orphans: Vec<Candidate>,
+    existing: Vec<Candidate>,
+    unavailable: Vec<SnapshotEntry>,
+}
+
 struct State {
     dialog: glib::WeakRef<adw::Dialog>,
     store: SnapshotStore,
@@ -54,6 +69,8 @@ struct State {
     /// Whether the store has been scanned yet; the scan is deferred until the
     /// tab is first shown.
     built: Cell<bool>,
+    /// Identifies the latest scan; results of older scans are discarded.
+    generation: Cell<u64>,
 }
 
 /// The tab widget and state, kept alive by the dialog shell.
@@ -86,6 +103,7 @@ impl SnapshotsTab {
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(false),
+            generation: Cell::new(0),
         });
         connect_weak(&delete_button, &state, |state| state.confirm_delete());
         Self {
@@ -94,7 +112,7 @@ impl SnapshotsTab {
         }
     }
 
-    /// Scan the snapshot store the first time the tab is shown.
+    /// Start scanning the snapshot store the first time the tab is shown.
     pub fn ensure_built(&self) {
         if !self._state.built.replace(true) {
             self._state.rebuild();
@@ -102,44 +120,110 @@ impl SnapshotsTab {
     }
 }
 
+/// Whether the target document can receive a baseline.
+fn link_state(store: &SnapshotStore, target: Option<&LinkTarget>) -> LinkState {
+    match target {
+        None => LinkState::NoPath,
+        Some(target) if store.has_for_canonical(&target.path) => LinkState::HasBaseline,
+        Some(_) => LinkState::Ready,
+    }
+}
+
+/// Snapshots in the given state, ranked when linking is possible.
+fn candidates(
+    entries: &[SnapshotEntry],
+    wanted: LivePathState,
+    target: Option<&LinkTarget>,
+    link: LinkState,
+) -> Vec<Candidate> {
+    let pool: Vec<SnapshotEntry> = entries
+        .iter()
+        .filter(|entry| entry.state == wanted)
+        .cloned()
+        .collect();
+    match (target, link) {
+        (Some(target), LinkState::Ready) => {
+            relink::rank(&pool, &target.path, &target.text, relink::read_limited)
+        }
+        _ => pool.into_iter().map(Candidate::unranked).collect(),
+    }
+}
+
+/// Walk the store and rank candidates. Runs on a worker thread.
+fn scan_store(store: &SnapshotStore, target: Option<&LinkTarget>) -> Result<Scan, String> {
+    let entries = store
+        .scan()
+        .map_err(|err| format!("Could not read the snapshot store: {err}"))?;
+    let link = link_state(store, target);
+    let orphans = candidates(&entries, LivePathState::Orphan, target, link);
+    let existing = if link == LinkState::Ready {
+        candidates(&entries, LivePathState::Present, target, link)
+    } else {
+        Vec::new()
+    };
+    let unavailable = entries
+        .into_iter()
+        .filter(|entry| entry.state == LivePathState::Unavailable)
+        .collect();
+    Ok(Scan {
+        link,
+        orphans,
+        existing,
+        unavailable,
+    })
+}
+
 impl State {
-    fn link_state(&self) -> LinkState {
-        match &self.target {
-            None => LinkState::NoPath,
-            Some(target) if self.store.has_for_canonical(&target.path) => LinkState::HasBaseline,
-            Some(_) => LinkState::Ready,
-        }
-    }
-
-    /// Snapshots in the given state, ranked when linking is possible.
-    fn candidates(
-        &self,
-        entries: &[SnapshotEntry],
-        wanted: LivePathState,
-        link: LinkState,
-    ) -> Vec<Candidate> {
-        let pool: Vec<SnapshotEntry> = entries
-            .iter()
-            .filter(|entry| entry.state == wanted)
-            .cloned()
-            .collect();
-        match (&self.target, link) {
-            (Some(target), LinkState::Ready) => {
-                relink::rank(&pool, &target.path, &target.text, relink::read_limited)
-            }
-            _ => pool.into_iter().map(Candidate::unranked).collect(),
-        }
-    }
-
+    /// Show a placeholder and scan the store on a worker thread.
     fn rebuild(self: &Rc<Self>) {
+        self.page.clear();
+        self.copy_rows.borrow_mut().clear();
+        self.page.list.append(&scanning_placeholder());
+        self.page.refresh_delete_button();
+
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+
+        let store = self.store.clone();
+        let target = self.target.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(scan_store(&store, target.as_ref()));
+        });
+
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            let Some(state) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if state.generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            match rx.try_recv() {
+                Ok(result) => {
+                    state.render(result);
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            }
+        });
+    }
+
+    fn render(self: &Rc<Self>, result: Result<Scan, String>) {
         self.page.clear();
         self.copy_rows.borrow_mut().clear();
         let list = &self.page.list;
 
-        let entries = match self.store.scan() {
-            Ok(entries) => entries,
-            Err(err) => {
-                let label = note_label(&format!("Could not read the snapshot store: {err}"));
+        let Scan {
+            link,
+            orphans,
+            existing,
+            unavailable,
+        } = match result {
+            Ok(scan) => scan,
+            Err(message) => {
+                let label = note_label(&message);
                 label.remove_css_class("dim-label");
                 list.append(&label);
                 self.page.refresh_delete_button();
@@ -147,19 +231,7 @@ impl State {
             }
         };
 
-        let link = self.link_state();
         list.append(&self.context_banner(link));
-
-        let orphans = self.candidates(&entries, LivePathState::Orphan, link);
-        let existing = if link == LinkState::Ready {
-            self.candidates(&entries, LivePathState::Present, link)
-        } else {
-            Vec::new()
-        };
-        let unavailable: Vec<&SnapshotEntry> = entries
-            .iter()
-            .filter(|entry| entry.state == LivePathState::Unavailable)
-            .collect();
 
         if orphans.is_empty() && existing.is_empty() && unavailable.is_empty() {
             list.append(&empty_label(if link == LinkState::Ready {
@@ -425,6 +497,18 @@ impl State {
     }
 }
 
+/// A spinner and label shown while the store is being scanned.
+fn scanning_placeholder() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::Center);
+    row.set_margin_top(24);
+    let spinner = gtk::Spinner::new();
+    spinner.set_spinning(true);
+    row.append(&spinner);
+    row.append(&gtk::Label::new(Some("Scanning baselines…")));
+    row
+}
+
 /// Badge texts (with a style class) for a ranked candidate.
 fn badges(candidate: &Candidate) -> Vec<(String, &'static str)> {
     let mut out = Vec::new();
@@ -472,6 +556,7 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(true),
+            generation: Cell::new(0),
         });
         let button = state.link_button(&entry, mode);
         assert!(button.tooltip_text().is_none());

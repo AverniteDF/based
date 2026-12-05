@@ -245,6 +245,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The **Baselines** tab in **Manage App…** now scans the snapshot store and
+  ranks link candidates on a background thread, showing a spinner and
+  **Scanning baselines…** meanwhile, so a large store no longer freezes the
+  dialog. Ranking also shares one time budget per pass.
+
 - **Run Script…** now uses a dialog-level keyboard navigation controller
   matching Manage App: **Ctrl+Tab**/**Ctrl+Shift+Tab** and
   **Ctrl+PageUp**/**Ctrl+PageDown** cycle scripts in the sidebar,
