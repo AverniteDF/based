@@ -846,11 +846,16 @@ Open **Manage App…** from the menu or with **Ctrl+,**. It opens on **Appearanc
 the first time it is opened in a session and remembers the last selected tab
 when reopened, with **Fonts**, **Editor**, and **Themes** sections.
 Keyboard navigation starts on the active tab header: **Left** and **Right**
-switch tabs, **Down** or **Tab** enters the tab's controls, **Up** and **Down**
-move row by row across sections and the footer (returning to the active tab
-header from the top row, while spin fields keep **Up**/**Down** for value
-stepping), **Left** and **Right** move between side-by-side controls on the
-same row, and **Tab**/**Shift+Tab** step through every control in order.
+switch tabs with wraparound (and **Ctrl+Tab**/**Ctrl+Shift+Tab** or
+**Ctrl+PageUp**/**Ctrl+PageDown** switch tabs from anywhere in the dialog),
+**Down** or **Tab** enters the tab's controls, **Up** and **Down** move row by
+row across sections, spin fields, and the footer (falling through to the next
+control on the bottom row before wrapping to the active tab header, and
+wrapping from the active tab header to the bottom control on **Up**; spin
+fields restrict input to digits and step by ±1 on **+**/**-**), **Left** and
+**Right** cycle between side-by-side controls on the same row,
+**Tab**/**Shift+Tab** step through every control in order, and
+**Ctrl+Up**/**Ctrl+Down** scroll the active page vertically.
 Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply Font** is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect

@@ -885,18 +885,6 @@ enum PathRowColumn {
     Remove,
 }
 
-fn is_valid_int_input(text: &str, allow_negative: bool) -> bool {
-    if text.is_empty() {
-        return true;
-    }
-    let digits = if allow_negative {
-        text.strip_prefix('-').unwrap_or(text)
-    } else {
-        text
-    };
-    digits.bytes().all(|b| b.is_ascii_digit())
-}
-
 fn has_nav_modifier(state: gtk::gdk::ModifierType) -> bool {
     !(state
         & (gtk::gdk::ModifierType::SHIFT_MASK
@@ -2525,35 +2513,7 @@ impl DialogState {
                 {
                     spin.set_text(text);
                 }
-                if let Some(delegate) = spin.delegate() {
-                    let allow_negative = lo < 0;
-                    delegate.connect_insert_text(move |editable, new_text, position| {
-                        let existing = editable.text();
-                        let chars: Vec<char> = existing.chars().collect();
-                        let (del_start, del_end) = editable
-                            .selection_bounds()
-                            .map(|(a, b)| {
-                                let a = (a.max(0) as usize).min(chars.len());
-                                let b = (b.max(0) as usize).min(chars.len());
-                                (a.min(b), a.max(b))
-                            })
-                            .unwrap_or_else(|| {
-                                let pos = ((*position).max(0) as usize).min(chars.len());
-                                (pos, pos)
-                            });
-                        let mut result = String::with_capacity(existing.len() + new_text.len());
-                        for &ch in &chars[..del_start] {
-                            result.push(ch);
-                        }
-                        result.push_str(new_text);
-                        for &ch in &chars[del_end..] {
-                            result.push(ch);
-                        }
-                        if !is_valid_int_input(&result, allow_negative) {
-                            editable.stop_signal_emission_by_name("insert-text");
-                        }
-                    });
-                }
+                crate::ui::restrict_int_input(&spin, lo < 0);
                 {
                     let key_ctl = gtk::EventControllerKey::new();
                     key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -5285,23 +5245,5 @@ mod tests {
             format_bool_label_markup("**One** and **Two**"),
             "<b>One</b> and <b>Two</b>"
         );
-    }
-
-    #[test]
-    fn is_valid_int_input_respects_sign_and_digits() {
-        use super::is_valid_int_input;
-        assert!(is_valid_int_input("", false));
-        assert!(is_valid_int_input("1500", false));
-        assert!(!is_valid_int_input("-1", false));
-        assert!(!is_valid_int_input("+1", false));
-        assert!(!is_valid_int_input("12a", false));
-        assert!(!is_valid_int_input("1.5", false));
-
-        assert!(is_valid_int_input("", true));
-        assert!(is_valid_int_input("-", true));
-        assert!(is_valid_int_input("-42", true));
-        assert!(!is_valid_int_input("--42", true));
-        assert!(!is_valid_int_input("4-2", true));
-        assert!(!is_valid_int_input("+42", true));
     }
 }

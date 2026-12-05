@@ -245,6 +245,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **Manage App…** keyboard navigation now aligns with Run Script and supports
+  full cycling: spin controls (**Font size (pt)**, **Spaces per Indent**, and
+  **Tab Width**) use **Up**/**Down** for row navigation, **+**/**-** for ±1
+  stepping, and digit-only input; **Up**/**Down** fall through across bottom
+  footer buttons and wrap via the active tab header; **Left**/**Right** wrap
+  across tab headers and multi-control rows; **Ctrl+Tab**/**Ctrl+Shift+Tab**
+  (and **Ctrl+PageUp**/**Ctrl+PageDown**) switch tabs from anywhere in the
+  dialog; **Ctrl+Up**/**Ctrl+Down** scroll the active page vertically; and
+  programmatic focus moves always show the focus ring.
+
 - **Manage App…** now remembers the last selected tab for the rest of the
   session after closing, opening on **Appearance** only on first open.
 

@@ -95,15 +95,56 @@ pub fn present(
     dialog.present(Some(parent));
 }
 
-fn active_switcher_button(switcher: &gtk::StackSwitcher) -> Option<gtk::ToggleButton> {
+fn switcher_buttons(switcher: &gtk::StackSwitcher) -> Vec<gtk::ToggleButton> {
+    let mut buttons = Vec::new();
     let mut child = switcher.first_child();
     while let Some(widget) = child {
         if let Ok(button) = widget.clone().downcast::<gtk::ToggleButton>()
-            && button.is_active()
+            && button.is_visible()
+            && button.is_sensitive()
         {
-            return Some(button);
+            buttons.push(button);
         }
         child = widget.next_sibling();
+    }
+    buttons
+}
+
+fn active_switcher_button(switcher: &gtk::StackSwitcher) -> Option<gtk::ToggleButton> {
+    switcher_buttons(switcher)
+        .into_iter()
+        .find(gtk::ToggleButton::is_active)
+}
+
+fn switch_tab_by(switcher: &gtk::StackSwitcher, delta: isize) -> bool {
+    let buttons = switcher_buttons(switcher);
+    let len = buttons.len();
+    if len == 0 {
+        return false;
+    }
+    let current = buttons
+        .iter()
+        .position(gtk::ToggleButton::is_active)
+        .unwrap_or(0);
+    let next = (current as isize + delta).rem_euclid(len as isize) as usize;
+    let target = &buttons[next];
+    target.set_active(true);
+    focus_target(target.upcast_ref());
+    true
+}
+
+fn find_scrolled_window(widget: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+    if let Ok(scroller) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+        return Some(scroller);
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if current.is_visible()
+            && let Some(scroller) = find_scrolled_window(&current)
+        {
+            return Some(scroller);
+        }
+        child = current.next_sibling();
     }
     None
 }
@@ -144,24 +185,62 @@ pub(crate) fn handle_navigation_key(
     use gtk::gdk::{Key, ModifierType};
     use gtk::glib::Propagation;
 
-    let blocked = ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK;
-    if state.intersects(blocked) {
-        return Propagation::Proceed;
-    }
     if focus.ancestor(gtk::Popover::static_type()).is_some() {
         return Propagation::Proceed;
     }
+
+    let mods = state
+        & (ModifierType::SHIFT_MASK
+            | ModifierType::CONTROL_MASK
+            | ModifierType::ALT_MASK
+            | ModifierType::SUPER_MASK);
 
     let is_tab = matches!(key, Key::Tab | Key::KP_Tab | Key::ISO_Left_Tab);
     let is_up = matches!(key, Key::Up | Key::KP_Up);
     let is_down = matches!(key, Key::Down | Key::KP_Down);
     let is_left = matches!(key, Key::Left | Key::KP_Left);
     let is_right = matches!(key, Key::Right | Key::KP_Right);
+    let is_page_up = matches!(key, Key::Page_Up | Key::KP_Page_Up);
+    let is_page_down = matches!(key, Key::Page_Down | Key::KP_Page_Down);
+    let is_plus = matches!(key, Key::plus | Key::KP_Add);
+    let is_minus = matches!(key, Key::minus | Key::KP_Subtract);
 
-    if !is_tab && !(is_up || is_down || is_left || is_right) {
+    if mods.contains(ModifierType::CONTROL_MASK)
+        && !mods.intersects(ModifierType::ALT_MASK | ModifierType::SUPER_MASK)
+    {
+        if is_tab {
+            let backward = key == Key::ISO_Left_Tab || mods.contains(ModifierType::SHIFT_MASK);
+            switch_tab_by(switcher, if backward { -1 } else { 1 });
+            return Propagation::Stop;
+        }
+        if !mods.contains(ModifierType::SHIFT_MASK) && (is_page_up || is_page_down) {
+            switch_tab_by(switcher, if is_page_up { -1 } else { 1 });
+            return Propagation::Stop;
+        }
+        if !mods.contains(ModifierType::SHIFT_MASK) && (is_up || is_down) {
+            if let Some(page) = stack.visible_child()
+                && let Some(scroller) = find_scrolled_window(&page)
+            {
+                let scroll_type = if is_down {
+                    gtk::ScrollType::StepForward
+                } else {
+                    gtk::ScrollType::StepBackward
+                };
+                let _ = scroller.emit_by_name::<bool>("scroll-child", &[&scroll_type, &false]);
+            }
+            return Propagation::Stop;
+        }
+    }
+
+    let blocked = ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK;
+    if state.intersects(blocked) {
         return Propagation::Proceed;
     }
-    if !is_tab && state.contains(ModifierType::SHIFT_MASK) {
+
+    if !is_tab && !(is_up || is_down || is_left || is_right || is_plus || is_minus) {
+        return Propagation::Proceed;
+    }
+    if !is_tab && !(is_plus || is_minus) && state.contains(ModifierType::SHIFT_MASK) {
         return Propagation::Proceed;
     }
 
@@ -171,6 +250,10 @@ pub(crate) fn handle_navigation_key(
     let targets = collect_page_targets(&page);
 
     if is_same_or_descendant(focus, switcher.upcast_ref()) {
+        if is_left || is_right {
+            switch_tab_by(switcher, if is_left { -1 } else { 1 });
+            return Propagation::Stop;
+        }
         if is_down {
             if let Some(first) = targets.first() {
                 focus_target(first);
@@ -178,8 +261,9 @@ pub(crate) fn handle_navigation_key(
             return Propagation::Stop;
         }
         if is_up {
-            // Stay on the tab header instead of letting GtkToggleButton's radio
-            // group cycle sideways across the tabs.
+            if let Some(last) = targets.last() {
+                focus_target(last);
+            }
             return Propagation::Stop;
         }
         if is_tab {
@@ -209,18 +293,26 @@ pub(crate) fn handle_navigation_key(
     };
     let current = &targets[flat_idx];
 
+    if is_plus || is_minus {
+        return if step_spin_target(current, is_plus) {
+            Propagation::Stop
+        } else {
+            Propagation::Proceed
+        };
+    }
+
     if is_tab {
         let backward = key == Key::ISO_Left_Tab || state.contains(ModifierType::SHIFT_MASK);
         if backward {
             if flat_idx > 0 {
                 focus_target(&targets[flat_idx - 1]);
             } else if let Some(button) = active_switcher_button(switcher) {
-                button.grab_focus();
+                focus_target(button.upcast_ref());
             }
         } else if flat_idx + 1 < targets.len() {
             focus_target(&targets[flat_idx + 1]);
         } else if let Some(button) = active_switcher_button(switcher) {
-            button.grab_focus();
+            focus_target(button.upcast_ref());
         }
         return Propagation::Stop;
     }
@@ -235,19 +327,22 @@ pub(crate) fn handle_navigation_key(
     };
 
     if is_up || is_down {
-        if consumes_vertical_arrows(current) {
-            return Propagation::Proceed;
-        }
         if is_up {
             if row_idx > 0 {
                 let next_idx = closest_in_row(&page, &targets, flat_idx, &rows[row_idx - 1]);
                 focus_target(&targets[next_idx]);
+            } else if col_idx > 0 {
+                focus_target(&targets[rows[row_idx][col_idx - 1]]);
             } else if let Some(button) = active_switcher_button(switcher) {
-                button.grab_focus();
+                focus_target(button.upcast_ref());
             }
         } else if row_idx + 1 < rows.len() {
             let next_idx = closest_in_row(&page, &targets, flat_idx, &rows[row_idx + 1]);
             focus_target(&targets[next_idx]);
+        } else if col_idx + 1 < rows[row_idx].len() {
+            focus_target(&targets[rows[row_idx][col_idx + 1]]);
+        } else if let Some(button) = active_switcher_button(switcher) {
+            focus_target(button.upcast_ref());
         }
         return Propagation::Stop;
     }
@@ -256,12 +351,14 @@ pub(crate) fn handle_navigation_key(
         if consumes_horizontal_arrows(current) {
             return Propagation::Proceed;
         }
-        if is_left {
-            if col_idx > 0 {
-                focus_target(&targets[rows[row_idx][col_idx - 1]]);
-            }
-        } else if col_idx + 1 < rows[row_idx].len() {
-            focus_target(&targets[rows[row_idx][col_idx + 1]]);
+        let row = &rows[row_idx];
+        if row.len() > 1 {
+            let next_col = if is_left {
+                (col_idx + row.len() - 1) % row.len()
+            } else {
+                (col_idx + 1) % row.len()
+            };
+            focus_target(&targets[row[next_col]]);
         }
         return Propagation::Stop;
     }
@@ -274,13 +371,40 @@ fn is_same_or_descendant(widget: &gtk::Widget, ancestor: &gtk::Widget) -> bool {
 }
 
 fn focus_target(widget: &gtk::Widget) {
+    if let Some(window) = widget
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        window.set_focus_visible(true);
+    }
     if !widget.grab_focus() {
         let _ = widget.child_focus(gtk::DirectionType::TabForward);
     }
 }
 
-fn consumes_vertical_arrows(target: &gtk::Widget) -> bool {
-    target.is::<gtk::SpinButton>() || target.is::<adw::SpinRow>()
+fn step_spin_target(target: &gtk::Widget, forward: bool) -> bool {
+    if let Some(spin) = target.downcast_ref::<gtk::SpinButton>() {
+        if spin.adjustment().lower() >= 0.0 {
+            let dir = if forward {
+                gtk::SpinType::StepForward
+            } else {
+                gtk::SpinType::StepBackward
+            };
+            spin.spin(dir, 1.0);
+            return true;
+        }
+    } else if let Some(row) = target.downcast_ref::<adw::SpinRow>() {
+        let adj = row.adjustment();
+        if adj.lower() >= 0.0 {
+            row.update();
+            let step = adj.step_increment().max(1.0);
+            let delta = if forward { step } else { -step };
+            let next = (row.value() + delta).clamp(adj.lower(), adj.upper());
+            row.set_value(next);
+            return true;
+        }
+    }
+    false
 }
 
 fn consumes_horizontal_arrows(target: &gtk::Widget) -> bool {

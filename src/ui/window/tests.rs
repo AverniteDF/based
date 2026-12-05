@@ -9760,14 +9760,43 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
         res
     };
 
-    // Up on the tab header stays on the active tab instead of cycling tabs.
+    // Up on the tab header wraps to the bottom control (Close) while staying on
+    // the active tab, and Down from Close wraps back to the active tab header.
     let initial_tab = current_focus();
     assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
-    assert_eq!(current_focus(), initial_tab);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
     assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
-
-    // Down enters the Appearance tab at Font family, and Up returns to the tab header.
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+
+    // Left/Right on the tab header wrap across all three tabs.
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("behavior"));
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("snapshots"));
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
+    assert_eq!(current_focus(), initial_tab);
+
+    // Ctrl+Down / Ctrl+Up scroll the active page even when focus is on the header.
+    assert_eq!(
+        send(Key::Down, ModifierType::CONTROL_MASK),
+        Propagation::Stop
+    );
+    assert_eq!(send(Key::Up, ModifierType::CONTROL_MASK), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+
+    // Down enters the Appearance tab at Font family, shows the focus ring,
+    // and Up returns to the tab header.
+    window.window.set_focus_visible(false);
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert!(window.window.property::<bool>("focus-visible"));
     assert!(
         current_focus()
             .ancestor(gtk::Entry::static_type())
@@ -9777,18 +9806,26 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
     assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
     assert_eq!(current_focus(), initial_tab);
 
-    // Walk down Appearance: Font family -> Font size (SpinButton keeps Up/Down)
-    // -> Tab to Apply Font -> Highlight current line -> Themes -> Close.
+    // Walk down Appearance: Font family -> Font size (+ / - step value,
+    // Up/Down navigate rows) -> Apply Font -> Highlight current line -> Themes -> Close.
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
-    assert!(
-        current_focus()
-            .ancestor(gtk::SpinButton::static_type())
-            .is_some()
-            || current_focus().is::<gtk::SpinButton>()
-    );
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Proceed);
-    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    let font_size = current_focus()
+        .clone()
+        .downcast::<gtk::SpinButton>()
+        .ok()
+        .or_else(|| {
+            current_focus()
+                .ancestor(gtk::SpinButton::static_type())
+                .and_then(|w| w.downcast::<gtk::SpinButton>().ok())
+        })
+        .unwrap();
+    let initial_size = font_size.value_as_int();
+    assert_eq!(send(Key::plus, ModifierType::SHIFT_MASK), Propagation::Stop);
+    assert_eq!(font_size.value_as_int(), initial_size + 1);
+    assert_eq!(send(Key::minus, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(font_size.value_as_int(), initial_size);
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(
         current_focus()
             .downcast_ref::<gtk::Button>()
@@ -9866,7 +9903,24 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
             Some(title)
         );
     }
-    // Down enters Spaces per Indent (SpinRow), which keeps Up/Down for value stepping.
+    // Down enters Spaces per Indent (SpinRow): +/- step its value, and Down
+    // navigates through Tab Width -> Scratchpad autosave -> Close -> Behavior tab.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    let spaces_row = current_focus()
+        .clone()
+        .downcast::<adw::SpinRow>()
+        .ok()
+        .or_else(|| {
+            current_focus()
+                .ancestor(adw::SpinRow::static_type())
+                .and_then(|w| w.downcast::<adw::SpinRow>().ok())
+        })
+        .unwrap();
+    let initial_spaces = spaces_row.value().round() as i32;
+    assert_eq!(send(Key::plus, ModifierType::SHIFT_MASK), Propagation::Stop);
+    assert_eq!(spaces_row.value().round() as i32, initial_spaces + 1);
+    assert_eq!(send(Key::minus, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(spaces_row.value().round() as i32, initial_spaces);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(
         current_focus()
@@ -9874,16 +9928,7 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
             .is_some()
             || current_focus().is::<adw::SpinRow>()
     );
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Proceed);
-    // Tab steps through Tab Width -> Scratchpad autosave -> Close -> back to Behavior tab.
-    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
-    assert!(
-        current_focus()
-            .ancestor(adw::SpinRow::static_type())
-            .is_some()
-            || current_focus().is::<adw::SpinRow>()
-    );
-    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(
         current_focus()
             .downcast_ref::<adw::ComboRow>()
@@ -9899,7 +9944,43 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
             .as_deref(),
         Some("Close")
     );
-    assert_eq!(send(Key::Tab, ModifierType::empty()), Propagation::Stop);
+    // Make Restore Defaults sensitive so we can verify footer Left/Right wrap
+    // and Down fallthrough from Restore Defaults -> Close -> Behavior tab.
+    let restore_btn = find_descendant(&stack.visible_child().unwrap(), |w| {
+        w.downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref()
+            == Some("Restore Defaults")
+    })
+    .unwrap();
+    restore_btn.set_sensitive(true);
+    restore_btn.grab_focus();
+    pump();
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Restore Defaults")
+    );
+    assert_eq!(send(Key::Left, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|b| b.label())
+            .as_deref(),
+        Some("Close")
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(current_focus(), behavior_tab);
     assert_eq!(
         send(Key::ISO_Left_Tab, ModifierType::SHIFT_MASK),
@@ -9912,6 +9993,20 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
             .as_deref(),
         Some("Close")
     );
+    // Ctrl+Tab / Ctrl+Shift+Tab switch tabs from inside a page.
+    assert_eq!(
+        send(Key::Tab, ModifierType::CONTROL_MASK),
+        Propagation::Stop
+    );
+    assert_eq!(stack.visible_child_name().as_deref(), Some("snapshots"));
+    assert_eq!(
+        send(
+            Key::ISO_Left_Tab,
+            ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK
+        ),
+        Propagation::Stop
+    );
+    assert_eq!(stack.visible_child_name().as_deref(), Some("behavior"));
 
     dialog.close();
     wait_for(|| window.window.visible_dialog().is_none());

@@ -79,6 +79,7 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     size.set_value(current.font_size_pt() as f64);
     size.set_valign(gtk::Align::Center);
     crate::ui::disable_scroll_wheel(&size);
+    crate::ui::restrict_int_input(&size, false);
     let size_row = adw::ActionRow::new();
     size_row.set_title("Font size (pt)");
     size_row.set_subtitle("Editor, diff panes and line numbers");

@@ -535,6 +535,57 @@ pub(crate) fn ratchet_min_height(
     }
 }
 
+/// Return whether `text` is a valid in-progress integer entry: empty, ASCII
+/// digits, or (when `allow_negative`) an optional leading `-` followed by ASCII
+/// digits.
+pub(crate) fn is_valid_int_input(text: &str, allow_negative: bool) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let digits = if allow_negative {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Restrict typed and pasted edits on an integer `gtk::Editable` (such as
+/// `gtk::SpinButton` or `adw::SpinRow`) to ASCII digits, plus an optional
+/// leading `-` when `allow_negative` is true.
+pub(crate) fn restrict_int_input(editable: &impl gtk::prelude::EditableExt, allow_negative: bool) {
+    use gtk::prelude::{EditableExt, EditableExtManual, ObjectExt};
+
+    if let Some(delegate) = editable.delegate() {
+        delegate.connect_insert_text(move |editable, new_text, position| {
+            let existing = editable.text();
+            let chars: Vec<char> = existing.chars().collect();
+            let (del_start, del_end) = editable
+                .selection_bounds()
+                .map(|(a, b)| {
+                    let a = (a.max(0) as usize).min(chars.len());
+                    let b = (b.max(0) as usize).min(chars.len());
+                    (a.min(b), a.max(b))
+                })
+                .unwrap_or_else(|| {
+                    let pos = ((*position).max(0) as usize).min(chars.len());
+                    (pos, pos)
+                });
+            let mut result = String::with_capacity(existing.len() + new_text.len());
+            for &ch in &chars[..del_start] {
+                result.push(ch);
+            }
+            result.push_str(new_text);
+            for &ch in &chars[del_end..] {
+                result.push(ch);
+            }
+            if !is_valid_int_input(&result, allow_negative) {
+                editable.stop_signal_emission_by_name("insert-text");
+            }
+        });
+    }
+}
+
 pub fn initialize(app: &adw::Application) {
     theme::install();
     window::initialize(app);
@@ -542,4 +593,26 @@ pub fn initialize(app: &adw::Application) {
         &crate::core::appearance::Appearance::default_path(),
     ));
     theme::install_css();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_int_input;
+
+    #[test]
+    fn is_valid_int_input_respects_sign_and_digits() {
+        assert!(is_valid_int_input("", false));
+        assert!(is_valid_int_input("1500", false));
+        assert!(!is_valid_int_input("-1", false));
+        assert!(!is_valid_int_input("+1", false));
+        assert!(!is_valid_int_input("12a", false));
+        assert!(!is_valid_int_input("1.5", false));
+
+        assert!(is_valid_int_input("", true));
+        assert!(is_valid_int_input("-", true));
+        assert!(is_valid_int_input("-42", true));
+        assert!(!is_valid_int_input("--42", true));
+        assert!(!is_valid_int_input("4-2", true));
+        assert!(!is_valid_int_input("+42", true));
+    }
 }

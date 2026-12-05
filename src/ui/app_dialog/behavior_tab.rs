@@ -66,6 +66,7 @@ pub(super) fn build(
     spaces_per_indent.set_numeric(true);
     spaces_per_indent.set_snap_to_ticks(true);
     spaces_per_indent.set_value(f64::from(initial.spaces_per_indent));
+    crate::ui::restrict_int_input(&spaces_per_indent, false);
     editing.add(&spaces_per_indent);
     let tab_width = adw::SpinRow::with_range(1.0, f64::from(MAX_TAB_WIDTH), 1.0);
     tab_width.set_title("Tab Width");
@@ -73,6 +74,7 @@ pub(super) fn build(
     tab_width.set_numeric(true);
     tab_width.set_snap_to_ticks(true);
     tab_width.set_value(f64::from(initial.tab_width));
+    crate::ui::restrict_int_input(&tab_width, false);
     editing.add(&tab_width);
 
     let scratchpads = adw::PreferencesGroup::builder()
