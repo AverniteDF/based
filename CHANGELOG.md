@@ -16,6 +16,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - The Folder Sidebar context menu shows keyboard focus when opened and supports
   **Up**/**Down** navigation through its enabled actions.
+- Review Changes leaves navigation keys to the Folder Sidebar when its file tree
+  has focus.
 
 ## [1.0.0] - 2026-12-05
 

@@ -641,7 +641,10 @@ file chooser, while `F5` does nothing until the document has been saved once.
 | `Esc` | Return to the full diff from inspection. In the full diff, leave Diff Mode, confirming first when changes have been accepted |
 
 These are unmodified shortcuts. With Shift, Ctrl, Alt, Super or Meta held, they
-do not navigate, accept, undo or change inspection.
+do not navigate, accept, undo or change inspection. When the Folder Sidebar
+file tree has focus, its usual keys take precedence: **Up**/**Down** move
+between rows, **Left**/**Right** collapse or expand folders, and **Enter**
+acts on the sidebar selection.
 
 Accept All is available from the full Diff Mode toolbar. Accepting and undoing only
 change the in-memory baseline; nothing is written to disk until **Confirm**.

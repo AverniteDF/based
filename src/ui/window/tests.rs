@@ -8089,6 +8089,33 @@ fn diff_key_modifiers_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     window.focus_relative(1);
     assert_eq!(state(&window).1, Some(0));
 
+    // The window-level review controller must yield to the focused sidebar tree.
+    window.set_explorer_folder(dir);
+    window.explorer.focus_tree();
+    assert!(
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    );
+    let before = state(&window);
+    for key in [
+        Key::Up,
+        Key::Down,
+        Key::Left,
+        Key::Right,
+        Key::Return,
+        Key::Escape,
+    ] {
+        assert!(!press(key, ModifierType::empty()), "{key:?}");
+        assert_eq!(state(&window), before, "{key:?}");
+        assert!(window.diff_active());
+    }
+
+    assert!(window.diff().active_left_view().grab_focus());
+    assert!(press(Key::Down, ModifierType::empty()));
+    assert_eq!(state(&window).1, Some(1));
+    assert!(press(Key::Up, ModifierType::empty()));
+    assert_eq!(state(&window), before);
+
     // Modified navigation and accept keys are left alone.
     for &modifier in &shortcuts {
         let before = state(&window);

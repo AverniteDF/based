@@ -65,11 +65,13 @@ impl AppWindow {
                 let Some(tab) = this.try_active_tab() else {
                     return glib::Propagation::Proceed;
                 };
-                // Dialogs and popover menus own their own keyboard navigation.
+                // The sidebar tree, dialogs and popovers own their keyboard navigation.
                 if !tab.diff_active()
                     || this.window.visible_dialog().is_some()
-                    || gtk::prelude::GtkWindowExt::focus(&this.window)
-                        .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_some())
+                    || gtk::prelude::GtkWindowExt::focus(&this.window).is_some_and(|focus| {
+                        this.explorer.is_tree_widget(&focus)
+                            || focus.ancestor(gtk::Popover::static_type()).is_some()
+                    })
                 {
                     return glib::Propagation::Proceed;
                 }
