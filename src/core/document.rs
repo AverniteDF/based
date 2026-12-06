@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use super::MAX_OPEN_BYTES;
 use super::fsutil::{
-    ReadError, atomic_write, canonical_target, file_mtime, move_file, read_utf8_limited_with_mtime,
+    ReadError, atomic_write, canonical_target, file_mtime, read_utf8_limited_with_mtime,
 };
 use super::textstats::{LineEnding, detect_line_ending};
 
@@ -113,30 +113,15 @@ impl Document {
     }
 
     /// Rename the file on disk to `new_path` and point the document at it.
-    /// The text and the last-known modification time are left alone: a rename
-    /// changes neither the content nor (on one filesystem) the mtime, and an
-    /// external change that has not been noticed yet must still be noticed
-    /// afterwards. The caller has checked that `new_path` does not exist.
-    pub fn rename_to(&mut self, new_path: &Path) -> io::Result<()> {
-        let old = self
-            .path
-            .clone()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "document has no path"))?;
-        let copied = move_file(&old, new_path)?;
-        self.path = Some(canonical_target(new_path).unwrap_or_else(|_| new_path.to_path_buf()));
+    /// Retarget an open document after its live entry or ancestor was moved.
+    pub fn retarget_path(&mut self, new_path: PathBuf, copied: Option<&super::fsutil::CopiedFile>) {
+        self.path = Some(new_path);
         if let Some(copy) = copied {
             self.record_copy(copy);
         }
-        Ok(())
     }
 
-    /// Update the document's canonical path after an ancestor directory was
-    /// renamed or moved on disk, without altering text, dirty state or mtime.
-    pub fn retarget_path(&mut self, new_path: PathBuf) {
-        self.path = Some(new_path);
-    }
-
-    fn record_copy(&mut self, copy: super::fsutil::CopiedFile) {
+    fn record_copy(&mut self, copy: &super::fsutil::CopiedFile) {
         // Only acknowledge the destination if its bytes came from the version
         // we already knew. Otherwise force an external-change check.
         self.last_mtime = if self.last_mtime.is_some() && self.last_mtime == copy.source_mtime {
@@ -310,14 +295,14 @@ mod tests {
         let destination_mtime = doc.last_mtime;
         let old_mtime = SystemTime::UNIX_EPOCH;
         doc.set_last_mtime(Some(old_mtime));
-        doc.record_copy(CopiedFile {
+        doc.record_copy(&CopiedFile {
             source_mtime: Some(old_mtime),
             destination_mtime,
         });
         assert!(matches!(doc.disk_change(), DiskChange::Unchanged));
 
         doc.set_last_mtime(Some(old_mtime));
-        doc.record_copy(CopiedFile {
+        doc.record_copy(&CopiedFile {
             source_mtime: destination_mtime,
             destination_mtime,
         });

@@ -58,7 +58,7 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
   **Main Menu → Folder Sidebar** before a folder has been chosen opens an **Open
   Folder** dialog with a path entry, **Browse…**, and remembered recent folders
-  when any remembered folders still exist on disk, or opens the system folder
+   when any remembered folders still exist on disk, or opens the built-in folder
   chooser directly otherwise (cancelling leaves the sidebar closed); once a
   folder is set, it toggles the sidebar open and closed directly. The sidebar
   has a top bar aligned with the tab bar containing a full-width current folder
@@ -78,7 +78,8 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   hollow `△` when no files under the folder have baselines, a green `▲` when all
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
-  clicking it opens a popover listing those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
+   the count refreshes in the background; clicking it refreshes the list and
+   opens a popover of those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
   buttons. Clicking **Search** opens a popover with clickable
   horizontal path breadcrumbs at the top, a sortable table (**Name**,
   **Location**, **Size**, **Modified**, always grouping folders before files)
@@ -155,8 +156,11 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   **Delete** opens the popover with the **Delete** button already armed and
   focused. Dismissing the sidebar context popover returns focus to the sidebar
   list. Renaming
-  or moving a file or folder carries along its baseline(s) and updates any open
-  tabs; moving an item to Trash deletes its associated baseline(s) and closes
+   or moving a file or folder carries along its baseline(s) and updates any open
+   tabs. A move cannot replace an existing destination or take a path already
+   owned by another tab, even when that tab's file is missing. In a batch, items
+   that can move still do so; failures are listed in **Could not move some items**.
+   Moving an item to Trash deletes its associated baseline(s) and closes
   clean tabs for it automatically while keeping dirty tabs open (blocked while
   an affected tab is in Diff Mode). When a folder is open in the Folder Sidebar,
   **Find in Files…** defaults to that folder.
@@ -280,9 +284,9 @@ notes for details and workarounds.
   are unavailable on the tab while Diff Mode is showing. When a file that has a baseline is saved
   under a new path, Based offers to copy the baseline to the new file
   (**Copy Baseline**); the original keeps its own. If the chosen path is
-  already open in another window, Save As is refused with **Could not save**
-  and `That file is already open in another window.` and neither document
-  changes. Saving onto the current window's own path uses the same
+  already open in another tab, Save As is refused with **Could not save**
+  and `That file is already open in another tab.` and neither document
+  changes. Saving onto the current tab's own path uses the same
   external-change check as **Save**.
 - Rename or move the open file with **F2** or **Rename or Move…** in the File
   menu. Enter a new name to rename in place, or a path to move it (absolute,
@@ -377,9 +381,9 @@ notes for details and workarounds.
   in either full Diff Mode pane.
 - Go to Line with **Ctrl+G** or **Ctrl+L** (out-of-range numbers are clamped). It is
   unavailable in Diff Mode.
-- Toggle **Word Wrap** with **Alt+Z** (or **Alt+W**) or in the main menu. It starts checked in each new window.
-  When off, long editor lines scroll horizontally. The setting lasts for the
-  life of the window, works on read-only documents, and is disabled in Diff Mode.
+- Toggle **Word Wrap** with **Alt+Z** (or **Alt+W**) or in the main menu. It starts checked in each new tab.
+  When off, long editor lines scroll horizontally. The setting is per tab,
+  works on read-only documents, and is disabled in Diff Mode.
 - Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
   Mode).
 - **Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
@@ -572,7 +576,9 @@ notes for details and workarounds.
   path, leaving Diff Mode first if needed.
 - Quit with **Ctrl+Q**. It goes through the normal window close flow: dirty
   tabs get their save prompt and tabs with accepted review changes are asked
-  before those are discarded. Cancelling a prompt leaves the window open.
+  before those are discarded. Cancelling a prompt or failing to save a file
+  leaves the window open with the unresolved draft. Tabs already closed
+  during quit stay closed.
 
 Files are read and written as UTF-8. CRLF, LF and mixed endings are preserved
 exactly. Files containing a NUL byte are refused. Files above 1 MiB show a
@@ -1105,8 +1111,8 @@ for you.
 ## Run Script
 
 Press **F9** or choose **Run Script…** in the main menu to run an
-executable script and open its output in Based. An empty untitled window is
-reused; otherwise output opens in a new window without modifying the current
+executable script and open its output in Based. An empty untitled tab is
+reused; otherwise output opens in a new tab without modifying the current
 document. **Run Script…** remains available while Diff Mode is open.
 
 **Open Terminal** (`Ctrl+T`) is just below **Run Script…** in the main menu.

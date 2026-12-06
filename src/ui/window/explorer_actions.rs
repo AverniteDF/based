@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::gio;
 
 use crate::core::explorer;
-use crate::core::rename::{self, BaselineMove, RenameError};
+use crate::core::rename::{MoveKind, MovePlan, RenameError};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerAction;
 use crate::ui::find_in_files_dialog;
@@ -417,55 +417,45 @@ impl AppWindow {
     }
 
     pub(super) fn rename_explorer_file(&self, path: &Path, input: &str) {
-        let is_symlink = fs::symlink_metadata(path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        if !is_symlink
-            && let Ok(canonical) = path.canonicalize()
-            && let Some(tab) = self.tab_for_canonical_path(&canonical)
-        {
-            if tab.diff_active() {
-                self.show_error(
-                    "Could not rename or move file",
-                    "Leave Diff Mode before renaming or moving this file.",
-                );
-                return;
+        self.report_single_move(MovePlan::from_input(path, input), false);
+    }
+
+    fn report_single_move(&self, plan: Result<MovePlan, RenameError>, is_dir: bool) {
+        let result = plan.and_then(|plan| {
+            let failures = self.execute_move(&plan, true)?;
+            if plan.kind != MoveKind::Directory {
+                self.refresh_explorer_if_affected(Some(&plan.source), Some(&plan.destination));
             }
-            self.rename_file_for(&tab, input);
-            return;
-        }
-
-        let old_folder = path.parent().map(Path::to_path_buf);
-        if !is_symlink
-            && let Ok(canonical) = path.canonicalize()
-            && let Ok(planned) = rename::plan(&canonical, input)
-            && self.tab_for_canonical_path(&planned).is_some()
-        {
-            self.show_error(
-                "Could not rename or move file",
-                "That file is already open in another tab.",
-            );
-            return;
-        }
-
-        match rename::rename_file_path(path, &self.store, input) {
-            Ok((new_path, baseline)) => {
-                self.explorer.refresh();
+            Ok((plan, failures))
+        });
+        match result {
+            Ok((plan, failures)) => {
+                let new_path = &plan.destination;
                 let name = new_path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let moved = new_path.parent().map(Path::to_path_buf) != old_folder;
-                let what = if moved {
+                let what = if new_path.parent() != plan.source.parent() {
                     format!("Moved to {}", new_path.display())
                 } else {
                     format!("Renamed to {name}")
                 };
-                match baseline {
-                    BaselineMove::None | BaselineMove::Moved => {
-                        self.toast(ToastKind::Success, &what);
-                    }
-                    BaselineMove::Failed(err) => self.show_error(
+                if failures.is_empty() {
+                    self.toast(ToastKind::Success, &what);
+                } else if plan.kind == MoveKind::Directory {
+                    self.show_error(
+                        "Some baselines were not moved",
+                        &format!(
+                            "The folder is now at {}, but {} baseline(s) could not be moved.\n\n\
+                             The old baselines remain in the snapshot store and can be linked \
+                             from Manage App… → Baselines.",
+                            new_path.display(),
+                            failures.len()
+                        ),
+                    );
+                } else {
+                    let (_, err) = &failures[0];
+                    self.show_error(
                         "Baseline not moved",
                         &format!(
                             "The file is now at {}, but its baseline could not be moved: \
@@ -474,18 +464,26 @@ impl AppWindow {
                              document.",
                             new_path.display()
                         ),
-                    ),
+                    );
                 }
             }
             Err(RenameError::Unchanged) => {}
             Err(
                 err @ (RenameError::Empty
                 | RenameError::InvalidName
-                | RenameError::MissingFolder(_)),
+                | RenameError::MissingFolder(_)
+                | RenameError::IntoSelf),
             ) => {
                 self.toast(ToastKind::Error, &err.to_string());
             }
-            Err(err) => self.show_error("Could not rename or move file", &err.to_string()),
+            Err(err) => self.show_error(
+                if is_dir {
+                    "Could not rename or move folder"
+                } else {
+                    "Could not rename or move file"
+                },
+                &err.to_string(),
+            ),
         }
     }
 
@@ -528,84 +526,74 @@ impl AppWindow {
     }
 
     pub(super) fn rename_explorer_folder(&self, path: &Path, input: &str) {
-        if let Some(reason) = self.folder_mutation_block_reason(path, "renaming or moving") {
-            self.show_error("Could not rename or move folder", &reason);
-            return;
-        }
+        self.report_single_move(MovePlan::from_input(path, input), true);
+    }
 
-        let is_symlink = fs::symlink_metadata(path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        let old_canonical = if is_symlink {
-            None
-        } else {
-            path.canonicalize().ok()
+    fn execute_move(
+        &self,
+        plan: &MovePlan,
+        record_recent: bool,
+    ) -> Result<Vec<(PathBuf, io::Error)>, RenameError> {
+        if self.is_scratchpad_storage(&plan.destination) {
+            return Err(RenameError::ScratchpadDestination);
+        }
+        let tabs = match plan.kind {
+            MoveKind::Directory => self.tabs_under_dir(&plan.source),
+            MoveKind::File => self
+                .tab_for_canonical_path(&plan.source)
+                .into_iter()
+                .collect(),
+            MoveKind::Symlink => Vec::new(),
         };
-        let old_folder = old_canonical
-            .as_deref()
-            .unwrap_or(path)
-            .parent()
-            .map(Path::to_path_buf);
-
-        match rename::rename_directory_path(path, &self.store, input) {
-            Ok((new_dir, baseline_move)) => {
-                if let Some(old_dir) = old_canonical.as_deref() {
-                    let affected = self.tabs_under_dir(old_dir);
-                    for tab in affected {
-                        if let Some(old_tab_path) = tab.path_for_snapshot()
-                            && let Ok(rel) = old_tab_path.strip_prefix(old_dir)
-                        {
-                            let new_tab_path = new_dir.join(rel);
-                            tab.doc.borrow_mut().retarget_path(new_tab_path);
-                            tab.invalidate_baseline_cache();
-                            tab.refresh_baseline_differs(&self.store);
-                            self.update_title_for(&tab);
-                            if self.is_active_tab(&tab) {
-                                self.update_diff_button();
-                            }
-                        }
-                    }
-                    self.explorer.refresh_after_dir_rename(old_dir, &new_dir);
-                } else {
-                    self.explorer.refresh();
-                }
-
-                let name = new_dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let moved = new_dir.parent().map(Path::to_path_buf) != old_folder;
-                let what = if moved {
-                    format!("Moved to {}", new_dir.display())
-                } else {
-                    format!("Renamed to {name}")
-                };
-                if baseline_move.failed.is_empty() {
-                    self.toast(ToastKind::Success, &what);
-                } else {
-                    self.show_error(
-                        "Some baselines were not moved",
-                        &format!(
-                            "The folder is now at {}, but {} baseline(s) could not be moved.\n\n\
-                             The old baselines remain in the snapshot store and can be linked \
-                             from Manage App… → Baselines.",
-                            new_dir.display(),
-                            baseline_move.failed.len()
-                        ),
-                    );
-                }
-            }
-            Err(RenameError::Unchanged) => {}
-            Err(
-                err @ (RenameError::Empty
-                | RenameError::InvalidName
-                | RenameError::MissingFolder(_)
-                | RenameError::IntoSelf),
-            ) => {
-                self.toast(ToastKind::Error, &err.to_string());
-            }
-            Err(err) => self.show_error("Could not rename or move folder", &err.to_string()),
+        if tabs
+            .iter()
+            .any(|tab| tab.diff_active() || tab.has_accepted_diff())
+        {
+            return Err(if plan.kind == MoveKind::Directory {
+                RenameError::ReviewingFolder
+            } else {
+                RenameError::ReviewingFile
+            });
         }
+        // An open draft can own a destination even after its file goes missing.
+        let destination_open = match plan.kind {
+            MoveKind::Directory => !self.tabs_under_dir(&plan.destination).is_empty(),
+            MoveKind::File | MoveKind::Symlink => {
+                self.tab_for_canonical_path(&plan.destination).is_some()
+            }
+        };
+        if destination_open {
+            return Err(RenameError::OpenDestination);
+        }
+        let outcome = plan.execute(&self.store)?;
+        for tab in tabs {
+            let path = tab.path_for_snapshot().expect("a moved tab has a path");
+            let destination = if plan.kind == MoveKind::Directory {
+                plan.destination.join(
+                    path.strip_prefix(&plan.source)
+                        .expect("a tab under the moved folder"),
+                )
+            } else {
+                plan.destination.clone()
+            };
+            tab.doc
+                .borrow_mut()
+                .retarget_path(destination, outcome.copied.as_ref());
+            if record_recent && plan.kind == MoveKind::File {
+                self.recent.record(&plan.destination);
+            }
+            tab.invalidate_baseline_cache();
+            tab.refresh_baseline_differs(&self.store);
+            self.update_title_for(&tab);
+            if self.is_active_tab(&tab) {
+                self.update_diff_button();
+            }
+        }
+        if plan.kind == MoveKind::Directory {
+            self.explorer
+                .refresh_after_dir_rename(&plan.source, &plan.destination);
+        }
+        Ok(outcome.baseline_failures)
     }
 
     pub(super) fn move_explorer_entries(
@@ -617,14 +605,9 @@ impl AppWindow {
         if pruned.is_empty() {
             return;
         }
-        let dest_input = format!("{}/", dest_dir.display());
         if pruned.len() == 1 {
             let entry = &pruned[0];
-            if entry.is_dir {
-                self.rename_explorer_folder(&entry.path, &dest_input);
-            } else {
-                self.rename_explorer_file(&entry.path, &dest_input);
-            }
+            self.report_single_move(MovePlan::into_folder(&entry.path, dest_dir), entry.is_dir);
             return;
         }
 
@@ -632,89 +615,15 @@ impl AppWindow {
         let mut errors = Vec::new();
         let mut baseline_failures = 0usize;
         for entry in &pruned {
-            let path = &entry.path;
-            if entry.is_dir {
-                if let Some(reason) = self.folder_mutation_block_reason(path, "moving") {
-                    errors.push(format!("{}: {reason}", entry.name));
-                    continue;
+            match MovePlan::into_folder(&entry.path, dest_dir)
+                .and_then(|plan| self.execute_move(&plan, false))
+            {
+                Ok(failures) => {
+                    moved += 1;
+                    baseline_failures += failures.len();
                 }
-                let is_symlink = fs::symlink_metadata(path)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(false);
-                let old_canonical = if is_symlink {
-                    None
-                } else {
-                    path.canonicalize().ok()
-                };
-                match rename::rename_directory_path(path, &self.store, &dest_input) {
-                    Ok((new_dir, baseline_move)) => {
-                        moved += 1;
-                        baseline_failures += baseline_move.failed.len();
-                        if let Some(old_dir) = old_canonical.as_deref() {
-                            for tab in self.tabs_under_dir(old_dir) {
-                                if let Some(old_tab_path) = tab.path_for_snapshot()
-                                    && let Ok(rel) = old_tab_path.strip_prefix(old_dir)
-                                {
-                                    let new_tab_path = new_dir.join(rel);
-                                    tab.doc.borrow_mut().retarget_path(new_tab_path);
-                                    tab.invalidate_baseline_cache();
-                                    tab.refresh_baseline_differs(&self.store);
-                                    self.update_title_for(&tab);
-                                    if self.is_active_tab(&tab) {
-                                        self.update_diff_button();
-                                    }
-                                }
-                            }
-                            self.explorer.refresh_after_dir_rename(old_dir, &new_dir);
-                        }
-                    }
-                    Err(RenameError::Unchanged) => {}
-                    Err(err) => errors.push(format!("{}: {err}", entry.name)),
-                }
-            } else {
-                let is_symlink = fs::symlink_metadata(path)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(false);
-                if !is_symlink
-                    && let Ok(canonical) = path.canonicalize()
-                    && let Some(tab) = self.tab_for_canonical_path(&canonical)
-                {
-                    if tab.diff_active() {
-                        errors.push(format!(
-                            "{}: Leave Diff Mode before moving this file.",
-                            entry.name
-                        ));
-                        continue;
-                    }
-                    match rename::rename_file_path(path, &self.store, &dest_input) {
-                        Ok((new_path, baseline)) => {
-                            moved += 1;
-                            if matches!(baseline, BaselineMove::Failed(_)) {
-                                baseline_failures += 1;
-                            }
-                            tab.doc.borrow_mut().retarget_path(new_path);
-                            tab.invalidate_baseline_cache();
-                            tab.refresh_baseline_differs(&self.store);
-                            self.update_title_for(&tab);
-                            if self.is_active_tab(&tab) {
-                                self.update_diff_button();
-                            }
-                        }
-                        Err(RenameError::Unchanged) => {}
-                        Err(err) => errors.push(format!("{}: {err}", entry.name)),
-                    }
-                    continue;
-                }
-                match rename::rename_file_path(path, &self.store, &dest_input) {
-                    Ok((_, baseline)) => {
-                        moved += 1;
-                        if matches!(baseline, BaselineMove::Failed(_)) {
-                            baseline_failures += 1;
-                        }
-                    }
-                    Err(RenameError::Unchanged) => {}
-                    Err(err) => errors.push(format!("{}: {err}", entry.name)),
-                }
+                Err(RenameError::Unchanged) => {}
+                Err(err) => errors.push(format!("{}: {err}", entry.name)),
             }
         }
 

@@ -132,7 +132,6 @@ fn gtk_window_smoke() {
         "theme = removed-theme\n"
     );
     theme::install_css();
-    crate::ui::diff_page::DiffPage::incremental_review_smoke();
     let app = adw::Application::builder()
         .application_id("io.github.AverniteDF.Test")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -213,79 +212,217 @@ fn gtk_window_smoke() {
     let dir = test_dir();
     // Baselines go to a temporary store, never the real one.
     let store = SnapshotStore::at(dir.join("store"));
-    crate::ui::app_dialog::snapshots_tab::link_buttons_smoke(&store, &dir);
-    gobject_cycles_scenario();
-    transient_focus_scenario(&app, &store);
-    manage_app_keyboard_navigation_scenario(&app, &store);
-    context_menu_focus_scenario(&app, &dir, &store);
-    trim_whitespace_scenario(&app, &store);
-    gutter_selection_scenario(&app, store.clone());
-    editing_scenario(&app, &dir, &store);
-    literal_tabs_scenario(&app, &dir, &store);
-    read_only_warning_scenario(&app, &store);
-    review_button_follows_text_scenario(&app, &dir, &store);
-    indentation_scenario(&app, &dir, &store);
-    trailing_whitespace_scenario(&app, &dir, &store);
-    mixed_whitespace_scenario(&app, &store);
-    clipboard_scenario(&app, &dir, &store);
-    title_menu_scenario(&app, &dir, &store);
-    tab_menu_scenario(&app, &dir, &store);
-    tab_switcher_scenario(&app, &dir, &store);
-    tab_history_scenario(&app, &dir, &store);
-    insert_symbol_scenario(&app, &store);
-    file_chooser_dialog_scenario(&app, &dir, &store);
-    sort_tabs_alphabetically_scenario(&app, &dir, &store);
-    search_replace_scenario(&app, &dir, &store);
-    file_actions_scenario(&app, &dir, &store);
-    duplicate_open_scenario(&app, &dir, &store);
-    save_as_duplicate_scenario(&app, &dir, &store);
-    plain_text_scenario(&app, &dir, &store);
-    document_state_scenario(&app, &dir, &store);
-    editor_history_scenario(&app, &dir, &store);
-    save_external_scenario(&app, &dir, &store);
-    quit_sequential_tabs_scenario(&app, &dir, &store);
-    close_tab_scenario(&app, &dir, &store);
-    tab_open_and_new_scenario(&app, &dir, &store);
-    recent_menu_scenario(&app, &dir, &store);
-    scratchpad_scenario(&app, &dir, &store);
-    pinned_script_status_scenario(&app, &store);
-    behavior_session_scenario(&app, &dir, &store);
-    open_location_scenario(&app, &dir, &store);
-    recent_trash_scenario(&app, &dir, &store);
-    per_tab_diff_mode_scenario(&app, &dir, &store);
-    explorer_panel_scenario(&app, &dir, &store);
-    explorer_context_actions_scenario(&app, &dir, &store);
-    theme_scenario(&app, &store);
-    focused_line_number_color_scenario(&app, &dir, &store);
-    font_appearance_scenario(&app, &store);
-    font_enter_applies_scenario(&app, &store);
-    diff_line_number_width_scenario(&app, &dir, &store);
-    caret_font_size_scenario(&app, &dir, &store);
-    inspection_caret_resize_scenario(&app, &dir, &store);
-    restore_appearance_scenario(&app, &store);
-    external_change_in_diff_scenario(&app, &dir, &store);
-    diff_actions_scenario(&app, &dir, &store);
-    diff_key_modifiers_scenario(&app, &dir, &store);
-    review_exit_scenario(&app, &dir, &store);
-    partial_confirm_scenario(&app, &dir, &store);
-    inspection_scenario(&app, &dir, &store);
-    inline_inspection_scenario(&app, &dir, &store);
-    whitespace_highlight_scenario(&app, &dir, &store);
-    caret_navigation_scenario(&app, &dir, &store);
-    async_dialog_ownership_scenario(&app, &store);
-    script_output_tab_scenario(&app, &dir, &store);
-    find_in_files_jump_scenario(&app, &dir, &store);
-    blank_marker_scenario(&app, &dir, &store);
-    inspection_blank_marker_layer_scenario(&app, &dir, &store);
-    full_boundary_marker_scenario(&app, &dir, &store);
-    full_boundary_marker_after_accept_scenario(&app, &dir, &store);
-    full_boundary_marker_scroll_scenario(&app, &dir, &store);
-    focused_line_number_scenario(&app, &dir, &store);
-    trailing_blank_marker_scenario(&app, &dir, &store);
-    long_diff_scroll_scenario(&app, &dir, &store);
-    assert!(app.windows().is_empty());
+    type SmokeGroup = fn(&adw::Application, &Path, &SnapshotStore);
+    let groups: [(&str, SmokeGroup); 7] = [
+        ("editor", editor_scenarios),
+        ("tabs", tab_scenarios),
+        ("files", file_scenarios),
+        ("sidebar", sidebar_scenarios),
+        ("appearance", appearance_scenarios),
+        ("review", review_scenarios),
+        ("dialogs", dialog_scenarios),
+    ];
+    let selected = std::env::var("BASED_GTK_SMOKE_GROUP").ok();
+    assert!(
+        selected
+            .as_deref()
+            .is_none_or(|selected| groups.iter().any(|(name, _)| *name == selected)),
+        "unknown GTK smoke group: {selected:?}"
+    );
+    for (name, run) in groups {
+        if selected.as_deref().is_none_or(|selected| selected == name) {
+            eprintln!("GTK smoke: {name}");
+            run(&app, &dir, &store);
+            assert!(app.windows().is_empty(), "{name} left an open window");
+        }
+    }
     std::fs::remove_dir_all(dir).unwrap();
     std::fs::remove_dir_all(theme_dir).unwrap();
+}
+
+fn editor_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    context_menu_focus_scenario(app, dir, store);
+    trim_whitespace_scenario(app, store);
+    gutter_selection_scenario(app, store.clone());
+    editing_scenario(app, dir, store);
+    literal_tabs_scenario(app, dir, store);
+    read_only_warning_scenario(app, store);
+    review_button_follows_text_scenario(app, dir, store);
+    indentation_scenario(app, dir, store);
+    trailing_whitespace_scenario(app, dir, store);
+    mixed_whitespace_scenario(app, store);
+    clipboard_scenario(app, dir, store);
+    insert_symbol_scenario(app, store);
+    search_replace_scenario(app, dir, store);
+    plain_text_scenario(app, dir, store);
+    document_state_scenario(app, dir, store);
+    editor_history_scenario(app, dir, store);
+}
+
+fn tab_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    title_menu_scenario(app, dir, store);
+    tab_menu_scenario(app, dir, store);
+    tab_switcher_scenario(app, dir, store);
+    tab_history_scenario(app, dir, store);
+    sort_tabs_alphabetically_scenario(app, dir, store);
+    quit_sequential_tabs_scenario(app, dir, store);
+    quit_save_failure_scenario(app, dir, store);
+    close_tab_scenario(app, dir, store);
+    tab_open_and_new_scenario(app, dir, store);
+    scratchpad_scenario(app, dir, store);
+    behavior_session_scenario(app, dir, store);
+}
+
+fn file_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    file_chooser_dialog_scenario(app, dir, store);
+    file_actions_scenario(app, dir, store);
+    duplicate_open_scenario(app, dir, store);
+    save_as_duplicate_scenario(app, dir, store);
+    save_external_scenario(app, dir, store);
+    recent_menu_scenario(app, dir, store);
+    open_location_scenario(app, dir, store);
+}
+
+fn sidebar_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    recent_trash_scenario(app, dir, store);
+    explorer_panel_scenario(app, dir, store);
+    explorer_context_actions_scenario(app, dir, store);
+    batch_move_destination_owned_by_tab_scenario(app, dir, store);
+}
+
+fn appearance_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    theme_scenario(app, store);
+    focused_line_number_color_scenario(app, dir, store);
+    font_appearance_scenario(app, store);
+    font_enter_applies_scenario(app, store);
+    diff_line_number_width_scenario(app, dir, store);
+    caret_font_size_scenario(app, dir, store);
+    inspection_caret_resize_scenario(app, dir, store);
+    restore_appearance_scenario(app, store);
+}
+
+fn review_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    crate::ui::diff_page::DiffPage::incremental_review_smoke();
+    crate::ui::app_dialog::snapshots_tab::link_buttons_smoke(store, dir);
+    per_tab_diff_mode_scenario(app, dir, store);
+    external_change_in_diff_scenario(app, dir, store);
+    diff_actions_scenario(app, dir, store);
+    diff_key_modifiers_scenario(app, dir, store);
+    review_exit_scenario(app, dir, store);
+    partial_confirm_scenario(app, dir, store);
+    inspection_scenario(app, dir, store);
+    inline_inspection_scenario(app, dir, store);
+    whitespace_highlight_scenario(app, dir, store);
+    caret_navigation_scenario(app, dir, store);
+    blank_marker_scenario(app, dir, store);
+    inspection_blank_marker_layer_scenario(app, dir, store);
+    full_boundary_marker_scenario(app, dir, store);
+    full_boundary_marker_after_accept_scenario(app, dir, store);
+    full_boundary_marker_scroll_scenario(app, dir, store);
+    focused_line_number_scenario(app, dir, store);
+    trailing_blank_marker_scenario(app, dir, store);
+    long_diff_scroll_scenario(app, dir, store);
+}
+
+fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    gobject_cycles_scenario();
+    transient_focus_scenario(app, store);
+    manage_app_keyboard_navigation_scenario(app, store);
+    pinned_script_status_scenario(app, store);
+    async_dialog_ownership_scenario(app, store);
+    script_worker_completion_scenario(dir);
+    script_output_tab_scenario(app, dir, store);
+    find_in_files_jump_scenario(app, dir, store);
+}
+
+fn script_worker_completion_scenario(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::core::scripts::{self, InvocationContext, SandboxMode, ScriptRunError};
+    use crate::ui::run_script_dialog::run_for_smoke;
+
+    let path = dir.join("smoke-script.sh");
+    let metadata = scripts::parse_metadata("", &path).unwrap();
+    for (body, expected_error_code) in [("printf 'script output'", None), ("exit 7", Some(7))] {
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let result = Rc::new(std::cell::RefCell::new(None));
+        let done = result.clone();
+        run_for_smoke(
+            path.clone(),
+            &metadata,
+            &[],
+            InvocationContext {
+                current_file: None,
+                current_dir: Some(dir.to_path_buf()),
+                sandbox: SandboxMode::None,
+            },
+            move |completion| *done.borrow_mut() = Some(completion),
+        );
+        wait_for(|| result.borrow().is_some());
+        match (expected_error_code, result.borrow_mut().take().unwrap()) {
+            (None, Ok((filename, output))) => {
+                assert!(filename.starts_with("smoke-script-"));
+                assert!(filename.ends_with(".txt"));
+                assert_eq!(output.stdout, "script output");
+            }
+            (Some(expected), Err(ScriptRunError::NonZeroExit { code, .. })) => {
+                assert_eq!(code, Some(expected));
+            }
+            outcome => panic!("unexpected script outcome: {outcome:?}"),
+        }
+    }
+}
+
+fn batch_move_destination_owned_by_tab_scenario(
+    app: &adw::Application,
+    dir: &Path,
+    store: &SnapshotStore,
+) {
+    use crate::core::explorer::ExplorerEntry;
+
+    let dir = dir.canonicalize().unwrap();
+    let source = dir.join("batch-source");
+    let destination = dir.join("batch-destination");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    let owned = destination.join("note.md");
+    let blocked = source.join("note.md");
+    let other = source.join("other.md");
+    std::fs::write(&owned, "open draft").unwrap();
+    std::fs::write(&blocked, "source").unwrap();
+    std::fs::write(&other, "other").unwrap();
+    store.write_for_canonical(&blocked, "baseline").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.open_path(&owned);
+    let owner = window.active_tab();
+    window.open_path(&blocked);
+    let source_tab = window.active_tab();
+    std::fs::remove_file(&owned).unwrap();
+    window.move_explorer_entries(
+        &[
+            ExplorerEntry {
+                path: blocked.clone(),
+                name: "note.md".into(),
+                is_dir: false,
+            },
+            ExplorerEntry {
+                path: other.clone(),
+                name: "other.md".into(),
+                is_dir: false,
+            },
+        ],
+        &destination,
+    );
+    assert!(!owned.exists());
+    assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "source");
+    assert!(store.has_for_canonical(&blocked));
+    assert_eq!(owner.path_for_snapshot(), Some(owned));
+    assert_eq!(source_tab.path_for_snapshot(), Some(blocked));
+    assert!(!other.exists());
+    assert!(destination.join("other.md").is_file());
+    window.window.destroy();
 }
 
 fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
@@ -1705,6 +1842,7 @@ fn gobject_cycles_scenario() {
     );
 }
 
+#[track_caller]
 fn wait_for(condition: impl Fn() -> bool) {
     use std::time::{Duration, Instant};
 
@@ -2684,6 +2822,54 @@ fn quit_sequential_tabs_scenario(app: &adw::Application, dir: &Path, store: &Sna
     wait_for(|| app.windows().is_empty());
 }
 
+fn quit_save_failure_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    let path = dir.join("quit-save-failure.txt");
+    std::fs::write(&path, "saved").unwrap();
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    window.open_path(&path);
+    window.active_tab().editor_buffer.set_text("unsaved draft");
+    std::fs::remove_file(path).unwrap();
+
+    window.request_close_window();
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|dialog| dialog.is_mapped())
+    });
+    let dialog = window.window.visible_dialog().unwrap();
+    find_response_button(dialog.upcast_ref(), "Save")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .is_some_and(|dialog| {
+                dialog.is_mapped() && dialog.heading().as_deref() == Some("Could not save")
+            })
+    });
+    assert!(!window.closing_window.get());
+    assert_eq!(window.current_text(), "unsaved draft");
+    window.window.visible_dialog().unwrap().force_close();
+    wait_for(|| window.window.visible_dialog().is_none());
+
+    window.request_close_window();
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|dialog| dialog.is_mapped())
+    });
+    let dialog = window.window.visible_dialog().unwrap();
+    find_response_button(dialog.upcast_ref(), "Discard Changes")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| app.windows().is_empty());
+}
+
 fn close_tab_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     let path = dir.join("close-tab.txt");
     std::fs::write(&path, "hello\n").unwrap();
@@ -3197,8 +3383,8 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     // Select tab_a so its close button is visible and targetable, then verify
     // right-clicking the close button does not open the menu.
     window.tab_view.set_selected_page(tab_a.page());
+    wait_for(|| close_a.can_target());
     gtk::test_widget_wait_for_draw(&window.window);
-    assert!(close_a.can_target());
     let bounds_close_a = close_a.compute_bounds(&window.tab_bar).unwrap();
     let close_x = f64::from(bounds_close_a.x() + bounds_close_a.width() / 2.0);
     let close_y = f64::from(bounds_close_a.y() + bounds_close_a.height() / 2.0);
@@ -4570,13 +4756,14 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     // Explorer folder (including hidden files even when hidden files are concealed),
     // and clicking it opens a popover to jump directly to any diffed file.
     window.explorer.hidden_toggle_button.emit_clicked();
+    wait_for(|| !window.explorer.diff_refresh_pending());
     let canon_sub = f_sub.canonicalize().unwrap();
     let canon_hidden = f_hidden.canonicalize().unwrap();
     store
         .write_for_canonical(&canon_sub, "nested file\n")
         .unwrap();
     window.explorer.poll_changes_for_test();
-    assert_eq!(window.explorer.diffs_text(), "▲");
+    wait_for(|| window.explorer.diffs_text() == "▲");
     assert!(!window.explorer.diffs_is_dirty());
     assert_eq!(
         window.explorer.diffs_button.tooltip_text().as_deref(),
@@ -4590,12 +4777,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         .write_for_canonical(&canon_hidden, "hidden original\n")
         .unwrap();
     window.explorer.poll_changes_for_test();
-    assert_eq!(window.explorer.diffs_text(), "▲ × 2");
+    wait_for(|| window.explorer.diffs_text() == "▲ × 2");
     assert!(window.explorer.diffs_is_dirty());
 
     window.explorer.diffs_popover.set_autohide(false);
     window.explorer.diffs_button.emit_clicked();
-    assert!(window.explorer.diffs_popover.is_visible());
+    wait_for(|| window.explorer.diffs_popover.is_visible());
     let diffs_child = window.explorer.diffs_popover.child().unwrap();
     let diff_btn = find_widget_with_class(&diffs_child, "explorer-diff-item")
         .unwrap()
@@ -4604,6 +4791,15 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     diff_btn.emit_clicked();
     assert!(!window.explorer.diffs_popover.is_visible());
     assert_eq!(window.current_text(), "hidden\n");
+
+    // A pending scan for the parent must not repopulate the indicator after
+    // switching to the child. The child scan uses unsaved open-tab text.
+    let nested = window.tab_for_canonical_path(&canon_sub).unwrap();
+    nested.editor_buffer.set_text("nested original\n");
+    window.explorer.refresh_diffs();
+    window.set_explorer_folder(&sub);
+    wait_for(|| !window.explorer.diff_refresh_pending() && window.explorer.diffs_text() == "▲");
+    window.set_explorer_folder(&root);
 
     // Closing via the spacer collapse button hides the panel; toggling
     // `win.toggle-explorer` (Ctrl+B) re-opens and hides it directly.

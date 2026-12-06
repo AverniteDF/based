@@ -1,6 +1,11 @@
 //! Run Script dialog: discovers user scripts, builds a dynamic parameter form
 //! from each script's metadata comment block, runs the script asynchronously
-//! (optionally inside a bubblewrap sandbox), and delivers stdout to a new window.
+//! (optionally inside a bubblewrap sandbox), and delivers stdout to the editor.
+
+mod launch;
+
+#[cfg(test)]
+pub(super) use launch::run as run_for_smoke;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -9,7 +14,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -209,12 +214,10 @@ pub fn run_pinned_preset(
     }
     let values = form.values;
 
-    let parent_clone = parent.clone();
-    let on_started = Rc::new(on_started);
-    let on_finished = Rc::new(on_finished);
-    let on_output = Rc::new(on_output);
-    let launch = Rc::new(move || {
-        if matches!(sandbox, SandboxMode::None) {
+    let unsandboxed = matches!(sandbox, SandboxMode::None);
+    let error_parent = parent.downgrade();
+    let launch = move || {
+        if unsandboxed {
             let inspected = scripts::inspect_script(&script_path);
             if !inspected.executable || inspected.metadata.as_ref() != Ok(&meta) {
                 on_toast(
@@ -230,81 +233,35 @@ pub fn run_pinned_preset(
             return;
         }
         let context = InvocationContext {
-            current_file: current_file.clone(),
-            current_dir: current_dir.clone(),
-            sandbox: sandbox.clone(),
+            current_file,
+            current_dir,
+            sandbox,
         };
-        let (args, env_vars) = scripts::build_invocation(&meta, &values, &context);
-        let cancel = CancelHandle::new();
-        on_started(cancel.clone());
-        let worker_path = script_path.clone();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = scripts::run_script(&worker_path, &args, &env_vars, &context, &cancel);
-            let _ = tx.send(result);
-        });
-
-        let parent_for_err = parent_clone.clone();
-        let script_for_name = script_path.clone();
-        let output_ext = meta.output_ext.clone();
-        let on_finished = on_finished.clone();
-        let on_output = on_output.clone();
-        glib::timeout_add_local(Duration::from_millis(25), move || match rx.try_recv() {
-            Ok(Ok(output)) => {
-                on_finished();
-                let timestamp = glib::DateTime::now_local()
-                    .ok()
-                    .and_then(|dt| dt.format("%Y-%m-%d-%H%M%S").ok())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "output".to_string());
-                let filename =
-                    scripts::format_output_filename(&script_for_name, &output_ext, &timestamp);
-                on_output(filename, output);
-                glib::ControlFlow::Break
-            }
-            Ok(Err(ScriptRunError::Cancelled)) => {
-                on_finished();
-                glib::ControlFlow::Break
-            }
-            Ok(Err(err)) => {
-                on_finished();
-                dialogs::ask(
-                    &parent_for_err,
-                    err.heading(),
-                    &err.message(),
-                    &[Response::new("close", "Close")],
-                    "close",
-                    "close",
-                    |_| {},
-                );
-                glib::ControlFlow::Break
-            }
-            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(TryRecvError::Disconnected) => {
-                on_finished();
-                glib::ControlFlow::Break
-            }
-        });
-    });
-
-    if matches!(effective_sandbox, SandboxDefault::None) || !bwrap_ok {
-        let launch_cb = launch.clone();
-        dialogs::ask(
-            parent,
-            "Run without a sandbox?",
-            "This script will run with your normal permissions and can read or change your files. Only continue if you trust it.",
-            &[
-                Response::new("cancel", "Cancel"),
-                Response::destructive("run", "Run Without Sandbox"),
-            ],
-            "cancel",
-            "cancel",
-            move |response| {
-                if response == "run" {
-                    launch_cb();
+        let cancel = launch::run(script_path, &meta, &values, context, move |result| {
+            on_finished();
+            match result {
+                Ok((filename, output)) => on_output(filename, output),
+                Err(ScriptRunError::Cancelled) => {}
+                Err(err) => {
+                    if let Some(parent) = error_parent.upgrade() {
+                        dialogs::ask(
+                            &parent,
+                            err.heading(),
+                            &err.message(),
+                            &[Response::new("close", "Close")],
+                            "close",
+                            "close",
+                            |_| {},
+                        );
+                    }
                 }
-            },
-        );
+            }
+        });
+        on_started(cancel);
+    };
+
+    if unsandboxed {
+        launch::confirm_unsandboxed(parent, launch);
     } else {
         launch();
     }
@@ -5262,37 +5219,13 @@ impl DialogState {
             current_dir: self.current_dir.clone(),
             sandbox,
         };
-        let (args, env_vars) = scripts::build_invocation(&meta, &form.values, &context);
-        let cancel = CancelHandle::new();
-        self.set_running(Some(cancel.clone()));
-
-        let script_path = script.path.clone();
-        let output_ext = meta.output_ext.clone();
-        let (tx, rx) = mpsc::channel();
-        let worker_path = script_path.clone();
-
-        thread::spawn(move || {
-            let result = scripts::run_script(&worker_path, &args, &env_vars, &context, &cancel);
-            let _ = tx.send(result);
-        });
-
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(25), move || match rx.try_recv() {
-            Ok(result) => {
-                if let Some(this) = weak.upgrade() {
-                    this.finish_run(&script_path, &output_ext, result);
-                }
-                glib::ControlFlow::Break
+        let cancel = launch::run(script.path, &meta, &form.values, context, move |result| {
+            if let Some(this) = weak.upgrade() {
+                this.finish_run(result);
             }
-            Err(TryRecvError::Empty) => {
-                if weak.strong_count() == 0 {
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
-                }
-            }
-            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
         });
+        self.set_running(Some(cancel));
     }
 
     fn validate_writable_sandbox(&self) -> bool {
@@ -5337,41 +5270,17 @@ impl DialogState {
             return;
         }
         let weak = Rc::downgrade(self);
-        dialogs::ask(
-            &self.dialog,
-            "Run without a sandbox?",
-            "This script will run with your normal permissions and can read or change your files. Only continue if you trust it.",
-            &[
-                Response::new("cancel", "Cancel"),
-                Response::destructive("run", "Run Without Sandbox"),
-            ],
-            "cancel",
-            "cancel",
-            move |response| {
-                if response == "run"
-                    && let Some(this) = weak.upgrade()
-                {
-                    this.start_run();
-                }
-            },
-        );
+        launch::confirm_unsandboxed(&self.dialog, move || {
+            if let Some(this) = weak.upgrade() {
+                this.start_run();
+            }
+        });
     }
 
-    fn finish_run(
-        self: &Rc<Self>,
-        script_path: &Path,
-        output_ext: &str,
-        result: Result<ScriptOutput, ScriptRunError>,
-    ) {
+    fn finish_run(self: &Rc<Self>, result: launch::ScriptCompletion) {
         self.set_running(None);
         match result {
-            Ok(output) => {
-                let timestamp = glib::DateTime::now_local()
-                    .ok()
-                    .and_then(|dt| dt.format("%Y-%m-%d-%H%M%S").ok())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "output".to_string());
-                let filename = scripts::format_output_filename(script_path, output_ext, &timestamp);
+            Ok((filename, output)) => {
                 self.dialog.close();
                 (self.on_output)(filename, output);
             }

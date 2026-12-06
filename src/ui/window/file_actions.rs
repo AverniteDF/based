@@ -14,8 +14,7 @@ use gtk::glib;
 use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::document::{DiskChange, Document};
 use crate::core::fsutil;
-use crate::core::pending::{ExternalCheck, PendingAction};
-use crate::core::rename::{self, BaselineMove, RenameError};
+use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck, PendingAction};
 use crate::core::snapshot_store::LinkMode;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
@@ -87,9 +86,6 @@ impl AppWindow {
                 if this.allow_close.get() {
                     return glib::Propagation::Proceed;
                 }
-                if this.window.visible_dialog().is_some() {
-                    return glib::Propagation::Stop;
-                }
                 if this.request_close_window_inner() {
                     glib::Propagation::Proceed
                 } else {
@@ -108,7 +104,8 @@ impl AppWindow {
                     return;
                 };
                 this.update_diff_button();
-                if let Some(tab) = this.try_active_tab()
+                if !this.closing_window.get()
+                    && let Some(tab) = this.try_active_tab()
                     && !tab.flags.external_dialog_open.get()
                 {
                     this.check_external_for(&tab, ExternalCheck::Focus);
@@ -411,10 +408,10 @@ impl AppWindow {
             match (self.save_scratchpad(tab), then) {
                 (Ok(()), Some(action)) => self.run_pending_for(tab, action),
                 (Ok(()), None) => {}
-                (Err(err), Some(action)) => {
-                    self.confirm_scratchpad_close_failure(tab, action, &err);
+                (Err(err), Some(PendingAction::Close(target))) => {
+                    self.confirm_scratchpad_close_failure(tab, target, &err);
                 }
-                (Err(err), None) => self.show_error("Could not save scratchpad", &err),
+                (Err(err), _) => self.show_error("Could not save scratchpad", &err),
             }
             return;
         }
@@ -461,6 +458,7 @@ impl AppWindow {
         then: Option<PendingAction>,
     ) {
         if tab.flags.external_dialog_open.replace(true) {
+            self.cancel_pending_close(then.as_ref());
             return;
         }
         let dialog = dialogs::build(
@@ -689,36 +687,24 @@ impl AppWindow {
         match action {
             PendingAction::CreateBaseline => self.write_baseline_for(tab),
             PendingAction::ConfirmBaseline => self.confirm_diff_for(tab),
-            PendingAction::CloseTab(id) => {
-                if tab.has_accepted_diff() {
-                    self.confirm_discard_review_for(tab, AfterDiscardReview::CloseTab(id));
-                } else {
-                    self.finish_close_tab(id, true);
-                }
-            }
-            PendingAction::CloseWindow => {
-                if tab.has_accepted_diff() {
-                    self.confirm_discard_review_for(tab, AfterDiscardReview::CloseWindow);
-                } else {
-                    self.close_tab_immediately(tab);
-                    self.continue_window_close();
-                }
-            }
+            PendingAction::Close(target) => self.advance_close_for(
+                tab,
+                target,
+                CloseStep::after_draft_resolved(tab.has_accepted_diff()),
+            ),
         }
     }
 
     fn cancel_pending_close(&self, action: Option<&PendingAction>) {
-        match action {
-            Some(PendingAction::CloseTab(id)) => self.cancel_close_tab(*id),
-            Some(PendingAction::CloseWindow) => self.cancel_close_window(),
-            _ => {}
+        if let Some(PendingAction::Close(target)) = action {
+            self.cancel_close_for(*target);
         }
     }
 
     fn confirm_scratchpad_close_failure(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
-        action: PendingAction,
+        target: CloseTarget,
         error: &str,
     ) {
         let this = self.clone();
@@ -737,9 +723,9 @@ impl AppWindow {
             "cancel",
             move |response| {
                 if response == "discard" {
-                    this.run_pending_for(&tab, action);
+                    this.run_pending_for(&tab, PendingAction::Close(target));
                 } else {
-                    this.cancel_pending_close(Some(&action));
+                    this.cancel_close_for(target);
                 }
             },
         );
@@ -816,7 +802,7 @@ impl AppWindow {
 
     /// Returns true if the window can close immediately with no prompts.
     fn request_close_window_inner(self: &Rc<Self>) -> bool {
-        if self.closing_window.replace(true) {
+        if self.window.visible_dialog().is_some() || self.closing_window.replace(true) {
             return false;
         }
         self.capture_quitting_session();
@@ -834,27 +820,20 @@ impl AppWindow {
 
     fn continue_window_close_inner(self: &Rc<Self>) -> bool {
         for tab in self.ordered_tabs() {
-            if tab.flags.dirty.get() {
-                if tab.scratchpad.get().is_some() {
+            match self.close_step_for(&tab) {
+                CloseStep::Finish => {}
+                CloseStep::FlushScratchpad => {
                     if let Err(err) = self.save_scratchpad(&tab) {
-                        self.tab_view.set_selected_page(tab.page());
-                        self.confirm_scratchpad_close_failure(
-                            &tab,
-                            PendingAction::CloseWindow,
-                            &err,
-                        );
+                        self.select_tab_for_close(&tab);
+                        self.confirm_scratchpad_close_failure(&tab, CloseTarget::Window, &err);
                         return false;
                     }
-                    continue;
                 }
-                self.tab_view.set_selected_page(tab.page());
-                self.require_saved_for(&tab, PendingAction::CloseWindow);
-                return false;
-            }
-            if tab.has_accepted_diff() {
-                self.tab_view.set_selected_page(tab.page());
-                self.confirm_discard_review_for(&tab, AfterDiscardReview::CloseWindow);
-                return false;
+                step => {
+                    self.select_tab_for_close(&tab);
+                    self.advance_close_for(&tab, CloseTarget::Window, step);
+                    return false;
+                }
             }
         }
         self.save_quitting_session();
@@ -862,9 +841,57 @@ impl AppWindow {
         true
     }
 
-    pub(super) fn cancel_close_window(&self) {
-        self.quitting_session.borrow_mut().take();
-        self.closing_window.set(false);
+    pub(super) fn select_tab_for_close(&self, tab: &DocumentTab) {
+        let previous = self.selecting_tab_for_close.replace(true);
+        self.tab_view.set_selected_page(tab.page());
+        self.selecting_tab_for_close.set(previous);
+    }
+
+    pub(super) fn close_step_for(&self, tab: &DocumentTab) -> CloseStep {
+        CloseStep::for_tab(
+            tab.flags.dirty.get(),
+            tab.scratchpad.get().is_some(),
+            tab.has_accepted_diff(),
+        )
+    }
+
+    pub(super) fn advance_close_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        target: CloseTarget,
+        step: CloseStep,
+    ) {
+        match step {
+            CloseStep::AskToSave => self.require_saved_for(tab, PendingAction::Close(target)),
+            CloseStep::FlushScratchpad => {
+                self.save_then_for(tab, Some(PendingAction::Close(target)))
+            }
+            CloseStep::AskToDiscardReview => {
+                self.confirm_discard_review_for(tab, AfterDiscardReview::Close(target));
+            }
+            CloseStep::Finish => self.finish_close_for(tab, target),
+        }
+    }
+
+    pub(super) fn finish_close_for(self: &Rc<Self>, tab: &DocumentTab, target: CloseTarget) {
+        match target {
+            CloseTarget::Tab(id) => self.finish_close_tab(id, true),
+            CloseTarget::Window => {
+                // Already resolved tabs stay closed if a later prompt cancels quit.
+                self.close_tab_immediately(tab);
+                self.continue_window_close();
+            }
+        }
+    }
+
+    pub(super) fn cancel_close_for(&self, target: CloseTarget) {
+        match target {
+            CloseTarget::Tab(id) => self.finish_close_tab(id, false),
+            CloseTarget::Window => {
+                self.quitting_session.borrow_mut().take();
+                self.closing_window.set(false);
+            }
+        }
     }
 
     pub(super) fn finish_close_tab(&self, id: u64, confirm: bool) {
@@ -876,10 +903,6 @@ impl AppWindow {
                 self.tab_view.close_page_finish(tab.page(), confirm);
             }
         }
-    }
-
-    pub(super) fn cancel_close_tab(&self, id: u64) {
-        self.finish_close_tab(id, false);
     }
 
     pub(super) fn close_tab_immediately(&self, tab: &DocumentTab) {
@@ -972,83 +995,8 @@ impl AppWindow {
     }
 
     pub(super) fn rename_file_for(&self, tab: &DocumentTab, input: &str) {
-        let old_path = tab.path_for_snapshot();
-        let old_folder = old_path
-            .as_deref()
-            .and_then(|path| path.parent().map(Path::to_path_buf));
-        if let Some(old) = old_path.as_deref()
-            && let Ok(planned) = rename::plan(old, input)
-        {
-            if self.is_scratchpad_storage(&planned) {
-                self.show_error(
-                    "Could not rename or move file",
-                    "Choose a location outside Based’s scratchpad storage.",
-                );
-                return;
-            }
-            if let Some(owner) = self.tab_for_canonical_path(&planned)
-                && !std::ptr::eq(tab, owner.as_ref())
-            {
-                self.show_error(
-                    "Could not rename or move file",
-                    "That file is already open in another tab.",
-                );
-                return;
-            }
-        }
-        let result = {
-            let mut doc = tab.doc.borrow_mut();
-            rename::rename_document(&mut doc, &self.store, input)
-        };
-        match result {
-            Ok(baseline) => {
-                self.update_title_for(tab);
-                if self.is_active_tab(tab) {
-                    self.update_diff_button();
-                }
-                let new_path = tab.path_for_snapshot().unwrap_or_default();
-                if !new_path.as_os_str().is_empty() {
-                    self.recent.record(&new_path);
-                }
-                self.refresh_explorer_if_affected(
-                    old_path.as_deref(),
-                    (!new_path.as_os_str().is_empty()).then_some(new_path.as_path()),
-                );
-                let name = new_path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let moved = new_path.parent().map(Path::to_path_buf) != old_folder;
-                let what = if moved {
-                    format!("Moved to {}", new_path.display())
-                } else {
-                    format!("Renamed to {name}")
-                };
-                match baseline {
-                    BaselineMove::None | BaselineMove::Moved => {
-                        self.toast(ToastKind::Success, &what)
-                    }
-                    BaselineMove::Failed(err) => self.show_error(
-                        "Baseline not moved",
-                        &format!(
-                            "The file is now at {}, but its baseline could not be moved: \
-                             {err}\n\nThe old baseline is still in the snapshot store. \
-                             Manage App… → Baselines can link it to this \
-                             document.",
-                            new_path.display()
-                        ),
-                    ),
-                }
-            }
-            Err(RenameError::Unchanged) => {}
-            Err(
-                err @ (RenameError::Empty
-                | RenameError::InvalidName
-                | RenameError::MissingFolder(_)),
-            ) => {
-                self.toast(ToastKind::Error, &err.to_string());
-            }
-            Err(err) => self.show_error("Could not rename or move file", &err.to_string()),
+        if let Some(path) = tab.path_for_snapshot() {
+            self.rename_explorer_file(&path, input);
         }
     }
 

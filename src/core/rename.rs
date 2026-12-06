@@ -17,13 +17,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::document::Document;
+use super::fsutil::{self, CopiedFile};
 use super::snapshot_store::SnapshotStore;
 
 #[derive(Debug)]
 pub enum RenameError {
-    /// The document is untitled, so there is no file to rename.
-    NoPath,
     /// The input is empty (after trimming).
     Empty,
     /// The input contains NUL or does not end in a usable file name.
@@ -36,13 +34,16 @@ pub enum RenameError {
     TargetExists(PathBuf),
     /// A folder cannot be moved into itself or one of its descendants.
     IntoSelf,
+    OpenDestination,
+    ScratchpadDestination,
+    ReviewingFile,
+    ReviewingFolder,
     Io(io::Error),
 }
 
 impl fmt::Display for RenameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RenameError::NoPath => write!(f, "The document has no file to rename."),
             RenameError::Empty => write!(f, "That is not a valid file name or path"),
             RenameError::InvalidName => write!(f, "That is not a valid file name or path"),
             RenameError::Unchanged => write!(f, "The file is already there."),
@@ -53,23 +54,23 @@ impl fmt::Display for RenameError {
                 write!(f, "{} already exists.", path.display())
             }
             RenameError::IntoSelf => write!(f, "A folder cannot be moved into itself."),
+            RenameError::OpenDestination => write!(f, "That file is already open in another tab."),
+            RenameError::ScratchpadDestination => {
+                write!(f, "Choose a location outside Based’s scratchpad storage.")
+            }
+            RenameError::ReviewingFile => {
+                write!(f, "Leave Diff Mode before renaming or moving this file.")
+            }
+            RenameError::ReviewingFolder => write!(
+                f,
+                "Leave Diff Mode on open files inside this folder before renaming or moving it."
+            ),
             RenameError::Io(err) => write!(f, "{err}"),
         }
     }
 }
 
 impl std::error::Error for RenameError {}
-
-/// What happened to the baseline during a successful rename or move.
-#[derive(Debug)]
-pub enum BaselineMove {
-    /// The old path had no baseline.
-    None,
-    /// The baseline now lives under the new path.
-    Moved,
-    /// The file was moved but the baseline could not be moved.
-    Failed(io::Error),
-}
 
 /// Expand a leading `~` or `~/` to the home folder, when `HOME` is set.
 fn expand_home(input: &str) -> PathBuf {
@@ -84,7 +85,7 @@ fn expand_home(input: &str) -> PathBuf {
 
 /// Work out the new canonical path for `current` from the user's `input`.
 /// The destination folder is canonicalized, so it must exist.
-pub fn plan(current: &Path, input: &str) -> Result<PathBuf, RenameError> {
+fn plan(current: &Path, input: &str) -> Result<PathBuf, RenameError> {
     let input = input.trim();
     if input.is_empty() {
         return Err(RenameError::Empty);
@@ -127,125 +128,119 @@ pub fn plan(current: &Path, input: &str) -> Result<PathBuf, RenameError> {
     }
 }
 
-/// Rename or move the document's file according to `input` (see [`plan`]) and
-/// move its baseline with it. Nothing is overwritten on disk: an existing file
-/// at the destination is an error. A baseline already stored under the new
-/// path belongs to a file that does not exist (otherwise the move would have
-/// been refused), so it is an orphan and is replaced by the moved baseline.
-pub fn rename_document(
-    doc: &mut Document,
-    store: &SnapshotStore,
-    input: &str,
-) -> Result<BaselineMove, RenameError> {
-    let old = doc.path().ok_or(RenameError::NoPath)?.to_path_buf();
-    let new = plan(&old, input)?;
-    if fs::symlink_metadata(&new).is_ok() {
-        return Err(RenameError::TargetExists(new));
-    }
-
-    doc.rename_to(&new).map_err(|err| {
-        if err.kind() == io::ErrorKind::AlreadyExists {
-            RenameError::TargetExists(new.clone())
-        } else {
-            RenameError::Io(err)
-        }
-    })?;
-
-    let renamed = doc.path().unwrap_or(&new).to_path_buf();
-    Ok(match store.move_baseline(&old, &renamed) {
-        Ok(true) => BaselineMove::Moved,
-        Ok(false) => BaselineMove::None,
-        Err(err) => BaselineMove::Failed(err),
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveKind {
+    File,
+    Directory,
+    Symlink,
 }
 
-/// What happened to baselines under a renamed or moved folder.
 #[derive(Debug)]
-pub struct FolderBaselineMove {
-    pub failed: Vec<(PathBuf, io::Error)>,
+pub struct MovePlan {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub kind: MoveKind,
 }
 
-/// Work out the new canonical path for directory `current` from `input`,
-/// refusing moves into `current` or any of its descendants.
-pub fn plan_directory(current: &Path, input: &str) -> Result<PathBuf, RenameError> {
-    let planned = plan(current, input)?;
-    if planned.starts_with(current) {
-        return Err(RenameError::IntoSelf);
+pub struct MoveOutcome {
+    pub copied: Option<CopiedFile>,
+    pub baseline_failures: Vec<(PathBuf, io::Error)>,
+}
+
+impl MovePlan {
+    pub fn from_input(path: &Path, input: &str) -> Result<Self, RenameError> {
+        Self::build(path, |source| plan(source, input))
     }
-    Ok(planned)
-}
 
-/// Rename or move an unopened file on disk according to `input` and carry its
-/// baseline along. Symlinks are renamed in place without touching their target
-/// or its baseline.
-pub fn rename_file_path(
-    old_path: &Path,
-    store: &SnapshotStore,
-    input: &str,
-) -> Result<(PathBuf, BaselineMove), RenameError> {
-    let meta = fs::symlink_metadata(old_path).map_err(RenameError::Io)?;
-    if meta.file_type().is_symlink() {
-        let planned = plan(old_path, input)?;
-        if fs::symlink_metadata(&planned).is_ok() {
-            return Err(RenameError::TargetExists(planned));
+    pub fn into_folder(path: &Path, folder: &Path) -> Result<Self, RenameError> {
+        let folder = fs::canonicalize(folder).map_err(RenameError::Io)?;
+        if !folder.is_dir() {
+            return Err(RenameError::MissingFolder(folder));
         }
-        fs::rename(old_path, &planned).map_err(RenameError::Io)?;
-        return Ok((planned, BaselineMove::None));
+        Self::build(path, |source| {
+            Ok(folder.join(source.file_name().ok_or(RenameError::InvalidName)?))
+        })
     }
 
-    let old = fs::canonicalize(old_path).map_err(RenameError::Io)?;
-    let new = plan(&old, input)?;
-    if fs::symlink_metadata(&new).is_ok() {
-        return Err(RenameError::TargetExists(new));
-    }
-    super::fsutil::move_file(&old, &new).map_err(|err| {
-        if err.kind() == io::ErrorKind::AlreadyExists {
-            RenameError::TargetExists(new.clone())
+    fn build(
+        path: &Path,
+        destination: impl FnOnce(&Path) -> Result<PathBuf, RenameError>,
+    ) -> Result<Self, RenameError> {
+        let meta = fs::symlink_metadata(path).map_err(RenameError::Io)?;
+        let (source, kind) = if meta.file_type().is_symlink() {
+            let name = path.file_name().ok_or(RenameError::InvalidName)?;
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            (
+                fs::canonicalize(parent)
+                    .map_err(RenameError::Io)?
+                    .join(name),
+                MoveKind::Symlink,
+            )
         } else {
-            RenameError::Io(err)
+            let kind = if meta.is_dir() {
+                MoveKind::Directory
+            } else {
+                MoveKind::File
+            };
+            (fs::canonicalize(path).map_err(RenameError::Io)?, kind)
+        };
+        let destination = destination(&source)?;
+        if source == destination {
+            return Err(RenameError::Unchanged);
         }
-    })?;
-    let renamed = fs::canonicalize(&new).unwrap_or(new);
-    let baseline = match store.move_baseline(&old, &renamed) {
-        Ok(true) => BaselineMove::Moved,
-        Ok(false) => BaselineMove::None,
-        Err(err) => BaselineMove::Failed(err),
-    };
-    Ok((renamed, baseline))
-}
-
-/// Rename or move a folder on disk according to `input` and move all baselines
-/// stored beneath it. Symlinks to directories are renamed as links without
-/// moving their target's baselines.
-pub fn rename_directory_path(
-    old_path: &Path,
-    store: &SnapshotStore,
-    input: &str,
-) -> Result<(PathBuf, FolderBaselineMove), RenameError> {
-    let meta = fs::symlink_metadata(old_path).map_err(RenameError::Io)?;
-    if meta.file_type().is_symlink() {
-        let planned = plan(old_path, input)?;
-        if fs::symlink_metadata(&planned).is_ok() {
-            return Err(RenameError::TargetExists(planned));
+        if kind == MoveKind::Directory && destination.starts_with(&source) {
+            return Err(RenameError::IntoSelf);
         }
-        fs::rename(old_path, &planned).map_err(RenameError::Io)?;
-        return Ok((planned, FolderBaselineMove { failed: Vec::new() }));
+        Ok(Self {
+            source,
+            destination,
+            kind,
+        })
     }
 
-    let old = fs::canonicalize(old_path).map_err(RenameError::Io)?;
-    let new = plan_directory(&old, input)?;
-    if fs::symlink_metadata(&new).is_ok() {
-        return Err(RenameError::TargetExists(new));
+    /// Move the live entry exclusively, then attempt its baseline separately.
+    pub fn execute(&self, store: &SnapshotStore) -> Result<MoveOutcome, RenameError> {
+        let copied = match self.kind {
+            MoveKind::File => fsutil::move_file(&self.source, &self.destination),
+            MoveKind::Directory | MoveKind::Symlink => {
+                fsutil::rename_noreplace(&self.source, &self.destination).map(|()| None)
+            }
+        }
+        .map_err(|err| {
+            if err.kind() == io::ErrorKind::AlreadyExists {
+                RenameError::TargetExists(self.destination.clone())
+            } else {
+                RenameError::Io(err)
+            }
+        })?;
+        let baseline_failures = match self.kind {
+            MoveKind::File => store
+                .move_baseline(&self.source, &self.destination)
+                .err()
+                .map(|err| (self.source.clone(), err))
+                .into_iter()
+                .collect(),
+            MoveKind::Directory => {
+                store
+                    .move_baselines_under(&self.source, &self.destination)
+                    .1
+            }
+            MoveKind::Symlink => Vec::new(),
+        };
+        Ok(MoveOutcome {
+            copied,
+            baseline_failures,
+        })
     }
-    fs::rename(&old, &new).map_err(RenameError::Io)?;
-    let renamed = fs::canonicalize(&new).unwrap_or(new);
-    let (_, failed) = store.move_baselines_under(&old, &renamed);
-    Ok((renamed, FolderBaselineMove { failed }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::document::Document;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
@@ -281,6 +276,17 @@ mod tests {
         let path = dir.join(name);
         fs::write(&path, text).unwrap();
         Document::open(&path).unwrap()
+    }
+
+    fn move_document(
+        doc: &mut Document,
+        store: &SnapshotStore,
+        input: &str,
+    ) -> Result<MoveOutcome, RenameError> {
+        let plan = MovePlan::from_input(doc.path().unwrap(), input)?;
+        let outcome = plan.execute(store)?;
+        doc.retarget_path(plan.destination, outcome.copied.as_ref());
+        Ok(outcome)
     }
 
     #[test]
@@ -348,8 +354,8 @@ mod tests {
         let old = doc.path().unwrap().to_path_buf();
         store.write_for_canonical(&old, "base\r\n").unwrap();
 
-        let outcome = rename_document(&mut doc, &store, "b.md").unwrap();
-        assert!(matches!(outcome, BaselineMove::Moved));
+        let outcome = move_document(&mut doc, &store, "b.md").unwrap();
+        assert!(outcome.baseline_failures.is_empty());
 
         let new = dir.join("b.md");
         assert!(!old.exists());
@@ -374,8 +380,8 @@ mod tests {
         let old = doc.path().unwrap().to_path_buf();
         store.write_for_canonical(&old, "base\n").unwrap();
 
-        let outcome = rename_document(&mut doc, &store, "sub/").unwrap();
-        assert!(matches!(outcome, BaselineMove::Moved));
+        let outcome = move_document(&mut doc, &store, "sub/").unwrap();
+        assert!(outcome.baseline_failures.is_empty());
 
         let new = sub.join("a.md");
         assert!(!old.exists());
@@ -390,12 +396,12 @@ mod tests {
     }
 
     #[test]
-    fn rename_without_a_baseline_reports_none() {
+    fn rename_without_a_baseline_succeeds() {
         let dir = test_dir();
         let store = SnapshotStore::at(dir.join("store"));
         let mut doc = open(&dir, "a.md", "live\n");
-        let outcome = rename_document(&mut doc, &store, "b.md").unwrap();
-        assert!(matches!(outcome, BaselineMove::None));
+        let outcome = move_document(&mut doc, &store, "b.md").unwrap();
+        assert!(outcome.baseline_failures.is_empty());
         assert!(dir.join("b.md").exists());
         assert!(!store.has_for_canonical(&dir.join("b.md")));
         let _ = fs::remove_dir_all(dir);
@@ -410,7 +416,7 @@ mod tests {
         let old = doc.path().unwrap().to_path_buf();
         store.write_for_canonical(&old, "base\n").unwrap();
 
-        let result = rename_document(&mut doc, &store, "b.md");
+        let result = move_document(&mut doc, &store, "b.md");
         assert!(matches!(result, Err(RenameError::TargetExists(_))));
         assert_eq!(doc.path(), Some(old.as_path()));
         assert_eq!(fs::read_to_string(dir.join("b.md")).unwrap(), "other\n");
@@ -429,8 +435,8 @@ mod tests {
         store.write_for_canonical(&old, "fresh\n").unwrap();
         store.write_for_canonical(&new, "stale\n").unwrap();
 
-        let outcome = rename_document(&mut doc, &store, "b.md").unwrap();
-        assert!(matches!(outcome, BaselineMove::Moved));
+        let outcome = move_document(&mut doc, &store, "b.md").unwrap();
+        assert!(outcome.baseline_failures.is_empty());
         assert_eq!(
             store.read_for_canonical(&new).unwrap().as_deref(),
             Some("fresh\n")
@@ -439,14 +445,26 @@ mod tests {
     }
 
     #[test]
-    fn untitled_documents_cannot_be_renamed() {
+    fn baseline_failure_keeps_the_live_move_and_the_old_baseline() {
         let dir = test_dir();
         let store = SnapshotStore::at(dir.join("store"));
-        let mut doc = Document::new();
-        assert!(matches!(
-            rename_document(&mut doc, &store, "b.md"),
-            Err(RenameError::NoPath)
-        ));
+        let file = dir.join("a.md");
+        let destination = dir.join("sub");
+        fs::write(&file, "live").unwrap();
+        fs::create_dir(&destination).unwrap();
+        store.write_for_canonical(&file, "baseline").unwrap();
+        store
+            .write_for_canonical(&destination, "old file baseline")
+            .unwrap();
+        let plan = MovePlan::into_folder(&file, &destination).unwrap();
+        let outcome = plan.execute(&store).unwrap();
+        assert_eq!(outcome.baseline_failures.len(), 1);
+        assert_eq!(fs::read_to_string(&plan.destination).unwrap(), "live");
+        assert!(!file.exists());
+        assert_eq!(
+            store.read_for_canonical(&file).unwrap().as_deref(),
+            Some("baseline")
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -468,7 +486,7 @@ mod tests {
         let folder = dir.join("folder");
         let child = folder.join("child");
         fs::create_dir_all(&child).unwrap();
-        let err = plan_directory(&folder, "folder/child/moved").unwrap_err();
+        let err = MovePlan::from_input(&folder, "folder/child/moved").unwrap_err();
         assert!(matches!(err, RenameError::IntoSelf));
         let _ = fs::remove_dir_all(dir);
     }
@@ -485,9 +503,11 @@ mod tests {
         let old_file = file.canonicalize().unwrap();
         store.write_for_canonical(&old_file, "base\n").unwrap();
 
-        let (new_dir, outcome) = rename_directory_path(&folder, &store, "beta").unwrap();
+        let plan = MovePlan::from_input(&folder, "beta").unwrap();
+        let outcome = plan.execute(&store).unwrap();
+        let new_dir = plan.destination;
         assert_eq!(new_dir, dir.join("beta"));
-        assert!(outcome.failed.is_empty());
+        assert!(outcome.baseline_failures.is_empty());
         assert!(!folder.exists());
         assert!(!store.has_for_canonical(&old_file));
         assert_eq!(
@@ -509,9 +529,11 @@ mod tests {
         let old = file.canonicalize().unwrap();
         store.write_for_canonical(&old, "base\n").unwrap();
 
-        let (new_path, outcome) = rename_file_path(&file, &store, "two.md").unwrap();
+        let plan = MovePlan::from_input(&file, "two.md").unwrap();
+        let outcome = plan.execute(&store).unwrap();
+        let new_path = plan.destination;
         assert_eq!(new_path, dir.join("two.md"));
-        assert!(matches!(outcome, BaselineMove::Moved));
+        assert!(outcome.baseline_failures.is_empty());
         assert!(!store.has_for_canonical(&old));
         assert_eq!(
             store.read_for_canonical(&new_path).unwrap().as_deref(),
@@ -535,9 +557,11 @@ mod tests {
         let link = dir.join("link.md");
         symlink(&target, &link).unwrap();
 
-        let (renamed, outcome) = rename_file_path(&link, &store, "link2.md").unwrap();
+        let plan = MovePlan::from_input(&link, "link2.md").unwrap();
+        let outcome = plan.execute(&store).unwrap();
+        let renamed = plan.destination;
         assert_eq!(renamed, dir.join("link2.md"));
-        assert!(matches!(outcome, BaselineMove::None));
+        assert!(outcome.baseline_failures.is_empty());
         assert!(
             fs::symlink_metadata(&renamed)
                 .unwrap()
@@ -545,6 +569,34 @@ mod tests {
                 .is_symlink()
         );
         assert!(store.has_for_canonical(&canon_target));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn entries_created_after_planning_are_never_replaced() {
+        let dir = test_dir();
+        let store = SnapshotStore::at(dir.join("store"));
+        let source = dir.join("source");
+        let destination = dir.join("destination");
+        fs::create_dir(&source).unwrap();
+        let plan = MovePlan::from_input(&source, "destination").unwrap();
+        fs::create_dir(&destination).unwrap();
+        assert!(matches!(
+            plan.execute(&store),
+            Err(RenameError::TargetExists(_))
+        ));
+        assert!(source.is_dir());
+
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        let plan = MovePlan::from_input(&link, "late").unwrap();
+        fs::write(&plan.destination, "keep this").unwrap();
+        assert!(matches!(
+            plan.execute(&store),
+            Err(RenameError::TargetExists(_))
+        ));
+        assert_eq!(fs::read_link(link).unwrap(), source);
+        assert_eq!(fs::read_to_string(plan.destination).unwrap(), "keep this");
         let _ = fs::remove_dir_all(dir);
     }
 }

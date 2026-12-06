@@ -374,6 +374,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Editor and Folder Sidebar moves consistently refuse to replace existing
+  destinations or reuse paths owned by another tab, including in batch moves.
+- The Folder Sidebar compares recursive baseline status in the background so
+  reading baselines does not block editing.
+
 - Opening a Trash entry with a malformed `DeletionDate` no longer crashes
   the Trash popover, and entries whose recorded original path is not absolute
   are no longer restorable.

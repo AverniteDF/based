@@ -6,16 +6,14 @@
 //!
 //! `ExternalCheck` names what happens after the external-change check.
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingAction {
     /// Write the first baseline for the saved document.
     CreateBaseline,
     /// Commit accepted hunks, leaving Diff Mode only if none remain pending.
     ConfirmBaseline,
-    /// Close a specific tab after its save prompt is resolved.
-    CloseTab(u64),
-    /// Continue closing the window (iterating remaining dirty/reviewing tabs).
-    CloseWindow,
+    /// Continue closing once the live draft is saved or discarded.
+    Close(CloseTarget),
 }
 
 impl PendingAction {
@@ -27,7 +25,7 @@ impl PendingAction {
         match self {
             PendingAction::CreateBaseline => Some("Creating a baseline"),
             PendingAction::ConfirmBaseline => Some("Confirming the baseline"),
-            PendingAction::CloseTab(_) | PendingAction::CloseWindow => None,
+            PendingAction::Close(_) => None,
         }
     }
 
@@ -35,6 +33,38 @@ impl PendingAction {
     /// continue anyway.
     pub fn can_discard(&self) -> bool {
         self.baseline_label().is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseTarget {
+    Tab(u64),
+    Window,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseStep {
+    AskToSave,
+    FlushScratchpad,
+    AskToDiscardReview,
+    Finish,
+}
+
+impl CloseStep {
+    pub fn for_tab(dirty: bool, scratchpad: bool, accepted_review: bool) -> Self {
+        match (dirty, scratchpad, accepted_review) {
+            (true, true, _) => Self::FlushScratchpad,
+            (true, false, _) => Self::AskToSave,
+            (false, _, _) => Self::after_draft_resolved(accepted_review),
+        }
+    }
+
+    pub fn after_draft_resolved(accepted_review: bool) -> Self {
+        if accepted_review {
+            Self::AskToDiscardReview
+        } else {
+            Self::Finish
+        }
     }
 }
 
@@ -66,10 +96,30 @@ mod tests {
 
     #[test]
     fn leaving_actions_may_discard() {
-        for action in [PendingAction::CloseTab(1), PendingAction::CloseWindow] {
+        for target in [CloseTarget::Tab(1), CloseTarget::Window] {
+            let action = PendingAction::Close(target);
             assert!(action.baseline_label().is_none());
             assert!(action.can_discard());
         }
+    }
+
+    #[test]
+    fn close_resolves_draft_before_review() {
+        assert_eq!(CloseStep::for_tab(true, false, true), CloseStep::AskToSave);
+        assert_eq!(
+            CloseStep::for_tab(false, false, true),
+            CloseStep::AskToDiscardReview
+        );
+        assert_eq!(CloseStep::for_tab(false, false, false), CloseStep::Finish);
+    }
+
+    #[test]
+    fn only_dirty_scratchpads_need_a_flush_on_close() {
+        assert_eq!(
+            CloseStep::for_tab(true, true, false),
+            CloseStep::FlushScratchpad
+        );
+        assert_eq!(CloseStep::for_tab(false, true, false), CloseStep::Finish);
     }
 
     #[test]

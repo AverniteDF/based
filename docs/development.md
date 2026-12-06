@@ -62,8 +62,8 @@ src/
     recent.rs           bounded recent-document paths, line state and lazy
                         existence pruning
     relink.rs           ranking of baselines that could be linked
-    rename.rs           plan a rename or move (name or path); move a file
-                        with its baseline
+    rename.rs           shared no-replace move planning and execution, including
+                         baseline outcomes and cross-filesystem copy timestamps
     scratchpads.rs      fixed color slots, private checkpoints and journal compaction
     scratchpads/journal.rs  bounded UTF-8 edit records and crash recovery
     script_state.rs     persistent Run Script selection, per-script parameter
@@ -132,6 +132,8 @@ src/
     about_dialog.rs     About dialog
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)
     run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
+    run_script_dialog/launch.rs shared launch, cancellation and completion
+                         for the dialog and pinned presets
     dialogs.rs          shared AlertDialog builder and response helpers
     status_bar.rs       status bar widget for the editor and the diff panes
     toast.rs            shared toast construction
@@ -213,8 +215,8 @@ shared helpers in `src/ui/mod.rs`):
 cargo test
 ```
 
-One ignored UI smoke test runs the editing, file-action and Diff Mode
-scenarios on the same GTK thread with a temporary snapshot store. It covers
+One ignored UI smoke test runs feature groups on the same GTK thread with
+a temporary snapshot store. It covers
 literal tab insertion, save/reload, Diff Mode and session restoration,
 editing preferences, read-only mode, Find/Replace,
 EOL conversion, all four indentation
@@ -237,8 +239,8 @@ recent-menu ordering, lazy pruning, open-recent and per-entry removal, the
 document title tooltip and copy menu (including tooltip suppression while the
 menu is open and focus restoration after dismissing it or choosing either copy
 action), the Diff Mode path and timestamp headers,
-Shift-click New, disabled New/Open actions and hidden header tooltips in Diff
-Mode, duplicate-path redirection to the owning window, same-window reload
+New/Open availability and disabled Save As/Rename actions in Diff
+Mode, duplicate-path redirection to the owning tab, active-tab reload
 confirmation and identical-content detection, the Open menu's tooltip
 suppression, CRLF
 Enter handling, Add Text from File line-ending preservation, and that every editor and
@@ -259,6 +261,10 @@ and cancelling and finishing scripts with inherited output pipes.
 ```sh
 cargo test gtk_window_smoke -- --ignored
 ```
+
+To rerun a single group, set `BASED_GTK_SMOKE_GROUP` to `editor`, `tabs`,
+`files`, `sidebar`, `appearance`, `review`, or `dialogs`. Use `--nocapture`
+to see which group is running. The default runs every group.
 
 On a ChromeOS/Sommelier host whose Wayland bridge drops the display, force X11:
 `GDK_BACKEND=x11 NO_AT_BRIDGE=1 dbus-run-session -- cargo test --locked gtk_window_smoke -- --ignored`.

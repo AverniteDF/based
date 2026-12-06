@@ -52,7 +52,7 @@ use gtk::{gio, glib};
 use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
-use crate::core::pending::ExternalCheck;
+use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
 use crate::core::scripts::{self, ScriptOutput};
 use crate::core::snapshot_store::SnapshotStore;
@@ -65,7 +65,6 @@ use crate::ui::find_in_files_dialog::{self, SearchJump};
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
 
-use self::diff_actions::AfterDiscardReview;
 use self::tab::{DocumentTab, TabSortKey};
 
 const REVIEW_LABEL: &str = "Review Changes (F5)";
@@ -171,6 +170,7 @@ pub struct AppWindow {
     allow_close: Cell<bool>,
     closing_window: Cell<bool>,
     closing_tab_force: Cell<bool>,
+    selecting_tab_for_close: Cell<bool>,
     persist_settings: bool,
     manage_app_page: Cell<crate::ui::app_dialog::Page>,
     behavior: Cell<Behavior>,
@@ -366,6 +366,7 @@ impl AppWindow {
             let open_owner = explorer_owner.clone();
             let folder_owner = explorer_owner.clone();
             let diffs_owner = explorer_owner.clone();
+            let snapshots = store.clone();
             let action_owner = explorer_owner.clone();
             let popover_owner = explorer_owner.clone();
             ExplorerPanel::new(
@@ -382,16 +383,13 @@ impl AppWindow {
                     }
                 },
                 move |dir| {
-                    diffs_owner
+                    let texts = diffs_owner
                         .borrow()
                         .as_ref()
                         .and_then(Weak::upgrade)
-                        .map(|this| {
-                            this.store.diffed_files_under(dir, |path| {
-                                this.open_tab_text_for_canonical(path)
-                            })
-                        })
-                        .unwrap_or_default()
+                        .map(|this| this.open_tab_texts_under(dir))
+                        .unwrap_or_default();
+                    (snapshots.clone(), texts)
                 },
                 move |action| {
                     if let Some(this) = action_owner.borrow().as_ref().and_then(Weak::upgrade) {
@@ -478,6 +476,7 @@ impl AppWindow {
             allow_close: Cell::new(false),
             closing_window: Cell::new(false),
             closing_tab_force: Cell::new(false),
+            selecting_tab_for_close: Cell::new(false),
             persist_settings,
             manage_app_page: Cell::new(crate::ui::app_dialog::Page::default()),
             behavior: Cell::new(behavior),
@@ -680,24 +679,11 @@ impl AppWindow {
                     tab_view.close_page_finish(page, true);
                     return glib::Propagation::Stop;
                 };
-                if !tab.flags.dirty.get() && !tab.has_accepted_diff() {
-                    if this.is_sole_tab() {
-                        this.reset_tab_to_untitled_in_place(&tab);
-                        tab_view.close_page_finish(page, false);
-                    } else {
-                        tab_view.close_page_finish(page, true);
-                    }
-                    return glib::Propagation::Stop;
+                let step = this.close_step_for(&tab);
+                if step != CloseStep::Finish {
+                    this.select_tab_for_close(&tab);
                 }
-                tab_view.set_selected_page(page);
-                if tab.flags.dirty.get() {
-                    this.require_saved_for(
-                        &tab,
-                        crate::core::pending::PendingAction::CloseTab(tab.id),
-                    );
-                } else {
-                    this.confirm_discard_review_for(&tab, AfterDiscardReview::CloseTab(tab.id));
-                }
+                this.advance_close_for(&tab, CloseTarget::Tab(tab.id), step);
                 glib::Propagation::Stop
             });
         }
@@ -776,7 +762,11 @@ impl AppWindow {
 
         if self.window.is_active() {
             self.resume_last_edit_for(&tab);
-            if tab.doc.borrow().path().is_some() && !tab.flags.external_dialog_open.get() {
+            if !self.selecting_tab_for_close.get()
+                && !self.closing_window.get()
+                && tab.doc.borrow().path().is_some()
+                && !tab.flags.external_dialog_open.get()
+            {
                 self.check_external_for(&tab, ExternalCheck::Focus);
             }
         }
@@ -958,9 +948,15 @@ impl AppWindow {
         self.tab_for_canonical_path(&canonical)
     }
 
-    fn open_tab_text_for_canonical(&self, canonical: &Path) -> Option<String> {
-        self.tab_for_canonical_path(canonical)
-            .map(|tab| tab.buffer_text().to_string())
+    fn open_tab_texts_under(&self, folder: &Path) -> std::collections::HashMap<PathBuf, String> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter_map(|tab| {
+                let path = tab.path_for_snapshot()?;
+                path.starts_with(folder).then(|| (path, tab.current_text()))
+            })
+            .collect()
     }
 
     pub(super) fn default_folder(&self) -> PathBuf {

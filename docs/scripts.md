@@ -2,7 +2,7 @@
 
 `based`'s **Run Script…** (`F9`) feature lets you run local executable
 scripts from a dynamically generated GUI form and open their `stdout` directly
-in the current editor if it is empty and untitled, or in a new window otherwise.
+in the current tab if it is empty and untitled, or in a new tab otherwise.
 
 This document specifies everything needed to write, install, and debug your own
 scripts.

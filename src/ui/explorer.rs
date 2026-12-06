@@ -4,10 +4,10 @@
 //! loading subdirectories lazily only when a folder row is expanded.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -17,7 +17,7 @@ use crate::core::explorer::{
     self, ExplorerEntry, FileIndexEntry, FileSearchSortColumn, RecursiveListing,
 };
 use crate::core::recent::RecentDocuments;
-use crate::core::snapshot_store::FolderBaselineStatus;
+use crate::core::snapshot_store::{FolderBaselineStatus, SnapshotStore};
 use crate::core::trash::{self, SortDirection, TrashEntry, TrashSortColumn, TrashStore};
 use crate::ui::display_path;
 
@@ -36,7 +36,7 @@ const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
 const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
-type ListDiffsCallback = Rc<dyn Fn(&Path) -> FolderBaselineStatus>;
+type BaselineInputs = (SnapshotStore, HashMap<PathBuf, String>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClipboardOp {
@@ -114,6 +114,7 @@ pub(crate) struct ExplorerPanel {
     last_snapshot: RefCell<Vec<(PathBuf, Vec<ExplorerEntry>)>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
     diffed_files: RefCell<Vec<PathBuf>>,
+    diff_refresh: DiffRefresh,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
     dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
@@ -125,10 +126,17 @@ pub(crate) struct ExplorerPanel {
     item_popover_action_chosen: Rc<Cell<bool>>,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: Rc<dyn Fn(&Path)>,
-    on_list_diffs: ListDiffsCallback,
+    baseline_inputs: Box<dyn Fn(&Path) -> BaselineInputs>,
     on_action: Rc<dyn Fn(ExplorerAction)>,
     #[cfg(test)]
     last_delete_button: RefCell<Option<gtk::Button>>,
+}
+
+struct DiffRefresh {
+    panel: Weak<ExplorerPanel>,
+    generation: Cell<u64>,
+    running: Cell<bool>,
+    open_on_completion: Cell<bool>,
 }
 
 impl ExplorerPanel {
@@ -137,7 +145,7 @@ impl ExplorerPanel {
         recent_folders: RecentDocuments,
         on_open_file: impl Fn(&Path) + 'static,
         on_select_folder: impl Fn(&Path) + 'static,
-        on_list_diffs: impl Fn(&Path) -> FolderBaselineStatus + 'static,
+        baseline_inputs: impl Fn(&Path) -> BaselineInputs + 'static,
         on_action: impl Fn(ExplorerAction) + 'static,
         on_folder_context_menu: impl Fn(&gtk::Popover) + 'static,
     ) -> Rc<Self> {
@@ -389,7 +397,7 @@ impl ExplorerPanel {
         root.append(&scroller);
         root.append(&status_bar);
 
-        let this = Rc::new(Self {
+        let this = Rc::new_cyclic(|weak| Self {
             root: root.clone(),
             top_bar,
             folder_popover,
@@ -419,6 +427,12 @@ impl ExplorerPanel {
             last_snapshot: RefCell::new(Vec::new()),
             active_file_path,
             diffed_files: RefCell::new(Vec::new()),
+            diff_refresh: DiffRefresh {
+                panel: weak.clone(),
+                generation: Cell::new(0),
+                running: Cell::new(false),
+                open_on_completion: Cell::new(false),
+            },
             auto_refresh_timer: RefCell::new(None),
             dragged_entries,
             clipboard,
@@ -430,7 +444,7 @@ impl ExplorerPanel {
             item_popover_action_chosen,
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
-            on_list_diffs: Rc::new(on_list_diffs),
+            baseline_inputs: Box::new(baseline_inputs),
             on_action,
             #[cfg(test)]
             last_delete_button: RefCell::new(None),
@@ -498,7 +512,8 @@ impl ExplorerPanel {
             let weak = Rc::downgrade(&this);
             diffs_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.open_diffs_popover();
+                    this.diff_refresh.open_on_completion.set(true);
+                    this.refresh_diffs();
                 }
             });
         }
@@ -739,26 +754,69 @@ impl ExplorerPanel {
             format!("{folder_name}/")
         };
         self.folder_label.set_text(&button_text);
-        *self.root_folder.borrow_mut() = Some(canonical.clone());
+        let previous = self.root_folder.replace(Some(canonical.clone()));
+        if previous.as_deref() != Some(&canonical) {
+            self.diff_refresh.open_on_completion.set(false);
+            self.diffs_popover.popdown();
+            self.apply_diff_status(FolderBaselineStatus::default());
+        }
         if record_recent && !self.trash_store.is_inside_trash(&canonical) {
             self.recent_folders.borrow().record(&canonical);
         }
 
         self.install_tree_model(listing.entries.clone());
         *self.last_snapshot.borrow_mut() = vec![(canonical, listing.entries)];
-        if record_recent {
-            self.refresh_diffs();
-        }
         Ok(())
     }
 
     pub(crate) fn refresh_diffs(&self) {
-        let status = self
-            .root_folder
-            .borrow()
-            .as_deref()
-            .map(|root| (self.on_list_diffs)(root))
-            .unwrap_or_default();
+        let generation = self.diff_refresh.generation.get().wrapping_add(1);
+        self.diff_refresh.generation.set(generation);
+        self.start_diff_refresh();
+    }
+
+    fn start_diff_refresh(&self) {
+        if self.diff_refresh.running.get() || !self.root.is_visible() {
+            return;
+        }
+        let Some(root) = self.root_folder() else {
+            return;
+        };
+        self.diff_refresh.running.set(true);
+        let generation = self.diff_refresh.generation.get();
+        let (store, mut open) = (self.baseline_inputs)(&root);
+        let worker_root = root.clone();
+        let weak = self.diff_refresh.panel.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                store.diffed_files_under(&worker_root, |path| open.remove(path))
+            })
+            .await;
+            let Some(panel) = weak.upgrade() else {
+                return;
+            };
+            panel.diff_refresh.running.set(false);
+            if !panel.root.is_visible() {
+                return;
+            }
+            if generation != panel.diff_refresh.generation.get()
+                || panel.root_folder().as_deref() != Some(&root)
+            {
+                // Incoming changes collapse into one request with fresh tab text.
+                panel.start_diff_refresh();
+                return;
+            }
+            let open = panel.diff_refresh.open_on_completion.replace(false);
+            if let Ok(status) = result {
+                panel.apply_diff_status(status);
+                if open {
+                    panel.open_diffs_popover();
+                }
+            }
+        });
+    }
+
+    fn apply_diff_status(&self, status: FolderBaselineStatus) {
         let count = status.diffed.len();
         if !status.has_baselines {
             self.diffs_symbol.set_text("△");
@@ -793,7 +851,6 @@ impl ExplorerPanel {
     }
 
     fn open_diffs_popover(&self) {
-        self.refresh_diffs();
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
         };
@@ -1441,6 +1498,7 @@ impl ExplorerPanel {
     }
 
     fn stop_auto_refresh(&self) {
+        self.diff_refresh.open_on_completion.set(false);
         if let Some(source_id) = self.auto_refresh_timer.borrow_mut().take() {
             source_id.remove();
         }
@@ -1806,7 +1864,9 @@ impl ExplorerPanel {
         } else {
             *self.last_snapshot.borrow_mut() = current;
         }
-        self.refresh_diffs();
+        if disk_changed || !self.diff_refresh.running.get() {
+            self.refresh_diffs();
+        }
     }
 
     fn selected_paths(&self) -> HashSet<PathBuf> {
@@ -3061,6 +3121,11 @@ impl ExplorerPanel {
     #[cfg(test)]
     pub(crate) fn poll_changes_for_test(&self) {
         self.poll_changes();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn diff_refresh_pending(&self) -> bool {
+        self.diff_refresh.running.get()
     }
 
     #[cfg(test)]

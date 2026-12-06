@@ -10,7 +10,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::core::pending::{ExternalCheck, PendingAction};
+use crate::core::pending::{CloseTarget, ExternalCheck, PendingAction};
 use crate::core::session::DiffSession;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
@@ -24,15 +24,14 @@ use super::{AppWindow, NO_CHANGES_LABEL, add_action, connect_button};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AfterDiscardReview {
     ReturnToEditor,
-    CloseTab(u64),
-    CloseWindow,
+    Close(CloseTarget),
 }
 
 fn discard_review_body(target: AfterDiscardReview) -> String {
     let action = match target {
         AfterDiscardReview::ReturnToEditor => "return to editing",
-        AfterDiscardReview::CloseTab(_) => "close this tab",
-        AfterDiscardReview::CloseWindow => "continue quitting",
+        AfterDiscardReview::Close(CloseTarget::Tab(_)) => "close this tab",
+        AfterDiscardReview::Close(CloseTarget::Window) => "continue quitting",
     };
     format!("Accepted changes aren't confirmed yet. Discard them and {action}?")
 }
@@ -40,8 +39,8 @@ fn discard_review_body(target: AfterDiscardReview) -> String {
 fn discard_review_button(target: AfterDiscardReview) -> &'static str {
     match target {
         AfterDiscardReview::ReturnToEditor => "Discard and End Review",
-        AfterDiscardReview::CloseTab(_) => "Discard and Close",
-        AfterDiscardReview::CloseWindow => "Discard and Quit",
+        AfterDiscardReview::Close(CloseTarget::Tab(_)) => "Discard and Close",
+        AfterDiscardReview::Close(CloseTarget::Window) => "Discard and Quit",
     }
 }
 
@@ -324,12 +323,8 @@ impl AppWindow {
             move |response| {
                 if response == "discard" {
                     this.after_discard_review_for(&tab, target);
-                } else {
-                    match target {
-                        AfterDiscardReview::ReturnToEditor => {}
-                        AfterDiscardReview::CloseTab(id) => this.cancel_close_tab(id),
-                        AfterDiscardReview::CloseWindow => this.cancel_close_window(),
-                    }
+                } else if let AfterDiscardReview::Close(target) = target {
+                    this.cancel_close_for(target);
                 }
             },
         );
@@ -342,14 +337,7 @@ impl AppWindow {
     ) {
         match target {
             AfterDiscardReview::ReturnToEditor => self.close_diff_view_for(tab),
-            AfterDiscardReview::CloseTab(id) => self.finish_close_tab(id, true),
-            AfterDiscardReview::CloseWindow => {
-                // Close this tab immediately before continuing to any remaining
-                // dirty/reviewing tabs, so cancelling later never leaves a
-                // discarded-yet-still-dirty tab open.
-                self.close_tab_immediately(tab);
-                self.continue_window_close();
-            }
+            AfterDiscardReview::Close(target) => self.finish_close_for(tab, target),
         }
     }
 
@@ -518,8 +506,14 @@ mod tests {
     fn discard_review_bodies_name_the_target_action() {
         for (target, action) in [
             (AfterDiscardReview::ReturnToEditor, "return to editing"),
-            (AfterDiscardReview::CloseTab(1), "close this tab"),
-            (AfterDiscardReview::CloseWindow, "continue quitting"),
+            (
+                AfterDiscardReview::Close(CloseTarget::Tab(1)),
+                "close this tab",
+            ),
+            (
+                AfterDiscardReview::Close(CloseTarget::Window),
+                "continue quitting",
+            ),
         ] {
             assert_eq!(
                 discard_review_body(target),
@@ -535,11 +529,11 @@ mod tests {
             "Discard and End Review"
         );
         assert_eq!(
-            discard_review_button(AfterDiscardReview::CloseTab(1)),
+            discard_review_button(AfterDiscardReview::Close(CloseTarget::Tab(1))),
             "Discard and Close"
         );
         assert_eq!(
-            discard_review_button(AfterDiscardReview::CloseWindow),
+            discard_review_button(AfterDiscardReview::Close(CloseTarget::Window)),
             "Discard and Quit"
         );
     }
