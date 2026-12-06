@@ -5830,12 +5830,46 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
         .filter_map(|i| controllers.item(i))
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
+    window.window.set_focus_visible(false);
     click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(popover.is_visible());
     assert!(popover.is_autohide());
     assert!(!popover.has_css_class(READ_ONLY_WARNING_CLASS));
+    assert!(popover.has_css_class("based-menu-popover"));
+    assert!(
+        context_menu_model_button(popover.upcast_ref(), "Read Only")
+            .unwrap()
+            .is_focus()
+    );
+    assert!(window.window.gets_focus_visible());
     popover.popdown();
     window.set_read_only(false);
+
+    // Clicking the status-bar EOL label opens its popover with focus and Up/Down navigation.
+    let eol_popover = tab
+        .status
+        .popovers()
+        .into_iter()
+        .find(|p| p != popover.upcast_ref::<gtk::Popover>())
+        .unwrap();
+    let eol_label = eol_popover.parent().unwrap();
+    let eol_controllers = eol_label.observe_controllers();
+    let eol_click = (0..eol_controllers.n_items())
+        .filter_map(|i| eol_controllers.item(i))
+        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .unwrap();
+    window.window.set_focus_visible(false);
+    eol_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    assert!(eol_popover.is_visible());
+    assert!(eol_popover.has_css_class("based-menu-popover"));
+    let crlf_item = context_menu_model_button(eol_popover.upcast_ref(), "Windows (CRLF)").unwrap();
+    let lf_item = context_menu_model_button(eol_popover.upcast_ref(), "Unix (LF)").unwrap();
+    assert!(crlf_item.is_focus());
+    assert!(window.window.gets_focus_visible());
+    let eol_keys = named_key_controller(eol_popover.upcast_ref(), "based-status-menu-keys");
+    assert!(eol_keys.emit_by_name::<bool>("key-pressed", &[&Key::Down, &0u32, &Mod::empty()],));
+    assert!(lf_item.is_focus());
+    eol_popover.popdown();
     assert!(!press(Key::a, Mod::empty()));
     assert!(!popover.is_visible());
     window.window.destroy();

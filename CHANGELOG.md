@@ -17,12 +17,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - Context and action-menu popovers (Folder Sidebar file/folder list, Folder
-  button, and status-bar delta popover; document tab header; top bar title; and
-  editor context menu) follow the shared popover keyboard navigation
-  convention: visibly focusing the initial enabled item with a focus outline
-  when opened, keeping pointer hover independent from keyboard focus, and
-  supporting **Up**/**Down** with wraparound, **Home**/**End**,
-  **Enter**/**Space**, and **Esc**.
+  button, and status-bar delta popover; document tab header; top bar title;
+  editor context menu; and status-bar EOL and `INS`/`OVR`/`RO` popovers) follow
+  the shared popover keyboard navigation convention: visibly focusing the
+  initial enabled item with a focus outline when opened, keeping pointer hover
+  independent from keyboard focus, and supporting **Up**/**Down** with
+  wraparound, **Home**/**End**, **Enter**/**Space**, and **Esc**.
 - Review Changes leaves navigation keys to the Folder Sidebar when its file tree
   has focus.
 

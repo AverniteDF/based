@@ -710,6 +710,7 @@ impl StatusBar {
         popover.set_parent(label);
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::End);
+        crate::ui::install_popover_menu_navigation(&popover, Some("based-status-menu-keys"));
 
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
@@ -723,7 +724,7 @@ impl StatusBar {
                     popover.set_can_focus(true);
                     popover.set_autohide(true);
                 }
-                popover.popup();
+                crate::ui::popup_menu_popover(&popover, None);
             });
         }
         label.add_controller(click);
