@@ -140,12 +140,12 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   tabs). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
    **Paste** (when
    an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
-   **Copy full path**, and **Move to Trash (deletes any baselines)**, which
+   **Copy full path**, and **Move to Trash**, which
    arms on the first click and moves the live item to Trash on the second.
   Right-clicking inside a multi-selection keeps the selection and shows
-  multi-item actions (**Open** when all selected items are files, **Cut**,
-   **Copy**, **Restore** in Trash, and armed **Move N items to Trash (deletes
-   any baselines)** / **Delete N items permanently**).
+   multi-item actions (**Open** when all selected items are files, **Cut**,
+   **Copy**, **Restore** in Trash, and armed **Move to Trash (N)** /
+    **Delete Permanently (N)**).
   Right-clicking a folder adds **Open as Root**, **Open in Terminal**,
   **Find in Folder…**, **New File…**, and **New Folder…**. **Open in Terminal**
   uses the clicked folder. Right-clicking empty space in the list opens a
@@ -652,8 +652,10 @@ the accepted baseline in one go. Cancelling that save prompt keeps Diff Mode
 open and the baseline untouched. **Create Baseline** also needs a saved
 document.
 
-The same actions are available as buttons in the Diff Mode toolbar. The leave
-button on the right reads **Close** in the full diff or **Back** in inspection
+The same actions are available as buttons in the Diff Mode toolbar. In the full
+diff, the **Inspect** and **Accept** tooltips read **Inspect hunk (Enter)** and
+**Accept hunk (Right)**. In inspection, **Accept** shows **Accept change (Right)**.
+The leave button on the right reads **Close** in the full diff or **Back** in inspection
 while no uncommitted changes have been accepted, and
 **Confirm (1 change)** or **Confirm (2 changes)**, and so on, once at least one has;
 **Confirm** turns green when every hunk has

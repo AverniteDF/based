@@ -325,9 +325,9 @@ impl DiffPage {
         let previous_button = icon_button("go-up-symbolic", "Previous hunk (Up)");
         let next_button = icon_button("go-down-symbolic", "Next hunk (Down)");
         let inspect_button = gtk::Button::with_label("Inspect");
-        inspect_button.set_tooltip_text(Some("Inspect selected hunk (Enter)"));
+        inspect_button.set_tooltip_text(Some("Inspect hunk (Enter)"));
         let accept_button = gtk::Button::with_label("Accept");
-        accept_button.set_tooltip_text(Some("Accept selected hunk (Right)"));
+        accept_button.set_tooltip_text(Some("Accept hunk (Right)"));
         let accept_all_button = gtk::Button::with_label("Accept All");
         accept_all_button.set_tooltip_text(Some("Accept all remaining hunks"));
         let undo_button = icon_button("edit-undo-symbolic", "Undo last accept (Left)");
@@ -1223,9 +1223,9 @@ impl DiffPage {
         }
         let inspecting = toolbar.inspection.is_some();
         self.accept_button.set_tooltip_text(Some(if inspecting {
-            "Accept selected change (Right)"
+            "Accept change (Right)"
         } else {
-            "Accept selected hunk (Right)"
+            "Accept hunk (Right)"
         }));
         self.previous_button.set_tooltip_text(Some(if inspecting {
             "Previous change (Up)"

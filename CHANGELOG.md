@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Shortened the Folder Sidebar’s **Move to Trash** and batch **Delete
+  Permanently** labels and the **Inspect** and **Accept** tooltips in Review Changes.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

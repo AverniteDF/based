@@ -2729,7 +2729,7 @@ impl ExplorerPanel {
             let delete_text = if trash_entry.is_some() {
                 "Delete Permanently"
             } else {
-                "Move to Trash (deletes any baselines)"
+                "Move to Trash"
             };
             let delete_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             let delete_label = gtk::Label::new(Some(delete_text));
@@ -2915,12 +2915,9 @@ impl ExplorerPanel {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
             let delete_text = if all_top_level_trash {
-                format!("Delete {} items permanently", trash_entries.len())
+                format!("Delete Permanently ({})", trash_entries.len())
             } else {
-                format!(
-                    "Move {} items to Trash (deletes any baselines)",
-                    pruned.len()
-                )
+                format!("Move to Trash ({})", pruned.len())
             };
             let delete_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             let delete_label = gtk::Label::new(Some(&delete_text));

@@ -7262,11 +7262,11 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert!(toolbar.next_sibling().unwrap().next_sibling().is_none());
     assert_eq!(
         window.diff().inspect_button.tooltip_text().as_deref(),
-        Some("Inspect selected hunk (Enter)")
+        Some("Inspect hunk (Enter)")
     );
     assert_eq!(
         window.diff().accept_button.tooltip_text().as_deref(),
-        Some("Accept selected hunk (Right)")
+        Some("Accept hunk (Right)")
     );
     assert_eq!(
         window.diff().undo_button.tooltip_text().as_deref(),
@@ -7315,7 +7315,7 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     );
     assert_eq!(
         window.diff().accept_button.tooltip_text().as_deref(),
-        Some("Accept selected change (Right)")
+        Some("Accept change (Right)")
     );
     let initial_focus = window
         .active_tab()
