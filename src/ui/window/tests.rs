@@ -2131,6 +2131,7 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
             )
     };
 
+    window.window.set_focus_visible(false);
     assert!(
         window
             .active_tab()
@@ -2143,6 +2144,17 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
             .is_some_and(|popover| popover.is_mapped())
     });
     let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
+    assert!(context.has_css_class("based-menu-popover"));
+    assert!(window.window.gets_focus_visible());
+    let editor_items = crate::ui::enabled_popover_menu_items(&context);
+    assert!(editor_items.len() >= 2);
+    assert!(editor_items[0].is_focus());
+    let editor_menu_keys = named_key_controller(context.upcast_ref(), "based-editor-menu-keys");
+    assert!(editor_menu_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
+    ));
+    assert!(editor_items[1].is_focus());
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.
@@ -3074,8 +3086,23 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     };
     window.active_tab().editor_view.grab_focus();
     assert!(editor_focused());
-    window.title_popover.popup();
+    window.window.set_focus_visible(false);
+    crate::ui::popup_menu_popover(&window.title_popover, None);
     wait_for(|| window.title_popover.is_visible());
+    assert!(window.title_popover.has_css_class("based-menu-popover"));
+    let copy_file_name =
+        context_menu_model_button(window.title_popover.upcast_ref(), "Copy file name").unwrap();
+    let copy_full_path =
+        context_menu_model_button(window.title_popover.upcast_ref(), "Copy full path").unwrap();
+    assert!(copy_file_name.is_focus());
+    assert!(window.window.gets_focus_visible());
+    let title_keys =
+        named_key_controller(window.title_popover.upcast_ref(), "based-title-menu-keys");
+    assert!(title_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
+    ));
+    assert!(copy_full_path.is_focus());
     assert!(window.title_label.tooltip_text().is_none());
     window.title_popover.popdown();
     wait_for(|| !window.title_popover.is_visible());
@@ -4901,8 +4928,33 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert!(window.explorer.diffs_is_dirty());
 
     window.explorer.diffs_popover.set_autohide(false);
+    window.window.set_focus_visible(false);
     window.explorer.diffs_button.emit_clicked();
     wait_for(|| window.explorer.diffs_popover.is_visible());
+    assert!(
+        window
+            .explorer
+            .diffs_popover
+            .has_css_class("based-menu-popover")
+    );
+    let diffs_items = crate::ui::enabled_popover_menu_items(&window.explorer.diffs_popover);
+    assert_eq!(diffs_items.len(), 2);
+    assert!(diffs_items[0].is_focus());
+    assert!(window.window.gets_focus_visible());
+    let diffs_keys = named_key_controller(
+        window.explorer.diffs_popover.upcast_ref(),
+        "based-diffs-menu-keys",
+    );
+    assert!(diffs_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
+    ));
+    assert!(diffs_items[1].is_focus());
+    assert!(diffs_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Home, &0u32, &gdk::ModifierType::empty()],
+    ));
+    assert!(diffs_items[0].is_focus());
     let diffs_child = window.explorer.diffs_popover.child().unwrap();
     let diff_btn = find_widget_with_class(&diffs_child, "explorer-diff-item")
         .unwrap()

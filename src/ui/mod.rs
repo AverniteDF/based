@@ -701,32 +701,37 @@ pub(crate) fn install_popover_menu_navigation(
     popover.as_ref().add_controller(keys);
 }
 
-/// Remove GTK's built-in hover-grabs-focus motion controller from leaf
-/// `GtkModelButton` items inside `popover` so pointer hover and keyboard focus
-/// operate independently, matching plain `gtk::Button` menus.
-fn disable_modelbutton_hover_focus(popover: &gtk::Popover) {
+fn strip_modelbutton_hover_focus(widget: &gtk::Widget) {
     use gtk::prelude::*;
 
-    for item in enabled_popover_menu_items(popover) {
-        if item.css_name() != "modelbutton" {
-            continue;
-        }
-        let is_submenu = item
-            .find_property("menu-name")
-            .and_then(|_| item.property::<Option<String>>("menu-name"))
-            .is_some();
-        if is_submenu {
-            continue;
-        }
-        let controllers = item.observe_controllers();
+    if widget.css_name() == "modelbutton" {
+        let controllers = widget.observe_controllers();
         let to_remove: Vec<gtk::EventController> = (0..controllers.n_items())
             .filter_map(|i| controllers.item(i))
             .filter_map(|obj| obj.downcast::<gtk::EventControllerMotion>().ok())
             .map(Cast::upcast)
             .collect();
         for controller in to_remove {
-            item.remove_controller(&controller);
+            widget.remove_controller(&controller);
         }
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        child = next.next_sibling();
+        strip_modelbutton_hover_focus(&next);
+    }
+}
+
+/// Remove GTK's built-in hover-grabs-focus motion controller from
+/// `GtkModelButton` items inside `popover` (including submenu stack pages) so
+/// pointer hover and keyboard focus operate independently, matching plain
+/// `gtk::Button` menus.
+fn disable_modelbutton_hover_focus(popover: &gtk::Popover) {
+    use gtk::prelude::*;
+
+    if let Some(child) = popover.child() {
+        strip_modelbutton_hover_focus(&child);
     }
 }
 

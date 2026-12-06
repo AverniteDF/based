@@ -283,6 +283,7 @@ impl AppWindow {
         header.set_title_widget(Some(&title_box));
         let title_popover = gtk::PopoverMenu::from_model(Some(&menus::build_title_menu()));
         title_popover.set_parent(&title_box);
+        crate::ui::install_popover_menu_navigation(&title_popover, Some("based-title-menu-keys"));
         {
             let popover = title_popover.clone();
             title_box.connect_destroy(move |_| {
@@ -1199,7 +1200,7 @@ impl AppWindow {
             }
             let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
             this.title_popover.set_pointing_to(Some(&rect));
-            this.title_popover.popup();
+            crate::ui::popup_menu_popover(&this.title_popover, None);
             gesture.set_state(gtk::EventSequenceState::Claimed);
         });
         this.title_box.add_controller(gesture);

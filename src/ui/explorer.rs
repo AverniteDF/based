@@ -334,6 +334,7 @@ impl ExplorerPanel {
         let diffs_popover = gtk::Popover::new();
         diffs_popover.add_css_class("explorer-diffs-popover");
         diffs_popover.set_parent(&diffs_button);
+        crate::ui::install_popover_menu_navigation(&diffs_popover, Some("based-diffs-menu-keys"));
         {
             let popover = diffs_popover.clone();
             diffs_button.connect_destroy(move |_| {
@@ -927,7 +928,7 @@ impl ExplorerPanel {
         };
 
         self.diffs_popover.set_child(Some(&child));
-        self.diffs_popover.popup();
+        crate::ui::popup_menu_popover(&self.diffs_popover, None);
     }
 
     pub(crate) fn open_search_popover(self: &Rc<Self>) {

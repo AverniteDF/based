@@ -207,6 +207,10 @@ impl DocumentTab {
         editor_context_menu.set_has_arrow(false);
         editor_context_menu.set_halign(gtk::Align::Start);
         editor_context_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_context_menu,
+            Some("based-editor-menu-keys"),
+        );
         {
             let popover = editor_context_menu.clone();
             editor_page.connect_destroy(move |_| {
@@ -587,7 +591,7 @@ impl DocumentTab {
         let (px, py) = point.map_or((vx as i32, vy as i32), |p| (p.x() as i32, p.y() as i32));
         let rect = gtk::gdk::Rectangle::new(px, py, 1, 1);
         self.editor_context_menu.set_pointing_to(Some(&rect));
-        self.editor_context_menu.popup();
+        crate::ui::popup_menu_popover(&self.editor_context_menu, None);
     }
 }
 
