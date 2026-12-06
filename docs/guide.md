@@ -23,9 +23,9 @@ runner.
   and can be reopened by color across sessions.
 - Right-click the document title in the header bar or any saved tab to copy its
   file name or full path, or to open its folder in the sidebar.
-- Press `Alt+PgUp` / `Alt+PgDn` (or mouse Back/Forward buttons, or hold `Alt`
-  to reveal Back/Forward pills in the top-right corner of the editor) to retrace
-  your recent tab visits.
+- Press `Alt+PgUp` / `Alt+PgDn` or use the mouse Back/Forward buttons to retrace
+  your recent tab visits. Hold `Alt` to reveal the Back/Forward buttons in the
+  top-right corner of the editor, then click them or type `<` / `>`.
 
 ### Markdown Preview (`Alt+V`)
 
@@ -136,6 +136,7 @@ runner.
 | `Ctrl+Tab` / `Ctrl+PgDn` | Next Tab |
 | `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous Tab |
 | `Alt+PgUp` / `Alt+PgDn` | Go Back / Go Forward in Tab History |
+| `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |

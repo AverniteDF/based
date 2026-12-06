@@ -138,6 +138,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |
 | `Alt+Page_Up` / `Alt+Page_Down` | Go Back / Go Forward through visited tabs |
+| `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
 | `Ctrl+W` / `Ctrl+Q` | Close Tab / Quit |
 | `Up` / `Down` | Previous / next hunk or change |
 | `Right` / `Left` | Accept / undo the focused change |

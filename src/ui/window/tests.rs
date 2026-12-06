@@ -9439,6 +9439,8 @@ fn find_in_files_jump_scenario(app: &adw::Application, dir: &Path, store: &Snaps
 }
 
 fn tab_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
+    use gtk::gdk::{Key, ModifierType as Mod};
+
     let pump = || {
         let context = gtk::glib::MainContext::default();
         while context.pending() {
@@ -9556,11 +9558,24 @@ fn tab_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStor
             .is_enabled()
     );
 
-    // Holding Alt reveals the overlay when history is available; releasing hides it.
+    // The symbol shortcuts apply only while the overlay is requested and only
+    // when there is history in the requested direction.
+    let keys = named_key_controller(window.window.upcast_ref(), "based-tab-history-keys");
+    let press =
+        |key: Key, mods: Mod| keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods]);
     assert!(!window.tab_history_overlay.revealer.reveals_child());
+    assert!(!press(Key::less, Mod::ALT_MASK | Mod::SHIFT_MASK));
     window.alt_keys.set((true, false));
     window.update_tab_history_overlay_visibility();
     assert!(window.tab_history_overlay.revealer.reveals_child());
+    assert!(!press(Key::less, Mod::SHIFT_MASK));
+    assert!(!press(Key::less, Mod::ALT_MASK | Mod::CONTROL_MASK));
+    assert!(!press(Key::comma, Mod::ALT_MASK));
+    assert!(!press(Key::greater, Mod::ALT_MASK | Mod::SHIFT_MASK));
+    assert!(press(Key::less, Mod::ALT_MASK | Mod::SHIFT_MASK));
+    assert_eq!(window.active_tab().id, untitled_tab.id);
+    assert!(press(Key::greater, Mod::ALT_MASK));
+    assert_eq!(window.active_tab().id, scratch_tab.id);
     window.alt_keys.set((false, false));
     window.update_tab_history_overlay_visibility();
     assert!(!window.tab_history_overlay.revealer.reveals_child());

@@ -1,9 +1,10 @@
-//! Tab-visit history navigation (`Alt+PgUp` / `Alt+PgDn`), mouse side buttons,
-//! and the Alt-revealed top-right corner overlay buttons.
+//! Tab-visit history navigation, mouse side buttons, and the Alt-revealed
+//! top-right corner overlay with `<` and `>` shortcuts.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::{gdk, glib};
 
 use super::{AppWindow, add_action};
 
@@ -82,7 +83,7 @@ impl TabHistoryOverlay {
 }
 
 impl AppWindow {
-    /// Wire `win.nav-back`, `win.nav-forward`, and mouse side buttons.
+    /// Wire the history actions, overlay shortcuts, and mouse side buttons.
     pub(super) fn connect_tab_history(this: &Rc<Self>) {
         add_action(&this.window, this, "nav-back", |this| {
             this.navigate_tab_history_back();
@@ -90,6 +91,33 @@ impl AppWindow {
         add_action(&this.window, this, "nav-forward", |this| {
             this.navigate_tab_history_forward();
         });
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-tab-history-keys"));
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            use gdk::ModifierType as Mod;
+
+            // Match the translated symbol and allow the Shift used to type it.
+            let modifiers = state & gtk::accelerator_get_default_mod_mask() & !Mod::SHIFT_MASK;
+            if modifiers == Mod::ALT_MASK
+                && let Some(this) = weak.upgrade()
+                && this.tab_history_overlay.revealer.reveals_child()
+                && this.window.visible_dialog().is_none()
+            {
+                let handled = match key {
+                    gdk::Key::less => this.navigate_tab_history_back(),
+                    gdk::Key::greater => this.navigate_tab_history_forward(),
+                    _ => false,
+                };
+                if handled {
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        this.window.add_controller(keys);
 
         // Mouse side buttons: button 8 = Back, button 9 = Forward.
         let mouse_nav = gtk::GestureClick::new();

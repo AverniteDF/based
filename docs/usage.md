@@ -15,7 +15,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   with **Alt+PgUp** (Go Back) and **Alt+PgDn** (Go Forward), mouse Back/Forward
   side buttons, or the Back/Forward icon buttons that appear in the top-right
   corner of the active tab's editing area while an **Alt** key is held (only
-  while at least one direction is available). Tab-visit history is
+   while at least one direction is available). While those buttons are shown,
+   type **<** to go back or **>** to go forward without releasing Alt
+   (**Alt+Shift+,** / **Alt+Shift+.** on a US keyboard). Tab-visit history is
   bounded and session-only, includes saved files, untitled tabs, and
   scratchpads, and preserves each tab's latest caret and scroll position.
   Ordinary tab switches (including opening a tab or jumping to a search match

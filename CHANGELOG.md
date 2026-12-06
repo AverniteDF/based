@@ -13,6 +13,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   plaintext and Markdown, with literal tabs, per-tab baseline review, and an
   optional Folder Sidebar.
 
+- **Alt+<** and **Alt+>** navigate back and forward while the Alt-revealed
+  tab-history buttons are shown.
+
 - `coding-project-report.py` now includes a **UI/UX** focus option to review
   user workflows, discoverability, accessibility, interaction ergonomics, error
   and empty states, and interface/copy consistency.
