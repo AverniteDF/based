@@ -157,7 +157,13 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   when applicable) for the root folder. When the sidebar list has focus,
   **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
-  pending Cut, and **F2** renames a single selected item. The **Menu** key (or
+  pending Cut, then exits checkmark mode or collapses a multi-selection to the
+  focused row, and then clears the selection and returns keyboard focus to the
+  active editor (or Find bar, Markdown Preview, or Diff Mode pane) without
+  hiding the sidebar (also works from sidebar top-bar and status-bar buttons
+  when no popover is open; moving focus away from the sidebar to the editor,
+  Find bar, Markdown Preview, or Diff Mode also clears the sidebar selection),
+  and **F2** renames a single selected item. The **Menu** key (or
   **Shift+F10**) opens the context popover for the current selection.
   Right-click and keyboard opening visibly focus the first enabled action.
   **Up**/**Down** move through enabled actions and wrap at the ends, and

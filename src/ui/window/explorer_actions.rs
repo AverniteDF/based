@@ -62,6 +62,7 @@ impl AppWindow {
             ExplorerAction::TrashEmpty => self.empty_trash(),
             ExplorerAction::OpenTrashFolder => self.open_trash_folder(),
             ExplorerAction::OpenTerminal(dir) => self.open_terminal_in(&dir),
+            ExplorerAction::ReturnFocus => self.restore_content_focus(),
         }
     }
 

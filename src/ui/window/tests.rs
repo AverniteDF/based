@@ -4986,6 +4986,103 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     wait_for(|| !window.explorer.diff_refresh_pending() && window.explorer.diffs_text() == "▲");
     window.set_explorer_folder(&root);
 
+    // Progressive Escape cascade in the Folder Sidebar:
+    // 1) cancel pending Cut, 2) exit checkmark / multi-selection mode,
+    // 3) return focus to the active editor (keeping the sidebar open).
+    let find_key_controller = |widget: &gtk::Widget, name: &str| {
+        let controllers = widget.observe_controllers();
+        (0..controllers.n_items())
+            .filter_map(|index| controllers.item(index))
+            .filter_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
+            .find(|controller| controller.name().as_deref() == Some(name))
+            .expect("expected key controller")
+    };
+    let tree_keys = find_key_controller(
+        window.explorer.list_view_for_test().upcast_ref(),
+        "based-explorer-tree-keys",
+    );
+    let panel_keys = find_key_controller(
+        window.explorer.root.upcast_ref(),
+        "based-explorer-panel-keys",
+    );
+    let press_escape = |controller: &gtk::EventControllerKey| {
+        controller.emit_by_name::<bool>(
+            "key-pressed",
+            &[
+                &gtk::gdk::Key::Escape,
+                &0u32,
+                &gtk::gdk::ModifierType::empty(),
+            ],
+        )
+    };
+
+    let editor_is_focused = || {
+        gtk::prelude::GtkWindowExt::focus(&window.window).as_ref()
+            == Some(window.active_tab().editor_view.upcast_ref::<gtk::Widget>())
+    };
+
+    window.explorer.focus_tree();
+    window.explorer.select_path_for_test(&sub);
+    window.explorer.add_path_to_selection_for_test(&f_top);
+    assert!(window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    assert!(window.explorer.cut_selected());
+    assert!(window.explorer.has_cut_clipboard_for_test());
+
+    // 1st Esc: cancels pending Cut only.
+    assert!(press_escape(&tree_keys));
+    assert!(!window.explorer.has_cut_clipboard_for_test());
+    assert!(window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    assert!(!editor_is_focused());
+
+    // 2nd Esc: exits checkmark mode and collapses multi-selection to one row.
+    assert!(press_escape(&tree_keys));
+    assert!(!window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert!(!editor_is_focused());
+
+    // 3rd Esc: clears the remaining selection and returns keyboard focus to
+    // the active editor without hiding the sidebar.
+    assert!(press_escape(&tree_keys));
+    wait_for(editor_is_focused);
+    assert!(window.explorer.root.is_visible());
+    assert!(window.explorer.selected_positions_for_test().is_empty());
+
+    // Single-item checkmark mode: 1st Esc exits checkmark mode, 2nd Esc clears
+    // selection and focuses the editor.
+    window.explorer.focus_tree();
+    window.explorer.click_row_icon_for_test(&f_top, false);
+    assert!(window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert!(press_escape(&tree_keys));
+    assert!(!window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 1);
+    assert!(!editor_is_focused());
+    assert!(press_escape(&tree_keys));
+    wait_for(editor_is_focused);
+    assert!(window.explorer.selected_positions_for_test().is_empty());
+
+    // Moving focus away to the editor (e.g. clicking into the document) clears
+    // the sidebar selection and checkmark mode once focus settles.
+    window.explorer.focus_tree();
+    window.explorer.select_path_for_test(&sub);
+    window.explorer.add_path_to_selection_for_test(&f_top);
+    assert!(window.explorer.is_check_mode_for_test());
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    window.active_tab().editor_view.grab_focus();
+    wait_for(|| {
+        editor_is_focused()
+            && window.explorer.selected_positions_for_test().is_empty()
+            && !window.explorer.is_check_mode_for_test()
+    });
+
+    // Panel-level Esc from a sidebar chrome button returns focus to the editor.
+    window.explorer.folder_button.grab_focus();
+    assert!(!editor_is_focused());
+    assert!(press_escape(&panel_keys));
+    wait_for(editor_is_focused);
+
     // Closing via the spacer collapse button hides the panel; toggling
     // `win.toggle-explorer` (Ctrl+B) re-opens and hides it directly.
     window.explorer.collapse_button.emit_clicked();

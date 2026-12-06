@@ -13,6 +13,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   focused control (whether opened by mouse click or keyboard shortcut).
 - Shortened the Folder Sidebar’s **Move to Trash** and batch **Delete
   Permanently** labels and the **Inspect** and **Accept** tooltips in Review Changes.
+- Pressing **Esc** in the Folder Sidebar now cascades through cancelling a
+  pending Cut, exiting checkmark mode / collapsing a multi-selection to the
+  focused row, and clearing the selection while returning keyboard focus to the
+  active editor (or active tab content) without hiding the sidebar; moving focus
+  away from the sidebar to the editor, Find bar, Markdown Preview, or Diff Mode
+  also clears the sidebar selection.
 
 ### Fixed
 

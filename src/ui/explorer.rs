@@ -82,6 +82,7 @@ pub(crate) enum ExplorerAction {
     TrashEmpty,
     OpenTrashFolder,
     OpenTerminal(PathBuf),
+    ReturnFocus,
 }
 
 pub(crate) struct ExplorerPanel {
@@ -569,6 +570,7 @@ impl ExplorerPanel {
 
         {
             let keys = gtk::EventControllerKey::new();
+            keys.set_name(Some("based-explorer-tree-keys"));
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);
             let weak = Rc::downgrade(&this);
             keys.connect_key_pressed(move |_, key, _, state| {
@@ -613,7 +615,7 @@ impl ExplorerPanel {
                         gdk::Key::Menu => this.open_context_popover_for_selected(),
                         gdk::Key::Delete => this.open_armed_delete_for_selected(),
                         gdk::Key::F2 => this.rename_selected(),
-                        gdk::Key::Escape => this.clear_cut_clipboard(),
+                        gdk::Key::Escape => this.handle_tree_escape(),
                         _ => false,
                     };
                     if handled {
@@ -637,6 +639,29 @@ impl ExplorerPanel {
                 glib::Propagation::Proceed
             });
             list_view.add_controller(keys);
+        }
+
+        {
+            let panel_keys = gtk::EventControllerKey::new();
+            panel_keys.set_name(Some("based-explorer-panel-keys"));
+            panel_keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
+            let weak = Rc::downgrade(&this);
+            panel_keys.connect_key_pressed(move |_, key, _, state| {
+                let mods = state
+                    & (gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::SHIFT_MASK
+                        | gdk::ModifierType::ALT_MASK
+                        | gdk::ModifierType::SUPER_MASK);
+                if mods.is_empty()
+                    && key == gdk::Key::Escape
+                    && let Some(this) = weak.upgrade()
+                    && this.handle_panel_escape()
+                {
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            root.add_controller(panel_keys);
         }
 
         {
@@ -701,6 +726,12 @@ impl ExplorerPanel {
     /// inside it (excluding top-bar and status-bar buttons).
     pub(crate) fn is_tree_widget(&self, widget: &gtk::Widget) -> bool {
         widget == self.list_view.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.list_view)
+    }
+
+    /// True when `widget` is anywhere inside the Folder Sidebar panel (the file
+    /// tree, top-bar buttons, or status-bar buttons).
+    pub(crate) fn is_sidebar_widget(&self, widget: &gtk::Widget) -> bool {
+        widget == self.root.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.root)
     }
 
     pub(crate) fn is_dragging_dir(&self) -> bool {
@@ -2146,6 +2177,24 @@ impl ExplorerPanel {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_check_mode_for_test(&self) -> bool {
+        self.check_mode.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_cut_clipboard_for_test(&self) -> bool {
+        self.clipboard
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.op == ClipboardOp::Cut)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn list_view_for_test(&self) -> &gtk::ListView {
+        &self.list_view
+    }
+
+    #[cfg(test)]
     pub(crate) fn select_path_for_test(&self, path: &Path) {
         let (Some(tree_model), Some(selection)) = (
             self.tree_model.borrow().clone(),
@@ -2520,6 +2569,124 @@ impl ExplorerPanel {
     fn set_clipboard(&self, op: ClipboardOp, entries: Vec<ExplorerEntry>) {
         *self.clipboard.borrow_mut() = Some(ExplorerClipboard { op, entries });
         self.sync_cut_row_styles();
+    }
+
+    pub(crate) fn clear_selection(&self) {
+        let had_check_mode = self.check_mode.replace(false);
+        let had_anchor = self.selection_anchor.replace(None).is_some();
+        if let Some(selection) = self.selection.borrow().as_ref() {
+            let had_selection = selection.selection().size() > 0;
+            if !had_check_mode && !had_selection && !had_anchor {
+                return;
+            }
+            if had_selection {
+                selection.unselect_all();
+            }
+            sync_selection_icons_for(&self.list_view, selection, false);
+        } else if had_check_mode {
+            self.list_view.remove_css_class("explorer-check-mode");
+        }
+    }
+
+    fn handle_tree_escape(&self) -> bool {
+        if self.clear_cut_clipboard() {
+            return true;
+        }
+        if self.exit_check_mode_or_multi_selection() {
+            return true;
+        }
+        self.clear_selection();
+        (self.on_action)(ExplorerAction::ReturnFocus);
+        true
+    }
+
+    fn handle_panel_escape(&self) -> bool {
+        if self.any_popover_visible() {
+            return false;
+        }
+        let in_popover = self
+            .root
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+            .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
+            .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_some());
+        if in_popover {
+            return false;
+        }
+        self.clear_selection();
+        (self.on_action)(ExplorerAction::ReturnFocus);
+        true
+    }
+
+    fn any_popover_visible(&self) -> bool {
+        self.folder_popover.is_visible()
+            || self.diffs_popover.is_visible()
+            || self.item_popover.is_visible()
+            || self.search_popover.is_visible()
+            || self.trash_popover.is_visible()
+    }
+
+    fn exit_check_mode_or_multi_selection(&self) -> bool {
+        let Some(selection) = self.selection.borrow().clone() else {
+            return false;
+        };
+        let sel_set = selection.selection();
+        let count = sel_set.size();
+        if !self.check_mode.get() && count < 2 {
+            return false;
+        }
+        let n_items = selection.n_items();
+        let target_pos = self
+            .focused_row_position()
+            .filter(|&pos| pos < n_items)
+            .or_else(|| {
+                self.selection_anchor
+                    .get()
+                    .filter(|&pos| pos < n_items && selection.is_selected(pos))
+            })
+            .or_else(|| gtk::BitsetIter::init_first(&sel_set).map(|(_, first)| first));
+        self.check_mode.set(false);
+        if let Some(pos) = target_pos {
+            if count != 1 || !selection.is_selected(pos) {
+                selection.select_item(pos, true);
+            }
+            self.selection_anchor.set(Some(pos));
+        }
+        sync_selection_icons_for(&self.list_view, &selection, false);
+        true
+    }
+
+    fn focused_row_position(&self) -> Option<u32> {
+        let focus = self
+            .list_view
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+            .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))?;
+        if !focus.is_ancestor(&self.list_view) {
+            return None;
+        }
+        let mut current = Some(focus.clone());
+        while let Some(widget) = current {
+            if &widget == self.list_view.upcast_ref::<gtk::Widget>() {
+                break;
+            }
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+                return expander.list_row().map(|row| row.position());
+            }
+            current = widget.parent();
+        }
+        let mut stack = vec![focus];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>() {
+                return expander.list_row().map(|row| row.position());
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+        None
     }
 
     fn clear_cut_clipboard(&self) -> bool {

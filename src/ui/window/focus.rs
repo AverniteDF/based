@@ -86,6 +86,26 @@ impl AppWindow {
                 };
                 if this.is_work_area_widget(&widget) {
                     this.last_focus.set(Some(&widget));
+                    if !this.explorer.is_tree_widget(&widget) {
+                        // Defer clearing the sidebar selection until idle so
+                        // transient focus hops (such as opening a file from the
+                        // sidebar before focus returns to the tree) keep it.
+                        let weak_idle = weak.clone();
+                        glib::idle_add_local_once(move || {
+                            let Some(this) = weak_idle.upgrade() else {
+                                return;
+                            };
+                            if this.window.visible_dialog().is_some() {
+                                return;
+                            }
+                            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&this.window)
+                                && this.is_work_area_widget(&focus)
+                                && !this.explorer.is_tree_widget(&focus)
+                            {
+                                this.explorer.clear_selection();
+                            }
+                        });
+                    }
                 }
             });
         }
