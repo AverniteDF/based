@@ -5842,8 +5842,14 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
             .is_focus()
     );
     assert!(window.window.gets_focus_visible());
-    popover.popdown();
-    window.set_read_only(false);
+    // Toggling Read Only (including via Space) dismisses the single-item popover.
+    window
+        .window
+        .lookup_action("read-only")
+        .unwrap()
+        .change_state(&false.to_variant());
+    assert!(!popover.is_visible());
+    assert!(!tab.flags.read_only.get());
 
     // Clicking the status-bar EOL label opens its popover with focus and Up/Down navigation.
     let eol_popover = tab

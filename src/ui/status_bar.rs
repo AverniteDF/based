@@ -700,6 +700,14 @@ impl StatusBar {
         }
     }
 
+    pub fn dismiss_mode_menu(&self) {
+        if let Some(mode) = self.mode_menu.get()
+            && mode.popover.is_visible()
+        {
+            mode.popover.popdown();
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn mode_popover(&self) -> &gtk::PopoverMenu {
         &self.mode_menu.get().unwrap().popover

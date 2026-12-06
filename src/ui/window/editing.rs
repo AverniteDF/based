@@ -96,6 +96,7 @@ impl AppWindow {
             };
             let tab = this.active_tab();
             if !tab.diff_active() {
+                tab.status.dismiss_mode_menu();
                 tab.editor_view.grab_focus();
                 this.set_read_only_for(&tab, wanted);
             }
