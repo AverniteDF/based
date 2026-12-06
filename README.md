@@ -10,6 +10,17 @@ baseline snapshot, kept in a central folder and advanced hunk by hunk. If the
 link between a file and its baseline breaks, only the comparison is lost —
 never the document.
 
+## Screenshots
+
+**Editor** — editing a Markdown itinerary as plain text.
+
+![Based editing a Markdown itinerary with line numbers](screenshots/based-text-editor.png)
+
+**Review Changes** — the live document on the left and its saved baseline on
+the right, with changed lines and words highlighted.
+
+![Based Review Changes showing side-by-side differences in the itinerary](screenshots/based-text-editor-review-changes.png)
+
 ## Features
 
 - **Single-window tabbed editing**: open multiple documents in tabs
