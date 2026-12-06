@@ -90,18 +90,37 @@ impl AppWindow {
             });
         }
 
-        // Covers Cancel/Escape on save prompts, Manage App, About and
-        // other Adwaita dialogs, after their own close handlers have run.
+        // Covers opening and closing of save prompts, Manage App, About,
+        // Run Script, Find in Files, File Chooser and other Adwaita dialogs:
+        // opening immediately reveals the focus outline on the dialog's
+        // initial focus widget, and closing restores content focus after the
+        // dialog's own close handlers have run.
         let weak = Rc::downgrade(this);
         this.window.connect_visible_dialog_notify(move |window| {
-            if window.visible_dialog().is_none() {
-                let weak = weak.clone();
+            if let Some(dialog) = window.visible_dialog() {
+                window.set_focus_visible(true);
+                let win_weak = window.downgrade();
+                let dialog_weak = dialog.downgrade();
                 glib::idle_add_local_once(move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.restore_content_focus();
+                    if let Some(window) = win_weak.upgrade()
+                        && window.visible_dialog().is_some()
+                    {
+                        window.set_focus_visible(true);
+                    }
+                    if let Some(dialog) = dialog_weak.upgrade()
+                        && let Some(root) = dialog.root().and_downcast::<gtk::Window>()
+                    {
+                        root.set_focus_visible(true);
                     }
                 });
+                return;
             }
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.restore_content_focus();
+                }
+            });
         });
     }
 

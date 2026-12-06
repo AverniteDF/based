@@ -201,9 +201,13 @@ shared helpers in `src/ui/mod.rs`):
   `crate::ui::restrict_int_input`, and step non-negative integer spins by ±1
   on `+` / `-` (including numpad `+` / `-`). Sliders adjust with `Left` /
   `Right` and navigate focus with `Up` / `Down`.
-- **Visible focus ring:** Whenever keyboard navigation moves focus
-  programmatically, call `window.set_focus_visible(true)` on the enclosing
-  `gtk::Window` so GTK always renders the focus outline.
+- **Visible focus ring:** Whenever a dialog or action-menu popover opens
+  (whether triggered by pointer or keyboard), or whenever keyboard navigation
+  moves focus programmatically, call `window.set_focus_visible(true)` on the
+  enclosing `gtk::Window` so GTK immediately renders the focus outline on the
+  focused control. For dialogs, `AppWindow`'s `visible-dialog` watcher in
+  `src/ui/window/focus.rs` enforces this centrally for every `adw::Dialog` and
+  `adw::AlertDialog`.
 - **Popovers:** Never intercept dialog or window navigation keys while focus is
   inside an open `gtk::Popover`. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not

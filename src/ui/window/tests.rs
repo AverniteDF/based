@@ -10139,6 +10139,7 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
     window.window.present();
     pump();
 
+    window.window.set_focus_visible(false);
     window
         .window
         .lookup_action("manage-app")
@@ -10157,6 +10158,10 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
             .is_some_and(|focus| focus.is_ancestor(&switcher))
     });
     pump();
+    assert!(
+        window.window.gets_focus_visible(),
+        "opening a dialog should immediately show the focus outline"
+    );
 
     let send = |key: Key, mods: ModifierType| -> Propagation {
         let focus = current_focus();

@@ -9,6 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Opening any dialog now immediately shows the focus outline on its initial
+  focused control (whether opened by mouse click or keyboard shortcut).
 - Shortened the Folder Sidebar’s **Move to Trash** and batch **Delete
   Permanently** labels and the **Inspect** and **Accept** tooltips in Review Changes.
 
