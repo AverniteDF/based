@@ -529,9 +529,11 @@ notes for details and workarounds.
   focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
   in Markdown Preview by default.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
-  subtitle. Click the blue version pill to copy the version number.
-   Below it are a short description, the release date (or **Unreleased build**), the copyright
-  line and the no-warranty / MIT License notice.
+   subtitle. Click the blue version pill to copy the version number.
+   Below it is the description: “A tabbed plain-text editor with document
+   baseline comparison. Review changes without a repository.” The dialog also
+   shows the release date (or **Unreleased build**), the copyright line and
+   the no-warranty / MIT License notice.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
   attached to the editor or Diff Mode buffers, so Markdown headings, emphasis,
   code spans and list markers appear literally, and a `.rs`, `.md` or

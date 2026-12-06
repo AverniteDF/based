@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-05
+
 ### Added
 
 - Initial release of **Based**: a single-window, tabbed Linux editor for UTF-8
@@ -252,6 +254,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **About Based** always shows the standard app description.
+
 - The **Baselines** tab in **Manage App…** now scans the snapshot store and
   ranks link candidates on a background thread, showing a spinner and
   **Scanning baselines…** meanwhile, so a large store no longer freezes the
@@ -464,3 +468,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   keyboard focus in the sidebar when opening files from it, fixed right-click
   and chevron focus handling, and prevented background auto-refresh polls from
   rebuilding the tree or resetting focus on folder expand/collapse.
+
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0

@@ -9,8 +9,7 @@ const APP_NAME: &str = "Based";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
-const EASTER_EGG_DESCRIPTION: &str = "“It's a great text editor. Probably the best text editor. A text editor like no one's ever seen.”";
-const RELEASE_DATE: Option<&str> = None;
+const RELEASE_DATE: Option<&str> = Some("December 5, 2026");
 const LICENSE_NAME: &str = "MIT License";
 const LICENSE_URL: &str = "https://opensource.org/licenses/MIT";
 
@@ -52,13 +51,9 @@ fn build_dialog() -> adw::Dialog {
         });
     }
 
-    let description = if gtk::glib::random_int_range(0, 10) == 0 {
-        centered_label(EASTER_EGG_DESCRIPTION)
-    } else {
-        centered_label(&format!(
-            "{DESCRIPTION}. Review changes without a repository."
-        ))
-    };
+    let description = centered_label(&format!(
+        "{DESCRIPTION}. Review changes without a repository."
+    ));
 
     let release_status = RELEASE_DATE.map_or_else(
         || "Unreleased build".to_string(),
