@@ -470,8 +470,9 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         menu_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
     };
 
-    // Right-clicking a file focuses Open and keeps the Delete action unarmed.
-    window.window.set_focus_visible(false);
+    // Right-clicking a file opens the popover without an initial focus ring
+    // or pre-focused item, and keeps the Delete action unarmed.
+    window.window.set_focus_visible(true);
     assert!(
         window
             .explorer
@@ -483,14 +484,19 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let cut = find_response_button(&file_menu, "Cut").unwrap();
     let copy = find_response_button(&file_menu, "Copy").unwrap();
     let copy_path = find_response_button(&file_menu, "Copy full path").unwrap();
-    assert!(open.is_focus());
-    assert!(window.window.gets_focus_visible());
+    assert!(!open.is_focus());
+    assert!(!window.window.gets_focus_visible());
     let delete_btn = window
         .explorer
         .last_delete_button_for_test()
         .expect("file popover should have a Send to Trash button");
     assert!(!delete_btn.has_css_class("error"));
     assert!(delete_btn.tooltip_text().is_none());
+
+    // First Down focuses the first enabled action and reveals the focus ring.
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(open.is_focus());
+    assert!(window.window.gets_focus_visible());
 
     cut.set_sensitive(false);
     assert!(press_menu_key(gdk::Key::Down));
@@ -504,7 +510,10 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     );
     assert!(press_menu_key(gdk::Key::Up));
     assert!(copy_path.is_focus(), "Up should skip the separator");
-    assert!(press_menu_key(gdk::Key::Down));
+    assert!(press_menu_key(gdk::Key::Home));
+    assert!(open.is_focus(), "Home should jump to the first action");
+    assert!(press_menu_key(gdk::Key::End));
+    assert!(delete_btn.is_focus(), "End should jump to the last action");
     assert!(press_menu_key(gdk::Key::KP_Down));
     assert!(open.is_focus(), "Down from the last action should wrap");
     assert!(window.explorer.selection_model().unwrap().is_selected(1));
@@ -517,7 +526,8 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     wait_for(|| !window.explorer.item_popover.is_visible());
 
     // Pressing the Menu key (or Shift+F10) opens the unarmed context popover
-    // for the selected row(s).
+    // for the selected row(s) with the first action visibly focused.
+    window.window.set_focus_visible(false);
     assert!(window.explorer.open_context_popover_for_selected());
     wait_for(|| window.explorer.item_popover.is_visible());
     let keyboard_menu = popover.child().unwrap();
@@ -3474,11 +3484,43 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     // Right-clicking an inactive saved tab opens the popover without switching
     // tabs and suppresses only that tab's widget tooltip (preventing both the
     // full-path tooltip and AdwTab's fallback title tooltip) until dismissed.
+    window.window.set_focus_visible(true);
     assert!(window.open_tab_menu_at(header_x, header_y));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.active_tab().id, tab_untitled.id);
     assert!(!widget_a.has_tooltip());
     assert!(widget_b.has_tooltip());
+
+    // Pointer-opened tab menu starts with no item focused and no focus ring,
+    // and supports Up/Down/Home/End navigation through its enabled items.
+    let tab_menu_keys =
+        named_key_controller(window.tab_popover.upcast_ref(), "based-tab-menu-keys");
+    let press_tab_menu_key = |key: gdk::Key| {
+        tab_menu_keys
+            .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    let copy_name_item =
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy file name").unwrap();
+    let copy_path_item =
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy full path").unwrap();
+    let open_folder_item =
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Open folder in sidebar")
+            .unwrap();
+    assert!(!copy_name_item.is_focus());
+    assert!(!window.window.gets_focus_visible());
+    assert!(press_tab_menu_key(gdk::Key::Down));
+    assert!(copy_name_item.is_focus());
+    assert!(window.window.gets_focus_visible());
+    assert!(press_tab_menu_key(gdk::Key::Down));
+    assert!(copy_path_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::Up));
+    assert!(copy_name_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::Up));
+    assert!(open_folder_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::Home));
+    assert!(copy_name_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::End));
+    assert!(open_folder_item.is_focus());
 
     // Updating the tab title while the popover is visible keeps the tooltip suppressed.
     window.update_title_for(&tab_a);

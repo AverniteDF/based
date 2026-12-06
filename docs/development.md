@@ -204,10 +204,31 @@ shared helpers in `src/ui/mod.rs`):
 - **Visible focus ring:** Whenever keyboard navigation moves focus
   programmatically, call `window.set_focus_visible(true)` on the enclosing
   `gtk::Window` so GTK always renders the focus outline.
-- **Popovers:** Never intercept dialog navigation keys while focus is inside
-  an open `gtk::Popover`. Use `crate::ui::ratchet_min_width` /
-  `ratchet_min_height` for live-filtered popovers that should not shrink while
-  open.
+- **Popovers:** Never intercept dialog or window navigation keys while focus is
+  inside an open `gtk::Popover`. Use `crate::ui::ratchet_min_width` /
+  `crate::ui::ratchet_min_height` for live-filtered popovers that should not
+  shrink while open. Action-menu popovers (`gtk::Popover` and
+  `gtk::PopoverMenu`) follow a standard convention backed by
+  `crate::ui::install_popover_menu_navigation` and
+  `crate::ui::popup_menu_popover`:
+  - **Pointer-opened** (right-click or button click,
+    `PopoverOpenMode::Pointer`): the popover takes keyboard focus so `Esc` and
+    navigation keys work immediately, but no item is pre-focused and
+    `window.set_focus_visible(false)` keeps the focus outline hidden until a
+    navigation key is pressed.
+  - **Keyboard-opened** (`Menu`, `Shift+F10`, shortcut, or keyboard-armed
+    action, `PopoverOpenMode::Keyboard`): focus moves immediately to the
+    initial target item (or the first enabled item) with
+    `window.set_focus_visible(true)` so the focus outline is visible right away.
+  - **In-popover navigation:** `Up` / `Down` cycle through enabled, visible,
+    focusable items (`gtk::Button` and `GtkModelButton`) with wraparound
+    (`Down` from unfocused focuses the first item; `Up` focuses the last),
+    `Home` / `End` jump to the first / last enabled item, each revealing the
+    focus ring (`set_focus_visible(true)`). `Enter` / `Space` activate the
+    focused item, and `Esc` dismisses the popover and restores focus to the
+    prior work-area widget. Input/search popovers (such as the Open menu's
+    location entry or the sidebar search popover) are the exception and start
+    with focus in their text entry.
 
 ## Tests
 

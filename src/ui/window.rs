@@ -340,6 +340,7 @@ impl AppWindow {
         let tab_popover =
             gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
         tab_popover.set_parent(&tab_bar);
+        crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
         {
             let popover = tab_popover.clone();
             tab_bar.connect_destroy(move |_| {
@@ -1393,7 +1394,7 @@ impl AppWindow {
         self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.tab_popover.set_pointing_to(Some(&rect));
-        self.tab_popover.popup();
+        crate::ui::popup_menu_popover(&self.tab_popover, crate::ui::PopoverOpenMode::Pointer, None);
         true
     }
 

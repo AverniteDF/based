@@ -296,42 +296,7 @@ impl ExplorerPanel {
                 });
             });
         }
-        {
-            let keys = gtk::EventControllerKey::new();
-            keys.set_name(Some("based-sidebar-menu-keys"));
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            keys.connect_key_pressed(|controller, key, _, modifiers| {
-                if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
-                    return glib::Propagation::Proceed;
-                }
-                let backwards = match key {
-                    gdk::Key::Up | gdk::Key::KP_Up => true,
-                    gdk::Key::Down | gdk::Key::KP_Down => false,
-                    _ => return glib::Propagation::Proceed,
-                };
-                let Some(content) = controller
-                    .widget()
-                    .and_downcast::<gtk::Popover>()
-                    .and_then(|popover| popover.child())
-                else {
-                    return glib::Propagation::Proceed;
-                };
-                let mut actions: Vec<_> = enabled_menu_actions(&content).collect();
-                if backwards {
-                    actions.reverse();
-                }
-                let next = actions
-                    .iter()
-                    .position(|button| button.is_focus())
-                    .and_then(|index| actions.get(index + 1))
-                    .or_else(|| actions.first());
-                if let Some(button) = next {
-                    focus_menu_action(button);
-                }
-                glib::Propagation::Stop
-            });
-            item_popover.add_controller(keys);
-        }
+        crate::ui::install_popover_menu_navigation(&item_popover, Some("based-sidebar-menu-keys"));
         {
             let popover = item_popover.clone();
             scroller.connect_destroy(move |_| {
@@ -2319,16 +2284,23 @@ impl ExplorerPanel {
                 if selected.len() > 1 {
                     let entries: Vec<ExplorerEntry> =
                         selected.into_iter().map(|(_, entry)| entry).collect();
-                    self.popup_multi_item_popover(&entries, &rect, false);
+                    self.popup_multi_item_popover(
+                        &entries,
+                        &rect,
+                        false,
+                        crate::ui::PopoverOpenMode::Pointer,
+                    );
                     return true;
                 }
                 let Some(entry) = entry_from_tree_row(&tree_row) else {
                     return false;
                 };
-                self.popup_item_popover(&entry, &rect, false);
+                self.popup_item_popover(&entry, &rect, false, crate::ui::PopoverOpenMode::Pointer);
                 true
             }
-            RowHit::Empty => self.popup_empty_popover(&root, &rect),
+            RowHit::Empty => {
+                self.popup_empty_popover(&root, &rect, crate::ui::PopoverOpenMode::Pointer)
+            }
         }
     }
 
@@ -2363,16 +2335,30 @@ impl ExplorerPanel {
         };
         let selected = self.selected_entries();
         if selected.is_empty() {
-            return self.popup_empty_popover(&root, &gdk::Rectangle::new(12, 12, 1, 1));
+            return self.popup_empty_popover(
+                &root,
+                &gdk::Rectangle::new(12, 12, 1, 1),
+                crate::ui::PopoverOpenMode::Keyboard,
+            );
         }
         let first_pos = selected[0].0;
         let rect = row_bounds_in_scroller(&self.list_view, &self.scroller, first_pos)
             .unwrap_or_else(|| gdk::Rectangle::new(12, 12, 1, 1));
         if selected.len() == 1 {
-            self.popup_item_popover(&selected[0].1, &rect, false);
+            self.popup_item_popover(
+                &selected[0].1,
+                &rect,
+                false,
+                crate::ui::PopoverOpenMode::Keyboard,
+            );
         } else {
             let entries: Vec<ExplorerEntry> = selected.into_iter().map(|(_, e)| e).collect();
-            self.popup_multi_item_popover(&entries, &rect, false);
+            self.popup_multi_item_popover(
+                &entries,
+                &rect,
+                false,
+                crate::ui::PopoverOpenMode::Keyboard,
+            );
         }
         true
     }
@@ -2395,7 +2381,7 @@ impl ExplorerPanel {
             {
                 return false;
             }
-            self.popup_item_popover(entry, &rect, true);
+            self.popup_item_popover(entry, &rect, true, crate::ui::PopoverOpenMode::Keyboard);
             return true;
         }
         let entries: Vec<ExplorerEntry> = selected.into_iter().map(|(_, e)| e).collect();
@@ -2410,7 +2396,7 @@ impl ExplorerPanel {
         {
             return false;
         }
-        self.popup_multi_item_popover(&entries, &rect, true);
+        self.popup_multi_item_popover(&entries, &rect, true, crate::ui::PopoverOpenMode::Keyboard);
         true
     }
 
@@ -2585,7 +2571,13 @@ impl ExplorerPanel {
         sync_cut_row_styles_for(&self.list_view, &self.clipboard);
     }
 
-    fn popup_item_popover(&self, entry: &ExplorerEntry, rect: &gdk::Rectangle, delete_armed: bool) {
+    fn popup_item_popover(
+        &self,
+        entry: &ExplorerEntry,
+        rect: &gdk::Rectangle,
+        delete_armed: bool,
+        open_mode: crate::ui::PopoverOpenMode,
+    ) {
         let trash_entry = self.trash_store.entry_for_path(&entry.path);
         let in_trash = trash_entry.is_some() || self.trash_store.is_inside_trash(&entry.path);
 
@@ -2828,7 +2820,7 @@ impl ExplorerPanel {
             }
         }
 
-        self.show_context_popover(&content, rect, focus_delete_btn);
+        self.show_context_popover(&content, rect, open_mode, focus_delete_btn);
     }
 
     fn popup_multi_item_popover(
@@ -2836,6 +2828,7 @@ impl ExplorerPanel {
         entries: &[ExplorerEntry],
         rect: &gdk::Rectangle,
         delete_armed: bool,
+        open_mode: crate::ui::PopoverOpenMode,
     ) {
         let pruned = explorer::prune_nested_entries(entries);
         if pruned.is_empty() {
@@ -3008,10 +3001,15 @@ impl ExplorerPanel {
             }
         }
 
-        self.show_context_popover(&content, rect, focus_delete_btn);
+        self.show_context_popover(&content, rect, open_mode, focus_delete_btn);
     }
 
-    fn popup_empty_popover(&self, root: &Path, rect: &gdk::Rectangle) -> bool {
+    fn popup_empty_popover(
+        &self,
+        root: &Path,
+        rect: &gdk::Rectangle,
+        open_mode: crate::ui::PopoverOpenMode,
+    ) -> bool {
         let in_trash = self.trash_store.is_inside_trash(root);
         let has_expanded = !self.expanded_directories().is_empty();
         if in_trash && !has_expanded {
@@ -3093,7 +3091,7 @@ impl ExplorerPanel {
             *self.last_delete_button.borrow_mut() = None;
         }
 
-        self.show_context_popover(&content, rect, None);
+        self.show_context_popover(&content, rect, open_mode, None);
         true
     }
 
@@ -3101,17 +3099,14 @@ impl ExplorerPanel {
         &self,
         content: &gtk::Box,
         rect: &gdk::Rectangle,
+        open_mode: crate::ui::PopoverOpenMode,
         initial_action: Option<gtk::Button>,
     ) {
         self.item_popover_action_chosen.set(false);
         self.item_popover.set_child(Some(content));
         self.item_popover.set_pointing_to(Some(rect));
-        self.item_popover.popup();
-        if let Some(button) =
-            initial_action.or_else(|| enabled_menu_actions(content.upcast_ref()).next())
-        {
-            focus_menu_action(&button);
-        }
+        let initial_widget = initial_action.map(|button| button.upcast::<gtk::Widget>());
+        crate::ui::popup_menu_popover(&self.item_popover, open_mode, initial_widget.as_ref());
     }
 
     #[cfg(test)]
@@ -3250,20 +3245,6 @@ fn row_bounds_in_scroller(
         }
     }
     None
-}
-
-fn enabled_menu_actions(content: &gtk::Widget) -> impl Iterator<Item = gtk::Button> {
-    std::iter::successors(content.first_child(), gtk::Widget::next_sibling)
-        .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
-        .filter(|button| button.is_visible() && button.is_sensitive() && button.is_focusable())
-}
-
-fn focus_menu_action(button: &gtk::Button) {
-    if button.grab_focus()
-        && let Some(window) = button.root().and_downcast::<gtk::Window>()
-    {
-        window.set_focus_visible(true);
-    }
 }
 
 fn popover_action_button(text: &str) -> gtk::Button {

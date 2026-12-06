@@ -14,8 +14,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- The Folder Sidebar context menu shows keyboard focus when opened and supports
-  **Up**/**Down** navigation through its enabled actions.
+- The Folder Sidebar and tab header context menus follow the shared popover
+  keyboard navigation convention (**Up**/**Down** with wraparound,
+  **Home**/**End**, **Enter**/**Space**, **Esc**), showing the initial focus
+  outline only when opened from the keyboard and keeping it hidden on
+  right-click until a navigation key is pressed.
 - Review Changes leaves navigation keys to the Folder Sidebar when its file tree
   has focus.
 
