@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::fsutil::{atomic_write_if_changed, data_home, read_utf8_limited};
+use super::fsutil::{ReadError, atomic_write, data_home, read_utf8_limited};
 use super::scripts::SandboxDefault;
 
 /// Refuse unexpectedly large state files.
@@ -232,9 +232,10 @@ impl ScriptStateStore {
         let Some(path) = &self.path else {
             return ScriptDialogState::default();
         };
-        read_utf8_limited(path, MAX_STATE_BYTES)
-            .map(|text| parse(&text))
-            .unwrap_or_default()
+        read_state(path)
+            .ok()
+            .flatten()
+            .map_or_else(ScriptDialogState::default, |text| parse(&text))
     }
 
     /// Persist `state`. Write failures are ignored because script parameter
@@ -248,13 +249,35 @@ impl ScriptStateStore {
         let Some(path) = &self.path else {
             return Ok(());
         };
+        // A failed load must not turn an existing state file into empty state
+        // and allow a subsequent draft or preset write to replace it.
+        let existing = read_state(path).map_err(|err| {
+            std::io::Error::other(format!("Cannot read existing script state at {}: {err}. Back up or recover this file before saving.", path.display()))
+        })?;
         if state.is_empty() {
             return match fs::remove_file(path) {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 result => result,
             };
         }
-        atomic_write_if_changed(path, &render(state), true).map(|_| ())
+        let text = render(state);
+        if text.len() as u64 > MAX_STATE_BYTES {
+            return Err(std::io::Error::other(
+                "Script state would exceed 1 MiB. Shorten your draft or remove unused presets.",
+            ));
+        }
+        if existing.as_deref() == Some(&text) {
+            return Ok(());
+        }
+        atomic_write(path, &text, true)
+    }
+}
+
+fn read_state(path: &Path) -> Result<Option<String>, ReadError> {
+    match read_utf8_limited(path, MAX_STATE_BYTES) {
+        Ok(text) => Ok(Some(text)),
+        Err(ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
@@ -793,9 +816,26 @@ exclude.paths = *.tmp
         store.save(&ScriptDialogState::default());
         assert!(!path.exists());
 
-        // Oversized files are ignored safely.
-        fs::write(&path, format!("# {}\n", "x".repeat(1100 * 1024))).unwrap();
+        // A failed load cannot overwrite or clear the user's original file.
+        let oversized = format!("# {}\n", "x".repeat(1100 * 1024));
+        fs::write(&path, &oversized).unwrap();
         assert_eq!(store.load(), ScriptDialogState::default());
+        assert!(store.try_save(&state).is_err());
+        assert!(store.try_save(&ScriptDialogState::default()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), oversized);
+
+        fs::remove_file(&path).unwrap();
+        store.try_save(&state).unwrap();
+        let original = fs::read_to_string(&path).unwrap();
+        let mut large = ScriptParams::default();
+        large
+            .fields
+            .insert("q".into(), SavedFieldValue::Text(oversized));
+        state
+            .save_preset(PathBuf::from("/tmp/a.py"), "Large", large)
+            .unwrap();
+        assert!(store.try_save(&state).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
         let _ = fs::remove_dir_all(dir);
     }

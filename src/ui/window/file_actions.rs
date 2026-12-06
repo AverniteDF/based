@@ -370,18 +370,22 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn persist_for(&self, tab: &DocumentTab, path: Option<&Path>) -> Result<(), String> {
+    pub(super) fn persist_for(
+        &self,
+        tab: &DocumentTab,
+        destination: Option<&fsutil::SaveTarget>,
+    ) -> Result<(), String> {
         let text = tab.current_text();
         let mut doc = tab.doc.borrow_mut();
-        let result = match path {
-            Some(path) => doc.save_as(path, text),
+        let result = match destination {
+            Some(destination) => doc.save_to(destination, text),
             None => doc.save_live(text),
         };
         match result {
             Ok(()) => {
                 drop(doc);
                 tab.break_editor_group();
-                if path.is_some()
+                if destination.is_some()
                     && let Some(saved) = tab.path_for_snapshot()
                 {
                     self.recent.record(&saved);
@@ -531,34 +535,43 @@ impl AppWindow {
         let this = self.clone();
         let tab = tab.clone();
         crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
-            let Some(path) = result else {
+            let Some(destination) = result else {
                 this.cancel_pending_close(then.as_ref());
                 tab.editor_view.grab_focus();
                 return;
             };
-            this.save_as_path_for(&tab, &path, then);
+            this.save_as_destination_for(&tab, &destination, then);
         });
     }
 
+    #[cfg(test)]
     pub(super) fn save_as_path_for(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         path: &Path,
         then: Option<PendingAction>,
     ) {
+        let destination = fsutil::SaveTarget::observe(path).unwrap();
+        self.save_as_destination_for(tab, &destination, then);
+    }
+
+    fn save_as_destination_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        destination: &fsutil::SaveTarget,
+        then: Option<PendingAction>,
+    ) {
         if tab.diff_active() {
             return;
         }
 
-        let canonical = match fsutil::canonical_target(path) {
-            Ok(canonical) => canonical,
-            Err(err) => {
-                self.cancel_pending_close(then.as_ref());
-                self.show_error("Could not save", &err.to_string());
-                return;
-            }
-        };
-        if self.is_scratchpad_storage(&canonical) {
+        if let Err(err) = destination.verify() {
+            self.cancel_pending_close(then.as_ref());
+            self.show_error("Could not save", &err.to_string());
+            return;
+        }
+        let canonical = destination.path();
+        if self.is_scratchpad_storage(canonical) {
             self.cancel_pending_close(then.as_ref());
             self.show_error(
                 "Could not save",
@@ -566,7 +579,7 @@ impl AppWindow {
             );
             return;
         }
-        if let Some(owner) = self.tab_for_canonical_path(&canonical)
+        if let Some(owner) = self.tab_for_canonical_path(canonical)
             && !Rc::ptr_eq(&owner, tab)
         {
             self.cancel_pending_close(then.as_ref());
@@ -578,9 +591,9 @@ impl AppWindow {
         }
 
         if tab.scratchpad.get().is_some() {
-            match Document::new().save_as(&canonical, tab.current_text()) {
+            match Document::new().save_to(destination, tab.current_text()) {
                 Ok(()) => {
-                    self.refresh_explorer_if_affected(None, Some(&canonical));
+                    self.refresh_explorer_if_affected(None, Some(canonical));
                     self.refresh_explorer_diffs();
                     self.toast(ToastKind::Success, "Saved a copy");
                 }
@@ -590,11 +603,11 @@ impl AppWindow {
         }
 
         let previous = tab.path_for_snapshot();
-        if previous.as_deref() == Some(canonical.as_path()) {
+        if previous.as_deref() == Some(canonical) {
             self.save_then_for(tab, then);
             return;
         }
-        match self.persist_for(tab, Some(path)) {
+        match self.persist_for(tab, Some(destination)) {
             Ok(()) => {
                 *tab.untitled_name.borrow_mut() = None;
                 self.refresh_explorer_if_affected(
@@ -985,7 +998,7 @@ impl AppWindow {
                 .context_folders(self.chooser_context_folders());
 
         let entry = entry.clone();
-        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             if let Some(path) = result {
                 entry.set_text(&path.display().to_string());
                 entry.set_position(-1);

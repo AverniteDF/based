@@ -33,9 +33,87 @@ pub fn atomic_write(path: &Path, contents: &str, create_parent: bool) -> io::Res
 }
 
 #[derive(Clone, Copy)]
-enum WriteMode {
+enum WriteMode<'a> {
     Ordinary,
     Private { replace: bool },
+    SaveAs(&'a SaveTarget),
+}
+
+/// The destination observed before a Save As overwrite prompt is shown.
+#[derive(Debug)]
+pub struct SaveTarget {
+    requested: PathBuf,
+    path: PathBuf,
+    existing: Option<FileVersion>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FileVersion {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl SaveTarget {
+    pub fn observe(requested: &Path) -> io::Result<Self> {
+        let path = match fs::symlink_metadata(requested) {
+            Ok(_) => fs::canonicalize(requested)?,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => canonical_target(requested)?,
+            Err(err) => return Err(err),
+        };
+        let existing = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Some(FileVersion::of(&meta)),
+            Ok(_) => return Err(io::Error::other("The destination is not a regular file.")),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        Ok(Self {
+            requested: requested.to_path_buf(),
+            path,
+            existing,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn exists(&self) -> bool {
+        self.existing.is_some()
+    }
+
+    pub fn verify(&self) -> io::Result<()> {
+        if Self::observe(&self.requested)
+            .is_ok_and(|current| current.path == self.path && current.existing == self.existing)
+        {
+            Ok(())
+        } else {
+            Err(Self::changed())
+        }
+    }
+
+    fn changed() -> io::Error {
+        io::Error::other("The destination changed. Choose it again before saving.")
+    }
+
+    pub fn write(&self, contents: &str) -> io::Result<()> {
+        self.verify()?;
+        replace(&self.path, contents.as_bytes(), WriteMode::SaveAs(self))
+    }
+}
+
+impl FileVersion {
+    fn of(meta: &fs::Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            length: meta.len(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
 }
 
 /// Atomically write private text without a direct-write fallback.
@@ -78,10 +156,12 @@ pub(super) fn create_private_directory(root: &Path) -> io::Result<fs::File> {
     Ok(directory)
 }
 
-fn replace(path: &Path, contents: &[u8], mode: WriteMode) -> io::Result<()> {
+fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<()> {
     let parent = parent_dir(path).unwrap_or_else(|| Path::new("."));
     let existing_permissions = match mode {
-        WriteMode::Ordinary => fs::metadata(path).ok().map(|meta| meta.permissions()),
+        WriteMode::Ordinary | WriteMode::SaveAs(_) => {
+            fs::metadata(path).ok().map(|meta| meta.permissions())
+        }
         WriteMode::Private { .. } => None,
     };
 
@@ -139,6 +219,19 @@ fn replace(path: &Path, contents: &[u8], mode: WriteMode) -> io::Result<()> {
 
         let renamed = match mode {
             WriteMode::Private { replace: false } => rename_noreplace(&temp_path, path),
+            WriteMode::SaveAs(target) => target.verify().and_then(|()| {
+                if target.exists() {
+                    fs::rename(&temp_path, path)
+                } else {
+                    rename_noreplace(&temp_path, path).map_err(|err| {
+                        if err.kind() == io::ErrorKind::AlreadyExists {
+                            SaveTarget::changed()
+                        } else {
+                            err
+                        }
+                    })
+                }
+            }),
             _ => fs::rename(&temp_path, path),
         };
         match renamed {
@@ -164,14 +257,21 @@ fn replace(path: &Path, contents: &[u8], mode: WriteMode) -> io::Result<()> {
     let Some(rename_error) = last_rename_error else {
         return Err(io::Error::other("atomic write failed without an error"));
     };
-    if !matches!(mode, WriteMode::Ordinary) || !may_fall_back_to_direct_write(&rename_error) {
+    if !may_fall_back_to_direct_write(&rename_error) {
         return Err(rename_error);
     }
 
     // The temporary file was written successfully and the rename was rejected
     // by the mount. A direct write is not atomic, but it is the only option for
     // those filesystems. Any failure is reported as a normal write failure.
-    direct_write(path, contents)?;
+    match mode {
+        WriteMode::Ordinary => direct_write(path, contents, None)?,
+        WriteMode::SaveAs(target) if target.exists() => {
+            target.verify()?;
+            direct_write(path, contents, target.existing.as_ref())?;
+        }
+        _ => return Err(rename_error),
+    }
     sync_parent_dir(parent);
     Ok(())
 }
@@ -213,18 +313,22 @@ fn sync_parent_dir(parent: &Path) {
     let _ = fs::File::open(parent).and_then(|directory| directory.sync_all());
 }
 
-fn direct_write(path: &Path, contents: &[u8]) -> io::Result<()> {
+fn direct_write(path: &Path, contents: &[u8], expected: Option<&FileVersion>) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create(true)
+        .create(expected.is_none())
         .truncate(false)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
+    }
+    if expected.is_some_and(|expected| *expected != FileVersion::of(&metadata)) {
+        return Err(SaveTarget::changed());
     }
     file.set_len(0)?;
     file.write_all(contents)?;
@@ -625,6 +729,37 @@ mod tests {
         assert!(atomic_write_if_changed(&path, "two", true).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn save_target_requires_a_fresh_choice_when_the_destination_changes() {
+        use std::os::unix::fs::symlink;
+
+        let dir = test_dir("save-target");
+        let path = dir.join("document");
+        let new = SaveTarget::observe(&path).unwrap();
+        fs::write(&path, "created elsewhere").unwrap();
+        assert!(new.write("draft").is_err());
+
+        let approved = SaveTarget::observe(&path).unwrap();
+        fs::write(&path, "edited elsewhere").unwrap();
+        assert!(approved.write("draft").is_err());
+
+        let other = dir.join("other");
+        let alias = dir.join("alias");
+        fs::write(&other, "other document").unwrap();
+        symlink(&path, &alias).unwrap();
+        let approved = SaveTarget::observe(&alias).unwrap();
+        fs::remove_file(&alias).unwrap();
+        symlink(&other, &alias).unwrap();
+        assert!(approved.write("draft").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "edited elsewhere");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "other document");
+
+        SaveTarget::observe(&alias).unwrap().write("draft").unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), "draft");
+        assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

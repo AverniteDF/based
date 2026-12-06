@@ -146,6 +146,22 @@ impl AppWindow {
         fsutil::canonical_target(&self.scratchpad_root)
             .is_ok_and(|root| canonical.starts_with(root))
     }
+
+    /// Compare the directory entry itself, so moving an alias outside storage
+    /// is allowed but moving the storage directory or an ancestor is refused.
+    pub(super) fn affects_scratchpad_storage(&self, path: &Path) -> bool {
+        let root = fsutil::canonical_target(&self.scratchpad_root)
+            .unwrap_or_else(|_| self.scratchpad_root.clone());
+        let entry = path
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(path.file_name())
+            .map_or_else(|| path.to_path_buf(), |(parent, name)| parent.join(name));
+        entry.starts_with(&root)
+            || root.starts_with(&entry)
+            || entry.starts_with(&self.scratchpad_root)
+            || self.scratchpad_root.starts_with(&entry)
+    }
 }
 
 impl DocumentTab {

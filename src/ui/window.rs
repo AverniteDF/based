@@ -2377,7 +2377,11 @@ impl AppWindow {
 
     #[cfg(test)]
     fn persist(&self, path: Option<&Path>) -> Result<(), String> {
-        self.persist_for(&self.active_tab(), path)
+        let destination = path
+            .map(crate::core::fsutil::SaveTarget::observe)
+            .transpose()
+            .map_err(|err| err.to_string())?;
+        self.persist_for(&self.active_tab(), destination.as_ref())
     }
 
     #[cfg(test)]

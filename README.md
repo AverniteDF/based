@@ -106,7 +106,9 @@ cargo run --release -- /path/to/folder /path/to/notes.md
   it in the sidebar.
 - **Ctrl+S** saves. **Ctrl+Shift+S** saves as, except while the active tab is in
   Diff Mode.
-- Click **Review Changes (F5)** to compare the active tab against its baseline.
+- Save a file and click **Create Baseline** to capture its starting point.
+  After editing, press **F5** or click **Review Changes (F5)** to compare with
+  that baseline. **Accept** stages a change; **Confirm** saves it to the baseline.
 - **Ctrl+W** closes the active tab (closing the last tab opens a fresh empty
   untitled tab). **Ctrl+Q** quits, stepping sequentially through any dirty tabs
   or tabs with uncommitted accepted review changes.

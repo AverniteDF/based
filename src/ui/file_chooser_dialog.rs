@@ -21,6 +21,7 @@ use crate::core::file_chooser::{
     self, ChooserEntry, ChooserListing, ChooserPrefs, ChooserSortColumn, LocationTarget,
     NavHistory, PlaceGroup, PlaceItem,
 };
+use crate::core::fsutil::SaveTarget;
 use crate::core::recent::RecentDocuments;
 use crate::core::trash::SortDirection;
 use crate::ui::{dialogs, display_path, format_local_time, toast};
@@ -32,7 +33,12 @@ const SIDEBAR_WIDTH: i32 = 188;
 const SIZE_COL_WIDTH: i32 = 88;
 const MODIFIED_COL_WIDTH: i32 = 136;
 
-type DoneCallback = Box<dyn FnOnce(Option<Vec<PathBuf>>)>;
+enum Choice {
+    Paths(Vec<PathBuf>),
+    Save(SaveTarget),
+}
+
+type DoneCallback = Box<dyn FnOnce(Option<Choice>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChooserMode {
@@ -150,6 +156,19 @@ pub fn choose(
     request: ChooserRequest,
     on_done: impl FnOnce(Option<Vec<PathBuf>>) + 'static,
 ) -> adw::Dialog {
+    present(parent, request, move |result| {
+        on_done(result.and_then(|choice| match choice {
+            Choice::Paths(paths) => Some(paths),
+            Choice::Save(_) => None,
+        }));
+    })
+}
+
+fn present(
+    parent: &impl IsA<gtk::Widget>,
+    request: ChooserRequest,
+    on_done: impl FnOnce(Option<Choice>) + 'static,
+) -> adw::Dialog {
     let state = ChooserState::new(request, Box::new(on_done));
     state.wire();
     state.start_initial_load();
@@ -188,10 +207,13 @@ pub fn choose_folder(
 pub fn choose_save(
     parent: &impl IsA<gtk::Widget>,
     request: ChooserRequest,
-    on_done: impl FnOnce(Option<PathBuf>) + 'static,
+    on_done: impl FnOnce(Option<SaveTarget>) + 'static,
 ) -> adw::Dialog {
-    choose(parent, request, move |res| {
-        on_done(res.and_then(|mut v| v.drain(..).next()));
+    present(parent, request, move |result| {
+        on_done(result.and_then(|choice| match choice {
+            Choice::Save(target) => Some(target),
+            Choice::Paths(_) => None,
+        }));
     })
 }
 
@@ -1449,7 +1471,21 @@ impl ChooserState {
             self.load_directory(target, true);
             return;
         }
-        if confirm_overwrite && target.exists() {
+        if !confirm_overwrite {
+            self.finish_with(vec![target]);
+            return;
+        }
+        let destination = match SaveTarget::observe(&target) {
+            Ok(destination) => destination,
+            Err(err) => {
+                self.toasts.add_toast(toast::new(
+                    toast::ToastKind::Warning,
+                    &format!("Could not select save destination: {err}"),
+                ));
+                return;
+            }
+        };
+        if destination.exists() {
             let name = target
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -1472,13 +1508,18 @@ impl ChooserState {
                     if response == "replace"
                         && let Some(this) = weak.upgrade()
                     {
-                        this.finish_with(vec![target]);
+                        match destination.verify() {
+                            Ok(()) => this.finish_choice(Choice::Save(destination)),
+                            Err(err) => this
+                                .toasts
+                                .add_toast(toast::new(toast::ToastKind::Warning, &err.to_string())),
+                        }
                     }
                 },
             );
             return;
         }
-        self.finish_with(vec![target]);
+        self.finish_choice(Choice::Save(destination));
     }
 
     fn prompt_new_folder(self: &Rc<Self>) {
@@ -1544,8 +1585,12 @@ impl ChooserState {
     }
 
     fn finish_with(&self, paths: Vec<PathBuf>) {
+        self.finish_choice(Choice::Paths(paths));
+    }
+
+    fn finish_choice(&self, choice: Choice) {
         if let Some(cb) = self.on_done.borrow_mut().take() {
-            cb(Some(paths));
+            cb(Some(choice));
         }
         self.dialog.close();
     }

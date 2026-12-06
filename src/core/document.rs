@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use super::MAX_OPEN_BYTES;
 use super::fsutil::{
-    ReadError, atomic_write, canonical_target, file_mtime, read_utf8_limited_with_mtime,
+    ReadError, SaveTarget, atomic_write, file_mtime, read_utf8_limited_with_mtime,
 };
 use super::textstats::{LineEnding, detect_line_ending};
 
@@ -100,16 +100,20 @@ impl Document {
         Ok(())
     }
 
-    /// Save the draft to a new path, then canonicalize it. Existing symlinks
-    /// are resolved so future writes replace the target rather than the link.
-    pub fn save_as(&mut self, path: &Path, text: String) -> io::Result<()> {
+    /// Save to the destination observed and approved by the caller.
+    pub fn save_to(&mut self, destination: &SaveTarget, text: String) -> io::Result<()> {
         ensure_save_size(&text)?;
-        let canonical = canonical_target(path)?;
-        atomic_write(&canonical, &text, false)?;
+        destination.write(&text)?;
+        let canonical = destination.path().to_path_buf();
         self.path = Some(canonical.clone());
         self.record_saved_text(text);
         self.last_mtime = file_mtime(&canonical).ok();
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn save_as(&mut self, path: &Path, text: String) -> io::Result<()> {
+        self.save_to(&SaveTarget::observe(path)?, text)
     }
 
     /// Rename the file on disk to `new_path` and point the document at it.

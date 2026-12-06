@@ -252,9 +252,13 @@ if [[ -d "$PROJECT_DIR/examples/presets" && -d "$SCRIPTS_DIR" ]]; then
       fi
     done
 
-    if (( added )); then
+    # Keep installer-seeded state within the Run Script reader's 1 MiB limit.
+    if (( added )) && (( $(wc -c < "$tmp_state") <= 1024 * 1024 )); then
       mv "$tmp_state" "$SCRIPT_STATE_FILE"
     else
+      if (( added )); then
+        echo "warning: skipped example presets because script state would exceed 1 MiB." >&2
+      fi
       rm -f "$tmp_state"
     fi
   fi

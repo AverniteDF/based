@@ -119,7 +119,7 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   navigation exits checkmark mode)
   for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
-  two-click armed **Delete** / **Delete Permanently** (nested descendants of a
+   two-click armed **Move to Trash** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing
   **Enter** or **Space** opens a file (or all selected files when multiple files
   are selected) in tabs (or focuses existing tabs) while keeping keyboard focus
@@ -136,14 +136,14 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   manager)
   onto the tab bar or editor area opens them in tabs (or focuses existing
   tabs). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
-  **Paste** (when
-  an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
-  **Copy full path**, and a **Delete** row requiring
-  two clicks (arming red on the first click, moving to Trash on the second).
+   **Paste** (when
+   an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
+   **Copy full path**, and **Move to Trash (deletes any baselines)**, which
+   arms on the first click and moves the live item to Trash on the second.
   Right-clicking inside a multi-selection keeps the selection and shows
   multi-item actions (**Open** when all selected items are files, **Cut**,
-  **Copy**, **Restore** in Trash, and armed **Delete N items** / **Delete N
-  items permanently**).
+   **Copy**, **Restore** in Trash, and armed **Move N items to Trash (deletes
+   any baselines)** / **Delete N items permanently**).
   Right-clicking a folder adds **Open as Root**, **Open in Terminal**,
   **Find in Folder…**, **New File…**, and **New Folder…**. **Open in Terminal**
   uses the clicked folder. Right-clicking empty space in the list opens a
@@ -153,7 +153,7 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
   pending Cut, **F2** renames a single selected item, the **Menu** key (or
   **Shift+F10**) opens the context popover for the current selection, and
-  **Delete** opens the popover with the **Delete** button already armed and
+   **Delete** opens the popover with its Trash or permanent-delete action already armed and
   focused. Dismissing the sidebar context popover returns focus to the sidebar
   list. Renaming
    or moving a file or folder carries along its baseline(s) and updates any open
@@ -162,8 +162,10 @@ Look for the bold blue **B** icon in your desktop's app launcher.
    that can move still do so; failures are listed in **Could not move some items**.
    Moving an item to Trash deletes its associated baseline(s) and closes
   clean tabs for it automatically while keeping dirty tabs open (blocked while
-  an affected tab is in Diff Mode). When a folder is open in the Folder Sidebar,
-  **Find in Files…** defaults to that folder.
+   an affected tab is in Diff Mode). Restoring a file does not restore its
+   baseline. Based's scratchpad backing files and their parent directories
+   cannot be moved or trashed from the sidebar; use **Save a Copy…** to export
+   a scratchpad. **Find in Folder…** always starts in the clicked folder.
 
 ## Scratchpads
 
@@ -255,7 +257,9 @@ notes for details and workarounds.
   recent folders), and sortable **Name**, **Size**, and **Modified** columns.
   Sort column, sort direction, and **Show Hidden Files** are persisted in
   `$XDG_DATA_HOME/based/file-chooser`. Save As asks **Replace Existing File?**
-  before overwriting an existing file.
+   before overwriting an existing file. Based rechecks the destination before
+   writing and asks you to choose it again if it detects a change. Saving to a
+   new path requires a filesystem that supports publishing without replacement.
 - **Copy Selected Text** (copy icon immediately right of Open File) copies the
   editor selection, or the selection in the last-focused visible Diff Mode or
   inspection pane, through the clipboard API. It omits display-only diff markers
@@ -350,12 +354,14 @@ notes for details and workarounds.
   either field. Replace is disabled for read-only documents and in Diff Mode; Find
   remains available for read-only documents and is disabled in Diff Mode.
 - **Find in Files…** (**Ctrl+Shift+F**, main menu) opens a dialog to search
-  UTF-8 text files in a folder (defaulting to the current document's folder,
-  or your home directory for untitled windows). The **Recursive** checkbox
+   UTF-8 text files in a folder. On first use it starts in the Folder Sidebar
+   root if set, otherwise the current document's folder, then your home
+   directory. The **Recursive** checkbox
   at the end of the filters row, below **Browse…**, is checked by default and
   has the tooltip **Include subfolders**. Uncheck it to search only files directly in the
   selected folder the next time you click **Search**. Input fields and toggles
-  are remembered when the dialog is closed and reopened during the session.
+   are remembered when the dialog is closed and reopened during the session.
+   **Find in Folder…** overrides the remembered folder and keeps other options.
   A short single-line selection in the editor pre-populates the query.
   Toggle **Aa** (Match Case) or **W** (Whole Word), and optionally
   narrow results with comma-separated **Files** (for example `*.rs, *.md`) and
@@ -366,11 +372,15 @@ notes for details and workarounds.
   file's match count beside its name. Queries are limited to 16 KiB. For files
   open with unsaved changes, a copy of the in-memory text taken at search start
   is used instead of the disk file (marked `unsaved` beside the match count).
-  Searches run asynchronously and can be stopped with **Cancel**. Each
-  matching line appears once, with a bounded preview that shows tabs as `→`.
-  Clicking a bold line number cycles and centers that line's matches.
-  Clicking the preview opens or raises the file and checks the highlighted
-  match at its original line and column, using the original search options.
+   Searches run asynchronously and can be stopped with **Cancel**. A root
+   folder that cannot be read produces **Search failed**. The results summary
+   counts unreadable or unavailable entries skipped during the search; if
+   there are no matches and some entries were skipped, it shows **Search
+   Incomplete**. Each matching line appears once, with a bounded preview that
+   shows tabs as `→`. Click a bold line number to cycle and center that line's
+   matches, or click the preview to open or raise the file. Both controls
+   also accept Tab followed by Space or Enter. Based checks the highlighted
+   match at its original line and column, using the original search options.
   If it no longer matches, the selection is left alone. The toast says
   **Aborted stale search** and the Find in Files status bar says **This match
   is out of date. Search again to refresh results.** If the target is in Diff
@@ -518,7 +528,7 @@ notes for details and workarounds.
   in Markdown Preview by default.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
   subtitle. Click the blue version pill to copy the version number.
-  Below it are a short description, the release date, the copyright
+   Below it are a short description, the release date (or **Unreleased build**), the copyright
   line and the no-warranty / MIT License notice.
 - **Plain-text rendering.** Every file is shown as plain text. No language is
   attached to the editor or Diff Mode buffers, so Markdown headings, emphasis,

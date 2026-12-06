@@ -201,6 +201,7 @@ impl AppWindow {
         find_in_files_dialog::present(
             &self.window,
             folder,
+            false,
             query,
             super::dirty_open_buffers,
             move |path, jump| {
@@ -211,6 +212,16 @@ impl AppWindow {
     }
 
     pub(super) fn copy_explorer_entries(&self, sources: &[PathBuf], dest_dir: &Path) {
+        if dest_dir
+            .canonicalize()
+            .is_ok_and(|dir| self.is_scratchpad_storage(&dir))
+        {
+            self.show_error(
+                "Could not copy items",
+                &RenameError::ScratchpadDestination.to_string(),
+            );
+            return;
+        }
         if sources.len() == 1 {
             self.copy_explorer_entry(&sources[0], dest_dir);
             return;
@@ -304,7 +315,10 @@ impl AppWindow {
     }
 
     pub(super) fn create_explorer_file(self: &Rc<Self>, parent_dir: &Path, input: &str) {
-        match explorer::create_file(parent_dir, input) {
+        let result = self
+            .check_explorer_create(parent_dir, input)
+            .and_then(|()| explorer::create_file(parent_dir, input));
+        match result {
             Ok(path) => {
                 self.explorer.refresh_and_expand(parent_dir);
                 self.open_path_in_tab(&path, false);
@@ -314,7 +328,10 @@ impl AppWindow {
     }
 
     pub(super) fn create_explorer_folder(&self, parent_dir: &Path, input: &str) {
-        match explorer::create_folder(parent_dir, input) {
+        let result = self
+            .check_explorer_create(parent_dir, input)
+            .and_then(|()| explorer::create_folder(parent_dir, input));
+        match result {
             Ok(path) => {
                 self.explorer.refresh_and_expand(parent_dir);
                 let name = path
@@ -325,6 +342,15 @@ impl AppWindow {
             }
             Err(err) => self.show_error("Could not create folder", &err),
         }
+    }
+
+    fn check_explorer_create(&self, parent: &Path, input: &str) -> Result<(), String> {
+        let name = explorer::validate_new_entry_name(input)?;
+        let parent = parent.canonicalize().map_err(|err| err.to_string())?;
+        if self.is_scratchpad_storage(&parent.join(name)) {
+            return Err(RenameError::ScratchpadDestination.to_string());
+        }
+        Ok(())
     }
 
     fn show_rename_explorer_file(self: &Rc<Self>, path: PathBuf) {
@@ -407,7 +433,7 @@ impl AppWindow {
                 .context_folders(self.chooser_context_folders());
 
         let entry = entry.clone();
-        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             if let Some(path) = result {
                 entry.set_text(&path.display().to_string());
                 entry.set_position(-1);
@@ -534,6 +560,9 @@ impl AppWindow {
         plan: &MovePlan,
         record_recent: bool,
     ) -> Result<Vec<(PathBuf, io::Error)>, RenameError> {
+        if self.affects_scratchpad_storage(&plan.source) {
+            return Err(RenameError::ScratchpadSource);
+        }
         if self.is_scratchpad_storage(&plan.destination) {
             return Err(RenameError::ScratchpadDestination);
         }
@@ -656,7 +685,7 @@ impl AppWindow {
         }
         if pruned.len() == 1 {
             let entry = &pruned[0];
-            self.trash_explorer_entry(&entry.path, entry.is_dir);
+            self.trash_explorer_entry(&entry.path);
             return;
         }
 
@@ -664,7 +693,7 @@ impl AppWindow {
         let mut baseline_errors = 0usize;
         let mut errors = Vec::new();
         for entry in &pruned {
-            match self.trash_single_entry_quiet(&entry.path, entry.is_dir) {
+            match self.trash_single_entry_quiet(&entry.path) {
                 Ok(bl_errs) => {
                     trashed += 1;
                     baseline_errors += bl_errs;
@@ -694,12 +723,16 @@ impl AppWindow {
     /// Move one item to Trash without refreshing or toasting. Returns the
     /// number of baseline removal errors on success, or `Err(None)` if the
     /// path was already missing.
-    fn trash_single_entry_quiet(&self, path: &Path, is_dir: bool) -> Result<usize, Option<String>> {
+    fn trash_single_entry_quiet(&self, path: &Path) -> Result<usize, Option<String>> {
+        if self.affects_scratchpad_storage(path) {
+            return Err(Some(RenameError::ScratchpadSource.to_string()));
+        }
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(None),
             Err(err) => return Err(Some(err.to_string())),
         };
+        let is_dir = meta.is_dir();
         let is_symlink = meta.file_type().is_symlink();
         let canonical = if is_symlink {
             None
@@ -754,80 +787,17 @@ impl AppWindow {
         Ok(baseline_errors)
     }
 
-    pub(super) fn trash_explorer_entry(&self, path: &Path, is_dir: bool) {
-        let meta = match fs::symlink_metadata(path) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                self.explorer.refresh();
-                return;
-            }
-            Err(err) => {
-                self.show_error("Could not move to Trash", &err.to_string());
-                return;
-            }
-        };
-
-        let is_symlink = meta.file_type().is_symlink();
-        let canonical = if is_symlink {
-            None
-        } else {
-            path.canonicalize().ok()
-        };
-
-        let affected_tabs = if let Some(canon) = canonical.as_deref() {
-            if is_dir {
-                self.tabs_under_dir(canon)
-            } else {
-                self.tab_for_canonical_path(canon).into_iter().collect()
-            }
-        } else {
-            Vec::new()
-        };
-
-        if affected_tabs
-            .iter()
-            .any(|tab| tab.diff_active() || tab.has_accepted_diff())
-        {
-            self.show_error(
-                "Could not move to Trash",
-                "Leave Diff Mode on open files before deleting them.",
-            );
-            return;
-        }
-
-        if let Err(err) = gio::File::for_path(path).trash(None::<&gio::Cancellable>) {
-            self.show_error("Could not move to Trash", &err.to_string());
-            return;
-        }
-
-        let mut baseline_errors = 0usize;
-        if let Some(canon) = canonical.as_deref() {
-            if is_dir {
-                let (_, errors) = self.store.delete_baselines_under(canon);
-                baseline_errors = errors.len();
-            } else {
-                match self.store.delete_for_canonical(canon) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                    Err(_) => baseline_errors = 1,
-                }
-            }
-        }
-
-        for tab in affected_tabs {
-            if !tab.flags.dirty.get() {
-                self.close_tab_immediately(&tab);
-            } else {
-                tab.invalidate_baseline_cache();
-                tab.refresh_baseline_differs(&self.store);
-                self.update_title_for(&tab);
-                if self.is_active_tab(&tab) {
-                    self.update_diff_button();
-                }
-            }
-        }
-
+    pub(super) fn trash_explorer_entry(&self, path: &Path) {
+        let result = self.trash_single_entry_quiet(path);
         self.explorer.refresh();
+        let baseline_errors = match result {
+            Ok(count) => count,
+            Err(None) => return,
+            Err(Some(err)) => {
+                self.show_error("Could not move to Trash", &err);
+                return;
+            }
+        };
 
         let name = path
             .file_name()

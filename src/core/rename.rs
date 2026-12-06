@@ -36,6 +36,7 @@ pub enum RenameError {
     IntoSelf,
     OpenDestination,
     ScratchpadDestination,
+    ScratchpadSource,
     ReviewingFile,
     ReviewingFolder,
     Io(io::Error),
@@ -57,6 +58,12 @@ impl fmt::Display for RenameError {
             RenameError::OpenDestination => write!(f, "That file is already open in another tab."),
             RenameError::ScratchpadDestination => {
                 write!(f, "Choose a location outside Based’s scratchpad storage.")
+            }
+            RenameError::ScratchpadSource => {
+                write!(
+                    f,
+                    "Based’s scratchpad storage cannot be moved or deleted here. Use Save a Copy… to export a scratchpad."
+                )
             }
             RenameError::ReviewingFile => {
                 write!(f, "Leave Diff Mode before renaming or moving this file.")

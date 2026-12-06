@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Initial release of **Based**: a single-window, tabbed Linux editor for UTF-8
+  plaintext and Markdown, with literal tabs, per-tab baseline review, and an
+  optional Folder Sidebar.
+
 - `coding-project-report.py` now includes a **UI/UX** focus option to review
   user workflows, discoverability, accessibility, interaction ergonomics, error
   and empty states, and interface/copy consistency.
@@ -374,6 +378,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Save As and Save a Copy protect destinations that appear or change while
+  choosing a path, and report when the destination must be chosen again.
+- Trash uses exact Linux filenames and refuses replacement during restore.
+  Folder Sidebar warns that moving live items to Trash also deletes their
+  baselines, and blocks moves or deletion of scratchpad storage.
+- Find in Folder uses the clicked folder, Find in Files distinguishes incomplete
+  searches, and match previews and line-number cycling work from the keyboard.
+- Run Script reports explicit preset and pin save failures and preserves
+  existing state if a size limit or read error prevents saving.
+
 - Editor and Folder Sidebar moves consistently refuse to replace existing
   destinations or reuse paths owned by another tab, including in batch moves.
 - The Folder Sidebar compares recursive baseline status in the background so
@@ -447,29 +461,3 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   keyboard focus in the sidebar when opening files from it, fixed right-click
   and chevron focus handling, and prevented background auto-refresh polls from
   rebuilding the tree or resetting focus on folder expand/collapse.
-
-## [1.0.0] - 2026-11-25
-
-### Added
-
-- Initial release of **Based** (`io.github.AverniteDF.Based`), a single-window,
-  tabbed Linux desktop editor for UTF-8 plaintext and Markdown with per-tab
-  baseline-comparison Diff Mode.
-- Tabbed document model (`adw::TabBar` + `adw::TabView`) with `Ctrl+N` / `Ctrl+O`
-  opening new tabs (or reusing an untouched empty untitled tab), canonical-path
-  deduplication, `Ctrl+Tab` / `Ctrl+Page_Down` and `Ctrl+Shift+Tab` /
-  `Ctrl+Page_Up` tab navigation, and `Ctrl+W` close-tab handling.
-- Per-tab lazily instantiated Diff Mode (`F5`) with whole-hunk and inline
-  word-level inspection, keeping `New File` and `Open File` enabled while
-  locking `Save As` and `Rename or Move` on reviewing tabs.
-- Sequential tab-by-tab confirmation when quitting (`Ctrl+Q`) or closing the
-  window with dirty tabs or uncommitted accepted review changes.
-- Optional, collapsible folder-scoped File Explorer sidebar (`Ctrl+B` to toggle,
-  `Ctrl+Shift+O` or CLI folder arguments to open) backed by a lazy-loading
-  `gtk::TreeListModel` / `gtk::ListView` with Show Hidden Files, Refresh, and
-  active-tab highlighting.
-- Plain-text editing with no tab characters, undo, Find/Replace, Find in Files
-  (`Ctrl+Shift+F`, defaulting to the open Explorer folder), Run Script (`F6`,
-  `--- based-script ---` / `BASED_*`), indentation & whitespace tools, EOL
-  conversion, atomic saves, private baseline snapshots, and **Based Dark** /
-  **Based Light** plus user theme bundles under `$XDG_DATA_HOME/based/`.

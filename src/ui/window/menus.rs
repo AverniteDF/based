@@ -56,6 +56,7 @@ impl AppWindow {
             find_in_files_dialog::present(
                 &this.window,
                 folder,
+                true,
                 query,
                 super::dirty_open_buffers,
                 move |path, jump| {

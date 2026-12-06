@@ -2290,13 +2290,28 @@ impl DialogState {
             return;
         }
 
-        if let Some(key) = preset_key {
-            let mut state = self.saved_state.borrow_mut();
+        let (kind, message) = if let Some(key) = preset_key {
+            let mut state = self.saved_state.borrow().clone();
             state.presets.remove(key);
             state.pinned.retain(|(path, _)| path != key);
             state.scripts.remove(key);
-            self.active_presets.borrow_mut().remove(key);
-        }
+            match self.state_store.try_save(&state) {
+                Ok(()) => {
+                    *self.saved_state.borrow_mut() = state;
+                    self.active_presets.borrow_mut().remove(key);
+                    (
+                        ToastKind::Info,
+                        "Script moved to Trash and presets deleted".to_string(),
+                    )
+                }
+                Err(err) => (
+                    ToastKind::Error,
+                    format!("Script moved to Trash, but could not save preset changes: {err}"),
+                ),
+            }
+        } else {
+            (ToastKind::Info, "Script moved to Trash".to_string())
+        };
 
         let next = {
             let mut scripts = self.scripts.borrow_mut();
@@ -2313,21 +2328,7 @@ impl DialogState {
         };
         self.rebuild_sidebar(next);
         (self.on_pins_changed)();
-        let message = if preset_key.is_none() {
-            "Script moved to Trash"
-        } else {
-            match self.state_store.try_save(&self.saved_state.borrow()) {
-                Ok(()) => "Script moved to Trash and presets deleted",
-                Err(err) => {
-                    self.toasts.add_toast(toast::new(
-                        ToastKind::Error,
-                        &format!("Script moved to Trash, but could not save preset changes: {err}"),
-                    ));
-                    return;
-                }
-            }
-        };
-        self.toasts.add_toast(toast::new(ToastKind::Info, message));
+        self.toasts.add_toast(toast::new(kind, &message));
     }
 
     fn show_empty_state(&self) {
@@ -4597,6 +4598,18 @@ impl DialogState {
         self.state_store.save(&self.saved_state.borrow());
     }
 
+    fn commit_preset_state(&self, state: ScriptDialogState) -> bool {
+        if let Err(err) = self.state_store.try_save(&state) {
+            self.toasts.add_toast(toast::new(
+                ToastKind::Error,
+                &format!("Could not save preset changes: {err}"),
+            ));
+            return false;
+        }
+        *self.saved_state.borrow_mut() = state;
+        true
+    }
+
     fn has_non_default_state(&self) -> bool {
         let Some(script) = self.selected_script() else {
             return false;
@@ -4865,16 +4878,16 @@ impl DialogState {
             return false;
         };
         let display_name = raw_name.trim().to_string();
-        let result = self
-            .saved_state
-            .borrow_mut()
-            .save_preset(key.clone(), raw_name, params);
+        let mut state = self.saved_state.borrow().clone();
+        let result = state.save_preset(key.clone(), raw_name, params);
         match result {
             Ok(replaced) => {
+                if !self.commit_preset_state(state) {
+                    return false;
+                }
                 self.active_presets
                     .borrow_mut()
                     .insert(key, display_name.clone());
-                self.flush_state();
                 let msg = if replaced {
                     format!("Updated preset \"{display_name}\"")
                 } else {
@@ -4927,11 +4940,11 @@ impl DialogState {
             return;
         };
         let key = script_state::canonical_script_key(&script.path);
-        self.saved_state
-            .borrow_mut()
-            .toggle_pin(key, name.to_string());
-        self.flush_state();
-        (self.on_pins_changed)();
+        let mut state = self.saved_state.borrow().clone();
+        state.toggle_pin(key, name.to_string());
+        if self.commit_preset_state(state) {
+            (self.on_pins_changed)();
+        }
     }
 
     fn delete_preset(&self, name: &str) {
@@ -4939,12 +4952,11 @@ impl DialogState {
             return;
         };
         let key = script_state::canonical_script_key(&script.path);
-        let removed = self.saved_state.borrow_mut().delete_preset(&key, name);
-        if removed {
+        let mut state = self.saved_state.borrow().clone();
+        if state.delete_preset(&key, name) && self.commit_preset_state(state) {
             if self.active_presets.borrow().get(&key).map(String::as_str) == Some(name) {
                 self.active_presets.borrow_mut().remove(&key);
             }
-            self.flush_state();
             (self.on_pins_changed)();
             let t = toast::new(ToastKind::Info, &format!("Deleted preset \"{name}\""));
             t.set_timeout(2);

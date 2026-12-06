@@ -1246,7 +1246,7 @@ impl ExplorerPanel {
         content.set_margin_start(8);
         content.set_margin_end(8);
 
-        let armed_btn: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
+        let armed_btn: ArmedTrashButton = Rc::new(RefCell::new(None));
         let filter_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let min_width_floor = Rc::new(Cell::new(TRASH_POPOVER_MIN_WIDTH));
         let mut trash_list_and_groups: Option<(gtk::Box, Rc<TrashSizeGroups>)> = None;
@@ -1435,7 +1435,7 @@ impl ExplorerPanel {
                 let is_armed = armed
                     .borrow()
                     .as_ref()
-                    .is_some_and(|(armed_key, _)| armed_key == "empty-all");
+                    .is_some_and(|(path, _)| path.is_none());
                 if is_armed {
                     armed.borrow_mut().take();
                     on_action(ExplorerAction::TrashEmpty);
@@ -1447,7 +1447,7 @@ impl ExplorerPanel {
                         prev.remove_css_class("error");
                     }
                     btn.add_css_class("error");
-                    *armed.borrow_mut() = Some(("empty-all".to_string(), btn.clone()));
+                    *armed.borrow_mut() = Some((None, btn.clone()));
                 }
             });
             footer.set_end_widget(Some(&empty_btn));
@@ -2729,7 +2729,7 @@ impl ExplorerPanel {
             let delete_text = if trash_entry.is_some() {
                 "Delete Permanently"
             } else {
-                "Delete"
+                "Move to Trash (deletes any baselines)"
             };
             let delete_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             let delete_label = gtk::Label::new(Some(delete_text));
@@ -2917,7 +2917,10 @@ impl ExplorerPanel {
             let delete_text = if all_top_level_trash {
                 format!("Delete {} items permanently", trash_entries.len())
             } else {
-                format!("Delete {} items", pruned.len())
+                format!(
+                    "Move {} items to Trash (deletes any baselines)",
+                    pruned.len()
+                )
             };
             let delete_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             let delete_label = gtk::Label::new(Some(&delete_text));
@@ -4453,11 +4456,14 @@ fn populate_search_rows(panel: &Rc<ExplorerPanel>, state: &Rc<SearchPopoverState
     state.count_label.set_text(&summary);
 }
 
+// A missing path represents the Empty Trash button.
+type ArmedTrashButton = Rc<RefCell<Option<(Option<PathBuf>, gtk::Button)>>>;
+
 fn populate_trash_rows(
     panel: &Rc<ExplorerPanel>,
     list: &gtk::Box,
     size_groups: &TrashSizeGroups,
-    armed_btn: &Rc<RefCell<Option<(String, gtk::Button)>>>,
+    armed_btn: &ArmedTrashButton,
     filter: &str,
 ) {
     if let Some((_, prev)) = armed_btn.borrow_mut().take() {
@@ -4584,7 +4590,7 @@ fn populate_trash_rows(
         delete_btn.set_focus_on_click(false);
         {
             let armed = armed_btn.clone();
-            let key = format!("item:{}", entry.trash_name);
+            let key = Some(entry.trashed_path.clone());
             let on_action = panel.on_action.clone();
             let entry = entry.clone();
             let weak = Rc::downgrade(panel);

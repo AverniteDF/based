@@ -1,11 +1,13 @@
 //! Freedesktop Trash (`$XDG_DATA_HOME/Trash`) listing, restore and permanent
 //! deletion, free of any toolkit types.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use super::fsutil::{data_home, move_file};
+use super::fsutil::{data_home, move_file, rename_noreplace};
 
 #[derive(Debug, Clone)]
 pub struct TrashStore {
@@ -14,7 +16,7 @@ pub struct TrashStore {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashEntry {
-    pub trash_name: String,
+    pub trash_name: OsString,
     pub trashed_path: PathBuf,
     pub info_path: PathBuf,
     pub original_path: Option<PathBuf>,
@@ -28,7 +30,7 @@ impl TrashEntry {
             .as_deref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.trash_name.clone())
+            .unwrap_or_else(|| self.trash_name.to_string_lossy().into_owned())
     }
 }
 
@@ -83,23 +85,10 @@ impl TrashStore {
         if canon_parent != files_dir {
             return None;
         }
-        let trash_name = path.file_name()?.to_string_lossy().into_owned();
+        let trash_name = path.file_name()?.to_os_string();
         let trashed_path = files_dir.join(&trash_name);
         let meta = fs::symlink_metadata(&trashed_path).ok()?;
-        let is_dir = meta.file_type().is_dir();
-        let info_path = self.info_dir().join(format!("{trash_name}.trashinfo"));
-        let (original_path, deletion_date) = fs::read_to_string(&info_path)
-            .ok()
-            .map(|text| parse_trashinfo(&text))
-            .unwrap_or((None, None));
-        Some(TrashEntry {
-            trash_name,
-            trashed_path,
-            info_path,
-            original_path,
-            deletion_date,
-            is_dir,
-        })
+        Some(self.make_entry(trash_name, trashed_path, meta.is_dir()))
     }
 
     /// List entries currently in Trash, sorted newest deletion first.
@@ -108,27 +97,13 @@ impl TrashStore {
         let Ok(read_dir) = fs::read_dir(&files_dir) else {
             return Vec::new();
         };
-        let info_dir = self.info_dir();
         let mut entries = Vec::new();
         for item in read_dir.flatten() {
-            let trash_name = item.file_name().to_string_lossy().into_owned();
             let trashed_path = item.path();
             let is_dir = fs::symlink_metadata(&trashed_path)
                 .map(|m| m.file_type().is_dir())
                 .unwrap_or(false);
-            let info_path = info_dir.join(format!("{trash_name}.trashinfo"));
-            let (original_path, deletion_date) = fs::read_to_string(&info_path)
-                .ok()
-                .map(|text| parse_trashinfo(&text))
-                .unwrap_or((None, None));
-            entries.push(TrashEntry {
-                trash_name,
-                trashed_path,
-                info_path,
-                original_path,
-                deletion_date,
-                is_dir,
-            });
+            entries.push(self.make_entry(item.file_name(), trashed_path, is_dir));
         }
         entries.sort_by(|a, b| {
             b.deletion_date
@@ -136,6 +111,24 @@ impl TrashStore {
                 .then_with(|| a.trash_name.cmp(&b.trash_name))
         });
         entries
+    }
+
+    fn make_entry(&self, trash_name: OsString, trashed_path: PathBuf, is_dir: bool) -> TrashEntry {
+        let mut info_name = trash_name.clone();
+        info_name.push(".trashinfo");
+        let info_path = self.info_dir().join(info_name);
+        let (original_path, deletion_date) = fs::read_to_string(&info_path)
+            .ok()
+            .map(|text| parse_trashinfo(&text))
+            .unwrap_or((None, None));
+        TrashEntry {
+            trash_name,
+            trashed_path,
+            info_path,
+            original_path,
+            deletion_date,
+            is_dir,
+        }
     }
 
     /// Restore `entry` to its recorded original path, refusing to overwrite an
@@ -157,7 +150,7 @@ impl TrashStore {
         let meta = fs::symlink_metadata(&entry.trashed_path)
             .map_err(|err| format!("{}: {err}", entry.trashed_path.display()))?;
         if meta.file_type().is_dir() || meta.file_type().is_symlink() {
-            fs::rename(&entry.trashed_path, original)
+            rename_noreplace(&entry.trashed_path, original)
                 .map_err(|err| format!("Could not restore {}: {err}", original.display()))?;
         } else {
             move_file(&entry.trashed_path, original)
@@ -261,16 +254,7 @@ fn percent_decode_path(input: &str) -> PathBuf {
         out.push(bytes[i]);
         i += 1;
     }
-    #[cfg(unix)]
-    {
-        use std::ffi::OsString;
-        use std::os::unix::ffi::OsStringExt;
-        PathBuf::from(OsString::from_vec(out))
-    }
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(String::from_utf8_lossy(&out).into_owned())
-    }
+    PathBuf::from(OsString::from_vec(out))
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -476,6 +460,47 @@ mod tests {
         assert_eq!(fs::read_to_string(&orig).unwrap(), "hello");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn trash_entries_with_the_same_lossy_name_keep_separate_paths() {
+        let dir = temp_dir("raw-name");
+        let store = TrashStore::at(dir.join("Trash"));
+        let neighbor = store.files_dir().join("note\u{fffd}");
+        let neighbor_original = dir.join("neighbor");
+        seed_trashed_file(
+            &store,
+            "note\u{fffd}",
+            &neighbor_original,
+            "2026-11-26T08:00:00",
+            "neighbor",
+        );
+        let raw = OsString::from_vec(b"note\xff".to_vec());
+        let raw_path = store.files_dir().join(&raw);
+        let mut raw_info_name = raw;
+        raw_info_name.push(".trashinfo");
+        let raw_info = store.info_dir().join(raw_info_name);
+        let original = dir.join("original");
+        fs::write(&raw_path, "raw").unwrap();
+        fs::write(
+            &raw_info,
+            format!("[Trash Info]\nPath={}\n", original.display()),
+        )
+        .unwrap();
+
+        let direct = store.entry_for_path(&raw_path).unwrap();
+        assert_eq!(direct.trashed_path, raw_path);
+        assert_eq!(direct.info_path, raw_info);
+        assert!(store.list().contains(&direct));
+        store.delete_permanently(&direct).unwrap();
+        assert!(!raw_path.exists());
+        assert!(!raw_info.exists());
+        assert_eq!(fs::read_to_string(&neighbor).unwrap(), "neighbor");
+        assert_eq!(
+            store.entry_for_path(&neighbor).unwrap().original_path,
+            Some(neighbor_original)
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]

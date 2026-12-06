@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::MAX_OPEN_BYTES;
-use super::fsutil::read_utf8_limited;
+use super::fsutil::{ReadError, read_utf8_limited};
 use super::textlines;
 
 /// Default maximum number of matches collected before stopping.
@@ -116,6 +116,7 @@ pub struct SearchReport {
     pub total_matches: usize,
     pub files_searched: usize,
     pub files_matched: usize,
+    pub unreadable_entries: usize,
     pub truncated: bool,
     pub cancelled: bool,
 }
@@ -307,12 +308,8 @@ pub fn search(options: &SearchOptions, cancel: &Arc<AtomicBool>) -> Result<Searc
     if options.query.text.len() > MAX_QUERY_BYTES {
         return Err("Search query exceeds the 16 KiB limit.".to_string());
     }
-    if !options.root.is_dir() {
-        return Err(format!(
-            "{} is not an existing folder.",
-            options.root.display()
-        ));
-    }
+    let entries = fs::read_dir(&options.root)
+        .map_err(|err| format!("Could not read folder {}: {err}", options.root.display()))?;
 
     let mut report = SearchReport::default();
     let max_matches = options.max_matches.max(1);
@@ -322,19 +319,12 @@ pub fn search(options: &SearchOptions, cancel: &Arc<AtomicBool>) -> Result<Searc
         options.query.whole_word,
         cancel,
     );
-    walk_dir(
-        &options.root,
-        "",
-        options,
-        max_matches,
-        &mut matcher,
-        &mut report,
-    );
+    walk_dir(entries, "", options, max_matches, &mut matcher, &mut report);
     Ok(report)
 }
 
 fn walk_dir(
-    dir: &Path,
+    entries: fs::ReadDir,
     rel_prefix: &str,
     options: &SearchOptions,
     max_matches: usize,
@@ -349,16 +339,20 @@ fn walk_dir(
         return;
     }
 
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut items: Vec<(String, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (name, entry.path())
-        })
-        .collect();
+    let mut items = Vec::new();
+    for entry in entries {
+        if matcher.cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return;
+        }
+        match entry {
+            Ok(entry) => items.push((
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            )),
+            Err(_) => report.unreadable_entries += 1,
+        }
+    }
     items.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut subdirs = Vec::new();
@@ -371,6 +365,7 @@ fn walk_dir(
             return;
         }
         let Ok(meta) = fs::symlink_metadata(&path) else {
+            report.unreadable_entries += 1;
             continue;
         };
         if meta.file_type().is_symlink() {
@@ -406,7 +401,10 @@ fn walk_dir(
     }
 
     for (subdir, rel) in subdirs {
-        walk_dir(&subdir, &rel, options, max_matches, matcher, report);
+        match fs::read_dir(&subdir) {
+            Ok(entries) => walk_dir(entries, &rel, options, max_matches, matcher, report),
+            Err(_) => report.unreadable_entries += 1,
+        }
         if report.cancelled || report.truncated {
             return;
         }
@@ -434,10 +432,14 @@ fn search_file(
     let (text, from_unsaved_buffer) = match live_text {
         Some(buf) => (buf, true),
         None => {
-            let Ok(disk) = read_utf8_limited(path, MAX_OPEN_BYTES) else {
-                return;
+            owned_disk = match read_utf8_limited(path, MAX_OPEN_BYTES) {
+                Ok(disk) => disk,
+                Err(ReadError::Io(_)) => {
+                    report.unreadable_entries += 1;
+                    return;
+                }
+                Err(_) => return,
             };
-            owned_disk = disk;
             (owned_disk.as_str(), false)
         }
     };
@@ -716,5 +718,40 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_roots_fail_and_disappearing_files_are_counted() {
+        let dir = temp_dir("unavailable");
+        let path = dir.join("missing");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let options = SearchOptions {
+            root: path.clone(),
+            query: MatchQuery::new("needle".into(), true, false),
+            recursive: true,
+            include_globs: vec![],
+            exclude_globs: vec![],
+            max_matches: DEFAULT_MAX_MATCHES,
+            open_buffers: HashMap::new(),
+        };
+        assert!(
+            search(&options, &cancel)
+                .unwrap_err()
+                .contains("Could not read folder")
+        );
+
+        let mut report = SearchReport::default();
+        let mut matcher = Matcher::new("needle", true, false, &cancel);
+        search_file(
+            &path,
+            "missing",
+            &options,
+            DEFAULT_MAX_MATCHES,
+            &mut matcher,
+            &mut report,
+        );
+        assert_eq!(report.unreadable_entries, 1);
+        assert_eq!(report.files_searched, 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

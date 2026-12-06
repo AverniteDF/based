@@ -54,6 +54,7 @@ thread_local! {
 pub(super) fn present(
     parent: &adw::ApplicationWindow,
     initial_folder: PathBuf,
+    use_remembered_folder: bool,
     initial_query: Option<String>,
     snapshot_dirty: impl Fn() -> HashMap<PathBuf, String> + 'static,
     on_open_match: impl Fn(&Path, SearchJump) -> bool + 'static,
@@ -61,6 +62,7 @@ pub(super) fn present(
     let state = Rc::new(DialogState::new(
         parent,
         initial_folder,
+        use_remembered_folder,
         initial_query,
         Box::new(snapshot_dirty),
         Box::new(on_open_match),
@@ -75,13 +77,19 @@ pub(super) fn present(
 
 #[cfg(test)]
 pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> bool + use<> {
+    let jumped_to = Rc::new(Cell::new(None));
     let new_state = || {
+        let jumped_to = jumped_to.clone();
         DialogState::new(
             parent,
             glib::home_dir(),
+            true,
             None,
             Box::new(HashMap::new),
-            Box::new(|_, _| false),
+            Box::new(move |_, jump| {
+                jumped_to.set(Some(jump.column));
+                false
+            }),
         )
     };
     let state = Rc::new(new_state());
@@ -91,8 +99,47 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
     assert!(!state.recursive.is_sensitive());
     state.set_running(None);
     assert!(state.recursive.is_sensitive());
+    state.folder_entry.set_text("/remembered");
     state.save_inputs();
     assert!(!new_state().recursive.is_active());
+    let contextual = DialogState::new(
+        parent,
+        PathBuf::from("/clicked"),
+        false,
+        None,
+        Box::new(HashMap::new),
+        Box::new(|_, _| false),
+    );
+    assert_eq!(contextual.resolve_folder(), Path::new("/clicked"));
+    assert!(!contextual.recursive.is_active());
+
+    let (row, _, _) = state.build_match_row(
+        &FileMatch {
+            path: PathBuf::from("/clicked/note.md"),
+            rel_path: "note.md".into(),
+            line: 1,
+            hits: [0, 4]
+                .map(|column_char| find_in_files::LineHit {
+                    column_char,
+                    preview: "one one".into(),
+                    byte_range: (column_char, column_char + 3),
+                })
+                .to_vec(),
+            from_unsaved_buffer: false,
+        },
+        &Rc::new(MatchQuery::new("one".into(), true, false)),
+    );
+    let cycle = row
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    let open = row.last_child().unwrap().downcast::<gtk::Button>().unwrap();
+    assert!(cycle.is_focusable());
+    assert!(open.is_focusable());
+    cycle.emit_clicked();
+    open.emit_clicked();
+    assert_eq!(jumped_to.get(), Some(4));
     let weak = Rc::downgrade(&state);
     state.wire_signals();
     state.dialog.present(Some(parent));
@@ -127,6 +174,7 @@ impl DialogState {
     fn new(
         _parent: &adw::ApplicationWindow,
         initial_folder: PathBuf,
+        use_remembered_folder: bool,
         initial_query: Option<String>,
         snapshot_dirty: DirtyBuffersCallback,
         on_open_match: MatchCallback,
@@ -189,7 +237,8 @@ impl DialogState {
 
         let folder_entry = gtk::Entry::new();
         folder_entry.set_hexpand(true);
-        if let Some(ref s) = saved
+        if use_remembered_folder
+            && let Some(ref s) = saved
             && !s.folder.is_empty()
         {
             folder_entry.set_text(&s.folder);
@@ -263,6 +312,13 @@ impl DialogState {
             .vexpand(true)
             .build();
 
+        let incomplete_page = adw::StatusPage::builder()
+            .icon_name("edit-find-symbolic")
+            .title("Search Incomplete")
+            .description("No matches in the files that could be searched.")
+            .vexpand(true)
+            .build();
+
         let results_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
         results_box.set_margin_top(10);
         results_box.set_margin_bottom(10);
@@ -278,6 +334,7 @@ impl DialogState {
         results_stack.set_vexpand(true);
         results_stack.add_named(&empty_page, Some("empty"));
         results_stack.add_named(&no_matches_page, Some("no-matches"));
+        results_stack.add_named(&incomplete_page, Some("incomplete"));
         results_stack.add_named(&results_scroll, Some("results"));
         results_stack.set_visible_child_name("empty");
 
@@ -491,19 +548,6 @@ impl DialogState {
             return;
         }
         let root = self.resolve_folder();
-        if !root.is_dir() {
-            dialogs::ask(
-                &self.dialog,
-                "Folder not found",
-                &format!("{} is not an existing folder.", root.display()),
-                &[Response::new("close", "Close")],
-                "close",
-                "close",
-                |_| {},
-            );
-            return;
-        }
-
         let options = SearchOptions {
             root,
             query: MatchQuery::new(
@@ -554,6 +598,7 @@ impl DialogState {
         self.set_running(None);
         match result {
             Err(err) => {
+                self.results_stack.set_visible_child_name("empty");
                 self.status_label.set_text("Search failed");
                 dialogs::ask(
                     &self.dialog,
@@ -580,10 +625,23 @@ impl DialogState {
             self.results_box.remove(&child);
         }
 
+        let unreadable = if report.unreadable_entries == 0 {
+            String::new()
+        } else {
+            format!(
+                " — skipped {} unreadable or unavailable files or folders",
+                format_thousands(report.unreadable_entries)
+            )
+        };
         if report.matches.is_empty() {
-            self.results_stack.set_visible_child_name("no-matches");
+            self.results_stack
+                .set_visible_child_name(if unreadable.is_empty() {
+                    "no-matches"
+                } else {
+                    "incomplete"
+                });
             self.status_label.set_text(&format!(
-                "No matches ({} files searched)",
+                "No matches ({} files searched){unreadable}",
                 format_thousands(report.files_searched)
             ));
             return;
@@ -627,6 +685,7 @@ impl DialogState {
                 format_thousands(DEFAULT_MAX_MATCHES)
             ));
         }
+        summary.push_str(&unreadable);
         self.status_label.set_text(&summary);
     }
 
@@ -763,10 +822,6 @@ impl DialogState {
 
         // Wrap the line number in its own full-height segment so clicks across
         // the number and its entire background stay isolated from the text area.
-        let line_segment = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        line_segment.set_vexpand(true);
-        line_segment.append(&line_label);
-
         let first = &hit.hits[0];
         let first_highlight = Some(first.byte_range);
         let preview_label = gtk::Label::new(None);
@@ -814,16 +869,15 @@ impl DialogState {
         // pans the single-line preview to center it. Single-match segments are
         // intentionally non-clickable.
         if multi_match {
-            let pointer_cursor = gtk::gdk::Cursor::from_name("pointer", None);
-            line_segment.set_cursor(pointer_cursor.as_ref());
-
-            let line_click = gtk::GestureClick::new();
-            line_click.set_button(1);
+            let cycle = gtk::Button::new();
+            cycle.add_css_class("flat");
+            cycle.set_child(Some(&line_label));
+            cycle.set_vexpand(true);
             let line_hits = hit.hits.clone();
             let active = active_idx.clone();
             let label_ref = preview_label.downgrade();
             let hadj_ref = hadj.downgrade();
-            line_click.connect_released(move |_, _, _, _| {
+            cycle.connect_clicked(move |_| {
                 let next = (active.get() + 1) % line_hits.len();
                 active.set(next);
                 let hit = &line_hits[next];
@@ -846,20 +900,21 @@ impl DialogState {
                     });
                 }
             });
-            line_segment.add_controller(line_click);
+            row.append(&cycle);
+        } else {
+            row.append(&line_label);
         }
 
-        // Only clicking the text area opens the currently highlighted match.
-        let pointer_cursor = gtk::gdk::Cursor::from_name("pointer", None);
-        preview_scroll.set_cursor(pointer_cursor.as_ref());
-        let text_click = gtk::GestureClick::new();
-        text_click.set_button(1);
+        let open_match = gtk::Button::new();
+        open_match.add_css_class("flat");
+        open_match.set_hexpand(true);
+        open_match.set_child(Some(&preview_scroll));
         let weak = Rc::downgrade(self);
         let hit_path = hit.path.clone();
         let hit_line = hit.line;
         let line_hits = hit.hits.clone();
         let query = query.clone();
-        text_click.connect_released(move |_, _, _, _| {
+        open_match.connect_clicked(move |_| {
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -885,13 +940,10 @@ impl DialogState {
                 this.dialog.close();
             }
         });
-        preview_scroll.add_controller(text_click);
-
         let ratio = match_center_ratio(&first.preview, first_highlight);
         let hadj_weak = hadj.downgrade();
 
-        row.append(&line_segment);
-        row.append(&preview_scroll);
+        row.append(&open_match);
         (row, hadj_weak, ratio)
     }
 }

@@ -10,7 +10,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
 const EASTER_EGG_DESCRIPTION: &str = "“It's a great text editor. Probably the best text editor. A text editor like no one's ever seen.”";
-const RELEASE_DATE: &str = "November 25, 2026";
+const RELEASE_DATE: Option<&str> = None;
 const LICENSE_NAME: &str = "MIT License";
 const LICENSE_URL: &str = "https://opensource.org/licenses/MIT";
 
@@ -60,7 +60,11 @@ fn build_dialog() -> adw::Dialog {
         ))
     };
 
-    let released = centered_label(&format!("Released {RELEASE_DATE}."));
+    let release_status = RELEASE_DATE.map_or_else(
+        || "Unreleased build".to_string(),
+        |date| format!("Released {date}."),
+    );
+    let released = centered_label(&release_status);
     released.add_css_class("dim-label");
 
     let copyright = centered_label(&format!("© 2026 {AUTHOR}"));

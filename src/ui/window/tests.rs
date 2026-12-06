@@ -1,5 +1,6 @@
 //! Display-dependent window smoke scenarios, run by one GTK test.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -603,13 +604,13 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
 
     if trash_supported {
         // Trashing clean.md removes its baseline and closes its clean tab automatically.
-        window.trash_explorer_entry(&file_clean, false);
+        window.trash_explorer_entry(&file_clean);
         assert!(!file_clean.exists());
         assert!(!store.has_for_canonical(&canon_clean));
         assert!(window.tab_by_id(clean_tab.id).is_none());
 
         // Trashing dirty.md removes its baseline but keeps the dirty tab open.
-        window.trash_explorer_entry(&file_dirty, false);
+        window.trash_explorer_entry(&file_dirty);
         assert!(!file_dirty.exists());
         assert!(!store.has_for_canonical(&canon_dirty));
         assert!(window.tab_by_id(dirty_tab.id).is_some());
@@ -2544,7 +2545,10 @@ fn editor_history_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     // Saving retains both directions, and a new edit after Undo forks redo.
     undo_editor(&window);
     window
-        .persist_for(&first, Some(&dir.join("history.md")))
+        .persist_for(
+            &first,
+            Some(&crate::core::fsutil::SaveTarget::observe(&dir.join("history.md")).unwrap()),
+        )
         .unwrap();
     assert_eq!(first.editor_history_availability(), (true, true));
     buffer.place_cursor(&buffer.end_iter());
@@ -3823,6 +3827,12 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     for (path, mode) in [(&window.scratchpad_root, 0o700), (&blue, 0o600)] {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);
     }
+    window.trash_explorer_entry(&blue);
+    assert!(blue.exists());
+    window.window.visible_dialog().unwrap().force_close();
+    window.rename_explorer_folder(&window.scratchpad_root, "moved-scratchpads");
+    assert!(blue.exists());
+    window.window.visible_dialog().unwrap().force_close();
 
     click_swatch(0);
     let red_tab = window.active_tab();
@@ -9742,6 +9752,54 @@ fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &Snap
     select_btn.emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
     assert_eq!(*folder_result.borrow(), Some(Some(canonical_dir)));
+
+    // An overwrite prompt only authorizes the version seen before it opened.
+    let written = Rc::new(Cell::new(false));
+    let written_cb = written.clone();
+    let request = crate::ui::file_chooser_dialog::ChooserRequest::save_file("Save As", true)
+        .initial_folder(Some(chooser_dir))
+        .initial_name(Some("hello.txt".to_string()));
+    let dialog =
+        crate::ui::file_chooser_dialog::choose_save(&window.window, request, move |picked| {
+            picked.unwrap().write("draft\n").unwrap();
+            written_cb.set(true);
+        });
+    wait_for(|| dialog.is_mapped());
+    let save_button = widgets(&dialog.child().unwrap())
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|b| b.label().as_deref() == Some("Save"))
+        .unwrap();
+    wait_for(|| save_button.is_sensitive());
+    let replace_dialog = || {
+        save_button.emit_clicked();
+        window
+            .window
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap()
+    };
+    let confirmation = replace_dialog();
+    assert_eq!(
+        confirmation.heading().as_deref(),
+        Some("Replace Existing File?")
+    );
+    std::fs::write(&file_path, "written elsewhere\n").unwrap();
+    find_response_button(confirmation.upcast_ref(), "Replace")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.window.visible_dialog().as_ref() == Some(&dialog));
+    assert!(!written.get());
+    assert_eq!(
+        std::fs::read_to_string(&file_path).unwrap(),
+        "written elsewhere\n"
+    );
+    find_response_button(replace_dialog().upcast_ref(), "Replace")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| written.get() && window.window.visible_dialog().is_none());
+    assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "draft\n");
 
     window.window.destroy();
 }

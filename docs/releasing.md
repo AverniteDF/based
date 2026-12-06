@@ -39,15 +39,14 @@ Update all of these together:
 - `Cargo.toml`: `version`.
 - `Cargo.lock`: the root `based` package version. Running `cargo check`
   without `--locked` once after editing `Cargo.toml` updates it; commit the
-  result. Confirm the root `name = "Based"` entry shows the new version.
+  result. Confirm the root `name = "based"` entry shows the new version.
 - `CHANGELOG.md`:
   - keep `## [Unreleased]` at the top, empty for the next cycle;
   - copy its entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading beneath it;
   - keep the entries accurate and user-facing;
   - update the comparison links.
-- `src/ui/about_dialog.rs`: set `RELEASE_DATE` to the release date in
-  `Month D, YYYY` form. The dialog already renders `Released {RELEASE_DATE}.`,
-  so no other About wording changes are needed.
+- `src/ui/about_dialog.rs`: set `RELEASE_DATE` to `Some("Month D, YYYY")`
+  using the approved release date. `None` shows **Unreleased build**.
 - Any documentation that states the current version or release date.
 
 ## 3. Release notes

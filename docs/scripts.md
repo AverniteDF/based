@@ -335,6 +335,12 @@ They are not an isolation boundary for untrusted scripts.
 
 ## 6. Output, Errors & Limits
 
+- **Saved presets:** Run Script's drafts, presets, and pins share a 1 MiB
+  state file at `$XDG_DATA_HOME/based/script-state` (normally
+  `~/.local/share/based/script-state`). If an explicit preset or pin change
+  cannot be saved, Based reports the error and keeps the previous state.
+  If a pre-release build wrote an oversized file, back it up and reduce the
+  original below 1 MiB before reopening Run Script.
 - **Asynchronous & cancellable:** Scripts run on a background thread. Clicking
   **Cancel** (or closing the dialog) terminates the script process group.
   A background process that holds an output pipe open does not delay

@@ -145,7 +145,7 @@ src/
 assets/
   based-dark.xml     embedded built-in GtkSourceView style schemes
   based-light.xml
-  Based.css          application stylesheet (placeholders filled by theme.rs)
+  based.css          application stylesheet (placeholders filled by theme.rs)
 ```
 
 The `core` modules, including the Diff Mode session logic, have no GTK
@@ -233,8 +233,7 @@ and rapid Accept/Undo operations. It compares incrementally updated panes
 against a fresh render, including marker tags, mixed endings and copied text.
 It also covers the external-change overwrite
 prompt on save, Quit across dirty, accepted-review
-and clean windows, Esc and window-close review-discard confirmations, the Open
-File save prompt after the chooser (with no Cancel button),
+and clean windows, Esc and window-close review-discard confirmations,
 recent-menu ordering, lazy pruning, open-recent and per-entry removal, the
 document title tooltip and copy menu (including tooltip suppression while the
 menu is open and focus restoration after dismissing it or choosing either copy

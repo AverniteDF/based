@@ -51,12 +51,14 @@ runner.
 
 - A **baseline** is a private snapshot of a saved file that you can compare
   against your live edits without needing Git.
-- Save a file, then press `F5` (or click **Review Changes (F5)** in the header
-  bar) to create a baseline or enter **Diff Mode** for that tab.
+- Save a file and click **Create Baseline** in the header. After editing the
+  file, press `F5` or click **Review Changes (F5)** to enter **Diff Mode**.
 - In Diff Mode, step through changes hunk by hunk, **Accept** changes you want
-  to keep in the baseline, or **Undo** them. Accepting hunks updates only the
-  baseline; your live file remains the source of truth.
-- Press `Esc` to leave Diff Mode. Manage or link existing baselines under
+  to stage for the baseline, or **Undo** them. Click **Confirm** to write the
+  accepted changes to the baseline. If the live file has unsaved edits, Based
+  asks to save it first.
+- Press `Esc` to leave the full comparison. If there are unconfirmed accepts,
+  Based asks before discarding them. Manage or link existing baselines under
   **Manage App… → Baselines** (`Ctrl+,`).
 
 ---
@@ -166,7 +168,7 @@ runner.
 
 | Shortcut | Action |
 | --- | --- |
-| `F5` | Enter Diff Mode (or Create Baseline) |
+| `F5` | Enter Diff Mode after creating a baseline with the header button |
 | `Ctrl+,` | Manage App (Appearance, Behavior, Baselines) |
 | `F9` | Run Script |
 | `Ctrl+T` | Open Terminal |
