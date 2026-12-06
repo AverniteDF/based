@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adw::prelude::*;
-use gtk::gio;
 use gtk::glib::variant::ToVariant;
+use gtk::{gdk, gio};
 use sourceview5::prelude::*;
 
 use crate::core::behavior::{Behavior, ScratchpadAutosave};
@@ -464,19 +464,51 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let click_x = f64::from(row_clean_bounds.x() + 12);
     let click_y = f64::from(row_clean_bounds.y() + row_clean_bounds.height() / 2);
 
-    // Right-clicking a file opens the item popover with an unarmed Delete button.
+    let popover = &window.explorer.item_popover;
+    let menu_keys = named_key_controller(popover.upcast_ref(), "based-sidebar-menu-keys");
+    let press_menu_key = |key: gdk::Key| {
+        menu_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+
+    // Right-clicking a file focuses Open and keeps the Delete action unarmed.
+    window.window.set_focus_visible(false);
     assert!(
         window
             .explorer
             .open_context_popover_at_for_test(click_x, click_y)
     );
     wait_for(|| window.explorer.item_popover.is_visible());
+    let file_menu = popover.child().unwrap();
+    let open = find_response_button(&file_menu, "Open").unwrap();
+    let cut = find_response_button(&file_menu, "Cut").unwrap();
+    let copy = find_response_button(&file_menu, "Copy").unwrap();
+    let copy_path = find_response_button(&file_menu, "Copy full path").unwrap();
+    assert!(open.is_focus());
+    assert!(window.window.gets_focus_visible());
     let delete_btn = window
         .explorer
         .last_delete_button_for_test()
         .expect("file popover should have a Send to Trash button");
     assert!(!delete_btn.has_css_class("error"));
     assert!(delete_btn.tooltip_text().is_none());
+
+    cut.set_sensitive(false);
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(copy.is_focus(), "Down should skip the disabled Cut action");
+    assert!(press_menu_key(gdk::Key::KP_Up));
+    assert!(open.is_focus());
+    assert!(press_menu_key(gdk::Key::Up));
+    assert!(
+        delete_btn.is_focus(),
+        "Up from the first action should wrap"
+    );
+    assert!(press_menu_key(gdk::Key::Up));
+    assert!(copy_path.is_focus(), "Up should skip the separator");
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(press_menu_key(gdk::Key::KP_Down));
+    assert!(open.is_focus(), "Down from the last action should wrap");
+    assert!(window.explorer.selection_model().unwrap().is_selected(1));
+
     // First click arms it without deleting.
     delete_btn.emit_clicked();
     assert!(delete_btn.has_css_class("error"));
@@ -488,6 +520,19 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     // for the selected row(s).
     assert!(window.explorer.open_context_popover_for_selected());
     wait_for(|| window.explorer.item_popover.is_visible());
+    let keyboard_menu = popover.child().unwrap();
+    assert!(
+        find_response_button(&keyboard_menu, "Open")
+            .unwrap()
+            .is_focus()
+    );
+    assert!(window.window.gets_focus_visible());
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(
+        find_response_button(&keyboard_menu, "Cut")
+            .unwrap()
+            .is_focus()
+    );
     let menu_del_btn = window
         .explorer
         .last_delete_button_for_test()
@@ -509,6 +554,7 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         .last_delete_button_for_test()
         .expect("armed popover should have a Delete button");
     assert!(armed_btn.has_css_class("error"));
+    assert!(armed_btn.is_focus());
     window.explorer.item_popover.popdown();
     wait_for(|| !window.explorer.item_popover.is_visible());
 
@@ -522,6 +568,9 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let folder_menu = window.explorer.item_popover.child().unwrap();
     let open_as_root = find_response_button(&folder_menu, "Open as Root").unwrap();
     let open_in_terminal = find_response_button(&folder_menu, "Open in Terminal").unwrap();
+    assert!(open_as_root.is_focus());
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(open_in_terminal.is_focus());
     assert_eq!(
         open_as_root.next_sibling(),
         Some(open_in_terminal.upcast::<gtk::Widget>())

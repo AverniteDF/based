@@ -12,6 +12,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Shortened the Folder Sidebar’s **Move to Trash** and batch **Delete
   Permanently** labels and the **Inspect** and **Accept** tooltips in Review Changes.
 
+### Fixed
+
+- The Folder Sidebar context menu shows keyboard focus when opened and supports
+  **Up**/**Down** navigation through its enabled actions.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

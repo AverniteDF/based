@@ -153,11 +153,13 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   when applicable) for the root folder. When the sidebar list has focus,
   **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
-  pending Cut, **F2** renames a single selected item, the **Menu** key (or
-  **Shift+F10**) opens the context popover for the current selection, and
-   **Delete** opens the popover with its Trash or permanent-delete action already armed and
-  focused. Dismissing the sidebar context popover returns focus to the sidebar
-  list. Renaming
+  pending Cut, and **F2** renames a single selected item. The **Menu** key (or
+  **Shift+F10**) opens the context popover for the current selection.
+  Right-click and keyboard opening visibly focus the first enabled action.
+  **Up**/**Down** move through enabled actions and wrap at the ends.
+  **Enter** or **Space** activates the focused action. **Delete** opens the
+  popover with its Trash or permanent-delete action already armed and focused.
+  **Esc** dismisses the popover and returns focus to the sidebar list. Renaming
    or moving a file or folder carries along its baseline(s) and updates any open
    tabs. A move cannot replace an existing destination or take a path already
    owned by another tab, even when that tab's file is missing. In a batch, items
