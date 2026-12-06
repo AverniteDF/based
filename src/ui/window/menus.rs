@@ -19,6 +19,7 @@ pub(super) fn build_main_menu_button() -> (gtk::MenuButton, gio::Menu) {
     let button = gtk::MenuButton::new();
     button.set_icon_name("open-menu-symbolic");
     button.set_menu_model(Some(&menu));
+    crate::ui::install_menu_button_popover_navigation(&button, Some("based-main-menu-keys"));
     (button, file)
 }
 

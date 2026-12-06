@@ -16,13 +16,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- Context and action-menu popovers (Folder Sidebar file/folder list, Folder
-  button, and status-bar delta popover; document tab header; top bar title;
-  editor context menu; and status-bar EOL and `INS`/`OVR`/`RO` popovers) follow
-  the shared popover keyboard navigation convention: visibly focusing the
-  initial enabled item with a focus outline when opened, keeping pointer hover
-  independent from keyboard focus, and supporting **Up**/**Down** with
-  wraparound, **Home**/**End**, **Enter**/**Space**, and **Esc**.
+- Context and action-menu popovers across the app (main menu, top bar title,
+  document tab header, editor context menu, status-bar EOL and `INS`/`OVR`/`RO`
+  menus, Folder Sidebar menus/popovers, Run Script popovers, and copy-path
+  context menus) follow the shared popover keyboard navigation convention:
+  visibly focusing the initial enabled item (or input entry) with a focus
+  outline when opened, keeping pointer hover independent from keyboard focus,
+  supporting **Up**/**Down** with wraparound, **Home**/**End**,
+  **Enter**/**Space**, and **Esc**, and opening context menus via the **Menu**
+  key or **Shift+F10** on focused items (including scripts in Run Script's
+  sidebar).
 - Review Changes leaves navigation keys to the Folder Sidebar when its file tree
   has focus.
 

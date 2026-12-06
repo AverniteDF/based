@@ -2022,8 +2022,20 @@ fn transient_focus_scenario(app: &adw::Application, store: &SnapshotStore) {
 
     // Closing the menu with no selection restores editing focus.
     window.active_tab().editor_view.grab_focus();
+    window.window.set_focus_visible(false);
     menu.popup();
-    wait_for(|| menu.popover().unwrap().is_mapped());
+    let main_popover = menu.popover().unwrap();
+    wait_for(|| main_popover.is_mapped());
+    assert!(main_popover.has_css_class("based-menu-popover"));
+    let main_items = crate::ui::enabled_popover_menu_items(&main_popover);
+    assert!(main_items.len() >= 2);
+    wait_for(|| main_items[0].is_focus() && window.window.gets_focus_visible());
+    let main_menu_keys = named_key_controller(main_popover.upcast_ref(), "based-main-menu-keys");
+    assert!(main_menu_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
+    ));
+    assert!(main_items[1].is_focus());
     menu.popdown();
     wait_for(editor_focused);
 
@@ -2183,7 +2195,8 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
         .unwrap();
     wait_for(|| folder_menu.is_mapped());
     assert!(folder_menu.has_css_class("based-menu-popover"));
-    let folder_menu_keys = named_key_controller(folder_menu.upcast_ref(), "based-folder-menu-keys");
+    let folder_menu_keys =
+        named_key_controller(folder_menu.upcast_ref(), "based-copy-path-menu-keys");
     let press_folder_key = |key: gdk::Key| {
         folder_menu_keys
             .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])

@@ -73,6 +73,8 @@ message.
 - Run Script requires explicit confirmation before unsandboxed execution.
   Its bubblewrap modes restrict filesystem writes, not access to secrets,
   networking or desktop services.
+- Do not add GUI tooltips without express permission from the developer.
+- Do not add accessibility features for visually-impaired users at this time.
 - Dialogs and forms follow the shared UI and keyboard navigation conventions
   in `docs/development.md` → UI & Keyboard Conventions (`Tab`/`Shift+Tab` for
   field order, `Up`/`Down` row traversal without trapping in spin/slider

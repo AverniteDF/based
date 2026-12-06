@@ -613,6 +613,48 @@ echo ok
         .unwrap()
         .downcast::<gtk::Popover>()
         .unwrap();
+    assert!(menu.has_css_class("based-menu-popover"));
+    let open_in_tab = menu
+        .child()
+        .unwrap()
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert!(open_in_tab.is_focus());
+    assert_eq!(
+        open_in_tab
+            .child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text(),
+        "Open in editor"
+    );
+    menu.popdown();
+    assert_eq!(
+        state.handle_navigation_key(
+            selected_row.upcast_ref(),
+            gtk::gdk::Key::Menu,
+            gtk::gdk::ModifierType::empty(),
+        ),
+        glib::Propagation::Stop
+    );
+    let keyboard_menu = selected_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    assert!(keyboard_menu.is_visible());
+    assert!(keyboard_menu.has_css_class("based-menu-popover"));
+    keyboard_menu.popdown();
+    // Reopen for the remaining assertions below.
+    state.open_script_context_menu(&selected_row, &script_a, 8.0, 8.0);
+    let menu = selected_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
     let open_in_tab = menu
         .child()
         .unwrap()
@@ -1373,6 +1415,10 @@ impl DialogState {
                     this.populate_install_bundled_popover(pop, &content);
                 }
             });
+            crate::ui::install_menu_button_popover_navigation(
+                &self.install_bundled_button,
+                Some("based-install-bundled-menu-keys"),
+            );
         }
 
         // The guide button opens docs/scripts.md.
@@ -1889,6 +1935,7 @@ impl DialogState {
         popover.set_has_arrow(false);
         popover.set_parent(row);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        crate::ui::install_popover_menu_navigation(&popover, Some("based-script-menu-keys"));
         popover.connect_closed(|popover| {
             let popover = popover.clone();
             let parent = popover.parent();
@@ -1898,7 +1945,34 @@ impl DialogState {
                 }
             });
         });
-        popover.popup();
+        crate::ui::popup_menu_popover(&popover, None);
+    }
+
+    fn open_script_context_menu_for_focus(self: &Rc<Self>, focus: &gtk::Widget) -> bool {
+        let row = focus
+            .ancestor(gtk::ListBoxRow::static_type())
+            .and_downcast::<gtk::ListBoxRow>()
+            .or_else(|| self.sidebar_list.selected_row());
+        let Some(row) = row else {
+            return false;
+        };
+        let Ok(index) = usize::try_from(row.index()) else {
+            return false;
+        };
+        let path = {
+            let scripts = self.scripts.borrow();
+            scripts.get(index).map(|script| script.path.clone())
+        };
+        let Some(path) = path else {
+            return false;
+        };
+        self.open_script_context_menu(
+            &row,
+            &path,
+            f64::from(row.width().max(16) / 2),
+            f64::from(row.height().max(16) / 2),
+        );
+        true
     }
 
     fn update_install_bundled_visibility(&self) {
@@ -3915,6 +3989,13 @@ impl DialogState {
             return glib::Propagation::Proceed;
         }
 
+        if crate::ui::is_context_menu_key(key, state)
+            && in_sidebar
+            && self.open_script_context_menu_for_focus(focus)
+        {
+            return glib::Propagation::Stop;
+        }
+
         if is_tab {
             if let Some(window) = self
                 .toolbar
@@ -4516,7 +4597,7 @@ impl DialogState {
         let entry_weak = path_entry.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(entry) = entry_weak.upgrade() {
-                entry.grab_focus();
+                crate::ui::focus_popover_menu_item(&entry);
             }
         });
     }
@@ -4871,6 +4952,12 @@ impl DialogState {
             });
         }
         container.append(&reset_btn);
+        let entry_weak = name_entry.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(entry) = entry_weak.upgrade() {
+                crate::ui::focus_popover_menu_item(&entry);
+            }
+        });
     }
 
     fn save_preset_from_current(&self, raw_name: &str) -> bool {

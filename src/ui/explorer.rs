@@ -509,10 +509,6 @@ impl ExplorerPanel {
                     },
                     Some(("Open in Terminal", terminal)),
                 );
-                crate::ui::install_popover_menu_navigation(
-                    &popover,
-                    Some("based-folder-menu-keys"),
-                );
                 on_folder_context_menu(popover.upcast_ref());
                 crate::ui::popup_menu_popover(&popover, None);
             });
@@ -939,7 +935,7 @@ impl ExplorerPanel {
         let entry_weak = filter_entry.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(entry) = entry_weak.upgrade() {
-                entry.grab_focus();
+                crate::ui::focus_popover_menu_item(&entry);
             }
         });
     }
@@ -1212,7 +1208,7 @@ impl ExplorerPanel {
             let entry_weak = entry.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(entry) = entry_weak.upgrade() {
-                    entry.grab_focus();
+                    crate::ui::focus_popover_menu_item(&entry);
                 }
             });
         }
@@ -1521,7 +1517,7 @@ impl ExplorerPanel {
             let entry = entry.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(entry) = entry.upgrade() {
-                    entry.grab_focus();
+                    crate::ui::focus_popover_menu_item(&entry);
                 }
             });
         }

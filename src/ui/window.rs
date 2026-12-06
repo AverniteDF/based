@@ -2151,7 +2151,7 @@ impl AppWindow {
         let entry_weak = filter_entry.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(entry) = entry_weak.upgrade() {
-                entry.grab_focus();
+                crate::ui::focus_popover_menu_item(&entry);
             }
         });
     }

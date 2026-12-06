@@ -179,6 +179,7 @@ pub(crate) fn build_copy_path_popover(
     popover.set_has_arrow(false);
     popover.set_autohide(true);
     popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    install_popover_menu_navigation(&popover, Some("based-copy-path-menu-keys"));
 
     popover.connect_closed(move |pop| {
         for (w_weak, prev_text) in &saved_tooltips {
@@ -201,32 +202,61 @@ pub(crate) fn build_copy_path_popover(
     popover
 }
 
-/// Attach a right-click `Copy file/folder name` + `Copy full path` menu to `widget`.
+/// Attach a right-click and keyboard (`Menu` / `Shift+F10`) `Copy file/folder name` + `Copy full path` menu to `widget`.
 pub(crate) fn attach_copy_path_menu(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
     path: std::path::PathBuf,
     is_dir: bool,
     on_copied: impl Fn(CopyPathKind) + 'static,
 ) {
+    use gtk::gdk;
+    use gtk::glib;
     use gtk::prelude::*;
     use std::rc::Rc;
 
+    let open_at = {
+        let on_copied = Rc::new(on_copied);
+        Rc::new(move |target: &gtk::Widget, x: f64, y: f64| {
+            let cb = on_copied.clone();
+            let popover =
+                build_copy_path_popover(target, x, y, &path, is_dir, move |kind| cb(kind), None);
+            popup_menu_popover(&popover, None);
+        })
+    };
+
     let right_click = gtk::GestureClick::new();
-    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    right_click.set_button(gdk::BUTTON_SECONDARY);
     let widget_weak = widget.as_ref().downgrade();
-    let on_copied = Rc::new(on_copied);
+    let open_click = open_at.clone();
     right_click.connect_pressed(move |gesture, _, x, y| {
         let Some(target) = widget_weak.upgrade() else {
             return;
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        let cb = on_copied.clone();
-        build_copy_path_popover(&target, x, y, &path, is_dir, move |kind| cb(kind), None).popup();
+        open_click(&target, x, y);
     });
     widget.add_controller(right_click);
+
+    let keys = gtk::EventControllerKey::new();
+    let widget_weak = widget.as_ref().downgrade();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if !is_context_menu_key(key, modifiers) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(target) = widget_weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        open_at(
+            &target,
+            f64::from(target.width().max(16) / 2),
+            f64::from(target.height().max(16) / 2),
+        );
+        glib::Propagation::Stop
+    });
+    widget.add_controller(keys);
 }
 
-/// Attach a right-click `Edit` + `Copy file/folder name` + `Copy full path` menu to `widget`.
+/// Attach a right-click and keyboard (`Menu` / `Shift+F10`) `Edit` + `Copy file/folder name` + `Copy full path` menu to `widget`.
 pub(crate) fn attach_editable_copy_path_menu(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
     path: std::path::PathBuf,
@@ -234,21 +264,14 @@ pub(crate) fn attach_editable_copy_path_menu(
     on_edit: impl Fn() + 'static,
     on_copied: impl Fn(CopyPathKind) + 'static,
 ) {
+    use gtk::gdk;
     use gtk::prelude::*;
     use gtk::{gio, glib};
     use std::rc::Rc;
 
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
-    let widget_weak = widget.as_ref().downgrade();
     let on_edit = Rc::new(on_edit);
     let on_copied = Rc::new(on_copied);
-    right_click.connect_pressed(move |gesture, _, x, y| {
-        let Some(target) = widget_weak.upgrade() else {
-            return;
-        };
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-
+    let open_at = Rc::new(move |target: &gtk::Widget, x: f64, y: f64| {
         let name_kind = if is_dir {
             CopyPathKind::FolderName
         } else {
@@ -265,7 +288,7 @@ pub(crate) fn attach_editable_copy_path_menu(
             .unwrap_or_else(|| path.display().to_string());
         let full_text = path.display().to_string();
 
-        let saved_tooltips = suppress_subtree_tooltips(&target);
+        let saved_tooltips = suppress_subtree_tooltips(target);
 
         let menu = gio::Menu::new();
         let edit_section = gio::Menu::new();
@@ -312,10 +335,11 @@ pub(crate) fn attach_editable_copy_path_menu(
 
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.insert_action_group("path", Some(&actions));
-        popover.set_parent(&target);
+        popover.set_parent(target);
         popover.set_has_arrow(false);
         popover.set_autohide(true);
-        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        install_popover_menu_navigation(&popover, Some("based-copy-path-menu-keys"));
         popover.connect_closed(move |pop| {
             for (w_weak, prev_text) in &saved_tooltips {
                 if let Some(w) = w_weak.upgrade() {
@@ -333,12 +357,42 @@ pub(crate) fn attach_editable_copy_path_menu(
                 }
             });
         });
-        popover.popup();
+        popup_menu_popover(&popover, None);
+    });
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let open_click = open_at.clone();
+    right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        open_click(&target, x, y);
     });
     widget.add_controller(right_click);
+
+    let keys = gtk::EventControllerKey::new();
+    let widget_weak = widget.as_ref().downgrade();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if !is_context_menu_key(key, modifiers) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(target) = widget_weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        open_at(
+            &target,
+            f64::from(target.width().max(16) / 2),
+            f64::from(target.height().max(16) / 2),
+        );
+        glib::Propagation::Stop
+    });
+    widget.add_controller(keys);
 }
 
-/// Attach a right-click `Edit` + single-item copy menu (e.g. `Copy pattern`) to `widget`.
+/// Attach a right-click and keyboard (`Menu` / `Shift+F10`) `Edit` + single-item copy menu (e.g. `Copy pattern`) to `widget`.
 pub(crate) fn attach_copy_text_menu(
     widget: &impl gtk::prelude::IsA<gtk::Widget>,
     label: &'static str,
@@ -346,21 +400,14 @@ pub(crate) fn attach_copy_text_menu(
     on_edit: impl Fn() + 'static,
     on_copied: impl Fn() + 'static,
 ) {
+    use gtk::gdk;
     use gtk::prelude::*;
     use gtk::{gio, glib};
     use std::rc::Rc;
 
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
-    let widget_weak = widget.as_ref().downgrade();
     let on_edit = Rc::new(on_edit);
     let on_copied = Rc::new(on_copied);
-    right_click.connect_pressed(move |gesture, _, x, y| {
-        let Some(target) = widget_weak.upgrade() else {
-            return;
-        };
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-
+    let open_at = Rc::new(move |target: &gtk::Widget, x: f64, y: f64| {
         let menu = gio::Menu::new();
         let edit_section = gio::Menu::new();
         edit_section.append(Some("Edit"), Some("item.edit"));
@@ -396,10 +443,11 @@ pub(crate) fn attach_copy_text_menu(
 
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.insert_action_group("item", Some(&actions));
-        popover.set_parent(&target);
+        popover.set_parent(target);
         popover.set_has_arrow(false);
         popover.set_autohide(true);
-        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        install_popover_menu_navigation(&popover, Some("based-copy-text-menu-keys"));
         popover.connect_closed(|pop| {
             let pop_weak = pop.downgrade();
             glib::idle_add_local_once(move || {
@@ -408,9 +456,39 @@ pub(crate) fn attach_copy_text_menu(
                 }
             });
         });
-        popover.popup();
+        popup_menu_popover(&popover, None);
+    });
+
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(gdk::BUTTON_SECONDARY);
+    let widget_weak = widget.as_ref().downgrade();
+    let open_click = open_at.clone();
+    right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(target) = widget_weak.upgrade() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        open_click(&target, x, y);
     });
     widget.add_controller(right_click);
+
+    let keys = gtk::EventControllerKey::new();
+    let widget_weak = widget.as_ref().downgrade();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if !is_context_menu_key(key, modifiers) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(target) = widget_weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        open_at(
+            &target,
+            f64::from(target.width().max(16) / 2),
+            f64::from(target.height().max(16) / 2),
+        );
+        glib::Propagation::Stop
+    });
+    widget.add_controller(keys);
 }
 
 /// Attach a secondary-click gesture that immediately copies `path`'s full path
@@ -733,6 +811,46 @@ fn disable_modelbutton_hover_focus(popover: &gtk::Popover) {
     if let Some(child) = popover.child() {
         strip_modelbutton_hover_focus(&child);
     }
+}
+
+/// Return whether `key` + `modifiers` is the standard context-menu trigger
+/// (`Menu` with no modifiers, or `Shift+F10`).
+pub(crate) fn is_context_menu_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> bool {
+    let mods = modifiers & gtk::accelerator_get_default_mod_mask();
+    (key == gtk::gdk::Key::Menu && mods.is_empty())
+        || (key == gtk::gdk::Key::F10 && mods == gtk::gdk::ModifierType::SHIFT_MASK)
+}
+
+/// Wire a `gtk::MenuButton`'s popover (created via `set_menu_model` or
+/// `set_popover`) with standard keyboard navigation, independent hover/focus,
+/// and immediate visible focus on its first enabled item whenever it opens.
+pub(crate) fn install_menu_button_popover_navigation(
+    button: &gtk::MenuButton,
+    controller_name: Option<&str>,
+) {
+    use gtk::glib;
+    use gtk::prelude::*;
+
+    let Some(popover) = button.popover() else {
+        return;
+    };
+    install_popover_menu_navigation(&popover, controller_name);
+    popover.connect_show(|pop| {
+        disable_modelbutton_hover_focus(pop);
+        let pop_weak = pop.downgrade();
+        glib::idle_add_local_once(move || {
+            let Some(pop) = pop_weak.upgrade() else {
+                return;
+            };
+            if !pop.is_visible() {
+                return;
+            }
+            disable_modelbutton_hover_focus(&pop);
+            if let Some(first) = enabled_popover_menu_items(&pop).into_iter().next() {
+                focus_popover_menu_item(&first);
+            }
+        });
+    });
 }
 
 /// Open an action-menu popover and visibly focus `initial_item` (or the first

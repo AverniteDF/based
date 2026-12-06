@@ -212,8 +212,9 @@ shared helpers in `src/ui/mod.rs`):
   inside an open `gtk::Popover`. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
   shrink while open. Action-menu popovers (`gtk::Popover` and
-  `gtk::PopoverMenu`) follow a standard convention backed by
-  `crate::ui::install_popover_menu_navigation` and
+  `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard
+  convention backed by `crate::ui::install_popover_menu_navigation`,
+  `crate::ui::install_menu_button_popover_navigation`, and
   `crate::ui::popup_menu_popover`:
   - **Opening & initial focus:** Whether opened via pointer (right-click or
     button click) or keyboard (`Menu`, `Shift+F10`, shortcut, or keyboard-armed
@@ -221,16 +222,20 @@ shared helpers in `src/ui/mod.rs`):
     enabled item) with `window.set_focus_visible(true)` so the blue focus
     outline is visible right away. `install_popover_menu_navigation` also adds
     the `based-menu-popover` CSS class so `GtkModelButton` items render the
-    same focus outline as `gtk::Button` items. Mouse hover and the keyboard
-    focus outline co-exist independently.
+    same focus outline as `gtk::Button` items, and `popup_menu_popover` strips
+    GTK's built-in hover-grabs-focus motion controllers from `GtkModelButton`s
+    so mouse hover and keyboard focus co-exist independently. Focusable items
+    with context menus also open them on the keyboard context-menu key
+    (`crate::ui::is_context_menu_key`: `Menu` or `Shift+F10`).
   - **In-popover navigation:** `Up` / `Down` cycle through enabled, visible,
     focusable items (`gtk::Button` and `GtkModelButton`) with wraparound, and
     `Home` / `End` jump to the first / last enabled item, each keeping the
     focus ring visible (`set_focus_visible(true)`). `Enter` / `Space` activate
     the focused item, and `Esc` dismisses the popover and restores focus to the
     prior work-area widget. Input/search popovers (such as the Open menu's
-    location entry or the sidebar search popover) are the exception and start
-    with focus in their text entry.
+    location entry, sidebar folder/search/trash popovers, and Run Script's
+    presets/writable-folder popovers) start with focus in their text entry with
+    `set_focus_visible(true)`.
 
 ## Tests
 
