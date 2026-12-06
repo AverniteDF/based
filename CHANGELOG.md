@@ -14,11 +14,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- The Folder Sidebar and tab header context menus follow the shared popover
-  keyboard navigation convention (**Up**/**Down** with wraparound,
-  **Home**/**End**, **Enter**/**Space**, **Esc**), showing the initial focus
-  outline only when opened from the keyboard and keeping it hidden on
-  right-click until a navigation key is pressed.
+- The Folder Sidebar (file/folder list and Folder button) and tab header
+  context menus follow the shared popover keyboard navigation convention:
+  visibly focusing the initial enabled item with a focus outline when opened
+  (whether by right-click or keyboard) and supporting **Up**/**Down** with
+  wraparound, **Home**/**End**, **Enter**/**Space**, and **Esc**.
 - Review Changes leaves navigation keys to the Folder Sidebar when its file tree
   has focus.
 

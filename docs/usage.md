@@ -48,11 +48,11 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   The theme-accent highlight is 60% opaque on a tab row and fully opaque on
   a scratchpad swatch. Choose a row or swatch to switch to that tab, or
   right-click a file-backed row to copy its full path without switching tabs.
-  A toast says **Copied full path**. The menu supports keyboard navigation
-  with **Up**/**Down** (wrapping at the ends), **Home**/**End**,
-  **Enter**/**Space** to activate the focused item, and **Esc** to dismiss;
-  right-click opens it without an initial focus outline until a navigation key
-  is pressed. The menu hides the clicked
+  A toast says **Copied full path**. The menu visibly focuses its first
+  enabled item when opened and supports keyboard navigation with
+  **Up**/**Down** (wrapping at the ends), **Home**/**End**,
+  **Enter**/**Space** to activate the focused item, and **Esc** to dismiss.
+  The menu hides the clicked
   tab's tooltip while open and returns focus to the active document when
   closed (a sole untitled tab has no tooltip or menu). **Ctrl+W** closes only
   the active tab (prompting if dirty or reviewing); closing the sole remaining
@@ -159,11 +159,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   `(copy)` on name collisions without cloning baselines), **Esc** cancels a
   pending Cut, and **F2** renames a single selected item. The **Menu** key (or
   **Shift+F10**) opens the context popover for the current selection.
-  Keyboard opening (**Menu**, **Shift+F10**) visibly focuses the first enabled
-  action; right-click opens the popover without an initial focus outline until
-  a navigation key is pressed. **Up**/**Down** move through enabled actions
-  and wrap at the ends (**Down** from unfocused focuses the first action, **Up**
-  focuses the last), and **Home**/**End** jump to the first or last action.
+  Right-click and keyboard opening visibly focus the first enabled action.
+  **Up**/**Down** move through enabled actions and wrap at the ends, and
+  **Home**/**End** jump to the first or last action.
   **Enter** or **Space** activates the focused action. **Delete** opens the
   popover with its Trash or permanent-delete action already armed and focused.
   **Esc** dismisses the popover and returns focus to the sidebar list. Renaming

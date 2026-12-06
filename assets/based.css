@@ -100,6 +100,17 @@ popover.based-read-only-warning modelbutton {
     outline-offset: -2px;
 }
 
+/* Match Adwaita's button focus outline on GtkModelButton items in navigated menus,
+   and keep keyboard focus visually independent from pointer hover. */
+popover.based-menu-popover modelbutton:focus:not(:hover):not(:active) {
+    background-color: transparent;
+}
+
+popover.based-menu-popover modelbutton:focus-visible {
+    outline: 2px solid alpha(@accent_color, 0.7);
+    outline-offset: -2px;
+}
+
 .status-bar .baseline-diff {
     font-size: 0.85em;
     padding: 0 1px;

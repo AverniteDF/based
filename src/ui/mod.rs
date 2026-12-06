@@ -586,21 +586,6 @@ pub(crate) fn restrict_int_input(editable: &impl gtk::prelude::EditableExt, allo
     }
 }
 
-/// How an action-menu popover was opened, controlling initial item focus and
-/// focus-ring visibility.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PopoverOpenMode {
-    /// Opened via pointer (right-click or button click): the popover takes
-    /// keyboard focus so `Esc` and navigation keys work immediately, but no
-    /// item is pre-focused and the focus ring stays hidden until a navigation
-    /// key is pressed.
-    Pointer,
-    /// Opened via keyboard (`Menu`, `Shift+F10`, shortcut, or keyboard-armed
-    /// action): focus moves immediately to the initial target item (or first
-    /// enabled item) with the focus ring visible.
-    Keyboard,
-}
-
 fn collect_popover_menu_items(widget: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
     use gtk::prelude::*;
 
@@ -657,11 +642,8 @@ pub(crate) fn focus_popover_menu_item(item: &impl gtk::prelude::IsA<gtk::Widget>
 /// Install standard keyboard navigation (`Up` / `Down` with wraparound,
 /// `Home` / `End`) on an action-menu `gtk::Popover` or `gtk::PopoverMenu`.
 ///
-/// When no item is currently focused (for example, right after opening via
-/// pointer), `Down` / `Home` focus the first enabled item and `Up` / `End`
-/// focus the last enabled item, revealing the focus ring on the enclosing
-/// window. `Enter`, `Space`, and `Esc` are left to GTK's native widget and
-/// popover handling.
+/// `Enter`, `Space`, and `Esc` are left to GTK's native widget and popover
+/// handling.
 pub(crate) fn install_popover_menu_navigation(
     popover: &impl gtk::prelude::IsA<gtk::Popover>,
     controller_name: Option<&str>,
@@ -670,6 +652,7 @@ pub(crate) fn install_popover_menu_navigation(
     use gtk::glib;
     use gtk::prelude::*;
 
+    popover.as_ref().add_css_class("based-menu-popover");
     let keys = gtk::EventControllerKey::new();
     if let Some(name) = controller_name {
         keys.set_name(Some(name));
@@ -718,37 +701,53 @@ pub(crate) fn install_popover_menu_navigation(
     popover.as_ref().add_controller(keys);
 }
 
-/// Open an action-menu popover according to `mode`.
-///
-/// In [`PopoverOpenMode::Pointer`], the popover itself takes keyboard focus
-/// with `focus_visible = false` so no item shows a focus outline until a
-/// navigation key is pressed. In [`PopoverOpenMode::Keyboard`], `initial_item`
-/// (or the first enabled menu item) is focused with `focus_visible = true`.
+/// Remove GTK's built-in hover-grabs-focus motion controller from leaf
+/// `GtkModelButton` items inside `popover` so pointer hover and keyboard focus
+/// operate independently, matching plain `gtk::Button` menus.
+fn disable_modelbutton_hover_focus(popover: &gtk::Popover) {
+    use gtk::prelude::*;
+
+    for item in enabled_popover_menu_items(popover) {
+        if item.css_name() != "modelbutton" {
+            continue;
+        }
+        let is_submenu = item
+            .find_property("menu-name")
+            .and_then(|_| item.property::<Option<String>>("menu-name"))
+            .is_some();
+        if is_submenu {
+            continue;
+        }
+        let controllers = item.observe_controllers();
+        let to_remove: Vec<gtk::EventController> = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i))
+            .filter_map(|obj| obj.downcast::<gtk::EventControllerMotion>().ok())
+            .map(Cast::upcast)
+            .collect();
+        for controller in to_remove {
+            item.remove_controller(&controller);
+        }
+    }
+}
+
+/// Open an action-menu popover and visibly focus `initial_item` (or the first
+/// enabled menu item) regardless of whether it was opened by pointer or
+/// keyboard.
 pub(crate) fn popup_menu_popover(
     popover: &impl gtk::prelude::IsA<gtk::Popover>,
-    mode: PopoverOpenMode,
     initial_item: Option<&gtk::Widget>,
 ) {
     use gtk::prelude::*;
 
     let popover = popover.as_ref();
     popover.popup();
-    match mode {
-        PopoverOpenMode::Pointer => {
-            popover.grab_focus();
-            if let Some(window) = popover.root().and_downcast::<gtk::Window>() {
-                window.set_focus_visible(false);
-            }
-        }
-        PopoverOpenMode::Keyboard => {
-            let target = initial_item
-                .filter(|w| w.is_visible() && w.is_sensitive() && w.is_focusable())
-                .cloned()
-                .or_else(|| enabled_popover_menu_items(popover).into_iter().next());
-            if let Some(target) = target {
-                focus_popover_menu_item(&target);
-            }
-        }
+    disable_modelbutton_hover_focus(popover);
+    let target = initial_item
+        .filter(|w| w.is_visible() && w.is_sensitive() && w.is_focusable())
+        .cloned()
+        .or_else(|| enabled_popover_menu_items(popover).into_iter().next());
+    if let Some(target) = target {
+        focus_popover_menu_item(&target);
     }
 }
 

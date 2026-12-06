@@ -1394,7 +1394,7 @@ impl AppWindow {
         self.update_tab_folder_action();
         let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.tab_popover.set_pointing_to(Some(&rect));
-        crate::ui::popup_menu_popover(&self.tab_popover, crate::ui::PopoverOpenMode::Pointer, None);
+        crate::ui::popup_menu_popover(&self.tab_popover, None);
         true
     }
 

@@ -470,9 +470,8 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         menu_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
     };
 
-    // Right-clicking a file opens the popover without an initial focus ring
-    // or pre-focused item, and keeps the Delete action unarmed.
-    window.window.set_focus_visible(true);
+    // Right-clicking a file visibly focuses Open and keeps Delete unarmed.
+    window.window.set_focus_visible(false);
     assert!(
         window
             .explorer
@@ -484,19 +483,14 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let cut = find_response_button(&file_menu, "Cut").unwrap();
     let copy = find_response_button(&file_menu, "Copy").unwrap();
     let copy_path = find_response_button(&file_menu, "Copy full path").unwrap();
-    assert!(!open.is_focus());
-    assert!(!window.window.gets_focus_visible());
+    assert!(open.is_focus());
+    assert!(window.window.gets_focus_visible());
     let delete_btn = window
         .explorer
         .last_delete_button_for_test()
         .expect("file popover should have a Send to Trash button");
     assert!(!delete_btn.has_css_class("error"));
     assert!(delete_btn.tooltip_text().is_none());
-
-    // First Down focuses the first enabled action and reveals the focus ring.
-    assert!(press_menu_key(gdk::Key::Down));
-    assert!(open.is_focus());
-    assert!(window.window.gets_focus_visible());
 
     cut.set_sensitive(false);
     assert!(press_menu_key(gdk::Key::Down));
@@ -2170,11 +2164,28 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
         .find(|gesture| gesture.button() == gtk::gdk::BUTTON_SECONDARY)
         .unwrap();
     assert!(editor_focused());
+    window.window.set_focus_visible(false);
     right_click.emit_by_name::<()>("pressed", &[&1_i32, &8.0_f64, &8.0_f64]);
     let folder_menu = std::iter::successors(button.first_child(), |widget| widget.next_sibling())
         .find_map(|widget| widget.downcast::<gtk::PopoverMenu>().ok())
         .unwrap();
     wait_for(|| folder_menu.is_mapped());
+    assert!(folder_menu.has_css_class("based-menu-popover"));
+    let folder_menu_keys = named_key_controller(folder_menu.upcast_ref(), "based-folder-menu-keys");
+    let press_folder_key = |key: gdk::Key| {
+        folder_menu_keys
+            .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    let copy_folder_name =
+        context_menu_model_button(folder_menu.upcast_ref(), "Copy folder name").unwrap();
+    let open_terminal =
+        context_menu_model_button(folder_menu.upcast_ref(), "Open in Terminal").unwrap();
+    assert!(copy_folder_name.is_focus());
+    assert!(window.window.gets_focus_visible());
+    assert!(press_folder_key(gdk::Key::Up));
+    assert!(open_terminal.is_focus());
+    assert!(press_folder_key(gdk::Key::Home));
+    assert!(copy_folder_name.is_focus());
     folder_menu.popdown();
     button.grab_focus();
     assert!(!editor_focused());
@@ -3484,15 +3495,16 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     // Right-clicking an inactive saved tab opens the popover without switching
     // tabs and suppresses only that tab's widget tooltip (preventing both the
     // full-path tooltip and AdwTab's fallback title tooltip) until dismissed.
-    window.window.set_focus_visible(true);
+    window.window.set_focus_visible(false);
     assert!(window.open_tab_menu_at(header_x, header_y));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.active_tab().id, tab_untitled.id);
     assert!(!widget_a.has_tooltip());
     assert!(widget_b.has_tooltip());
 
-    // Pointer-opened tab menu starts with no item focused and no focus ring,
-    // and supports Up/Down/Home/End navigation through its enabled items.
+    // Opening the tab menu visibly focuses the first enabled item and supports
+    // Up/Down/Home/End navigation through its enabled items.
+    assert!(window.tab_popover.has_css_class("based-menu-popover"));
     let tab_menu_keys =
         named_key_controller(window.tab_popover.upcast_ref(), "based-tab-menu-keys");
     let press_tab_menu_key = |key: gdk::Key| {
@@ -3506,11 +3518,18 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     let open_folder_item =
         context_menu_model_button(window.tab_popover.upcast_ref(), "Open folder in sidebar")
             .unwrap();
-    assert!(!copy_name_item.is_focus());
-    assert!(!window.window.gets_focus_visible());
-    assert!(press_tab_menu_key(gdk::Key::Down));
     assert!(copy_name_item.is_focus());
     assert!(window.window.gets_focus_visible());
+    let has_motion = |widget: &gtk::Widget| {
+        let controllers = widget.observe_controllers();
+        (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i))
+            .any(|obj| obj.is::<gtk::EventControllerMotion>())
+    };
+    assert!(
+        !has_motion(&copy_name_item) && !has_motion(&copy_path_item),
+        "leaf modelbuttons must not steal keyboard focus on hover"
+    );
     assert!(press_tab_menu_key(gdk::Key::Down));
     assert!(copy_path_item.is_focus());
     assert!(press_tab_menu_key(gdk::Key::Up));
