@@ -30,7 +30,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   If both apply, the tab shows `▲ ●` before its name. Saving the document
   clears the dot but leaves the triangle.
   Hovering a saved tab shows its full path; right-clicking anywhere in
-  a tab header except its close button opens a menu with **Copy file
+  a tab header except its close button — or **Alt+right-clicking** in the
+  active tab's editor, Markdown Preview, or Diff Mode view (anchored at the
+  pointer) — opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
   button's checkmark with no toast), then **Close other saved tabs** (shown
   only if another file-backed tab has no unsaved edits or uncommitted review

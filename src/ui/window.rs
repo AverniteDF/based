@@ -136,6 +136,7 @@ pub struct AppWindow {
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
     paned: gtk::Paned,
+    tab_area: gtk::Box,
     tab_bar: adw::TabBar,
     tab_view: adw::TabView,
     tab_history_overlay: tab_history::TabHistoryOverlay,
@@ -338,28 +339,27 @@ impl AppWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&tab_view));
         tab_bar.set_autohide(false);
-        let tab_popover =
-            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
-        tab_popover.set_parent(&tab_bar);
-        crate::ui::install_popover_menu_navigation_with_horizontal(
-            &tab_popover,
-            Some("based-tab-menu-keys"),
-        );
-        {
-            let popover = tab_popover.clone();
-            tab_bar.connect_destroy(move |_| {
-                if popover.parent().is_some() {
-                    popover.unparent();
-                }
-            });
-        }
-
         let tab_history_overlay = tab_history::TabHistoryOverlay::new(&tab_view);
         let tab_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tab_area.append(&tab_bar);
         tab_area.append(&tab_history_overlay.overlay);
         tab_area.set_hexpand(true);
         tab_area.set_vexpand(true);
+        let tab_popover =
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
+        tab_popover.set_parent(&tab_area);
+        crate::ui::install_popover_menu_navigation_with_horizontal(
+            &tab_popover,
+            Some("based-tab-menu-keys"),
+        );
+        {
+            let popover = tab_popover.clone();
+            tab_area.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
 
         let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
         let recent_folders = if persist_settings {
@@ -447,6 +447,7 @@ impl AppWindow {
             toast_overlay,
             explorer,
             paned,
+            tab_area: tab_area.clone(),
             tab_bar,
             tab_view,
             tab_history_overlay,
@@ -1209,8 +1210,9 @@ impl AppWindow {
         this.title_box.add_controller(gesture);
     }
 
-    /// Right-clicking a tab header (outside its close button) opens its context
-    /// menu and suppresses the tab's tooltip while the menu is open.
+    /// Right-clicking a tab header (outside its close button) or
+    /// Alt+right-clicking in the active tab's editor/preview/diff view opens
+    /// the tab header context menu and suppresses the tab's tooltip while open.
     fn connect_tab_menu(this: &Rc<Self>) {
         let weak = Rc::downgrade(this);
         this.tab_popover.connect_visible_notify(move |_| {
@@ -1231,6 +1233,30 @@ impl AppWindow {
             }
         });
         this.tab_bar.add_controller(gesture);
+
+        let alt_click = gtk::GestureClick::new();
+        alt_click.set_name(Some("based-tab-menu-alt-click"));
+        alt_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+        alt_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        alt_click.connect_pressed(move |gesture, _, x, y| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.window.visible_dialog().is_some() {
+                return;
+            }
+            let mods = gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
+            if mods != gtk::gdk::ModifierType::ALT_MASK {
+                return;
+            }
+            if !view_point_in_content(&this.tab_view, x, y) {
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            this.open_active_tab_menu_at_view_point(x, y);
+        });
+        this.tab_view.add_controller(alt_click);
     }
 
     /// Block pointer drag-reordering on the tab bar while alphabetical sorting
@@ -1350,6 +1376,41 @@ impl AppWindow {
     }
 
     fn open_tab_menu_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, x: f64, y: f64) -> bool {
+        let (ax, ay) = self
+            .tab_bar
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
+    }
+
+    pub(super) fn open_active_tab_menu_at_view_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
+        if !view_point_in_content(&self.tab_view, x, y) {
+            return false;
+        }
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        let (ax, ay) = self
+            .tab_view
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+    }
+
+    fn open_tab_menu_for_rect(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        rect: gtk::gdk::Rectangle,
+        pointer_corner: bool,
+    ) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
         let show_markdown = self.is_active_tab(tab) && tab.is_markdown();
         let close_label = self.close_other_saved_tabs_label(tab.id);
@@ -1370,6 +1431,7 @@ impl AppWindow {
         {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
+        self.clear_alt_held_ui();
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
         if let Some(old_md) = self.tab_markdown_row.take() {
             self.tab_popover.remove_child(&old_md);
@@ -1396,7 +1458,12 @@ impl AppWindow {
         }
         self.tab_popover_tab_id.set(Some(tab.id));
         self.update_tab_folder_action();
-        let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+        self.tab_popover.set_has_arrow(!pointer_corner);
+        self.tab_popover.set_halign(if pointer_corner {
+            gtk::Align::Start
+        } else {
+            gtk::Align::Fill
+        });
         self.tab_popover.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.tab_popover, None);
         true
@@ -2529,6 +2596,23 @@ fn find_tab_widget(root: &gtk::Widget, page: &adw::TabPage) -> Option<gtk::Widge
         }
     }
     None
+}
+
+/// Return `true` when `(x, y)` inside `tab_view` lies over a document content
+/// view (editor, Markdown Preview, or Diff Mode pane) rather than a search bar,
+/// status bar, or Diff Mode toolbar/header.
+fn view_point_in_content(tab_view: &adw::TabView, x: f64, y: f64) -> bool {
+    let mut current = tab_view.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = current {
+        if widget.is::<sourceview5::View>() {
+            return true;
+        }
+        if widget == *tab_view {
+            break;
+        }
+        current = widget.parent();
+    }
+    false
 }
 
 /// Resolve the `adw::TabPage` at `(x, y)` inside `tab_bar`, returning `None`

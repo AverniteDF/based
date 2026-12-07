@@ -169,12 +169,7 @@ impl AppWindow {
             if !window.is_active()
                 && let Some(this) = weak.upgrade()
             {
-                this.alt_keys.set((false, false));
-                if let Some(tab) = this.try_active_tab() {
-                    tab.status.set_alt_held(false);
-                    tab.status.dismiss_whitespace_popover();
-                }
-                this.update_tab_history_overlay_visibility();
+                this.clear_alt_held_ui();
             }
         });
         this.window.add_controller(keys);
@@ -193,6 +188,15 @@ impl AppWindow {
             }
         });
         this.window.add_controller(outside);
+    }
+
+    pub(super) fn clear_alt_held_ui(&self) {
+        self.alt_keys.set((false, false));
+        if let Some(tab) = self.try_active_tab() {
+            tab.status.set_alt_held(false);
+            tab.status.dismiss_whitespace_popover();
+        }
+        self.update_tab_history_overlay_visibility();
     }
 
     fn update_indicator_alt_key(&self, key: gdk::Key, pressed: bool) {

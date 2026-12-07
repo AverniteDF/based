@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **Alt+right-click** in the active tab's editor, Markdown Preview, or Diff Mode
+  view opens the active tab's header menu at the pointer.
+
 ## [1.0.1] - 2026-12-06
 
 ### Changed

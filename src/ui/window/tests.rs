@@ -3786,6 +3786,95 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(window.tab_by_id(tab_untitled.id).is_some());
     assert!(window.tab_by_id(tab_c.id).is_none());
 
+    // Alt+right-click in Diff Mode opens the active tab header menu anchored
+    // with its top-left corner at the pointer (matching standard right-click
+    // context menus) and clears Alt-held transient UI.
+    let center_in_tab_view = |widget: &gtk::Widget| {
+        let bounds = widget.compute_bounds(&window.tab_view).unwrap();
+        (
+            f64::from(bounds.x() + bounds.width() / 2.0),
+            f64::from(bounds.y() + bounds.height() / 2.0),
+        )
+    };
+    assert!(tab_b.diff_active());
+    let diff_left = tab_b.diff_page().unwrap().left_view.clone();
+    wait_for(|| {
+        diff_left
+            .compute_bounds(&window.tab_view)
+            .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    let (diff_x, diff_y) = center_in_tab_view(diff_left.upcast_ref());
+    window.alt_keys.set((true, false));
+    assert!(window.open_active_tab_menu_at_view_point(diff_x, diff_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_b.id));
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    let (has_rect, rect) = window.tab_popover.pointing_to();
+    assert!(has_rect);
+    let expected_diff_pt = window
+        .tab_view
+        .compute_point(
+            &window.tab_area,
+            &gtk::graphene::Point::new(diff_x as f32, diff_y as f32),
+        )
+        .unwrap();
+    assert_eq!(rect.x(), expected_diff_pt.x().round() as i32);
+    assert_eq!(rect.y(), expected_diff_pt.y().round() as i32);
+    hide_tab_menu();
+
+    // Right-clicking a tab header restores the standard arrowed popover alignment.
+    show_tab_menu();
+    assert!(window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Fill);
+    hide_tab_menu();
+
+    // Alt+right-click works in the editor view, ignores the status bar, and
+    // works in Markdown Preview while clearing the Alt-held tab-history overlay.
+    window.tab_view.set_selected_page(tab_a.page());
+    wait_for(|| {
+        tab_a
+            .editor_view
+            .compute_bounds(&window.tab_view)
+            .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    let (ed_x, ed_y) = center_in_tab_view(tab_a.editor_view.upcast_ref());
+    assert!(window.open_active_tab_menu_at_view_point(ed_x, ed_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+
+    let (status_x, status_y) = center_in_tab_view(tab_a.status.root.upcast_ref());
+    assert!(!window.open_active_tab_menu_at_view_point(status_x, status_y));
+    assert!(!window.tab_popover.is_visible());
+
+    window
+        .window
+        .lookup_action("markdown-preview")
+        .unwrap()
+        .activate(None);
+    assert!(tab_a.markdown_active());
+    let md_view = tab_a.markdown.borrow().as_ref().unwrap().view.clone();
+    wait_for(|| {
+        md_view
+            .compute_bounds(&window.tab_view)
+            .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    let (md_x, md_y) = center_in_tab_view(md_view.upcast_ref());
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    assert!(window.open_active_tab_menu_at_view_point(md_x, md_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(!window.tab_history_overlay.revealer.reveals_child());
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+
     window.window.destroy();
 }
 
