@@ -795,6 +795,14 @@ fn install_popover_menu_navigation_inner(
             },
         };
         focus_popover_menu_item(target);
+        // GtkPopoverMenu keeps `SELECTED` on its last-focused `GtkModelButton`
+        // when focus moves to a custom `gtk::Button` child; clear it so no
+        // hover-style highlight lingers across mixed-widget sections.
+        for item in &items {
+            if item != target && item.css_name() == "modelbutton" {
+                item.unset_state_flags(gtk::StateFlags::SELECTED);
+            }
+        }
         glib::Propagation::Stop
     });
     popover.as_ref().add_controller(keys);

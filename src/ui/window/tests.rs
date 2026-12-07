@@ -3313,6 +3313,37 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     assert_eq!(window.active_tab().id, z.id);
     assert!(window.tab_popover.is_visible());
     assert_toast(&window, ToastKind::Success, "Copied full path");
+    // Navigating across mixed GtkModelButton and custom gtk::Button sections
+    // must not leave GtkPopoverMenu's SELECTED state lingering on a modelbutton.
+    let tab_menu_keys =
+        named_key_controller(window.tab_popover.upcast_ref(), "based-tab-menu-keys");
+    let press_tab_menu_key = |key: gdk::Key| {
+        tab_menu_keys
+            .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    let copy_name_item =
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy file name").unwrap();
+    let open_folder_item =
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Open folder in sidebar")
+            .unwrap();
+    assert!(copy_name_item.grab_focus());
+    assert!(press_tab_menu_key(gdk::Key::Up));
+    assert!(!copy_name_item.is_focus());
+    assert!(
+        !copy_name_item
+            .state_flags()
+            .contains(gtk::StateFlags::SELECTED),
+        "moving Up off the first modelbutton must not leave SELECTED set"
+    );
+    assert!(open_folder_item.grab_focus());
+    assert!(press_tab_menu_key(gdk::Key::Down));
+    assert!(tabs[0].is_focus());
+    assert!(
+        !open_folder_item
+            .state_flags()
+            .contains(gtk::StateFlags::SELECTED),
+        "moving Down off the last modelbutton must not leave SELECTED set"
+    );
     assert!(tabs[0].grab_focus());
     assert!(tabs[0].is_focus());
     assert!(window.tab_popover.child_focus(gtk::DirectionType::Down));

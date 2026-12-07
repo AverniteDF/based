@@ -36,7 +36,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   has focus.
 - Pressing **Left** or **Right** while a document tab header's context menu is
   open now navigates menu items like **Up** and **Down** (with wraparound)
-  instead of switching the active tab.
+  instead of switching the active tab, and navigating across mixed menu sections
+  no longer leaves a lingering hover-style highlight on menu rows.
 
 ## [1.0.0] - 2026-12-05
 
