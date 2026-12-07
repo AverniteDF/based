@@ -903,6 +903,158 @@ pub(crate) fn popup_menu_popover(
     }
 }
 
+/// Replace `GtkTextView`/`GtkSourceView`'s default right-click menu on a
+/// read-only `sourceview5::View` (such as Review Changes panes and Markdown
+/// Preview) with a minimal **Copy** / **Select All** popover that removes
+/// GtkSourceView's built-in **Change Case** submenu and follows Based's
+/// standard popover keyboard navigation and focus conventions.
+pub(crate) fn install_readonly_view_context_menu(
+    view: &sourceview5::View,
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+) -> gtk::PopoverMenu {
+    use gtk::prelude::*;
+    use gtk::{gdk, gio, glib};
+
+    // Drop GtkSourceView's built-in "Change Case" extra menu.
+    view.set_extra_menu(None::<&gio::MenuModel>);
+
+    let menu = gio::Menu::new();
+    let copy_item = gio::MenuItem::new(Some("Copy"), Some("ctx.copy"));
+    copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
+    menu.append_item(&copy_item);
+    let select_all_item = gio::MenuItem::new(Some("Select All"), Some("ctx.select-all"));
+    select_all_item.set_attribute_value("accel", Some(&"<Control>a".to_variant()));
+    menu.append_item(&select_all_item);
+
+    let actions = gio::SimpleActionGroup::new();
+    for (name, target) in [
+        ("copy", "clipboard.copy"),
+        ("select-all", "selection.select-all"),
+    ] {
+        let action = gio::SimpleAction::new(name, None);
+        let weak_view = view.downgrade();
+        action.connect_activate(move |_, _| {
+            if let Some(view) = weak_view.upgrade() {
+                let _ = view.activate_action(target, None);
+            }
+        });
+        actions.add_action(&action);
+    }
+
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.insert_action_group("ctx", Some(&actions));
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    popover.set_parent(parent.as_ref());
+    install_popover_menu_navigation(&popover, Some("based-readonly-menu-keys"));
+    {
+        let pop = popover.clone();
+        parent.as_ref().connect_destroy(move |_| {
+            if pop.parent().is_some() {
+                pop.unparent();
+            }
+        });
+    }
+
+    let sync_actions = {
+        let actions = actions.clone();
+        move |view: &sourceview5::View| {
+            let buffer = view.buffer();
+            let has_selection = buffer.has_selection();
+            let all_selected = buffer
+                .selection_bounds()
+                .is_some_and(|(start, end)| start.is_start() && end.is_end());
+            let can_select_all = buffer.char_count() > 0 && !all_selected;
+            for (name, enabled) in [("copy", has_selection), ("select-all", can_select_all)] {
+                if let Some(action) = actions
+                    .lookup_action(name)
+                    .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+                {
+                    action.set_enabled(enabled);
+                }
+            }
+        }
+    };
+
+    {
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak_view = view.downgrade();
+        let weak_parent = parent.as_ref().downgrade();
+        let pop = popover.clone();
+        let sync = sync_actions.clone();
+        right_click.connect_pressed(move |gesture, _, x, y| {
+            let mods = gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
+            if mods.contains(gdk::ModifierType::ALT_MASK) {
+                return;
+            }
+            let (Some(view), Some(parent)) = (weak_view.upgrade(), weak_parent.upgrade()) else {
+                return;
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            view.grab_focus();
+            sync(&view);
+            let (px, py) = view
+                .compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32))
+                .map(|p| (p.x().round() as i32, p.y().round() as i32))
+                .unwrap_or((x as i32, y as i32));
+            let rect = gdk::Rectangle::new(px, py, 1, 1);
+            pop.set_pointing_to(Some(&rect));
+            popup_menu_popover(&pop, None);
+        });
+        view.add_controller(right_click);
+    }
+
+    {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-readonly-menu-shortcut"));
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak_view = view.downgrade();
+        let weak_parent = parent.as_ref().downgrade();
+        let pop = popover.clone();
+        let sync = sync_actions;
+        keys.connect_key_pressed(move |_, key, _, state| {
+            if !is_context_menu_key(key, state) {
+                return glib::Propagation::Proceed;
+            }
+            let (Some(view), Some(parent)) = (weak_view.upgrade(), weak_parent.upgrade()) else {
+                return glib::Propagation::Proceed;
+            };
+            sync(&view);
+            let buffer = view.buffer();
+            let iter = buffer.iter_at_mark(&buffer.get_insert());
+            let loc = view.iter_location(&iter);
+            let (wx, wy) = view.buffer_to_window_coords(
+                gtk::TextWindowType::Widget,
+                loc.x(),
+                loc.y() + loc.height(),
+            );
+            let visible = view.visible_rect();
+            let (min_x, min_y) =
+                view.buffer_to_window_coords(gtk::TextWindowType::Widget, visible.x(), visible.y());
+            let (max_x, max_y) = view.buffer_to_window_coords(
+                gtk::TextWindowType::Widget,
+                visible.x() + visible.width(),
+                visible.y() + visible.height(),
+            );
+            let cx = wx.clamp(min_x, max_x.max(min_x));
+            let cy = wy.clamp(min_y, max_y.max(min_y));
+            let (px, py) = view
+                .compute_point(&parent, &gtk::graphene::Point::new(cx as f32, cy as f32))
+                .map(|p| (p.x().round() as i32, p.y().round() as i32))
+                .unwrap_or((cx, cy));
+            let rect = gdk::Rectangle::new(px, py, 1, 1);
+            pop.set_pointing_to(Some(&rect));
+            popup_menu_popover(&pop, None);
+            glib::Propagation::Stop
+        });
+        view.add_controller(keys);
+    }
+
+    popover
+}
+
 pub fn initialize(app: &adw::Application) {
     theme::install();
     window::initialize(app);

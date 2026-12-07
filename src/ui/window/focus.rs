@@ -24,15 +24,19 @@ impl AppWindow {
         // Check on idle because closure can precede action activation.
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
-        // editor. The Trim Whitespace submenu action only controls the heading's
-        // sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 21] = [
+        // editor. The submenu actions only control their headings' sensitivity.
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 26] = [
             "copy-file-name",
             "copy-full-path",
             "copy-tab-file-name",
             "copy-tab-full-path",
             "close-other-saved-tabs",
             "trim-whitespace-menu",
+            "change-case-menu",
+            "change-case-upper",
+            "change-case-lower",
+            "change-case-toggle",
+            "change-case-title",
             "indent-add-space",
             "indent-remove-space",
             "indent-increase-include-empty",

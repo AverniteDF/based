@@ -82,6 +82,13 @@ impl AppWindow {
                 }
             });
         }
+        for popover in diff.context_menus() {
+            Self::connect_popover_focus(
+                this,
+                popover.upcast_ref(),
+                this.focus_action_chosen.clone(),
+            );
+        }
     }
 
     /// Connect copy-clipboard and focus tracking on a tab's lazily created MarkdownPage.
@@ -108,6 +115,11 @@ impl AppWindow {
             }
         });
         markdown.view.add_controller(focus);
+        Self::connect_popover_focus(
+            this,
+            markdown.context_menu.upcast_ref(),
+            this.focus_action_chosen.clone(),
+        );
     }
 
     /// Briefly show a checkmark on the header copy button after content reaches

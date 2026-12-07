@@ -12,6 +12,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Alt+right-click** and **Alt+Menu** in the active tab's editor, Markdown
   Preview, or Diff Mode view open the active tab's header menu at the pointer
   or caret.
+- Added a **Change Case** submenu (**All Upper Case**, **All Lower Case**,
+  **Invert Case**, **Title Case**) to the editor's right-click context menu
+  (operating on the selection, or on the whole document when nothing is
+  selected).
 
 ### Changed
 
@@ -19,6 +23,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Paste** (`Ctrl+X` / `Ctrl+V`) or **Rename or Move…** (`F2`) to move items
   (dropping files from an external file manager onto the tab bar or editor area
   still opens them).
+- Replaced the default right-click menu in Review Changes panes and Markdown
+  Preview with a read-only **Copy** / **Select All** context menu (removing
+  GtkSourceView's inapplicable **Change Case** submenu) with standard popover
+  keyboard navigation (**Menu** / **Shift+F10**, **Up**/**Down**, **Home**/**End**,
+  **Enter**/**Space**, **Esc**), and disabled **Select All** across editor and
+  read-only context menus when the entire document is already selected.
 
 ## [1.0.1] - 2026-12-06
 

@@ -2542,6 +2542,83 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(window.current_text(), " a \n");
     window.active_tab().stack.set_visible_child_name("editor");
 
+    // Change Case submenu: disabled on empty document, operates on the whole
+    // document when nothing is selected (preserving cursor without selecting),
+    // operates on selection when present (keeping selection), single undo step,
+    // read-only disabled; Select All disabled when whole buffer selected.
+    let change_case_menu = window.window.lookup_action("change-case-menu").unwrap();
+    let cc_upper = window.window.lookup_action("change-case-upper").unwrap();
+    let cc_lower = window.window.lookup_action("change-case-lower").unwrap();
+    let cc_toggle = window.window.lookup_action("change-case-toggle").unwrap();
+    let cc_title = window.window.lookup_action("change-case-title").unwrap();
+
+    window.set_editor_text("");
+    open_editor_context_menu(&window);
+    assert!(!change_case_menu.is_enabled());
+    assert!(!cc_upper.is_enabled());
+    close_editor_context_menu(&window);
+
+    window.set_editor_text("hello world\n");
+    let buffer = &window.active_tab().editor_buffer;
+    buffer.place_cursor(&buffer.iter_at_offset(3));
+    open_editor_context_menu(&window);
+    assert!(change_case_menu.is_enabled());
+    assert!(cc_upper.is_enabled());
+    assert!(cc_lower.is_enabled());
+    assert!(cc_toggle.is_enabled());
+    assert!(cc_title.is_enabled());
+    let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
+    assert!(
+        context_menu_model_button(context.upcast_ref(), "Select All")
+            .unwrap()
+            .is_sensitive()
+    );
+    close_editor_context_menu(&window);
+
+    cc_upper.activate(None);
+    assert_eq!(window.current_text(), "HELLO WORLD\n");
+    assert!(!buffer.has_selection());
+    assert_eq!(buffer.cursor_position(), 3);
+    window
+        .active_tab()
+        .editor_view
+        .activate_action("text.undo", None)
+        .unwrap();
+    assert_eq!(window.current_text(), "hello world\n");
+
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    open_editor_context_menu(&window);
+    assert!(
+        !context_menu_model_button(context.upcast_ref(), "Select All")
+            .unwrap()
+            .is_sensitive()
+    );
+    close_editor_context_menu(&window);
+
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(5));
+    cc_upper.activate(None);
+    assert_eq!(window.current_text(), "HELLO world\n");
+    assert_eq!(window.active_tab().selection_offsets(), Some((0, 5)));
+    cc_lower.activate(None);
+    assert_eq!(window.current_text(), "hello world\n");
+    cc_title.activate(None);
+    assert_eq!(window.current_text(), "Hello world\n");
+    cc_toggle.activate(None);
+    assert_eq!(window.current_text(), "hELLO world\n");
+    window
+        .active_tab()
+        .editor_view
+        .activate_action("text.undo", None)
+        .unwrap();
+    assert_eq!(window.current_text(), "Hello world\n");
+
+    window.set_read_only(true);
+    open_editor_context_menu(&window);
+    assert!(!change_case_menu.is_enabled());
+    assert!(!cc_upper.is_enabled());
+    close_editor_context_menu(&window);
+    window.set_read_only(false);
+
     window.window.destroy();
 }
 
@@ -3936,6 +4013,58 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
     hide_tab_menu();
+
+    // Read-only context menus in Markdown Preview and Diff Mode replace
+    // GtkSourceView's default menu (omitting Change Case) with Copy / Select All.
+    assert!(md_view.extra_menu().is_none());
+    let md_menu = tab_a
+        .markdown
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .context_menu
+        .clone();
+    let md_menu_shortcut =
+        named_key_controller(md_view.upcast_ref(), "based-readonly-menu-shortcut");
+    assert!(md_menu_shortcut.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Menu, &0u32, &gdk::ModifierType::empty()]
+    ));
+    wait_for(|| md_menu.is_visible());
+    assert!(md_menu.has_css_class("based-menu-popover"));
+    assert!(!md_menu.has_arrow());
+    assert_eq!(md_menu.halign(), gtk::Align::Start);
+    let md_copy = context_menu_model_button(md_menu.upcast_ref(), "Copy").unwrap();
+    let md_select_all = context_menu_model_button(md_menu.upcast_ref(), "Select All").unwrap();
+    assert!(context_menu_model_button(md_menu.upcast_ref(), "Change Case").is_none());
+    assert!(!md_copy.is_sensitive());
+    assert!(md_select_all.is_sensitive());
+    assert!(md_select_all.is_focus());
+    assert!(md_select_all.activate());
+    md_menu.popdown();
+    wait_for(|| !md_menu.is_visible());
+    assert!(md_view.buffer().has_selection());
+
+    assert!(diff_left.extra_menu().is_none());
+    window.tab_view.set_selected_page(tab_b.page());
+    let diff_menu = tab_b.diff_page().unwrap().context_menus()[0].clone();
+    let diff_menu_shortcut =
+        named_key_controller(diff_left.upcast_ref(), "based-readonly-menu-shortcut");
+    let diff_buf = diff_left.buffer();
+    diff_buf.select_range(&diff_buf.start_iter(), &diff_buf.end_iter());
+    assert!(diff_menu_shortcut.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::Menu, &0u32, &gdk::ModifierType::empty()]
+    ));
+    wait_for(|| diff_menu.is_visible());
+    let diff_copy = context_menu_model_button(diff_menu.upcast_ref(), "Copy").unwrap();
+    let diff_select_all = context_menu_model_button(diff_menu.upcast_ref(), "Select All").unwrap();
+    assert!(context_menu_model_button(diff_menu.upcast_ref(), "Change Case").is_none());
+    assert!(diff_copy.is_sensitive());
+    assert!(!diff_select_all.is_sensitive());
+    assert!(diff_copy.is_focus());
+    diff_menu.popdown();
+    wait_for(|| !diff_menu.is_visible());
 
     window.window.destroy();
 }

@@ -62,6 +62,7 @@ struct PreviewSearch {
 pub struct MarkdownPage {
     pub root: gtk::Box,
     pub view: sourceview5::View,
+    pub context_menu: gtk::PopoverMenu,
     buffer: sourceview5::Buffer,
     scroller: gtk::ScrolledWindow,
     search: PreviewSearch,
@@ -123,9 +124,12 @@ impl MarkdownPage {
         root.set_hexpand(true);
         root.set_vexpand(true);
 
+        let context_menu = crate::ui::install_readonly_view_context_menu(&view, &scroller);
+
         let page = Rc::new(Self {
             root,
             view,
+            context_menu,
             buffer,
             scroller,
             search,

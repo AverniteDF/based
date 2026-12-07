@@ -538,7 +538,11 @@ impl DocumentTab {
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
         let has_selection = self.editor_buffer.has_selection();
-        let has_text = self.editor_buffer.char_count() > 0;
+        let all_selected = self
+            .editor_buffer
+            .selection_bounds()
+            .is_some_and(|(start, end)| start.is_start() && end.is_end());
+        let can_select_all = self.editor_buffer.char_count() > 0 && !all_selected;
         let (can_undo, can_redo) = self.editor_history_availability();
         let can_paste = editable
             && self
@@ -554,7 +558,7 @@ impl DocumentTab {
             ("copy", has_selection),
             ("paste", can_paste),
             ("delete", editable && has_selection),
-            ("select-all", has_text),
+            ("select-all", can_select_all),
             ("insert-emoji", editable),
         ] {
             if let Some(action) = self

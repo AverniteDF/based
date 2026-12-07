@@ -450,6 +450,12 @@ notes for details and workarounds.
   Example toasts include `5 leading whitespace characters were removed`,
   `3 blank lines were removed`, and
   `3 blank lines were stripped of 5 whitespace characters`.
+- **Change Case** (right-click menu) transforms the selected text — or the whole
+  document when nothing is selected — via **All Upper Case**, **All Lower Case**,
+  **Invert Case**, or **Title Case** as a single undo step (keeping a selection
+  selected, or preserving the cursor position when operating on the whole
+  document). The submenu is greyed out for empty or read-only documents and in
+  Diff Mode.
 - **EOL Conversion** (click the status-bar line-ending field) converts every line ending in the document to
   Windows (CRLF) or Unix (LF), including mixed endings. It is one undo step and
   leaves the document with unsaved changes. It is unavailable in Diff Mode and
@@ -529,7 +535,8 @@ notes for details and workarounds.
   code, lists, task lists, blockquotes, horizontal rules, GFM tables, and
   clickable links (opening web links in the system browser and relative file
   links in a tab). **Find** (**Ctrl+F**, **F3** / **Shift+F3**), text
-  selection, and **Copy Selected Text** work in preview; editing actions,
+  selection, **Copy Selected Text**, and a read-only **Copy** / **Select All**
+  context menu (right-click, **Menu**, or **Shift+F10**) work in preview; editing actions,
   Replace, Go to Line, and Word Wrap are disabled while preview is active.
   Markdown Preview is unavailable while Diff Mode is active.
 - **User Guide** (**F1** or main menu) opens a built-in, read-only

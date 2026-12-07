@@ -53,6 +53,7 @@ pub struct DiffPage {
     pub root: gtk::Box,
     pub left_view: sourceview5::View,
     pub right_view: sourceview5::View,
+    context_menus: [gtk::PopoverMenu; 4],
     left_buffer: sourceview5::Buffer,
     right_buffer: sourceview5::Buffer,
     left_title: gtk::Label,
@@ -352,10 +353,24 @@ impl DiffPage {
         root.set_hexpand(true);
         root.set_vexpand(true);
 
+        let context_menus = [
+            crate::ui::install_readonly_view_context_menu(&left_view, &left_scroller),
+            crate::ui::install_readonly_view_context_menu(&right_view, &right_scroller),
+            crate::ui::install_readonly_view_context_menu(
+                &inspection_left,
+                &inspection_left_scroller,
+            ),
+            crate::ui::install_readonly_view_context_menu(
+                &inspection_right,
+                &inspection_right_scroller,
+            ),
+        ];
+
         let page = Rc::new(Self {
             root,
             left_view,
             right_view,
+            context_menus,
             left_buffer,
             right_buffer,
             left_title,
@@ -881,6 +896,15 @@ impl DiffPage {
             &self.right_view,
             &self.inspection_left,
             &self.inspection_right,
+        ]
+    }
+
+    pub(super) fn context_menus(&self) -> [&gtk::PopoverMenu; 4] {
+        [
+            &self.context_menus[0],
+            &self.context_menus[1],
+            &self.context_menus[2],
+            &self.context_menus[3],
         ]
     }
 

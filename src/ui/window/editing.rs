@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
 use gtk::{gdk, gio, glib};
+use sourceview5::prelude::BufferExt;
 
 use crate::core::eol;
 use crate::core::indent::{self, IndentOperation};
@@ -153,6 +154,21 @@ impl AppWindow {
         });
         // Sensitivity-only action for the Trim Whitespace submenu heading.
         add_action(window, this, "trim-whitespace-menu", |_| {});
+
+        add_action(window, this, "change-case-upper", |this| {
+            this.change_case(sourceview5::ChangeCaseType::Upper);
+        });
+        add_action(window, this, "change-case-lower", |this| {
+            this.change_case(sourceview5::ChangeCaseType::Lower);
+        });
+        add_action(window, this, "change-case-toggle", |this| {
+            this.change_case(sourceview5::ChangeCaseType::Toggle);
+        });
+        add_action(window, this, "change-case-title", |this| {
+            this.change_case(sourceview5::ChangeCaseType::Title);
+        });
+        // Sensitivity-only action for the Change Case submenu heading.
+        add_action(window, this, "change-case-menu", |_| {});
 
         add_action(window, this, "insert-symbol", |this| {
             this.request_insert_symbol()
@@ -362,6 +378,11 @@ impl AppWindow {
             "trim-blank-lines-remove",
             "trim-blank-lines-strip",
             "trim-whitespace-menu",
+            "change-case-upper",
+            "change-case-lower",
+            "change-case-toggle",
+            "change-case-title",
+            "change-case-menu",
             "insert-symbol",
             "insert-path",
             "insert-folder-path",
@@ -709,11 +730,12 @@ impl AppWindow {
                     ),
                 },
             );
-        let editable = !tab.diff_active() && !tab.flags.read_only.get();
+        let editable = !tab.diff_active() && !tab.markdown_active() && !tab.flags.read_only.get();
         let leading = has_leading && editable;
         let trailing = has_trailing && editable;
         let blank_remove = has_blank_remove && editable;
         let blank_strip = has_blank_strip && editable;
+        let can_change_case = editable && tab.editor_buffer.char_count() > 0;
         for (name, enabled) in [
             ("trim-leading-whitespace", leading),
             ("trim-trailing-whitespace", trailing),
@@ -723,9 +745,46 @@ impl AppWindow {
                 "trim-whitespace-menu",
                 leading || trailing || blank_remove || blank_strip,
             ),
+            ("change-case-upper", can_change_case),
+            ("change-case-lower", can_change_case),
+            ("change-case-toggle", can_change_case),
+            ("change-case-title", can_change_case),
+            ("change-case-menu", can_change_case),
         ] {
             self.set_action_enabled(name, enabled);
         }
+    }
+
+    pub(super) fn change_case(&self, case_type: sourceview5::ChangeCaseType) {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.markdown_active() || tab.flags.read_only.get() {
+            return;
+        }
+        let buffer = &tab.editor_buffer;
+        if buffer.char_count() == 0 {
+            return;
+        }
+        let selection = buffer.selection_bounds();
+        let (mut start, mut end, had_selection) = match selection {
+            Some((start, end)) => (start, end, true),
+            None => (buffer.start_iter(), buffer.end_iter(), false),
+        };
+        let cursor_offset = buffer.cursor_position();
+        let start_offset = start.offset();
+        let old_len = end.offset() - start_offset;
+        let before_chars = buffer.char_count();
+        tab.begin_editor_action();
+        buffer.change_case(case_type, &mut start, &mut end);
+        if had_selection {
+            let new_len = old_len + (buffer.char_count() - before_chars);
+            let new_start = buffer.iter_at_offset(start_offset);
+            let new_end = buffer.iter_at_offset(start_offset + new_len);
+            buffer.select_range(&new_start, &new_end);
+        } else {
+            let restored = buffer.iter_at_offset(cursor_offset.min(buffer.char_count()));
+            buffer.place_cursor(&restored);
+        }
+        buffer.end_user_action();
     }
 
     pub(super) fn find_next_trailing_whitespace(&self) {

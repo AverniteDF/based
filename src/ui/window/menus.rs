@@ -561,12 +561,21 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
         Some("win.trim-blank-lines-remove"),
     );
 
+    let change_case = gio::Menu::new();
+    change_case.append(Some("All Upper Case"), Some("win.change-case-upper"));
+    change_case.append(Some("All Lower Case"), Some("win.change-case-lower"));
+    change_case.append(Some("Invert Case"), Some("win.change-case-toggle"));
+    change_case.append(Some("Title Case"), Some("win.change-case-title"));
+
     let tools = gio::Menu::new();
     tools.append_submenu(Some("Insert"), &insert);
     tools.append_submenu(Some("Edit Indentation"), &indentation);
     let trim_item = gio::MenuItem::new_submenu(Some("Trim Whitespace"), &trim);
     trim_item.set_action_and_target_value(Some("win.trim-whitespace-menu"), None);
     tools.append_item(&trim_item);
+    let change_case_item = gio::MenuItem::new_submenu(Some("Change Case"), &change_case);
+    change_case_item.set_action_and_target_value(Some("win.change-case-menu"), None);
+    tools.append_item(&change_case_item);
 
     let menu = gio::Menu::new();
     menu.append_section(None, &history);
@@ -704,9 +713,9 @@ mod tests {
             Some("ctx.select-all")
         );
 
-        // The bottom section has Insert, Edit Indentation, and Trim Whitespace.
+        // The bottom section has Insert, Edit Indentation, Trim Whitespace, and Change Case.
         let edit_section = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(edit_section.n_items(), 3);
+        assert_eq!(edit_section.n_items(), 4);
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Insert")
@@ -824,6 +833,36 @@ mod tests {
             );
             assert_eq!(
                 attribute(&trim, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some(*action)
+            );
+        }
+
+        assert_eq!(
+            attribute(&edit_section, 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Change Case")
+        );
+        assert_eq!(
+            attribute(&edit_section, 3, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.change-case-menu")
+        );
+        let change_case = edit_section.item_link(3, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(change_case.n_items(), 4);
+        for (index, (label, action)) in [
+            ("All Upper Case", "win.change-case-upper"),
+            ("All Lower Case", "win.change-case-lower"),
+            ("Invert Case", "win.change-case-toggle"),
+            ("Title Case", "win.change-case-title"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let index = index as i32;
+            assert_eq!(
+                attribute(&change_case, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(*label)
+            );
+            assert_eq!(
+                attribute(&change_case, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
                 Some(*action)
             );
         }
