@@ -3786,9 +3786,14 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(window.tab_by_id(tab_untitled.id).is_some());
     assert!(window.tab_by_id(tab_c.id).is_none());
 
-    // Alt+right-click in Diff Mode opens the active tab header menu anchored
-    // with its top-left corner at the pointer (matching standard right-click
-    // context menus) and clears Alt-held transient UI.
+    // Alt+right-click and Alt+Menu in Diff Mode open the active tab header menu
+    // anchored with its top-left corner at the pointer or caret (matching
+    // standard context menus) and clear Alt-held transient UI.
+    let tab_menu_shortcut =
+        named_key_controller(window.tab_view.upcast_ref(), "based-tab-menu-shortcut");
+    let press_shortcut = |key: gdk::Key, mods: gdk::ModifierType| {
+        tab_menu_shortcut.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods])
+    };
     let center_in_tab_view = |widget: &gtk::Widget| {
         let bounds = widget.compute_bounds(&window.tab_view).unwrap();
         (
@@ -3824,14 +3829,31 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert_eq!(rect.y(), expected_diff_pt.y().round() as i32);
     hide_tab_menu();
 
+    diff_left.grab_focus();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(diff_left.clone().upcast::<gtk::Widget>())
+    });
+    assert!(!press_shortcut(gdk::Key::Menu, gdk::ModifierType::empty()));
+    assert!(!window.tab_popover.is_visible());
+    window.alt_keys.set((true, false));
+    assert!(press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_b.id));
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+
     // Right-clicking a tab header restores the standard arrowed popover alignment.
     show_tab_menu();
     assert!(window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Fill);
     hide_tab_menu();
 
-    // Alt+right-click works in the editor view, ignores the status bar, and
-    // works in Markdown Preview while clearing the Alt-held tab-history overlay.
+    // Alt+right-click and Alt+Menu work in the editor view, ignore the status
+    // bar / Find bar, and work in Markdown Preview while clearing the Alt-held
+    // tab-history overlay.
     window.tab_view.set_selected_page(tab_a.page());
     wait_for(|| {
         tab_a
@@ -3846,6 +3868,30 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
     hide_tab_menu();
+
+    tab_a.editor_view.grab_focus();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(tab_a.editor_view.clone().upcast::<gtk::Widget>())
+    });
+    assert!(press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+
+    // Alt+Menu is ignored when focus is in the Find bar rather than the view.
+    window.window.lookup_action("find").unwrap().activate(None);
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window).is_some_and(|w| {
+            w == tab_a.search_entry.clone().upcast::<gtk::Widget>()
+                || w.is_ancestor(&tab_a.search_entry)
+        })
+    });
+    assert!(!press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
+    assert!(!window.tab_popover.is_visible());
+    tab_a.search_bar.set_search_mode(false);
 
     let (status_x, status_y) = center_in_tab_view(tab_a.status.root.upcast_ref());
     assert!(!window.open_active_tab_menu_at_view_point(status_x, status_y));
@@ -3867,6 +3913,22 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     window.alt_keys.set((true, false));
     window.update_tab_history_overlay_visibility();
     assert!(window.open_active_tab_menu_at_view_point(md_x, md_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(!window.tab_history_overlay.revealer.reveals_child());
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+
+    md_view.grab_focus();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(md_view.clone().upcast::<gtk::Widget>())
+    });
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    assert!(press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
     assert_eq!(window.alt_keys.get(), (false, false));

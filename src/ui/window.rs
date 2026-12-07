@@ -1210,9 +1210,10 @@ impl AppWindow {
         this.title_box.add_controller(gesture);
     }
 
-    /// Right-clicking a tab header (outside its close button) or
-    /// Alt+right-clicking in the active tab's editor/preview/diff view opens
-    /// the tab header context menu and suppresses the tab's tooltip while open.
+    /// Right-clicking a tab header (outside its close button),
+    /// Alt+right-clicking in the active tab's editor/preview/diff view, or
+    /// pressing Alt+Menu while a document view has keyboard focus opens the tab
+    /// header context menu and suppresses the tab's tooltip while open.
     fn connect_tab_menu(this: &Rc<Self>) {
         let weak = Rc::downgrade(this);
         this.tab_popover.connect_visible_notify(move |_| {
@@ -1257,6 +1258,29 @@ impl AppWindow {
             this.open_active_tab_menu_at_view_point(x, y);
         });
         this.tab_view.add_controller(alt_click);
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-tab-menu-shortcut"));
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let mods = state & gtk::accelerator_get_default_mod_mask();
+            if key != gtk::gdk::Key::Menu || mods != gtk::gdk::ModifierType::ALT_MASK {
+                return glib::Propagation::Proceed;
+            }
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if this.window.visible_dialog().is_some() {
+                return glib::Propagation::Proceed;
+            }
+            if this.focused_content_view().is_none() {
+                return glib::Propagation::Proceed;
+            }
+            this.open_active_tab_menu_at_caret();
+            glib::Propagation::Stop
+        });
+        this.tab_view.add_controller(keys);
     }
 
     /// Block pointer drag-reordering on the tab bar while alphabetical sorting
@@ -1402,6 +1426,55 @@ impl AppWindow {
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+    }
+
+    fn focused_content_view(&self) -> Option<sourceview5::View> {
+        let mut current = gtk::prelude::GtkWindowExt::focus(&self.window);
+        while let Some(widget) = current {
+            if let Ok(view) = widget.clone().downcast::<sourceview5::View>() {
+                return view.is_ancestor(&self.tab_view).then_some(view);
+            }
+            if widget == self.tab_view {
+                break;
+            }
+            current = widget.parent();
+        }
+        None
+    }
+
+    pub(super) fn open_active_tab_menu_at_caret(self: &Rc<Self>) -> bool {
+        let Some(view) = self.focused_content_view() else {
+            return false;
+        };
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        let buffer = view.buffer();
+        let iter = buffer.iter_at_mark(&buffer.get_insert());
+        let loc = view.iter_location(&iter);
+        let (wx, wy) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            loc.x(),
+            loc.y() + loc.height(),
+        );
+        let visible = view.visible_rect();
+        let (min_x, min_y) =
+            view.buffer_to_window_coords(gtk::TextWindowType::Widget, visible.x(), visible.y());
+        let (max_x, max_y) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            visible.x() + visible.width(),
+            visible.y() + visible.height(),
+        );
+        let cx = wx.clamp(min_x, max_x.max(min_x));
+        let cy = wy.clamp(min_y, max_y.max(min_y));
+        let (ax, ay) = view
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(cx as f32, cy as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((cx, cy));
         self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
     }
 
