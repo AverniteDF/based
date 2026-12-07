@@ -2619,11 +2619,11 @@ pub fn activate_window(app: &adw::Application) {
     window.restore_content_focus();
 }
 
-/// Ensure the single window exists, present it, and open each command-line path:
-/// directories open in the Explorer panel, and files open in tabs.
+/// Ensure the single window exists, open each command-line path (directories
+/// in the Explorer panel, files in tabs), and then present the window so it
+/// does not briefly appear empty first.
 pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
     let window = ensure_window(app, paths.iter().any(|path| path.is_dir()));
-    window.window.present();
     for path in paths {
         if path.is_dir() {
             window.set_explorer_folder(path);
@@ -2631,6 +2631,8 @@ pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
             window.open_path_in_tab(path, false);
         }
     }
+    window.window.present();
+    window.restore_content_focus();
 }
 
 /// Snapshot the live in-memory text of every dirty file-backed tab in the
