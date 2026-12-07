@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-06
+
 ### Changed
 
 - Opening any dialog now immediately shows the focus outline on its initial
@@ -501,5 +503,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   and chevron focus handling, and prevented background auto-refresh polls from
   rebuilding the tree or resetting focus on folder expand/collapse.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/AverniteDF/based/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0
