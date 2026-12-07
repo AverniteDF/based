@@ -50,8 +50,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   right-click a file-backed row to copy its full path without switching tabs.
   A toast says **Copied full path**. The menu visibly focuses its first
   enabled item when opened and supports keyboard navigation with
-  **Up**/**Down** (wrapping at the ends), **Home**/**End**,
-  **Enter**/**Space** to activate the focused item, and **Esc** to dismiss.
+  **Up**/**Down** or **Left**/**Right** (wrapping at the ends),
+  **Home**/**End**, **Enter**/**Space** to activate the focused item, and
+  **Esc** to dismiss.
   The menu hides the clicked
   tab's tooltip while open and returns focus to the active document when
   closed (a sole untitled tab has no tooltip or menu). **Ctrl+W** closes only

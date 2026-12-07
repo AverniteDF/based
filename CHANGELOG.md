@@ -34,6 +34,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   sidebar).
 - Review Changes leaves navigation keys to the Folder Sidebar when its file tree
   has focus.
+- Pressing **Left** or **Right** while a document tab header's context menu is
+  open now navigates menu items like **Up** and **Down** (with wraparound)
+  instead of switching the active tab.
 
 ## [1.0.0] - 2026-12-05
 

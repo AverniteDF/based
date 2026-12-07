@@ -726,6 +726,25 @@ pub(crate) fn install_popover_menu_navigation(
     popover: &impl gtk::prelude::IsA<gtk::Popover>,
     controller_name: Option<&str>,
 ) {
+    install_popover_menu_navigation_inner(popover, controller_name, false);
+}
+
+/// Like [`install_popover_menu_navigation`], but also treats `Left` / `Right`
+/// as aliases for `Up` / `Down`. Used for popovers parented to horizontal
+/// containers (such as the document tab bar) where unhandled `Left` / `Right`
+/// would otherwise switch the active tab.
+pub(crate) fn install_popover_menu_navigation_with_horizontal(
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+    controller_name: Option<&str>,
+) {
+    install_popover_menu_navigation_inner(popover, controller_name, true);
+}
+
+fn install_popover_menu_navigation_inner(
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+    controller_name: Option<&str>,
+    horizontal_aliases: bool,
+) {
     use gtk::gdk;
     use gtk::glib;
     use gtk::prelude::*;
@@ -736,7 +755,7 @@ pub(crate) fn install_popover_menu_navigation(
         keys.set_name(Some(name));
     }
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    keys.connect_key_pressed(|controller, key, _, modifiers| {
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
         if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
             return glib::Propagation::Proceed;
         }
@@ -749,6 +768,8 @@ pub(crate) fn install_popover_menu_navigation(
         let nav = match key {
             gdk::Key::Up | gdk::Key::KP_Up => Nav::Prev,
             gdk::Key::Down | gdk::Key::KP_Down => Nav::Next,
+            gdk::Key::Left | gdk::Key::KP_Left if horizontal_aliases => Nav::Prev,
+            gdk::Key::Right | gdk::Key::KP_Right if horizontal_aliases => Nav::Next,
             gdk::Key::Home | gdk::Key::KP_Home => Nav::First,
             gdk::Key::End | gdk::Key::KP_End => Nav::Last,
             _ => return glib::Propagation::Proceed,

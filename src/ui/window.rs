@@ -341,7 +341,10 @@ impl AppWindow {
         let tab_popover =
             gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
         tab_popover.set_parent(&tab_bar);
-        crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
+        crate::ui::install_popover_menu_navigation_with_horizontal(
+            &tab_popover,
+            Some("based-tab-menu-keys"),
+        );
         {
             let popover = tab_popover.clone();
             tab_bar.connect_destroy(move |_| {

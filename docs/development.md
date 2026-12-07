@@ -230,7 +230,10 @@ shared helpers in `src/ui/mod.rs`):
   - **In-popover navigation:** `Up` / `Down` cycle through enabled, visible,
     focusable items (`gtk::Button` and `GtkModelButton`) with wraparound, and
     `Home` / `End` jump to the first / last enabled item, each keeping the
-    focus ring visible (`set_focus_visible(true)`). `Enter` / `Space` activate
+    focus ring visible (`set_focus_visible(true)`). For the document tab header
+    context menu, `install_popover_menu_navigation_with_horizontal` also treats
+    `Left` / `Right` as aliases for `Up` / `Down` so they navigate menu items
+    instead of switching the active tab. `Enter` / `Space` activate
     the focused item, and `Esc` dismisses the popover and restores focus to the
     prior work-area widget. Input/search popovers (such as the Open menu's
     location entry, sidebar folder/search/trash popovers, and Run Script's

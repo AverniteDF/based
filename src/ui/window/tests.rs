@@ -3543,7 +3543,8 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(widget_b.has_tooltip());
 
     // Opening the tab menu visibly focuses the first enabled item and supports
-    // Up/Down/Home/End navigation through its enabled items.
+    // Up/Down, Left/Right, and Home/End navigation through its enabled items
+    // without switching the active tab.
     assert!(window.tab_popover.has_css_class("based-menu-popover"));
     let tab_menu_keys =
         named_key_controller(window.tab_popover.upcast_ref(), "based-tab-menu-keys");
@@ -3576,6 +3577,15 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(copy_name_item.is_focus());
     assert!(press_tab_menu_key(gdk::Key::Up));
     assert!(open_folder_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::Right));
+    assert!(copy_name_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::KP_Right));
+    assert!(copy_path_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::Left));
+    assert!(copy_name_item.is_focus());
+    assert!(press_tab_menu_key(gdk::Key::KP_Left));
+    assert!(open_folder_item.is_focus());
+    assert_eq!(window.active_tab().id, tab_untitled.id);
     assert!(press_tab_menu_key(gdk::Key::Home));
     assert!(copy_name_item.is_focus());
     assert!(press_tab_menu_key(gdk::Key::End));
