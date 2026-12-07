@@ -1334,45 +1334,22 @@ impl AppWindow {
         this.tab_bar.add_controller(drag);
     }
 
-    /// Dropping a file (from the Folder Sidebar or an external file manager)
-    /// onto the tab bar or editor area opens it in a tab, matching a
-    /// double-click in the sidebar. Folders are rejected; text drags pass
-    /// through to the editor untouched.
+    /// Dropping a file from an external file manager onto the tab bar or editor
+    /// area opens it in a tab. Folders are rejected; text drags pass through to
+    /// the editor untouched.
     fn connect_tab_area_file_drop(this: &Rc<Self>, tab_area: &gtk::Box) {
         let drop_target = gtk::DropTarget::new(
             gio::File::static_type(),
             gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE,
         );
         drop_target.set_propagation_phase(gtk::PropagationPhase::Capture);
-        {
-            let weak = Rc::downgrade(this);
-            drop_target.connect_motion(move |_, _, _| {
-                if weak
-                    .upgrade()
-                    .is_some_and(|this| this.explorer.is_dragging_dir())
-                {
-                    gtk::gdk::DragAction::empty()
-                } else {
-                    gtk::gdk::DragAction::COPY
-                }
-            });
-        }
+        drop_target.connect_motion(|_, _, _| gtk::gdk::DragAction::COPY);
         {
             let weak = Rc::downgrade(this);
             drop_target.connect_drop(move |_, value, _, _| {
                 let Some(this) = weak.upgrade() else {
                     return false;
                 };
-                if this.explorer.is_dragging_dir() {
-                    return false;
-                }
-                let dragged_files = this.explorer.dragged_file_paths();
-                if !dragged_files.is_empty() {
-                    for path in dragged_files {
-                        this.open_path_in_tab(&path, false);
-                    }
-                    return true;
-                }
                 let Ok(file) = value.get::<gio::File>() else {
                     return false;
                 };

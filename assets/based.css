@@ -307,12 +307,6 @@ listview.navigation-sidebar.explorer-tree {
     padding: 0 1px;
 }
 
-.explorer-drop-target {
-    outline: 1px solid @accent_color;
-    outline-offset: -1px;
-    border-radius: 6px;
-}
-
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
     outline: 1px solid {{accent}};
     outline-offset: -1px;

@@ -13,6 +13,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Preview, or Diff Mode view open the active tab's header menu at the pointer
   or caret.
 
+### Changed
+
+- Removed file/folder row drag-and-drop from the Folder Sidebar; use **Cut** /
+  **Paste** (`Ctrl+X` / `Ctrl+V`) or **Rename or Move…** (`F2`) to move items
+  (dropping files from an external file manager onto the tab bar or editor area
+  still opens them).
+
 ## [1.0.1] - 2026-12-06
 
 ### Changed

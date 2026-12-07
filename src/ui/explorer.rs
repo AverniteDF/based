@@ -5,7 +5,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -34,7 +33,6 @@ const SEARCH_POPOVER_MAX_ROWS: usize = 200;
 const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
 const DIFFS_POPOVER_SCROLL_THRESHOLD: usize = 12;
 const TRASH_POPOVER_SCROLL_THRESHOLD: usize = 8;
-const DRAG_AUTO_EXPAND_MS: u64 = 600;
 
 type BaselineInputs = (SnapshotStore, HashMap<PathBuf, String>);
 
@@ -117,7 +115,6 @@ pub(crate) struct ExplorerPanel {
     diffed_files: RefCell<Vec<PathBuf>>,
     diff_refresh: DiffRefresh,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
-    dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
     recent_folders: RefCell<RecentDocuments>,
@@ -229,7 +226,6 @@ impl ExplorerPanel {
         let selection: Rc<RefCell<Option<gtk::MultiSelection>>> = Rc::new(RefCell::new(None));
         let check_mode = Rc::new(Cell::new(false));
         let selection_anchor = Rc::new(Cell::new(None));
-        let dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let clipboard: Rc<RefCell<Option<ExplorerClipboard>>> = Rc::new(RefCell::new(None));
         let active_file_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let on_action: Rc<dyn Fn(ExplorerAction)> = Rc::new(on_action);
@@ -238,11 +234,9 @@ impl ExplorerPanel {
             selection.clone(),
             check_mode.clone(),
             selection_anchor.clone(),
-            dragged_entries.clone(),
             clipboard.clone(),
             active_file_path.clone(),
             trash_store.clone(),
-            on_action.clone(),
         );
         let list_view = gtk::ListView::new(None::<gtk::SelectionModel>, Some(factory));
         list_view.set_single_click_activate(false);
@@ -442,7 +436,6 @@ impl ExplorerPanel {
                 open_on_completion: Cell::new(false),
             },
             auto_refresh_timer: RefCell::new(None),
-            dragged_entries,
             clipboard,
             trash_store,
             recent_folders: RefCell::new(recent_folders),
@@ -664,53 +657,6 @@ impl ExplorerPanel {
             root.add_controller(panel_keys);
         }
 
-        {
-            let drop_target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::MOVE);
-            let weak = Rc::downgrade(&this);
-            let scroller_motion = scroller.clone();
-            drop_target.connect_motion(move |_, _, _| {
-                let Some(this) = weak.upgrade() else {
-                    return gdk::DragAction::empty();
-                };
-                let valid = this.root_folder.borrow().as_deref().is_some_and(|root| {
-                    let dragged = this.dragged_entries.borrow();
-                    can_drop_entries(&dragged, root)
-                });
-                if valid {
-                    scroller_motion.add_css_class("explorer-drop-target");
-                    gdk::DragAction::MOVE
-                } else {
-                    scroller_motion.remove_css_class("explorer-drop-target");
-                    gdk::DragAction::empty()
-                }
-            });
-            let scroller_leave = scroller.clone();
-            drop_target.connect_leave(move |_| {
-                scroller_leave.remove_css_class("explorer-drop-target");
-            });
-            let weak = Rc::downgrade(&this);
-            let scroller_drop = scroller.clone();
-            drop_target.connect_drop(move |_, _, _, _| {
-                scroller_drop.remove_css_class("explorer-drop-target");
-                let Some(this) = weak.upgrade() else {
-                    return false;
-                };
-                let Some(root) = this.root_folder.borrow().clone() else {
-                    return false;
-                };
-                let entries = this.dragged_entries.borrow().clone();
-                if !can_drop_entries(&entries, &root) {
-                    return false;
-                }
-                (this.on_action)(ExplorerAction::MoveEntries {
-                    entries,
-                    dest_dir: root,
-                });
-                true
-            });
-            scroller.add_controller(drop_target);
-        }
-
         this
     }
 
@@ -732,22 +678,6 @@ impl ExplorerPanel {
     /// tree, top-bar buttons, or status-bar buttons).
     pub(crate) fn is_sidebar_widget(&self, widget: &gtk::Widget) -> bool {
         widget == self.root.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.root)
-    }
-
-    pub(crate) fn is_dragging_dir(&self) -> bool {
-        self.dragged_entries
-            .borrow()
-            .iter()
-            .any(|entry| entry.is_dir)
-    }
-
-    pub(crate) fn dragged_file_paths(&self) -> Vec<PathBuf> {
-        self.dragged_entries
-            .borrow()
-            .iter()
-            .filter(|entry| !entry.is_dir)
-            .map(|entry| entry.path.clone())
-            .collect()
     }
 
     pub(crate) fn contains_path(&self, path: &Path) -> bool {
@@ -3403,38 +3333,6 @@ fn store_from_entries(entries: Vec<ExplorerEntry>) -> gio::ListStore {
     store
 }
 
-fn can_drop_entry(source: &ExplorerEntry, dest_dir: &Path) -> bool {
-    if source.path.parent() == Some(dest_dir) {
-        return false;
-    }
-    if source.is_dir && (dest_dir == source.path || dest_dir.starts_with(&source.path)) {
-        return false;
-    }
-    let Some(name) = source.path.file_name() else {
-        return false;
-    };
-    fs::symlink_metadata(dest_dir.join(name)).is_err()
-}
-
-fn target_dir_for_row(
-    expander: &gtk::TreeExpander,
-) -> Option<(gtk::TreeListRow, ExplorerEntry, PathBuf)> {
-    let tree_row = expander.list_row()?;
-    let entry = entry_from_tree_row(&tree_row)?;
-    let dest_dir = if entry.is_dir {
-        entry.path.clone()
-    } else {
-        entry.path.parent()?.to_path_buf()
-    };
-    Some((tree_row, entry, dest_dir))
-}
-
-fn cancel_timer(slot: &RefCell<Option<glib::SourceId>>) {
-    if let Some(id) = slot.borrow_mut().take() {
-        id.remove();
-    }
-}
-
 fn collapse_all_rows(tree_model: &gtk::TreeListModel) {
     let mut pos = 0;
     while pos < tree_model.n_items() {
@@ -3468,19 +3366,6 @@ fn selected_entries_from(
         push_pos(pos);
     }
     out
-}
-
-fn can_drop_entries(entries: &[ExplorerEntry], dest_dir: &Path) -> bool {
-    if entries.is_empty() {
-        return false;
-    }
-    if entries
-        .iter()
-        .any(|entry| entry.is_dir && dest_dir.starts_with(&entry.path))
-    {
-        return false;
-    }
-    entries.iter().any(|entry| can_drop_entry(entry, dest_dir))
 }
 
 fn row_icon_name(is_dir: bool, multi_selected: bool) -> &'static str {
@@ -3677,16 +3562,13 @@ fn perform_paste(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_row_factory(
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
     check_mode: Rc<Cell<bool>>,
     selection_anchor: Rc<Cell<Option<u32>>>,
-    dragged_entries: Rc<RefCell<Vec<ExplorerEntry>>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     active_file_path: Rc<RefCell<Option<PathBuf>>>,
     trash_store: TrashStore,
-    on_action: Rc<dyn Fn(ExplorerAction)>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let selection_for_bind = selection.clone();
@@ -3864,147 +3746,6 @@ fn build_row_factory(
             expander.add_controller(chevron_click);
         }
 
-        let drag_source = gtk::DragSource::new();
-        drag_source.set_actions(gdk::DragAction::MOVE | gdk::DragAction::COPY);
-        {
-            let expander_ref = expander.downgrade();
-            let selection = selection.clone();
-            let dragged = dragged_entries.clone();
-            drag_source.connect_prepare(move |_, _, _| {
-                let expander = expander_ref.upgrade()?;
-                let tree_row = expander.list_row()?;
-                let entry = entry_from_tree_row(&tree_row)?;
-                let pos = tree_row.position();
-                let entries = if let Some(sel) = selection.borrow().as_ref()
-                    && sel.is_selected(pos)
-                    && let Some(model) = sel
-                        .model()
-                        .and_then(|m| m.downcast::<gtk::TreeListModel>().ok())
-                {
-                    let all: Vec<ExplorerEntry> = selected_entries_from(&model, sel)
-                        .into_iter()
-                        .map(|(_, e)| e)
-                        .collect();
-                    let pruned = explorer::prune_nested_entries(&all);
-                    if pruned.is_empty() {
-                        vec![entry.clone()]
-                    } else {
-                        pruned
-                    }
-                } else {
-                    vec![entry.clone()]
-                };
-                *dragged.borrow_mut() = entries;
-                let file = gio::File::for_path(&entry.path);
-                Some(gdk::ContentProvider::for_value(&file.to_value()))
-            });
-        }
-        {
-            let row_ref = row_box.downgrade();
-            drag_source.connect_drag_begin(move |source, _| {
-                if let Some(row_box) = row_ref.upgrade() {
-                    let paintable = gtk::WidgetPaintable::new(Some(&row_box));
-                    source.set_icon(Some(&paintable), 0, 0);
-                }
-            });
-        }
-        {
-            let dragged = dragged_entries.clone();
-            drag_source.connect_drag_end(move |_, _, _| {
-                dragged.borrow_mut().clear();
-            });
-        }
-        {
-            let dragged = dragged_entries.clone();
-            drag_source.connect_drag_cancel(move |_, _, _| {
-                dragged.borrow_mut().clear();
-                false
-            });
-        }
-        expander.add_controller(drag_source);
-
-        let drop_target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::MOVE);
-        let expand_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        {
-            let expander_ref = expander.downgrade();
-            let dragged = dragged_entries.clone();
-            let timer = expand_timer.clone();
-            drop_target.connect_motion(move |_, _, _| {
-                let Some(expander) = expander_ref.upgrade() else {
-                    return gdk::DragAction::empty();
-                };
-                let sources = dragged.borrow();
-                if sources.is_empty() {
-                    expander.remove_css_class("explorer-drop-target");
-                    cancel_timer(&timer);
-                    return gdk::DragAction::empty();
-                }
-                let Some((tree_row, target_entry, dest_dir)) = target_dir_for_row(&expander) else {
-                    expander.remove_css_class("explorer-drop-target");
-                    cancel_timer(&timer);
-                    return gdk::DragAction::empty();
-                };
-                if can_drop_entries(&sources, &dest_dir) {
-                    expander.add_css_class("explorer-drop-target");
-                    if target_entry.is_dir && !tree_row.is_expanded() && timer.borrow().is_none() {
-                        let row_weak = tree_row.downgrade();
-                        let timer_slot = timer.clone();
-                        let source_id = glib::timeout_add_local_once(
-                            Duration::from_millis(DRAG_AUTO_EXPAND_MS),
-                            move || {
-                                timer_slot.borrow_mut().take();
-                                if let Some(row) = row_weak.upgrade() {
-                                    row.set_expanded(true);
-                                }
-                            },
-                        );
-                        *timer.borrow_mut() = Some(source_id);
-                    }
-                    gdk::DragAction::MOVE
-                } else {
-                    expander.remove_css_class("explorer-drop-target");
-                    cancel_timer(&timer);
-                    gdk::DragAction::empty()
-                }
-            });
-        }
-        {
-            let expander_ref = expander.downgrade();
-            let timer = expand_timer.clone();
-            drop_target.connect_leave(move |_| {
-                if let Some(expander) = expander_ref.upgrade() {
-                    expander.remove_css_class("explorer-drop-target");
-                }
-                cancel_timer(&timer);
-            });
-        }
-        {
-            let expander_ref = expander.downgrade();
-            let dragged = dragged_entries.clone();
-            let timer = expand_timer.clone();
-            let on_action = on_action.clone();
-            drop_target.connect_drop(move |_, _, _, _| {
-                cancel_timer(&timer);
-                let Some(expander) = expander_ref.upgrade() else {
-                    return false;
-                };
-                expander.remove_css_class("explorer-drop-target");
-                let entries = dragged.borrow().clone();
-                if entries.is_empty() {
-                    return false;
-                }
-                let Some((_, _, dest_dir)) = target_dir_for_row(&expander) else {
-                    return false;
-                };
-                if !can_drop_entries(&entries, &dest_dir) {
-                    return false;
-                }
-                on_action(ExplorerAction::MoveEntries { entries, dest_dir });
-                true
-            });
-        }
-        expander.add_controller(drop_target);
-
         list_item.set_child(Some(&expander));
     });
     factory.connect_bind(move |_, list_item| {
@@ -4084,7 +3825,6 @@ fn build_row_factory(
                 .child()
                 .and_then(|w| w.downcast::<gtk::TreeExpander>().ok())
         {
-            expander.remove_css_class("explorer-drop-target");
             expander.remove_css_class("explorer-cut-row");
             expander.remove_css_class("explorer-active-file");
             if let Some(row_box) = expander.child() {

@@ -669,7 +669,7 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
         assert!(window.tab_by_id(dirty_tab.id).is_some());
     }
 
-    // Drag-and-drop move: move created.md from created_dir/ into renamed_sub/
+    // Cut/Paste move: move created.md from created_dir/ into renamed_sub/
     // carrying its baseline and updating its open tab.
     let created_file = root.join("created_dir/created.md").canonicalize().unwrap();
     store

@@ -127,7 +127,7 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   checked items, thickened on the focused checked row; unmodified arrow
   navigation exits checkmark mode)
   for batch **Open** (files only), **Cut**,
-  **Copy**, **Paste**, drag-and-drop move, **Restore** (in Trash), and
+  **Copy**, **Paste**, **Restore** (in Trash), and
    two-click armed **Move to Trash** / **Delete Permanently** (nested descendants of a
   selected folder are automatically deduplicated). Double-clicking or pressing
   **Enter** or **Space** opens a file (or all selected files when multiple files
@@ -136,15 +136,9 @@ Look for the bold blue **B** icon in your desktop's app launcher.
   expand and collapse folders, with **Left** moving to the parent folder from a
   file or collapsed folder, and clicking a folder's disclosure arrow
   expands/collapses and focuses it in one click). The active tab's
-  file is shown in bold independently of sidebar selection. Dragging one or more
-  selected files or
-  folders onto another folder (or onto a file to target its parent folder, or
-  onto empty list space to target the root folder) moves them there, carrying
-  along their baseline(s) and updating any open tabs (hovering a collapsed folder
-  expands it). Dragging one or more files from the sidebar (or an external file
-  manager)
-  onto the tab bar or editor area opens them in tabs (or focuses existing
-  tabs). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
+  file is shown in bold independently of sidebar selection. Dragging a file from
+  an external file manager onto the tab bar or editor area opens it in a tab (or
+  focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
    **Paste** (when
    an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
    **Copy full path**, and **Move to Trash**, which
