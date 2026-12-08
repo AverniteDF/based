@@ -717,33 +717,60 @@ pub(crate) fn focus_popover_menu_item(item: &impl gtk::prelude::IsA<gtk::Widget>
     }
 }
 
-/// Install standard keyboard navigation (`Up` / `Down` with wraparound,
-/// `Home` / `End`) on an action-menu `gtk::Popover` or `gtk::PopoverMenu`.
+fn find_popover_stack(widget: &gtk::Widget) -> Option<gtk::Stack> {
+    use gtk::prelude::*;
+
+    if let Ok(stack) = widget.clone().downcast::<gtk::Stack>() {
+        return Some(stack);
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        child = next.next_sibling();
+        if let Some(stack) = find_popover_stack(&next) {
+            return Some(stack);
+        }
+    }
+    None
+}
+
+fn modelbutton_menu_name(widget: &gtk::Widget) -> Option<String> {
+    use gtk::prelude::*;
+
+    if widget.css_name() != "modelbutton" || widget.find_property("menu-name").is_none() {
+        return None;
+    }
+    let name: Option<String> = widget.property("menu-name");
+    name.filter(|s| !s.is_empty())
+}
+
+fn is_submenu_back_row(popover: &gtk::Popover, index: usize, widget: &gtk::Widget) -> bool {
+    use gtk::prelude::*;
+
+    if index != 0 || modelbutton_menu_name(widget).is_none() {
+        return false;
+    }
+    popover
+        .child()
+        .and_then(|child| find_popover_stack(&child))
+        .and_then(|stack| stack.visible_child_name())
+        .is_some_and(|name| name != "main")
+}
+
+fn is_submenu_trigger(popover: &gtk::Popover, index: usize, widget: &gtk::Widget) -> bool {
+    modelbutton_menu_name(widget).is_some() && !is_submenu_back_row(popover, index, widget)
+}
+
+/// Install standard keyboard navigation (`Up` / `Down` and `Left` / `Right`
+/// with wraparound, `Home` / `End`) on an action-menu `gtk::Popover` or
+/// `gtk::PopoverMenu`.
 ///
-/// `Enter`, `Space`, and `Esc` are left to GTK's native widget and popover
-/// handling.
+/// On a submenu trigger row, `Right` opens the submenu instead of stepping down;
+/// on a submenu's topmost back row, `Left` closes the submenu instead of
+/// wrapping up. `Enter`, `Space`, and `Esc` are left to GTK's native widget
+/// and popover handling.
 pub(crate) fn install_popover_menu_navigation(
     popover: &impl gtk::prelude::IsA<gtk::Popover>,
     controller_name: Option<&str>,
-) {
-    install_popover_menu_navigation_inner(popover, controller_name, false);
-}
-
-/// Like [`install_popover_menu_navigation`], but also treats `Left` / `Right`
-/// as aliases for `Up` / `Down`. Used for popovers parented to horizontal
-/// containers (such as the document tab bar) where unhandled `Left` / `Right`
-/// would otherwise switch the active tab.
-pub(crate) fn install_popover_menu_navigation_with_horizontal(
-    popover: &impl gtk::prelude::IsA<gtk::Popover>,
-    controller_name: Option<&str>,
-) {
-    install_popover_menu_navigation_inner(popover, controller_name, true);
-}
-
-fn install_popover_menu_navigation_inner(
-    popover: &impl gtk::prelude::IsA<gtk::Popover>,
-    controller_name: Option<&str>,
-    horizontal_aliases: bool,
 ) {
     use gtk::gdk;
     use gtk::glib;
@@ -762,14 +789,16 @@ fn install_popover_menu_navigation_inner(
         enum Nav {
             Prev,
             Next,
+            Left,
+            Right,
             First,
             Last,
         }
         let nav = match key {
             gdk::Key::Up | gdk::Key::KP_Up => Nav::Prev,
             gdk::Key::Down | gdk::Key::KP_Down => Nav::Next,
-            gdk::Key::Left | gdk::Key::KP_Left if horizontal_aliases => Nav::Prev,
-            gdk::Key::Right | gdk::Key::KP_Right if horizontal_aliases => Nav::Next,
+            gdk::Key::Left | gdk::Key::KP_Left => Nav::Left,
+            gdk::Key::Right | gdk::Key::KP_Right => Nav::Right,
             gdk::Key::Home | gdk::Key::KP_Home => Nav::First,
             gdk::Key::End | gdk::Key::KP_End => Nav::Last,
             _ => return glib::Propagation::Proceed,
@@ -782,14 +811,59 @@ fn install_popover_menu_navigation_inner(
             return glib::Propagation::Stop;
         }
         let current = items.iter().position(|item| item.is_focus());
+
+        if matches!(nav, Nav::Right)
+            && let Some(index) = current
+            && is_submenu_trigger(&popover, index, &items[index])
+        {
+            let _ = items[index].activate();
+            disable_modelbutton_hover_focus(&popover);
+            let next_items = enabled_popover_menu_items(&popover);
+            if let Some(target) = next_items
+                .iter()
+                .find(|item| item.is_focus())
+                .or_else(|| next_items.first())
+            {
+                focus_popover_menu_item(target);
+            }
+            return glib::Propagation::Stop;
+        }
+
+        if matches!(nav, Nav::Left)
+            && let Some(index) = current
+            && is_submenu_back_row(&popover, index, &items[index])
+        {
+            let closed_name = popover
+                .child()
+                .and_then(|child| find_popover_stack(&child))
+                .and_then(|stack| stack.visible_child_name())
+                .map(|name| name.to_string());
+            let _ = items[index].activate();
+            disable_modelbutton_hover_focus(&popover);
+            let parent_items = enabled_popover_menu_items(&popover);
+            let target = closed_name
+                .as_deref()
+                .and_then(|name| {
+                    parent_items
+                        .iter()
+                        .find(|item| modelbutton_menu_name(item).as_deref() == Some(name))
+                })
+                .or_else(|| parent_items.iter().find(|item| item.is_focus()))
+                .or_else(|| parent_items.first());
+            if let Some(target) = target {
+                focus_popover_menu_item(target);
+            }
+            return glib::Propagation::Stop;
+        }
+
         let target = match nav {
             Nav::First => &items[0],
             Nav::Last => &items[items.len() - 1],
-            Nav::Next => match current {
+            Nav::Next | Nav::Right => match current {
                 Some(index) => &items[(index + 1) % items.len()],
                 None => &items[0],
             },
-            Nav::Prev => match current {
+            Nav::Prev | Nav::Left => match current {
                 Some(0) | None => &items[items.len() - 1],
                 Some(index) => &items[index - 1],
             },

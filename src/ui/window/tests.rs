@@ -2162,11 +2162,31 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(editor_items.len() >= 2);
     assert!(editor_items[0].is_focus());
     let editor_menu_keys = named_key_controller(context.upcast_ref(), "based-editor-menu-keys");
-    assert!(editor_menu_keys.emit_by_name::<bool>(
-        "key-pressed",
-        &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
-    ));
+    let press_editor_key = |key: gdk::Key| {
+        editor_menu_keys
+            .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    assert!(press_editor_key(gdk::Key::Down));
     assert!(editor_items[1].is_focus());
+    assert!(press_editor_key(gdk::Key::Left));
+    assert!(editor_items[0].is_focus());
+
+    // Pressing Right on a submenu row opens it; pressing Left on its topmost
+    // back row closes the submenu and returns focus to that submenu row.
+    let insert_row = context_menu_model_button(context.upcast_ref(), "Insert").unwrap();
+    insert_row.grab_focus();
+    assert!(insert_row.is_focus());
+    assert!(press_editor_key(gdk::Key::Right));
+    let sub_items = crate::ui::enabled_popover_menu_items(&context);
+    assert!(sub_items.len() >= 2);
+    assert!(sub_items[0].is_focus());
+    assert!(press_editor_key(gdk::Key::Right));
+    assert!(sub_items[1].is_focus());
+    assert!(press_editor_key(gdk::Key::Left));
+    assert!(sub_items[0].is_focus());
+    assert!(press_editor_key(gdk::Key::Left));
+    assert!(insert_row.is_focus());
+    assert!(window.window.gets_focus_visible());
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.
