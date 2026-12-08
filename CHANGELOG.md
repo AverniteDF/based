@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Changed
 
 - Extended `Left` / `Right` keyboard navigation (aliasing `Up` / `Down`) to all
@@ -567,7 +569,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   and chevron focus handling, and prevented background auto-refresh polls from
   rebuilding the tree or resetting focus on folder expand/collapse.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/AverniteDF/based/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/AverniteDF/based/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/AverniteDF/based/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0
