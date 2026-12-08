@@ -1212,14 +1212,17 @@ sandbox mode, and the chosen writable folder are saved automatically when
 you switch scripts, close the dialog, or click **Run**. They are kept in
 `$XDG_DATA_HOME/based/script-state` (normally
 `~/.local/share/based/script-state`) and restored across restarts. Click
-**Presets** beside a script's title to save the current parameters and sandbox
-mode as a named preset for that script (saving with an existing name
-overwrites it), load a saved preset, pin or unpin a preset via the pin icon
-beside it, delete a preset by activating its trashcan
-icon twice (the first activation turns the icon red to arm it; activating it
-again deletes the preset, and closing the popover or arming another row disarms
-it), or choose **Reset to Defaults**. **No Sandbox** still asks for
-confirmation before every run even when remembered or loaded from a preset.
+**Presets** beside a script's title (which updates to the loaded preset's name,
+prefixed with `• ` when modified) to save updates to the active preset or save
+under a new name (the name field is pre-filled with the loaded preset and
+selected for quick editing), load a saved preset, pin or unpin a preset via the
+pin icon beside it, delete a preset by activating its trashcan icon twice (the
+first activation turns the icon red to arm it; activating it again deletes the
+preset, and closing the popover or arming another row disarms it), or choose
+**Reset to Defaults**. Press `Ctrl+S` in the dialog to save changes to the
+currently loaded preset, or open the **Presets** popover to save under a new
+name when no preset is loaded. **No Sandbox** still asks for confirmation
+before every run even when remembered or loaded from a preset.
 
 Click the script path shown below the title in the right-hand pane to copy the
 full path to the clipboard (showing a **Copied full path** toast).

@@ -553,21 +553,40 @@ echo ok
     );
     assert_eq!(state.controls.borrow()[1].value(), FieldValue::Bool(true));
 
-    // Save a preset on Alpha, reset Alpha, then reload the preset and delete it.
+    // Save a preset on Alpha, reset Alpha, then reload, edit, Ctrl+S save, and delete it.
+    let presets_label = || {
+        state
+            .presets_button
+            .borrow()
+            .as_ref()
+            .and_then(|btn| btn.label())
+            .map(|s| s.to_string())
+    };
+    assert_eq!(presets_label().as_deref(), Some("Presets"));
     assert!(state.save_preset_from_current("My Setup"));
+    assert_eq!(presets_label().as_deref(), Some("My Setup"));
     state.reset_current_script();
+    assert_eq!(presets_label().as_deref(), Some("Presets"));
     assert_eq!(
         state.controls.borrow()[0].value(),
         FieldValue::Text("init".into())
     );
     assert_eq!(state.controls.borrow()[1].value(), FieldValue::Bool(false));
     state.apply_preset("My Setup");
+    assert_eq!(presets_label().as_deref(), Some("My Setup"));
     assert_eq!(
         state.controls.borrow()[0].value(),
         FieldValue::Text("saved-query".into())
     );
     assert_eq!(state.controls.borrow()[1].value(), FieldValue::Bool(true));
+    if let FieldWidget::Bool(check) = &state.controls.borrow()[1].widget {
+        check.set_active(false);
+    }
+    assert_eq!(presets_label().as_deref(), Some("• My Setup"));
+    assert!(state.handle_save_preset_shortcut());
+    assert_eq!(presets_label().as_deref(), Some("My Setup"));
     state.delete_preset("My Setup");
+    assert_eq!(presets_label().as_deref(), Some("Presets"));
     assert!(
         state
             .saved_state
@@ -1141,7 +1160,6 @@ struct DialogState {
     presets_button: RefCell<Option<gtk::MenuButton>>,
     state_store: ScriptStateStore,
     saved_state: RefCell<ScriptDialogState>,
-    active_presets: RefCell<HashMap<PathBuf, String>>,
     duplicate_flash_gens: RefCell<HashMap<usize, u64>>,
     rebuilding_sidebar: Cell<bool>,
     running_cancel: RefCell<Option<CancelHandle>>,
@@ -1354,7 +1372,6 @@ impl DialogState {
             presets_button: RefCell::new(None),
             state_store,
             saved_state: RefCell::new(saved_state),
-            active_presets: RefCell::new(HashMap::new()),
             duplicate_flash_gens: RefCell::new(HashMap::new()),
             rebuilding_sidebar: Cell::new(false),
             running_cancel: RefCell::new(None),
@@ -1450,6 +1467,7 @@ impl DialogState {
                     if let Some(this) = weak.upgrade() {
                         this.writable_dir_button
                             .set_visible(this.bwrap_ok && dropdown.selected() == SANDBOX_WRITABLE);
+                        this.refresh_presets_button_label();
                     }
                 });
         }
@@ -1757,9 +1775,17 @@ impl DialogState {
                     self.form_box.append(&desc);
                 }
 
-                if let Some(dir) = saved_params.as_ref().and_then(|p| p.writable_dir.clone()) {
-                    *self.writable_dir_override.borrow_mut() = Some(dir);
-                }
+                *self.writable_dir_override.borrow_mut() = saved_params
+                    .as_ref()
+                    .and_then(|p| p.writable_dir.clone())
+                    .or_else(|| {
+                        let state = self.saved_state.borrow();
+                        state
+                            .active_preset(&key)
+                            .and_then(|name| state.presets_for(&key)?.get(name))
+                            .and_then(|p| p.writable_dir.clone())
+                    })
+                    .or_else(|| self.saved_state.borrow().writable_dir.clone());
                 self.refresh_writable_dir_button();
 
                 if self.bwrap_ok {
@@ -2362,12 +2388,12 @@ impl DialogState {
         let (kind, message) = if let Some(key) = preset_key {
             let mut state = self.saved_state.borrow().clone();
             state.presets.remove(key);
+            state.active_presets.remove(key);
             state.pinned.retain(|(path, _)| path != key);
             state.scripts.remove(key);
             match self.state_store.try_save(&state) {
                 Ok(()) => {
                     *self.saved_state.borrow_mut() = state;
-                    self.active_presets.borrow_mut().remove(key);
                     (
                         ToastKind::Info,
                         "Script moved to Trash and presets deleted".to_string(),
@@ -3953,6 +3979,12 @@ impl DialogState {
         if mods.contains(ModifierType::CONTROL_MASK)
             && !mods.intersects(ModifierType::ALT_MASK | ModifierType::SUPER_MASK)
         {
+            if !mods.contains(ModifierType::SHIFT_MASK)
+                && matches!(key, Key::s | Key::S)
+                && self.handle_save_preset_shortcut()
+            {
+                return glib::Propagation::Stop;
+            }
             if is_tab {
                 let backward = key == Key::ISO_Left_Tab || mods.contains(ModifierType::SHIFT_MASK);
                 self.switch_script_by(if backward { -1 } else { 1 }, in_sidebar);
@@ -4439,6 +4471,7 @@ impl DialogState {
             }
         }
         self.refresh_writable_dir_tooltip();
+        self.refresh_presets_button_label();
     }
 
     fn refresh_writable_dir_tooltip(&self) {
@@ -4630,16 +4663,26 @@ impl DialogState {
         let key = script_state::canonical_script_key(&script.path);
         let mut params = ScriptParams::default();
 
-        if self.bwrap_ok {
+        let effective_sandbox = if self.bwrap_ok {
             let selected = self.selected_sandbox_default();
             if selected != meta.sandbox {
                 params.sandbox = Some(selected);
             }
-        } else if let Some(prev) = self.saved_state.borrow().scripts.get(&key) {
-            params.sandbox = prev.sandbox;
-        }
+            selected
+        } else {
+            let prev = self
+                .saved_state
+                .borrow()
+                .scripts
+                .get(&key)
+                .and_then(|p| p.sandbox);
+            params.sandbox = prev;
+            prev.unwrap_or(meta.sandbox)
+        };
 
-        if let Some(ref dir) = *self.writable_dir_override.borrow() {
+        if effective_sandbox == SandboxDefault::WritableDir
+            && let Some(ref dir) = *self.writable_dir_override.borrow()
+        {
             params.writable_dir = Some(dir.clone());
         }
 
@@ -4662,10 +4705,11 @@ impl DialogState {
 
     fn capture_current_script_state(&self) {
         if let Some((key, mut params)) = self.snapshot_current_script_params(false) {
-            // The allowed writable folder is persisted as a standalone
-            // per-user value in `ScriptDialogState::writable_dir` rather than
-            // per-script draft state (presets still capture their own).
-            params.writable_dir = None;
+            // Only keep a per-script writable folder in the draft when it
+            // differs from the global default (e.g., from a loaded preset).
+            if params.writable_dir == self.saved_state.borrow().writable_dir {
+                params.writable_dir = None;
+            }
             self.saved_state.borrow_mut().set_script_params(key, params);
         }
     }
@@ -4699,6 +4743,100 @@ impl DialogState {
         self.controls.borrow().iter().any(|c| !c.is_default())
     }
 
+    /// True when the current form controls, sandbox mode, and writable folder
+    /// match `saved` (treating omitted fields in `saved` as their defaults).
+    fn matches_preset_params(&self, meta: &ScriptMetadata, saved: &ScriptParams) -> bool {
+        let effective_sandbox = if self.bwrap_ok {
+            let selected = self.selected_sandbox_default();
+            if selected != saved.sandbox.unwrap_or(meta.sandbox) {
+                return false;
+            }
+            selected
+        } else {
+            saved.sandbox.unwrap_or(meta.sandbox)
+        };
+
+        if effective_sandbox == SandboxDefault::WritableDir {
+            let state = self.saved_state.borrow();
+            let expected_dir = saved.writable_dir.as_ref().or(state.writable_dir.as_ref());
+            if self.writable_dir_override.borrow().as_ref() != expected_dir {
+                return false;
+            }
+        }
+
+        for control in self.controls.borrow().iter() {
+            match saved.fields.get(&control.spec.id) {
+                Some(saved_val) => {
+                    if control.raw_saved_value() != *saved_val {
+                        return false;
+                    }
+                }
+                None => {
+                    if !control.is_default() {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Return `(name, dirty)` for the currently loaded preset, if any.
+    fn active_preset_status(&self) -> Option<(String, bool)> {
+        let script = self.selected_script()?;
+        let Ok(meta) = &script.metadata else {
+            return None;
+        };
+        let key = script_state::canonical_script_key(&script.path);
+        let (name, saved) = {
+            let state = self.saved_state.borrow();
+            let name = state.active_preset(&key)?.to_string();
+            let saved = state.presets_for(&key)?.get(&name)?.clone();
+            (name, saved)
+        };
+        let dirty = !self.matches_preset_params(meta, &saved);
+        Some((name, dirty))
+    }
+
+    fn refresh_presets_button_label(&self) {
+        let Some(ref btn) = *self.presets_button.borrow() else {
+            return;
+        };
+        let label = match self.active_preset_status() {
+            Some((name, dirty)) => {
+                let short = truncate_preset_label(&name, 24);
+                if dirty { format!("• {short}") } else { short }
+            }
+            None => "Presets".to_string(),
+        };
+        if btn.label().as_deref() != Some(label.as_str()) {
+            btn.set_label(&label);
+        }
+    }
+
+    fn handle_save_preset_shortcut(&self) -> bool {
+        if self.running_cancel.borrow().is_some() {
+            return false;
+        }
+        let Some(btn) = self.presets_button.borrow().clone() else {
+            return false;
+        };
+        if !btn.is_sensitive() {
+            return false;
+        }
+        match self.active_preset_status() {
+            Some((name, true)) => {
+                self.save_preset_from_current(&name);
+                true
+            }
+            Some((_, false)) => true,
+            None => {
+                btn.popup();
+                true
+            }
+        }
+    }
+
     fn populate_presets_popover(self: &Rc<Self>, popover: &gtk::Popover) {
         let container = gtk::Box::new(gtk::Orientation::Vertical, 6);
         container.set_margin_top(8);
@@ -4718,22 +4856,10 @@ impl DialogState {
             })
             .unwrap_or_default();
 
-        // Pre-fill the preset name field with the last-loaded/saved preset for
-        // this script, or fall back to an exact-matching preset.
-        let prefill_name: Option<String> = snapshot.as_ref().and_then(|(key, cur)| {
-            let tracked = self.active_presets.borrow().get(key).cloned();
-            if let Some(ref name) = tracked
-                && presets.iter().any(|(n, _)| n == name)
-            {
-                return Some(name.clone());
-            }
-            presets
-                .iter()
-                .find(|(_, params)| params == cur)
-                .map(|(name, _)| name.clone())
-        });
+        let active_status = self.active_preset_status();
+        let active_name = active_status.as_ref().map(|(name, _)| name.clone());
 
-        // Inline save row: [ Preset name… ] [ 💾 ]
+        // Inline save / save-as row: [ Preset name… ] [ 💾 ]
         let save_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let name_entry = gtk::Entry::new();
         name_entry.set_placeholder_text(Some("Preset name…"));
@@ -4745,23 +4871,23 @@ impl DialogState {
         save_btn.add_css_class("flat");
         save_btn.set_valign(gtk::Align::Center);
 
-        let current_params_for_save = snapshot.as_ref().map(|(_, p)| p.clone());
-        let presets_for_save = presets.clone();
+        let matching_presets: std::collections::HashSet<String> = self
+            .selected_script()
+            .and_then(|s| s.metadata.ok())
+            .map(|meta| {
+                presets
+                    .iter()
+                    .filter(|(_, saved)| self.matches_preset_params(&meta, saved))
+                    .map(|(n, _)| n.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let can_save = move |raw: &str| -> bool {
             let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return false;
-            }
-            if let Some(ref cur) = current_params_for_save
-                && let Some((_, existing)) = presets_for_save.iter().find(|(n, _)| n == trimmed)
-                && existing == cur
-            {
-                return false;
-            }
-            true
+            !trimmed.is_empty() && !matching_presets.contains(trimmed)
         };
 
-        if let Some(ref prefill) = prefill_name {
+        if let Some(ref prefill) = active_name {
             name_entry.set_text(prefill);
             save_btn.set_sensitive(can_save(prefill));
         } else {
@@ -4808,16 +4934,6 @@ impl DialogState {
         save_row.append(&save_btn);
         container.append(&save_row);
 
-        let entry_for_focus = name_entry.downgrade();
-        glib::idle_add_local_once(move || {
-            if let Some(entry) = entry_for_focus.upgrade() {
-                entry.grab_focus();
-                if !entry.text().is_empty() {
-                    entry.select_region(0, -1);
-                }
-            }
-        });
-
         if !presets.is_empty() {
             container.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let preset_count = presets.len();
@@ -4827,7 +4943,12 @@ impl DialogState {
             for (name, _) in presets {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 
-                let label = gtk::Label::new(Some(&name));
+                let label = gtk::Label::new(None);
+                if active_name.as_deref() == Some(name.as_str()) {
+                    label.set_markup(&format!("<b>{}</b>", glib::markup_escape_text(&name)));
+                } else {
+                    label.set_text(&name);
+                }
                 label.set_xalign(0.0);
                 label.set_hexpand(true);
                 label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -4933,7 +5054,7 @@ impl DialogState {
         reset_btn.add_css_class("flat");
         reset_btn.set_hexpand(true);
         reset_btn.set_child(Some(&reset_label));
-        reset_btn.set_sensitive(self.has_non_default_state());
+        reset_btn.set_sensitive(self.has_non_default_state() || active_name.is_some());
         {
             let weak = Rc::downgrade(self);
             let pop_ref = popover.downgrade();
@@ -4953,6 +5074,9 @@ impl DialogState {
         glib::idle_add_local_once(move || {
             if let Some(entry) = entry_weak.upgrade() {
                 crate::ui::focus_popover_menu_item(&entry);
+                if !entry.text().is_empty() {
+                    entry.select_region(0, -1);
+                }
             }
         });
     }
@@ -4961,17 +5085,27 @@ impl DialogState {
         let Some((key, params)) = self.snapshot_current_script_params(true) else {
             return false;
         };
+        let draft = self
+            .snapshot_current_script_params(false)
+            .map(|(_, mut p)| {
+                if p.writable_dir == self.saved_state.borrow().writable_dir {
+                    p.writable_dir = None;
+                }
+                p
+            });
         let display_name = raw_name.trim().to_string();
         let mut state = self.saved_state.borrow().clone();
         let result = state.save_preset(key.clone(), raw_name, params);
         match result {
             Ok(replaced) => {
+                if let Some(draft_params) = draft {
+                    state.set_script_params(key.clone(), draft_params);
+                }
+                state.active_presets.insert(key, display_name.clone());
                 if !self.commit_preset_state(state) {
                     return false;
                 }
-                self.active_presets
-                    .borrow_mut()
-                    .insert(key, display_name.clone());
+                self.refresh_presets_button_label();
                 let msg = if replaced {
                     format!("Updated preset \"{display_name}\"")
                 } else {
@@ -5008,12 +5142,11 @@ impl DialogState {
         else {
             return;
         };
-        self.saved_state
-            .borrow_mut()
-            .set_script_params(key.clone(), params);
-        self.active_presets
-            .borrow_mut()
-            .insert(key, name.to_string());
+        {
+            let mut state = self.saved_state.borrow_mut();
+            state.set_script_params(key.clone(), params);
+            state.active_presets.insert(key, name.to_string());
+        }
         self.flush_state();
         self.selected_index.set(None);
         self.select_script(Some(idx));
@@ -5038,9 +5171,7 @@ impl DialogState {
         let key = script_state::canonical_script_key(&script.path);
         let mut state = self.saved_state.borrow().clone();
         if state.delete_preset(&key, name) && self.commit_preset_state(state) {
-            if self.active_presets.borrow().get(&key).map(String::as_str) == Some(name) {
-                self.active_presets.borrow_mut().remove(&key);
-            }
+            self.refresh_presets_button_label();
             (self.on_pins_changed)();
             let t = toast::new(ToastKind::Info, &format!("Deleted preset \"{name}\""));
             t.set_timeout(2);
@@ -5056,14 +5187,18 @@ impl DialogState {
             return;
         };
         let key = script_state::canonical_script_key(&script.path);
-        self.saved_state.borrow_mut().scripts.remove(&key);
-        self.active_presets.borrow_mut().remove(&key);
+        {
+            let mut state = self.saved_state.borrow_mut();
+            state.scripts.remove(&key);
+            state.active_presets.remove(&key);
+        }
         self.flush_state();
         self.selected_index.set(None);
         self.select_script(Some(idx));
     }
 
     fn update_run_sensitivity(&self) {
+        self.refresh_presets_button_label();
         if self.running_cancel.borrow().is_some() {
             self.run_button.set_sensitive(true);
             return;
@@ -5438,6 +5573,16 @@ fn format_bool_label_markup(text: &str) -> String {
     }
     out.push_str(&glib::markup_escape_text(rest));
     out
+}
+
+fn truncate_preset_label(name: &str, max_chars: usize) -> String {
+    let mut chars = name.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
 }
 
 #[cfg(test)]

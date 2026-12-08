@@ -16,6 +16,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Changes mode is active on that tab.
 - Renamed the status bar `INS`/`OVR`/`RO` field tooltip from **Read-only mode**
   to **Editing mode**.
+- Updated the Run Script **Presets** button to show the currently loaded preset's
+  name (with a `• ` dirty marker when modified, persisted across restarts),
+  highlighted the active preset in the popover list, and bound `Ctrl+S` in the
+  dialog to save the active preset (or open the popover to save a new one when
+  none is loaded).
 
 ### Fixed
 

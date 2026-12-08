@@ -60,15 +60,22 @@ pub struct ScriptDialogState {
     pub writable_dir: Option<PathBuf>,
     pub scripts: BTreeMap<PathBuf, ScriptParams>,
     pub presets: BTreeMap<PathBuf, BTreeMap<String, ScriptParams>>,
+    pub active_presets: BTreeMap<PathBuf, String>,
     pub pinned: Vec<(PathBuf, String)>,
 }
 
 impl ScriptDialogState {
     /// Remove any script draft entries that hold no overrides, any empty
-    /// per-script preset maps, and any pins referencing deleted presets.
+    /// per-script preset maps, any active-preset entries pointing to missing
+    /// presets, and any pins referencing deleted presets.
     pub fn prune_empty(&mut self) {
         self.scripts.retain(|_, params| !params.is_empty());
         self.presets.retain(|_, map| !map.is_empty());
+        self.active_presets.retain(|path, name| {
+            self.presets
+                .get(path)
+                .is_some_and(|map| map.contains_key(name))
+        });
         self.pinned.retain(|(path, name)| {
             self.presets
                 .get(path)
@@ -114,6 +121,15 @@ impl ScriptDialogState {
         self.presets.get(key).filter(|m| !m.is_empty())
     }
 
+    /// The currently loaded preset name for `key`, if it still exists.
+    pub fn active_preset(&self, key: &Path) -> Option<&str> {
+        let name = self.active_presets.get(key)?;
+        self.presets
+            .get(key)
+            .is_some_and(|map| map.contains_key(name))
+            .then_some(name.as_str())
+    }
+
     /// Save (or overwrite) a named preset for `key`.
     /// Returns `Ok(true)` if an existing preset with the same name was overwritten,
     /// or `Ok(false)` if a new preset was created.
@@ -148,6 +164,9 @@ impl ScriptDialogState {
             self.presets.remove(key);
         }
         if removed {
+            if self.active_presets.get(key).map(String::as_str) == Some(name) {
+                self.active_presets.remove(key);
+            }
             self.pinned.retain(|(k, n)| !(k == key && n == name));
         }
         removed
@@ -504,8 +523,14 @@ pub fn parse(text: &str) -> ScriptDialogState {
             }
             ParseSection::Ignored => {}
             ParseSection::Draft(script_path) => {
-                let entry = state.scripts.entry(script_path.clone()).or_default();
-                apply_param_entry(entry, key, val);
+                if key == "active_preset" {
+                    if let Some(valid) = validate_preset_name(&unescape_value(val)) {
+                        state.active_presets.insert(script_path.clone(), valid);
+                    }
+                } else {
+                    let entry = state.scripts.entry(script_path.clone()).or_default();
+                    apply_param_entry(entry, key, val);
+                }
             }
             ParseSection::Preset {
                 name,
@@ -598,11 +623,18 @@ pub fn render(state: &ScriptDialogState) -> String {
     }
 
     let mut written = 0usize;
-    for (path, params) in &state.scripts {
+    let script_paths: std::collections::BTreeSet<&PathBuf> = state
+        .scripts
+        .keys()
+        .chain(state.active_presets.keys())
+        .collect();
+    for path in script_paths {
         if written >= MAX_SAVED_SCRIPTS {
             break;
         }
-        if params.is_empty() || !rememberable_path(path) {
+        let params = state.scripts.get(path).filter(|p| !p.is_empty());
+        let active = state.active_preset(path).and_then(validate_preset_name);
+        if (params.is_none() && active.is_none()) || !rememberable_path(path) {
             continue;
         }
         let Some(path_str) = path.to_str() else {
@@ -612,7 +644,14 @@ pub fn render(state: &ScriptDialogState) -> String {
         out.push_str("[script ");
         out.push_str(path_str);
         out.push_str("]\n");
-        render_params(&mut out, params);
+        if let Some(active_name) = active {
+            out.push_str("active_preset = ");
+            out.push_str(&escape_value(&active_name));
+            out.push('\n');
+        }
+        if let Some(params) = params {
+            render_params(&mut out, params);
+        }
         written += 1;
     }
 
@@ -701,6 +740,7 @@ mod tests {
             writable_dir: Some(PathBuf::from("/home/user/backups")),
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
+            active_presets: BTreeMap::new(),
             pinned: Vec::new(),
         };
 
@@ -800,6 +840,7 @@ exclude.paths = *.tmp
             writable_dir: None,
             scripts: BTreeMap::new(),
             presets: BTreeMap::new(),
+            active_presets: BTreeMap::new(),
             pinned: Vec::new(),
         };
         let mut params = ScriptParams::default();
@@ -931,5 +972,22 @@ exclude.paths = *.tmp
                 .save_preset(script_b.clone(), "overflow", ScriptParams::default())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn active_preset_roundtrips_and_prunes_on_delete() {
+        let script = PathBuf::from("/tmp/example.py");
+        let mut state = ScriptDialogState::default();
+        assert_eq!(
+            state.save_preset(script.clone(), "Fast", ScriptParams::default()),
+            Ok(false)
+        );
+        state.active_presets.insert(script.clone(), "Fast".into());
+
+        let parsed = parse(&render(&state));
+        assert_eq!(parsed.active_preset(&script), Some("Fast"));
+
+        assert!(state.delete_preset(&script, "Fast"));
+        assert_eq!(state.active_preset(&script), None);
     }
 }
