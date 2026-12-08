@@ -30,6 +30,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   after choosing **Select All**) now returns keyboard focus to the text view
   rather than its enclosing `ScrolledWindow`, so pressing **Menu** or
   **Shift+F10** again reliably reopens the context menu.
+- Matched the height of the editor status bar's **Run script** button to the
+  rest of the status bar (sizing its running spinner to 14 px alongside the gear
+  icon) so the editor status bar stays flush with the Folder Sidebar and Review
+  Changes status bars.
 
 ## [1.1.0] - 2026-12-07
 

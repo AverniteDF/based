@@ -5220,6 +5220,24 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     window.set_explorer_folder(&root);
     let canonical_root = root.canonicalize().unwrap();
     assert!(window.explorer.root.is_visible());
+
+    // The editor status bar (with Run script hidden, idle, or spinning) and
+    // Diff Mode pane bars must stay the same height as the sidebar status bar.
+    let sidebar_bar = window.explorer.diffs_button.parent().unwrap();
+    let tab = window.active_tab();
+    let bar_h = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
+    let expected_h = bar_h(&sidebar_bar);
+    for (visible, running) in [(false, false), (true, false), (true, true)] {
+        tab.status.set_pinned_scripts_visible(visible);
+        tab.status.set_pinned_scripts_running(running);
+        assert_eq!(bar_h(tab.status.root.upcast_ref()), expected_h);
+    }
+    tab.status.set_pinned_scripts_running(false);
+    tab.status.set_pinned_scripts_visible(false);
+    assert_eq!(
+        bar_h(crate::ui::status_bar::StatusBar::pane().root.upcast_ref()),
+        expected_h
+    );
     assert_eq!(window.default_folder(), canonical_root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
     assert_eq!(window.explorer.diffs_text(), "△");

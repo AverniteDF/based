@@ -290,8 +290,6 @@ pub struct StatusBar {
     /// script-preset pair is pinned (or running), opening the pinned scripts
     /// popover. Swaps to an animated spinner while a pinned script is running.
     scripts_button: Option<gtk::Button>,
-    scripts_stack: Option<gtk::Stack>,
-    scripts_spinner: Option<gtk::Spinner>,
     scripts_separator: Option<gtk::Separator>,
     /// Editor bar only: yellow ▲ shown only when the document has a baseline
     /// that differs from its live content, clickable to enter Diff Mode.
@@ -345,69 +343,51 @@ impl StatusBar {
         spacer.set_hexpand(true);
         root.append(&spacer);
 
-        let (
-            scripts_button,
-            scripts_stack,
-            scripts_spinner,
-            scripts_separator,
-            baseline_diff,
-            baseline_diff_spacer,
-            whitespace,
-        ) = if editor {
-            let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let (scripts_button, scripts_separator, baseline_diff, baseline_diff_spacer, whitespace) =
+            if editor {
+                let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
-            let diff = field("▲");
-            diff.add_css_class("baseline-diff");
-            diff.set_tooltip_text(Some("Compare with baseline"));
-            diff.set_cursor_from_name(Some("pointer"));
-            diff.set_visible(false);
-            indicators.append(&diff);
+                let diff = field("▲");
+                diff.add_css_class("baseline-diff");
+                diff.set_tooltip_text(Some("Compare with baseline"));
+                diff.set_cursor_from_name(Some("pointer"));
+                diff.set_visible(false);
+                indicators.append(&diff);
 
-            let diff_spacer = field(" ");
-            diff_spacer.set_visible(false);
-            indicators.append(&diff_spacer);
+                let diff_spacer = field(" ");
+                diff_spacer.set_visible(false);
+                indicators.append(&diff_spacer);
 
-            let whitespace = WhitespaceIndicator::new();
-            indicators.append(&whitespace.label);
+                let whitespace = WhitespaceIndicator::new();
+                indicators.append(&whitespace.label);
 
-            root.append(&indicators);
-            root.append(&separator());
+                root.append(&indicators);
+                root.append(&separator());
 
-            let scripts_icon = gtk::Image::from_icon_name("emblem-system-symbolic");
-            let scripts_spinner = gtk::Spinner::new();
-            let scripts_stack = gtk::Stack::new();
-            scripts_stack.set_hhomogeneous(true);
-            scripts_stack.set_vhomogeneous(true);
-            scripts_stack.add_named(&scripts_icon, Some("icon"));
-            scripts_stack.add_named(&scripts_spinner, Some("spinner"));
-            scripts_stack.set_visible_child_name("icon");
+                let scripts_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
+                scripts_btn.add_css_class("flat");
+                scripts_btn.add_css_class("status-bar-button");
+                scripts_btn.set_focus_on_click(false);
+                scripts_btn.set_valign(gtk::Align::Center);
+                scripts_btn.set_cursor_from_name(Some("pointer"));
+                scripts_btn.set_tooltip_text(Some("Run script"));
+                scripts_btn.set_visible(false);
+                root.append(&scripts_btn);
 
-            let scripts_btn = gtk::Button::new();
-            scripts_btn.set_child(Some(&scripts_stack));
-            scripts_btn.add_css_class("flat");
-            scripts_btn.add_css_class("status-bar-button");
-            scripts_btn.set_focus_on_click(false);
-            scripts_btn.set_cursor_from_name(Some("pointer"));
-            scripts_btn.set_tooltip_text(Some("Run script"));
-            scripts_btn.set_visible(false);
-            root.append(&scripts_btn);
+                let scripts_sep = separator();
+                scripts_sep.set_visible(false);
+                root.append(&scripts_sep);
 
-            let scripts_sep = separator();
-            scripts_sep.set_visible(false);
-            root.append(&scripts_sep);
-
-            (
-                Some(scripts_btn),
-                Some(scripts_stack),
-                Some(scripts_spinner),
-                Some(scripts_sep),
-                Some(diff),
-                Some(diff_spacer),
-                Some(whitespace),
-            )
-        } else {
-            (None, None, None, None, None, None, None)
-        };
+                (
+                    Some(scripts_btn),
+                    Some(scripts_sep),
+                    Some(diff),
+                    Some(diff_spacer),
+                    Some(whitespace),
+                )
+            } else {
+                (None, None, None, None, None)
+            };
 
         let ending = field("");
         root.append(&ending);
@@ -431,8 +411,6 @@ impl StatusBar {
             last_edit_separator,
             last_edit,
             scripts_button,
-            scripts_stack,
-            scripts_spinner,
             scripts_separator,
             baseline_diff,
             baseline_diff_spacer,
@@ -520,23 +498,26 @@ impl StatusBar {
     /// Switch the pinned-scripts status bar button between the gear icon and an
     /// animated spinner while one or more pinned scripts are running.
     pub fn set_pinned_scripts_running(&self, running: bool) {
-        if let (Some(stack), Some(spinner), Some(btn)) = (
-            &self.scripts_stack,
-            &self.scripts_spinner,
-            &self.scripts_button,
-        ) {
-            if running {
-                spinner.start();
-                stack.set_visible_child_name("spinner");
-                if btn.tooltip_text().is_some() {
-                    btn.set_tooltip_text(Some("Script running"));
-                }
-            } else {
-                spinner.stop();
-                stack.set_visible_child_name("icon");
-                if btn.tooltip_text().is_some() {
-                    btn.set_tooltip_text(Some("Run script"));
-                }
+        let Some(btn) = &self.scripts_button else {
+            return;
+        };
+        if running {
+            if btn.icon_name().is_some() {
+                let image = gtk::Image::new();
+                image.set_pixel_size(14);
+                let spinner = adw::SpinnerPaintable::new(Some(&image));
+                image.set_paintable(Some(&spinner));
+                btn.set_child(Some(&image));
+            }
+            if btn.tooltip_text().is_some() {
+                btn.set_tooltip_text(Some("Script running"));
+            }
+        } else {
+            if btn.icon_name().is_none() {
+                btn.set_icon_name("emblem-system-symbolic");
+            }
+            if btn.tooltip_text().is_some() {
+                btn.set_tooltip_text(Some("Run script"));
             }
         }
     }
