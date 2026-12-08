@@ -34,6 +34,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   rest of the status bar (sizing its running spinner to 14 px alongside the gear
   icon) so the editor status bar stays flush with the Folder Sidebar and Review
   Changes status bars.
+- Populated the Run Script **Presets** popover before GTK presents it and
+  suppressed spurious initial hover highlighting on its rows so it opens cleanly
+  without flickering out of position.
 
 ## [1.1.0] - 2026-12-07
 

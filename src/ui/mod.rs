@@ -527,10 +527,31 @@ fn unset_subtree_prelight(root: &gtk::Widget) {
     }
 }
 
+fn guard_buttons_against_initial_prelight(
+    widget: &gtk::Widget,
+    moved: &std::rc::Rc<std::cell::Cell<bool>>,
+) {
+    use gtk::prelude::*;
+
+    if widget.is::<gtk::Button>() {
+        let moved = moved.clone();
+        widget.connect_state_flags_changed(move |btn, _| {
+            if !moved.get() && btn.state_flags().contains(gtk::StateFlags::PRELIGHT) {
+                btn.unset_state_flags(gtk::StateFlags::PRELIGHT);
+            }
+        });
+    }
+    let mut child = widget.first_child();
+    while let Some(w) = child {
+        guard_buttons_against_initial_prelight(&w, moved);
+        child = w.next_sibling();
+    }
+}
+
 /// Guard a popover's content container against a synthetic initial `:hover`
-/// (`PRELIGHT`) delivered when a bottom-anchored Wayland popup maps above its
-/// trigger button while the pointer is still outside the popover. Once real
-/// pointer motion occurs inside `content`, normal hover highlighting applies.
+/// (`PRELIGHT`) delivered when a popup maps while the pointer is still
+/// stationary on its trigger button. Once real pointer motion occurs inside
+/// `content`, normal hover highlighting applies.
 pub(crate) fn clear_initial_popover_prelight(content: &impl gtk::prelude::IsA<gtk::Widget>) {
     use gtk::glib;
     use gtk::prelude::*;
@@ -538,37 +559,45 @@ pub(crate) fn clear_initial_popover_prelight(content: &impl gtk::prelude::IsA<gt
     use std::rc::Rc;
 
     let root = content.as_ref();
-    let saw_motion = Rc::new(Cell::new(false));
+    let moved = Rc::new(Cell::new(false));
+    guard_buttons_against_initial_prelight(root, &moved);
+
+    let initial_pos: Cell<Option<(f64, f64)>> = Cell::new(None);
     let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
-        let saw_motion = saw_motion.clone();
-        motion.connect_motion(move |_, _, _| {
-            saw_motion.set(true);
-        });
-    }
-    {
-        let saw_motion = saw_motion.clone();
+        let moved = moved.clone();
         let root_weak = root.downgrade();
-        motion.connect_enter(move |_, _, _| {
-            if saw_motion.get() {
+        motion.connect_motion(move |_, x, y| {
+            if moved.get() {
                 return;
             }
-            let saw_motion = saw_motion.clone();
-            let root_weak = root_weak.clone();
-            glib::idle_add_local_once(move || {
-                if !saw_motion.get()
-                    && let Some(root) = root_weak.upgrade()
-                {
-                    unset_subtree_prelight(&root);
+            match initial_pos.get() {
+                None => initial_pos.set(Some((x, y))),
+                Some((ix, iy)) if (x - ix).abs() >= 0.5 || (y - iy).abs() >= 0.5 => {
+                    moved.set(true);
+                    if let Some(root) = root_weak.upgrade()
+                        && let Some(picked) = root.pick(x, y, gtk::PickFlags::DEFAULT)
+                    {
+                        let button = if picked.is::<gtk::Button>() {
+                            Some(picked)
+                        } else {
+                            picked.ancestor(gtk::Button::static_type())
+                        };
+                        if let Some(btn) = button {
+                            btn.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+                        }
+                    }
                 }
-            });
+                _ => {}
+            }
         });
     }
     root.add_controller(motion);
 
     let root_weak = root.downgrade();
     glib::idle_add_local_once(move || {
-        if !saw_motion.get()
+        if !moved.get()
             && let Some(root) = root_weak.upgrade()
         {
             unset_subtree_prelight(&root);

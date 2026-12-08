@@ -1670,20 +1670,14 @@ impl DialogState {
             let presets_btn = gtk::MenuButton::builder().label("Presets").build();
             presets_btn.set_valign(gtk::Align::Center);
             let popover = gtk::Popover::new();
-            let popover_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
-            popover_box.set_margin_top(8);
-            popover_box.set_margin_bottom(8);
-            popover_box.set_margin_start(8);
-            popover_box.set_margin_end(8);
-            popover.set_child(Some(&popover_box));
+            presets_btn.set_popover(Some(&popover));
             let weak = Rc::downgrade(self);
-            let box_ref = popover_box.clone();
-            popover.connect_show(move |pop| {
-                if let Some(this) = weak.upgrade() {
-                    this.populate_presets_popover(pop, &box_ref);
+            let pop_weak = popover.downgrade();
+            presets_btn.set_create_popup_func(move |_| {
+                if let (Some(this), Some(pop)) = (weak.upgrade(), pop_weak.upgrade()) {
+                    this.populate_presets_popover(&pop);
                 }
             });
-            presets_btn.set_popover(Some(&popover));
             title_row.append(&presets_btn);
             *self.presets_button.borrow_mut() = Some(presets_btn);
         }
@@ -4705,10 +4699,12 @@ impl DialogState {
         self.controls.borrow().iter().any(|c| !c.is_default())
     }
 
-    fn populate_presets_popover(self: &Rc<Self>, popover: &gtk::Popover, container: &gtk::Box) {
-        while let Some(child) = container.first_child() {
-            container.remove(&child);
-        }
+    fn populate_presets_popover(self: &Rc<Self>, popover: &gtk::Popover) {
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        container.set_margin_top(8);
+        container.set_margin_bottom(8);
+        container.set_margin_start(8);
+        container.set_margin_end(8);
 
         // Saved presets for the currently selected script.
         let snapshot = self.snapshot_current_script_params(true);
@@ -4868,13 +4864,12 @@ impl DialogState {
                 {
                     let weak = Rc::downgrade(self);
                     let pop_ref = popover.downgrade();
-                    let box_ref = container.clone();
                     let preset_name = name.clone();
                     pin_btn.connect_clicked(move |_| {
                         if let Some(this) = weak.upgrade() {
                             this.toggle_preset_pin(&preset_name);
                             if let Some(pop) = pop_ref.upgrade() {
-                                this.populate_presets_popover(&pop, &box_ref);
+                                this.populate_presets_popover(&pop);
                             }
                         }
                     });
@@ -4886,7 +4881,6 @@ impl DialogState {
                 {
                     let weak = Rc::downgrade(self);
                     let pop_ref = popover.downgrade();
-                    let box_ref = container.clone();
                     let preset_name = name.clone();
                     let armed = armed.clone();
                     delete_btn.connect_clicked(move |btn| {
@@ -4899,7 +4893,7 @@ impl DialogState {
                             if let Some(this) = weak.upgrade() {
                                 this.delete_preset(&preset_name);
                                 if let Some(pop) = pop_ref.upgrade() {
-                                    this.populate_presets_popover(&pop, &box_ref);
+                                    this.populate_presets_popover(&pop);
                                 }
                             }
                         } else {
@@ -4953,6 +4947,8 @@ impl DialogState {
             });
         }
         container.append(&reset_btn);
+        crate::ui::clear_initial_popover_prelight(&container);
+        popover.set_child(Some(&container));
         let entry_weak = name_entry.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(entry) = entry_weak.upgrade() {
