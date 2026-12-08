@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Dismissing a context menu in Review Changes panes or Markdown Preview (such as
+  after choosing **Select All**) now returns keyboard focus to the text view
+  rather than its enclosing `ScrolledWindow`, so pressing **Menu** or
+  **Shift+F10** again reliably reopens the context menu.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

@@ -1660,6 +1660,9 @@ fn make_pane(tab_width: u32) -> (sourceview5::Buffer, sourceview5::View, gtk::Sc
     view.set_hexpand(true);
     view.set_vexpand(true);
     let scroller = gtk::ScrolledWindow::new();
+    // Keep focus on the text view itself so dismissing a pane's context menu
+    // returns keyboard focus to the view rather than the enclosing scroller.
+    scroller.set_focusable(false);
     scroller.set_child(Some(&view));
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);

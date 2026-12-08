@@ -268,7 +268,15 @@ impl AppWindow {
                     && (&widget == tab.search_bar.upcast_ref::<gtk::Widget>()
                         || widget.is_ancestor(&tab.search_bar))
             });
-            if (in_sidebar_tree || in_active_search) && widget.grab_focus() {
+            let in_active_diff_view = self.try_active_tab().is_some_and(|tab| {
+                tab.diff_active()
+                    && tab.diff_page().is_some_and(|diff| {
+                        diff.views()
+                            .into_iter()
+                            .any(|view| &widget == view.upcast_ref::<gtk::Widget>())
+                    })
+            });
+            if (in_sidebar_tree || in_active_search || in_active_diff_view) && widget.grab_focus() {
                 return;
             }
         }

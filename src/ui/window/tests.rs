@@ -4043,28 +4043,61 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(md_select_all.activate());
     md_menu.popdown();
     wait_for(|| !md_menu.is_visible());
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(md_view.clone().upcast::<gtk::Widget>())
+    });
     assert!(md_view.buffer().has_selection());
 
     assert!(diff_left.extra_menu().is_none());
     window.tab_view.set_selected_page(tab_b.page());
-    let diff_menu = tab_b.diff_page().unwrap().context_menus()[0].clone();
-    let diff_menu_shortcut =
-        named_key_controller(diff_left.upcast_ref(), "based-readonly-menu-shortcut");
-    let diff_buf = diff_left.buffer();
-    diff_buf.select_range(&diff_buf.start_iter(), &diff_buf.end_iter());
-    assert!(diff_menu_shortcut.emit_by_name::<bool>(
-        "key-pressed",
-        &[&gdk::Key::Menu, &0u32, &gdk::ModifierType::empty()]
-    ));
-    wait_for(|| diff_menu.is_visible());
-    let diff_copy = context_menu_model_button(diff_menu.upcast_ref(), "Copy").unwrap();
-    let diff_select_all = context_menu_model_button(diff_menu.upcast_ref(), "Select All").unwrap();
-    assert!(context_menu_model_button(diff_menu.upcast_ref(), "Change Case").is_none());
-    assert!(diff_copy.is_sensitive());
-    assert!(!diff_select_all.is_sensitive());
-    assert!(diff_copy.is_focus());
-    diff_menu.popdown();
-    wait_for(|| !diff_menu.is_visible());
+    let diff_page = tab_b.diff_page().unwrap();
+    let diff_right = diff_page.views()[1].clone();
+    for (pane_view, pane_menu) in [
+        (diff_left.clone(), diff_page.context_menus()[0].clone()),
+        (diff_right.clone(), diff_page.context_menus()[1].clone()),
+    ] {
+        pane_view.grab_focus();
+        wait_for(|| {
+            gtk::prelude::GtkWindowExt::focus(&window.window)
+                == Some(pane_view.clone().upcast::<gtk::Widget>())
+        });
+        let pane_shortcut =
+            named_key_controller(pane_view.upcast_ref(), "based-readonly-menu-shortcut");
+        assert!(pane_shortcut.emit_by_name::<bool>(
+            "key-pressed",
+            &[&gdk::Key::Menu, &0u32, &gdk::ModifierType::empty()]
+        ));
+        wait_for(|| pane_menu.is_visible());
+        let select_all_first =
+            context_menu_model_button(pane_menu.upcast_ref(), "Select All").unwrap();
+        assert!(select_all_first.activate());
+        pane_menu.popdown();
+        wait_for(|| !pane_menu.is_visible());
+        wait_for(|| {
+            gtk::prelude::GtkWindowExt::focus(&window.window)
+                == Some(pane_view.clone().upcast::<gtk::Widget>())
+        });
+        assert!(pane_view.buffer().has_selection());
+        assert!(pane_shortcut.emit_by_name::<bool>(
+            "key-pressed",
+            &[&gdk::Key::Menu, &0u32, &gdk::ModifierType::empty()]
+        ));
+        wait_for(|| pane_menu.is_visible());
+        let diff_copy = context_menu_model_button(pane_menu.upcast_ref(), "Copy").unwrap();
+        let diff_select_all =
+            context_menu_model_button(pane_menu.upcast_ref(), "Select All").unwrap();
+        assert!(context_menu_model_button(pane_menu.upcast_ref(), "Change Case").is_none());
+        assert!(diff_copy.is_sensitive());
+        assert!(!diff_select_all.is_sensitive());
+        assert!(diff_copy.is_focus());
+        pane_menu.popdown();
+        wait_for(|| !pane_menu.is_visible());
+        wait_for(|| {
+            gtk::prelude::GtkWindowExt::focus(&window.window)
+                == Some(pane_view.clone().upcast::<gtk::Widget>())
+        });
+    }
 
     window.window.destroy();
 }
