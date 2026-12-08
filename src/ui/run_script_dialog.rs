@@ -745,15 +745,15 @@ echo ok
         FieldValue::Text("saved-query".into())
     );
 
-    let title_row = state.form_box.first_child().unwrap();
-    let heading = title_row
+    let title_col = state.form_header.first_child().unwrap();
+    let heading = title_col
         .first_child()
         .unwrap()
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(heading.text(), "Alpha");
     assert_eq!(
-        heading
+        title_col
             .next_sibling()
             .unwrap()
             .downcast::<gtk::MenuButton>()
@@ -763,7 +763,7 @@ echo ok
         Some("Presets")
     );
 
-    let path_button = title_row
+    let path_button = heading
         .next_sibling()
         .unwrap()
         .downcast::<gtk::Button>()
@@ -1139,6 +1139,7 @@ struct DialogState {
     sidebar_scroll: gtk::ScrolledWindow,
     sidebar_list: gtk::ListBox,
     dependency_markers: RefCell<Vec<gtk::Box>>,
+    form_header: gtk::Box,
     form_scroll: gtk::ScrolledWindow,
     form_box: gtk::Box,
     footer: gtk::Box,
@@ -1243,7 +1244,11 @@ impl DialogState {
             .child(&sidebar_list)
             .build();
 
-        // Right pane: dynamic form.
+        // Right pane: sticky header (title + Presets) above scrollable form.
+        let form_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        form_header.add_css_class("script-header");
+        form_header.set_visible(false);
+
         let form_box = gtk::Box::new(gtk::Orientation::Vertical, 14);
         form_box.set_margin_top(16);
         form_box.set_margin_bottom(16);
@@ -1257,19 +1262,21 @@ impl DialogState {
             .child(&form_box)
             .build();
 
+        let right_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        right_pane.set_hexpand(true);
+        right_pane.set_vexpand(true);
+        right_pane.append(&form_header);
+        right_pane.append(&form_scroll);
+
         let split = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         split.set_vexpand(true);
         split.append(&sidebar_scroll);
         split.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        split.append(&form_scroll);
+        split.append(&right_pane);
 
         // Footer bar: running indicator on left; safety controls + Run right-aligned.
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         footer.add_css_class("script-footer");
-        footer.set_margin_top(8);
-        footer.set_margin_bottom(8);
-        footer.set_margin_start(12);
-        footer.set_margin_end(12);
 
         let spinner = gtk::Spinner::new();
         let running_label = gtk::Label::new(Some("Running…"));
@@ -1351,6 +1358,7 @@ impl DialogState {
             sidebar_scroll,
             sidebar_list,
             dependency_markers: RefCell::new(Vec::new()),
+            form_header,
             form_scroll,
             form_box,
             footer,
@@ -1631,6 +1639,10 @@ impl DialogState {
         self.sections.borrow_mut().clear();
         self.diagnostics.borrow_mut().clear();
         *self.presets_button.borrow_mut() = None;
+        while let Some(child) = self.form_header.first_child() {
+            self.form_header.remove(&child);
+        }
+        self.form_header.set_visible(false);
         while let Some(child) = self.form_box.first_child() {
             self.form_box.remove(&child);
         }
@@ -1676,30 +1688,11 @@ impl DialogState {
         let saved_params = self.saved_state.borrow().scripts.get(&key).cloned();
 
         let home = glib::home_dir();
-        let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let heading = gtk::Label::new(Some(&script.display_name()));
         heading.set_xalign(0.0);
         heading.set_hexpand(true);
         heading.set_wrap(true);
         heading.add_css_class("title-2");
-        title_row.append(&heading);
-
-        if script.metadata.is_ok() {
-            let presets_btn = gtk::MenuButton::builder().label("Presets").build();
-            presets_btn.set_valign(gtk::Align::Center);
-            let popover = gtk::Popover::new();
-            presets_btn.set_popover(Some(&popover));
-            let weak = Rc::downgrade(self);
-            let pop_weak = popover.downgrade();
-            presets_btn.set_create_popup_func(move |_| {
-                if let (Some(this), Some(pop)) = (weak.upgrade(), pop_weak.upgrade()) {
-                    this.populate_presets_popover(&pop);
-                }
-            });
-            title_row.append(&presets_btn);
-            *self.presets_button.borrow_mut() = Some(presets_btn);
-        }
-        self.form_box.append(&title_row);
 
         let path_label = gtk::Label::new(Some(&display_path(&script.path, &home)));
         path_label.set_xalign(0.0);
@@ -1725,7 +1718,30 @@ impl DialogState {
                 }
             });
         }
-        self.form_box.append(&path_button);
+
+        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        title_col.set_hexpand(true);
+        title_col.set_valign(gtk::Align::Center);
+        title_col.append(&heading);
+        title_col.append(&path_button);
+        self.form_header.append(&title_col);
+
+        if script.metadata.is_ok() {
+            let presets_btn = gtk::MenuButton::builder().label("Presets").build();
+            presets_btn.set_valign(gtk::Align::Center);
+            let popover = gtk::Popover::new();
+            presets_btn.set_popover(Some(&popover));
+            let weak = Rc::downgrade(self);
+            let pop_weak = popover.downgrade();
+            presets_btn.set_create_popup_func(move |_| {
+                if let (Some(this), Some(pop)) = (weak.upgrade(), pop_weak.upgrade()) {
+                    this.populate_presets_popover(&pop);
+                }
+            });
+            self.form_header.append(&presets_btn);
+            *self.presets_button.borrow_mut() = Some(presets_btn);
+        }
+        self.form_header.set_visible(true);
 
         if !script.executable {
             let pill = Self::script_pill("chmod +x", "Make executable (chmod +x)");
@@ -2531,6 +2547,7 @@ impl DialogState {
                     .child(&view)
                     .build();
                 scroll.add_css_class("script-text-frame");
+                scroll_wheel_only_when_focused(&scroll, &view);
                 buffer.connect_changed(move |_| changed());
                 container.append(&scroll);
                 if let Some(ref ph) = spec.placeholder {
@@ -4042,7 +4059,8 @@ impl DialogState {
             return glib::Propagation::Proceed;
         }
 
-        let in_form = is_same_or_descendant(focus, self.form_box.upcast_ref());
+        let in_form = is_same_or_descendant(focus, self.form_box.upcast_ref())
+            || is_same_or_descendant(focus, self.form_header.upcast_ref());
         let in_footer = is_same_or_descendant(focus, self.footer.upcast_ref());
         if !in_form && !in_footer {
             return glib::Propagation::Proceed;
@@ -4172,8 +4190,10 @@ impl DialogState {
             .map(|c| c.container.clone().upcast())
             .collect();
 
-        // Collect interactive header/empty/error controls inside form_box that
-        // live outside the field containers (such as Presets and Copy path).
+        // Collect interactive header/empty/error controls inside form_header
+        // and form_box that live outside the field containers (such as Presets
+        // and Copy path).
+        Self::collect_non_field_form_rows(&self.form_header, &field_containers, &mut rows);
         Self::collect_non_field_form_rows(&self.form_box, &field_containers, &mut rows);
 
         // Append each visible, sensitive field control in form order.
@@ -5573,6 +5593,33 @@ fn format_bool_label_markup(text: &str) -> String {
     }
     out.push_str(&glib::markup_escape_text(rest));
     out
+}
+
+fn scroll_wheel_only_when_focused(scroll: &gtk::ScrolledWindow, view: &gtk::TextView) {
+    let controllers = scroll.observe_controllers();
+    let wheel_ctls: Vec<(gtk::EventControllerScroll, gtk::PropagationPhase)> = (0..controllers
+        .n_items())
+        .filter_map(|i| controllers.item(i))
+        .filter_map(|obj| obj.downcast::<gtk::EventControllerScroll>().ok())
+        .map(|ctl| {
+            let phase = ctl.propagation_phase();
+            (ctl, phase)
+        })
+        .collect();
+    if wheel_ctls.is_empty() {
+        return;
+    }
+    let apply = move |focused: bool| {
+        for (ctl, orig_phase) in &wheel_ctls {
+            ctl.set_propagation_phase(if focused {
+                *orig_phase
+            } else {
+                gtk::PropagationPhase::None
+            });
+        }
+    };
+    apply(view.has_focus());
+    view.connect_has_focus_notify(move |v| apply(v.has_focus()));
 }
 
 fn truncate_preset_label(name: &str, max_chars: usize) -> String {

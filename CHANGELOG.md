@@ -18,9 +18,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to **Editing mode**.
 - Updated the Run Script **Presets** button to show the currently loaded preset's
   name (with a `• ` dirty marker when modified, persisted across restarts),
-  highlighted the active preset in the popover list, and bound `Ctrl+S` in the
-  dialog to save the active preset (or open the popover to save a new one when
-  none is loaded).
+  highlighted the active preset in the popover list, pinned the script title,
+  path, and **Presets** button above the scrollable form, limited multiline/list
+  mouse-wheel scrolling to focused fields, made the Run Script footer bar span
+  the full dialog width with even padding, and bound `Ctrl+S` in the dialog to
+  save the active preset (or open the popover to save a new one when none is
+  loaded).
 
 ### Fixed
 

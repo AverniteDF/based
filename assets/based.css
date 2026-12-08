@@ -175,9 +175,16 @@ button.tab-switcher-button:focus-visible {
     min-height: 0;
 }
 
+.script-header {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+    padding: 8px 18px;
+}
+
 .script-footer {
     border-top: 1px solid alpha(currentColor, 0.12);
     background: alpha(currentColor, 0.03);
+    padding: 8px 12px;
 }
 
 .script-text-frame {
