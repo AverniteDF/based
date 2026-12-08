@@ -9,6 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Omitted **Markdown Preview** from the tab header context menu while Review
+  Changes mode is active on that tab.
 - Renamed the status bar `INS`/`OVR`/`RO` field tooltip from **Read-only mode**
   to **Editing mode**.
 

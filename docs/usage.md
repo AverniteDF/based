@@ -538,7 +538,8 @@ notes for details and workarounds.
   selection, **Copy Selected Text**, and a read-only **Copy** / **Select All**
   context menu (right-click, **Menu**, or **Shift+F10**) work in preview; editing actions,
   Replace, Go to Line, and Word Wrap are disabled while preview is active.
-  Markdown Preview is unavailable while Diff Mode is active.
+  Markdown Preview is unavailable while Diff Mode is active (and omitted from
+  the tab header context menu).
 - **User Guide** (**F1** or main menu) opens a built-in, read-only
   `User Guide.md` tab in Markdown Preview with a Getting Started overview and
   keyboard shortcut tables (toggle with **Alt+V**, **Ctrl+Shift+M**, or the tab

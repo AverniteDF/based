@@ -3890,6 +3890,10 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(window.open_active_tab_menu_at_view_point(diff_x, diff_y));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_b.id));
+    assert!(
+        find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
+            .is_none()
+    );
     assert_eq!(window.alt_keys.get(), (false, false));
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
@@ -3917,6 +3921,10 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_b.id));
+    assert!(
+        find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
+            .is_none()
+    );
     assert_eq!(window.alt_keys.get(), (false, false));
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
@@ -3942,6 +3950,10 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(window.open_active_tab_menu_at_view_point(ed_x, ed_y));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert!(
+        find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
+            .is_some()
+    );
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
     hide_tab_menu();
@@ -3954,6 +3966,10 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert!(press_shortcut(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
     wait_for(|| window.tab_popover.is_visible());
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
+    assert!(
+        find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
+            .is_some()
+    );
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
     hide_tab_menu();

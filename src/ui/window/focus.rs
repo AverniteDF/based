@@ -294,7 +294,8 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             return;
         };
-        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .filter(|w| w.is_mapped() && w.ancestor(gtk::Popover::static_type()).is_none());
         let within = |widget: &gtk::Widget| {
             focus
                 .as_ref()

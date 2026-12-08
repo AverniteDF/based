@@ -67,7 +67,6 @@ impl AppWindow {
         button.set_child(Some(&content));
         button.add_css_class("flat");
         button.add_css_class("based-tab-menu-check-row");
-        button.set_sensitive(!tab.diff_active());
 
         let weak = Rc::downgrade(self);
         let tab_id = tab.id;

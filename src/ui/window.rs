@@ -1462,7 +1462,7 @@ impl AppWindow {
         pointer_corner: bool,
     ) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
-        let show_markdown = self.is_active_tab(tab) && tab.is_markdown();
+        let show_markdown = self.is_active_tab(tab) && tab.is_markdown() && !tab.diff_active();
         let close_label = self.close_other_saved_tabs_label(tab.id);
         let show_switcher = self.tab_bar.is_overflowing();
         if !has_path && !show_markdown && close_label.is_none() && !show_switcher {
