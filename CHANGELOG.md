@@ -7,8 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the status bar `INS`/`OVR`/`RO` field tooltip from **Read-only mode**
+  to **Editing mode**.
+
 ### Fixed
 
+- Suppressed tooltips on status-bar fields (**Editing mode**, **Convert line
+  endings**, whitespace indicator, Folder Sidebar baselines, **Search**, and
+  **Trash**) and Run Script's writable-folder button while their popovers are
+  open so tooltips do not obscure the popover.
 - Dismissing a context menu in Review Changes panes or Markdown Preview (such as
   after choosing **Select All**) now returns keyboard focus to the text view
   rather than its enclosing `ScrolledWindow`, so pressing **Menu** or

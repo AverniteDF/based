@@ -329,6 +329,7 @@ impl ExplorerPanel {
         let diffs_popover = gtk::Popover::new();
         diffs_popover.add_css_class("explorer-diffs-popover");
         diffs_popover.set_parent(&diffs_button);
+        crate::ui::suppress_tooltip_while_popover_open(&diffs_button, &diffs_popover);
         crate::ui::install_popover_menu_navigation(&diffs_popover, Some("based-diffs-menu-keys"));
         {
             let popover = diffs_popover.clone();
@@ -355,6 +356,7 @@ impl ExplorerPanel {
         let search_popover = gtk::Popover::new();
         search_popover.add_css_class("explorer-search-popover");
         search_popover.set_parent(&search_button);
+        crate::ui::suppress_tooltip_while_popover_open(&search_button, &search_popover);
         {
             let popover = search_popover.clone();
             search_button.connect_destroy(move |_| {
@@ -386,6 +388,7 @@ impl ExplorerPanel {
         let trash_popover = gtk::Popover::new();
         trash_popover.add_css_class("explorer-trash-popover");
         trash_popover.set_parent(&trash_button);
+        crate::ui::suppress_tooltip_while_popover_open(&trash_button, &trash_popover);
         {
             let popover = trash_popover.clone();
             trash_button.connect_destroy(move |_| {

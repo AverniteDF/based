@@ -111,6 +111,7 @@ impl WhitespaceIndicator {
         popover.set_parent(&label);
         popover.set_autohide(false);
         popover.set_can_focus(false);
+        crate::ui::suppress_tooltip_while_popover_open(&label, &popover);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         popover.set_child(Some(&list));
         let glyph_width = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
@@ -639,7 +640,7 @@ impl StatusBar {
     /// Make the INS/OVR/RO field clickable (no-op on a pane bar).
     pub fn set_mode_menu(&self, model: &gio::Menu) {
         if let Some(label) = &self.mode {
-            let popover = Self::attach_menu(label, model, "Read-only mode");
+            let popover = Self::attach_menu(label, model, "Editing mode");
             let timer = Rc::new(WarningTimer::default());
             let timer_for_close = timer.clone();
             popover.connect_closed(move |popover| {
@@ -738,6 +739,7 @@ impl StatusBar {
         label.add_controller(click);
         label.set_cursor_from_name(Some("pointer"));
         label.set_tooltip_text(Some(tooltip));
+        crate::ui::suppress_tooltip_while_popover_open(label, &popover);
 
         // A parented popover must be unparented before its parent goes away.
         let weak = popover.downgrade();

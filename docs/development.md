@@ -216,6 +216,13 @@ shared helpers in `src/ui/mod.rs`):
   convention backed by `crate::ui::install_popover_menu_navigation`,
   `crate::ui::install_menu_button_popover_navigation`, and
   `crate::ui::popup_menu_popover`:
+  - **Tooltip suppression while open:** Any control that has a tooltip and opens
+    a popover (status-bar fields, header/sidebar buttons, document tab headers,
+    dialog dropdown-like buttons) must suppress its tooltip while its popover is
+    visible so the tooltip never appears over or obscures the open popover, and
+    restore it once the popover closes. Use
+    `crate::ui::suppress_tooltip_while_popover_open` for widgets backed by
+    `tooltip_text` (including dynamically updated tooltips).
   - **Opening & initial focus:** Whether opened via pointer (right-click or
     button click) or keyboard (`Menu`, `Shift+F10`, shortcut, or keyboard-armed
     action), focus moves immediately to the initial target item (or the first

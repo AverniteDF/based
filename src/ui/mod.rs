@@ -882,6 +882,47 @@ pub(crate) fn install_menu_button_popover_navigation(
     });
 }
 
+/// Suppress `target`'s tooltip while `popover` is visible so it cannot appear
+/// over or obscure the open popover, restoring it once the popover closes.
+///
+/// Works for both static and dynamically updated `tooltip_text` values:
+/// `tooltip_text` is preserved while `has_tooltip` is temporarily cleared, and
+/// any `tooltip_text` update while `popover` is visible keeps `has_tooltip`
+/// cleared until `popover` closes.
+pub(crate) fn suppress_tooltip_while_popover_open(
+    target: &impl gtk::prelude::IsA<gtk::Widget>,
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+) {
+    use gtk::prelude::*;
+
+    let target = target.as_ref();
+    let popover = popover.as_ref();
+
+    let target_weak = target.downgrade();
+    popover.connect_show(move |_| {
+        if let Some(target) = target_weak.upgrade() {
+            target.set_has_tooltip(false);
+        }
+    });
+
+    let target_weak = target.downgrade();
+    popover.connect_closed(move |_| {
+        if let Some(target) = target_weak.upgrade() {
+            target.set_has_tooltip(target.tooltip_text().is_some());
+        }
+    });
+
+    let popover_weak = popover.downgrade();
+    target.connect_tooltip_text_notify(move |target| {
+        if popover_weak
+            .upgrade()
+            .is_some_and(|popover| popover.is_visible())
+        {
+            target.set_has_tooltip(false);
+        }
+    });
+}
+
 /// Open an action-menu popover and visibly focus `initial_item` (or the first
 /// enabled menu item) regardless of whether it was opened by pointer or
 /// keyboard.

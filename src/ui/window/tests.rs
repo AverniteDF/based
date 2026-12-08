@@ -5192,6 +5192,31 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         window.explorer.diffs_button.tooltip_text().as_deref(),
         Some("No baselines")
     );
+    let search_button = window.explorer.search_popover.parent().unwrap();
+    assert_eq!(search_button.tooltip_text().as_deref(), Some("Search"));
+    assert_eq!(
+        window.explorer.trash_button.tooltip_text().as_deref(),
+        Some("Trash")
+    );
+    for (button, popover) in [
+        (
+            window.explorer.diffs_button.clone().upcast::<gtk::Widget>(),
+            &window.explorer.diffs_popover,
+        ),
+        (search_button, &window.explorer.search_popover),
+        (
+            window.explorer.trash_button.clone().upcast::<gtk::Widget>(),
+            &window.explorer.trash_popover,
+        ),
+    ] {
+        assert!(button.has_tooltip());
+        popover.popup();
+        assert!(popover.is_visible());
+        assert!(!button.has_tooltip());
+        popover.popdown();
+        assert!(!popover.is_visible());
+        assert!(button.has_tooltip());
+    }
     assert_eq!(
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
@@ -6286,9 +6311,12 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
 
-    // Explicitly opening RO during the warning restores the normal menu.
+    // Explicitly opening RO during the warning restores the normal menu and
+    // suppresses the "Editing mode" tooltip while the popover is visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
     let label = popover.parent().unwrap();
+    assert_eq!(label.tooltip_text().as_deref(), Some("Editing mode"));
+    assert!(!label.has_tooltip());
     let controllers = label.observe_controllers();
     let click = (0..controllers.n_items())
         .filter_map(|i| controllers.item(i))
@@ -6297,6 +6325,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.window.set_focus_visible(false);
     click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(popover.is_visible());
+    assert!(!label.has_tooltip());
     assert!(popover.is_autohide());
     assert!(!popover.has_css_class(READ_ONLY_WARNING_CLASS));
     assert!(popover.has_css_class("based-menu-popover"));
@@ -6306,16 +6335,19 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
             .is_focus()
     );
     assert!(window.window.gets_focus_visible());
-    // Toggling Read Only (including via Space) dismisses the single-item popover.
+    // Toggling Read Only (including via Space) dismisses the single-item popover
+    // and restores the tooltip.
     window
         .window
         .lookup_action("read-only")
         .unwrap()
         .change_state(&false.to_variant());
     assert!(!popover.is_visible());
+    assert!(label.has_tooltip());
     assert!(!tab.flags.read_only.get());
 
-    // Clicking the status-bar EOL label opens its popover with focus and Up/Down navigation.
+    // Clicking the status-bar EOL label opens its popover with focus, Up/Down
+    // navigation, and tooltip suppression while open.
     let eol_popover = tab
         .status
         .popovers()
@@ -6323,6 +6355,11 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
         .find(|p| p != popover.upcast_ref::<gtk::Popover>())
         .unwrap();
     let eol_label = eol_popover.parent().unwrap();
+    assert_eq!(
+        eol_label.tooltip_text().as_deref(),
+        Some("Convert line endings")
+    );
+    assert!(eol_label.has_tooltip());
     let eol_controllers = eol_label.observe_controllers();
     let eol_click = (0..eol_controllers.n_items())
         .filter_map(|i| eol_controllers.item(i))
@@ -6331,6 +6368,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     window.window.set_focus_visible(false);
     eol_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(eol_popover.is_visible());
+    assert!(!eol_label.has_tooltip());
     assert!(eol_popover.has_css_class("based-menu-popover"));
     let crlf_item = context_menu_model_button(eol_popover.upcast_ref(), "Windows (CRLF)").unwrap();
     let lf_item = context_menu_model_button(eol_popover.upcast_ref(), "Unix (LF)").unwrap();
@@ -6340,6 +6378,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(eol_keys.emit_by_name::<bool>("key-pressed", &[&Key::Down, &0u32, &Mod::empty()],));
     assert!(lf_item.is_focus());
     eol_popover.popdown();
+    assert!(eol_label.has_tooltip());
     assert!(!press(Key::a, Mod::empty()));
     assert!(!popover.is_visible());
     window.window.destroy();

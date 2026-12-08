@@ -1296,6 +1296,7 @@ impl DialogState {
         writable_dir_button.set_visible(false);
         let writable_dir_popover = gtk::Popover::new();
         writable_dir_popover.set_parent(&writable_dir_button);
+        crate::ui::suppress_tooltip_while_popover_open(&writable_dir_button, &writable_dir_popover);
         {
             let popover = writable_dir_popover.clone();
             writable_dir_button.connect_destroy(move |_| {
