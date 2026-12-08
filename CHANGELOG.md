@@ -19,6 +19,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Prevented spurious hover highlighting on the bottom row of the Folder Sidebar's
+  **Unsynced baselines** popover when it is first opened with a stationary
+  pointer.
 - Suppressed tooltips on status-bar fields (**Editing mode**, **Convert line
   endings**, whitespace indicator, Folder Sidebar baselines, **Search**, and
   **Trash**) and Run Script's writable-folder button while their popovers are

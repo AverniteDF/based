@@ -328,6 +328,7 @@ impl ExplorerPanel {
 
         let diffs_popover = gtk::Popover::new();
         diffs_popover.add_css_class("explorer-diffs-popover");
+        diffs_popover.set_position(gtk::PositionType::Top);
         diffs_popover.set_parent(&diffs_button);
         crate::ui::suppress_tooltip_while_popover_open(&diffs_button, &diffs_popover);
         crate::ui::install_popover_menu_navigation(&diffs_popover, Some("based-diffs-menu-keys"));
@@ -355,6 +356,7 @@ impl ExplorerPanel {
 
         let search_popover = gtk::Popover::new();
         search_popover.add_css_class("explorer-search-popover");
+        search_popover.set_position(gtk::PositionType::Top);
         search_popover.set_parent(&search_button);
         crate::ui::suppress_tooltip_while_popover_open(&search_button, &search_popover);
         {
@@ -387,6 +389,7 @@ impl ExplorerPanel {
 
         let trash_popover = gtk::Popover::new();
         trash_popover.add_css_class("explorer-trash-popover");
+        trash_popover.set_position(gtk::PositionType::Top);
         trash_popover.set_parent(&trash_button);
         crate::ui::suppress_tooltip_while_popover_open(&trash_button, &trash_popover);
         {
@@ -836,6 +839,46 @@ impl ExplorerPanel {
         list.set_margin_start(6);
         list.set_margin_end(6);
 
+        // Suppress spurious first-map hover (`PRELIGHT`) from compositor
+        // crossing events while the pointer is still stationary on the button
+        // that opened this popover; restore normal hover on the first real
+        // pointer motion inside the list.
+        let pointer_moved = Rc::new(Cell::new(false));
+        {
+            let moved = pointer_moved.clone();
+            let initial_pos: Cell<Option<(f64, f64)>> = Cell::new(None);
+            let list_weak = list.downgrade();
+            let motion = gtk::EventControllerMotion::new();
+            motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+            motion.connect_motion(move |_, x, y| {
+                if moved.get() {
+                    return;
+                }
+                match initial_pos.get() {
+                    None => initial_pos.set(Some((x, y))),
+                    Some((ix, iy)) if (x - ix).abs() >= 0.5 || (y - iy).abs() >= 0.5 => {
+                        moved.set(true);
+                        if let Some(list) = list_weak.upgrade()
+                            && let Some(picked) = list.pick(x, y, gtk::PickFlags::DEFAULT)
+                        {
+                            let button = if picked.is::<gtk::Button>() {
+                                Some(picked)
+                            } else {
+                                picked.ancestor(gtk::Button::static_type())
+                            };
+                            if let Some(btn) = button
+                                && btn.has_css_class("explorer-diff-item")
+                            {
+                                btn.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            list.add_controller(motion);
+        }
+
         for path in &files {
             let rel = path
                 .strip_prefix(&root)
@@ -853,6 +896,14 @@ impl ExplorerPanel {
             button.set_focus_on_click(false);
             button.set_halign(gtk::Align::Fill);
             button.set_tooltip_text(Some(&path.display().to_string()));
+            {
+                let moved = pointer_moved.clone();
+                button.connect_state_flags_changed(move |btn, _| {
+                    if !moved.get() && btn.state_flags().contains(gtk::StateFlags::PRELIGHT) {
+                        btn.unset_state_flags(gtk::StateFlags::PRELIGHT);
+                    }
+                });
+            }
             let popover = self.diffs_popover.clone();
             let on_open = self.on_open_file.clone();
             let target = path.clone();
