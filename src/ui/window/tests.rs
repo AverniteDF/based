@@ -2187,11 +2187,108 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(press_editor_key(gdk::Key::Left));
     assert!(insert_row.is_focus());
     assert!(window.window.gets_focus_visible());
+    // Pressing Right on Format opens its submenu; its `< Format` back row
+    // advertises Alt+F while the top-level `Format >` row does not.
+    let format_row = context_menu_model_button(context.upcast_ref(), "Format").unwrap();
+    assert_eq!(format_row.property::<Option<String>>("accel"), None);
+    format_row.grab_focus();
+    assert!(format_row.is_focus());
+    assert!(press_editor_key(gdk::Key::Right));
+    let format_sub_items = crate::ui::enabled_popover_menu_items(&context);
+    assert!(format_sub_items.len() >= 2);
+    assert_eq!(
+        format_sub_items[0]
+            .property::<Option<String>>("text")
+            .as_deref(),
+        Some("Format")
+    );
+    assert_eq!(
+        format_sub_items[0]
+            .property::<Option<String>>("accel")
+            .as_deref(),
+        Some("<Alt>f")
+    );
+    let mut found_alt_f_label = false;
+    fn has_visible_label(widget: &gtk::Widget, expected: &str) -> bool {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && label.is_visible()
+            && label.text() == expected
+        {
+            return true;
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if has_visible_label(&next, expected) {
+                return true;
+            }
+        }
+        false
+    }
+    if has_visible_label(&format_sub_items[0], "Alt+F") {
+        found_alt_f_label = true;
+    }
+    assert!(
+        found_alt_f_label,
+        "expected visible Alt+F accelerator label on `< Format` back row"
+    );
+    assert!(press_editor_key(gdk::Key::Left));
+    assert!(format_row.is_focus());
+
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.
     window.open_button.grab_focus();
     assert!(!editor_focused());
+    wait_for(editor_focused);
+
+    // Alt+F opens the standalone Format menu (without `< Format`) anchored at
+    // the caret, clears Alt-held UI, focuses the first formatting submenu, and
+    // restores editor focus on close.
+    let tab = window.active_tab();
+    let format_shortcut =
+        named_key_controller(tab.editor_view.upcast_ref(), "based-format-menu-shortcut");
+    let press_alt_f = || {
+        format_shortcut.emit_by_name::<bool>(
+            "key-pressed",
+            &[&gdk::Key::f, &0u32, &gdk::ModifierType::ALT_MASK],
+        )
+    };
+    window.alt_keys.set((true, false));
+    tab.status.set_alt_held(true);
+    assert!(press_alt_f());
+    wait_for(|| tab.editor_format_menu.is_mapped());
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(tab.editor_format_menu.has_css_class("based-menu-popover"));
+    assert!(window.window.gets_focus_visible());
+    let standalone_items = crate::ui::enabled_popover_menu_items(&tab.editor_format_menu);
+    let standalone_labels: Vec<Option<String>> = standalone_items
+        .iter()
+        .map(|w| w.property::<Option<String>>("text"))
+        .collect();
+    assert!(!standalone_labels.contains(&Some("Format".to_string())));
+    assert_eq!(
+        standalone_labels.first().and_then(|s| s.as_deref()),
+        Some("Edit Indentation")
+    );
+    assert!(standalone_items[0].is_focus());
+    tab.editor_format_menu.popdown();
+    window.open_button.grab_focus();
+    assert!(!editor_focused());
+    wait_for(editor_focused);
+
+    // Alt+F is ignored in read-only mode and when focus is outside the editor.
+    window.set_read_only(true);
+    assert!(!press_alt_f());
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(!tab.editor_format_menu.is_mapped());
+    window.set_read_only(false);
+    window.open_button.grab_focus();
+    assert!(!editor_focused());
+    assert!(!press_alt_f());
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(!tab.editor_format_menu.is_mapped());
+    tab.editor_view.grab_focus();
     wait_for(editor_focused);
 
     window.set_explorer_folder(dir);
@@ -2686,8 +2783,9 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(window.current_text(), sample);
 
     // Valid width wraps, remembers 12 for the session, and undoes as one step.
-    window.active_tab().wrap_width_row.set_width(12);
-    window.apply_wrap_from_row(&window.active_tab());
+    let tab = window.active_tab();
+    tab.wrap_width_row.set_width(12);
+    window.apply_wrap_from_row(&tab.wrap_width_row, &tab.editor_context_menu);
     pump();
     assert_eq!(
         window.current_text(),
@@ -2723,7 +2821,8 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     line2_mid.forward_chars(5);
     buffer.select_range(&line2_start, &line2_mid);
     open_editor_context_menu(&window);
-    window.apply_wrap_from_row(&window.active_tab());
+    let tab = window.active_tab();
+    window.apply_wrap_from_row(&tab.wrap_width_row, &tab.editor_context_menu);
     pump();
     assert_eq!(
         window.current_text(),

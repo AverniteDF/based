@@ -151,119 +151,115 @@ impl AppWindow {
         });
     }
 
-    /// Connect the editor's custom context menu for right-click activation,
-    /// dynamic action state updates, and focus restoration.
-    pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+    fn connect_wrap_width_row(
+        this: &Rc<Self>,
+        row: &super::menus::WrapWidthRow,
+        popover: &gtk::PopoverMenu,
+    ) {
+        const PRESSED_CLASS: &str = "based-wrap-width-pressed";
+        let is_in_max_width_area = |root: &gtk::Box, value_button: &gtk::Button, x: f64, y: f64| {
+            root.contains(x, y)
+                && !root
+                    .pick(x, y, gtk::PickFlags::DEFAULT)
+                    .is_some_and(|target| {
+                        target == *value_button || target.is_ancestor(value_button)
+                    })
+        };
+
         let weak = Rc::downgrade(this);
-        let weak_tab = Rc::downgrade(tab);
-        tab.editor_context_menu.connect_show(move |_| {
-            if let Some(tab) = weak_tab.upgrade() {
-                tab.sync_context_menu_actions();
-            }
-            if let Some(this) = weak.upgrade() {
-                this.update_context_menu_actions();
-            }
-        });
+        let row_ref = row.clone();
+        let popover_weak = popover.downgrade();
+        let pressed = Rc::new(Cell::new(false));
+        let click = gtk::GestureClick::new();
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
         {
-            const PRESSED_CLASS: &str = "based-wrap-width-pressed";
-            let is_in_max_width_area = |tab: &DocumentTab, x: f64, y: f64| -> bool {
-                tab.wrap_width_row.root.contains(x, y)
-                    && !tab
-                        .wrap_width_row
-                        .root
-                        .pick(x, y, gtk::PickFlags::DEFAULT)
-                        .is_some_and(|target| {
-                            target == tab.wrap_width_row.value_button
-                                || target.is_ancestor(&tab.wrap_width_row.value_button)
-                        })
-            };
-
-            let weak = Rc::downgrade(this);
-            let weak_tab = Rc::downgrade(tab);
-            let pressed = Rc::new(Cell::new(false));
-            let click = gtk::GestureClick::new();
-            click.set_button(gtk::gdk::BUTTON_PRIMARY);
-            {
-                let weak_tab = weak_tab.clone();
-                let pressed = pressed.clone();
-                click.connect_pressed(move |_, _, x, y| {
-                    let Some(tab) = weak_tab.upgrade() else {
-                        return;
-                    };
-                    if is_in_max_width_area(&tab, x, y) {
-                        pressed.set(true);
-                        tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
-                    }
-                });
-            }
-            {
-                let weak_tab = weak_tab.clone();
-                let pressed = pressed.clone();
-                click.connect_end(move |_, _| {
-                    pressed.set(false);
-                    if let Some(tab) = weak_tab.upgrade() {
-                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                    }
-                });
-            }
-            {
-                let pressed = pressed.clone();
-                click.connect_released(move |_, _, x, y| {
-                    let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
-                        return;
-                    };
-                    tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                    if pressed.replace(false) && is_in_max_width_area(&tab, x, y) {
-                        this.apply_wrap_from_row(&tab);
-                    }
-                });
-            }
-            tab.wrap_width_row.root.add_controller(click);
-
-            let motion = gtk::EventControllerMotion::new();
-            {
-                let weak_tab = Rc::downgrade(tab);
-                let pressed = pressed.clone();
-                motion.connect_motion(move |_, x, y| {
-                    if !pressed.get() {
-                        return;
-                    }
-                    let Some(tab) = weak_tab.upgrade() else {
-                        return;
-                    };
-                    if is_in_max_width_area(&tab, x, y) {
-                        tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
-                    } else {
-                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                    }
-                });
-            }
-            {
-                let weak_tab = Rc::downgrade(tab);
-                let pressed = pressed.clone();
-                motion.connect_leave(move |_| {
-                    if pressed.get()
-                        && let Some(tab) = weak_tab.upgrade()
-                    {
-                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                    }
-                });
-            }
-            tab.wrap_width_row.root.add_controller(motion);
-
-            {
-                let weak_tab = Rc::downgrade(tab);
-                tab.wrap_width_row.root.connect_unmap(move |_| {
-                    pressed.set(false);
-                    if let Some(tab) = weak_tab.upgrade() {
-                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                    }
-                });
-            }
+            let root = row.root.downgrade();
+            let value_button = row.value_button.downgrade();
+            let pressed = pressed.clone();
+            click.connect_pressed(move |_, _, x, y| {
+                let (Some(root), Some(value_button)) = (root.upgrade(), value_button.upgrade())
+                else {
+                    return;
+                };
+                if is_in_max_width_area(&root, &value_button, x, y) {
+                    pressed.set(true);
+                    root.add_css_class(PRESSED_CLASS);
+                }
+            });
         }
         {
-            let weak_btn = tab.wrap_width_row.value_button.downgrade();
-            tab.wrap_width_row.value_button.connect_clicked(move |_| {
+            let root = row.root.downgrade();
+            let pressed = pressed.clone();
+            click.connect_end(move |_, _| {
+                pressed.set(false);
+                if let Some(root) = root.upgrade() {
+                    root.remove_css_class(PRESSED_CLASS);
+                }
+            });
+        }
+        {
+            let pressed = pressed.clone();
+            let row_ref = row_ref.clone();
+            let popover_weak = popover_weak.clone();
+            click.connect_released(move |_, _, x, y| {
+                let (Some(this), Some(popover)) = (weak.upgrade(), popover_weak.upgrade()) else {
+                    return;
+                };
+                row_ref.root.remove_css_class(PRESSED_CLASS);
+                if pressed.replace(false)
+                    && is_in_max_width_area(&row_ref.root, &row_ref.value_button, x, y)
+                {
+                    this.apply_wrap_from_row(&row_ref, &popover);
+                }
+            });
+        }
+        row.root.add_controller(click);
+
+        let motion = gtk::EventControllerMotion::new();
+        {
+            let root = row.root.downgrade();
+            let value_button = row.value_button.downgrade();
+            let pressed = pressed.clone();
+            motion.connect_motion(move |_, x, y| {
+                if !pressed.get() {
+                    return;
+                }
+                let (Some(root), Some(value_button)) = (root.upgrade(), value_button.upgrade())
+                else {
+                    return;
+                };
+                if is_in_max_width_area(&root, &value_button, x, y) {
+                    root.add_css_class(PRESSED_CLASS);
+                } else {
+                    root.remove_css_class(PRESSED_CLASS);
+                }
+            });
+        }
+        {
+            let root = row.root.downgrade();
+            let pressed = pressed.clone();
+            motion.connect_leave(move |_| {
+                if pressed.get()
+                    && let Some(root) = root.upgrade()
+                {
+                    root.remove_css_class(PRESSED_CLASS);
+                }
+            });
+        }
+        row.root.add_controller(motion);
+
+        {
+            let root = row.root.downgrade();
+            row.root.connect_unmap(move |_| {
+                pressed.set(false);
+                if let Some(root) = root.upgrade() {
+                    root.remove_css_class(PRESSED_CLASS);
+                }
+            });
+        }
+        {
+            let weak_btn = row.value_button.downgrade();
+            row.value_button.connect_clicked(move |_| {
                 if let Some(btn) = weak_btn.upgrade() {
                     crate::ui::focus_popover_menu_item(&btn);
                 }
@@ -271,7 +267,8 @@ impl AppWindow {
         }
         {
             let weak = Rc::downgrade(this);
-            let weak_tab = Rc::downgrade(tab);
+            let row_ref = row.clone();
+            let popover_weak = popover.downgrade();
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);
             keys.connect_key_pressed(move |_, key, _, modifiers| {
@@ -282,18 +279,53 @@ impl AppWindow {
                     key,
                     Key::Return | Key::KP_Enter | Key::ISO_Enter | Key::space | Key::KP_Space
                 ) {
-                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                        this.apply_wrap_from_row(&tab);
+                    if let (Some(this), Some(popover)) = (weak.upgrade(), popover_weak.upgrade()) {
+                        this.apply_wrap_from_row(&row_ref, &popover);
                     }
                     return glib::Propagation::Stop;
                 }
                 glib::Propagation::Proceed
             });
-            tab.wrap_width_row.value_button.add_controller(keys);
+            row.value_button.add_controller(keys);
         }
+    }
+
+    /// Connect the editor's custom context menu and standalone Format menu
+    /// (`Alt+F`) for activation, dynamic action state updates, and focus
+    /// restoration.
+    pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
+        tab.editor_context_menu.connect_show(move |_| {
+            if let Some(tab) = weak_tab.upgrade() {
+                tab.sync_context_menu_actions();
+                super::menus::decorate_format_submenu_header(&tab.editor_context_menu);
+            }
+            if let Some(this) = weak.upgrade() {
+                this.update_context_menu_actions();
+            }
+        });
+        Self::connect_wrap_width_row(this, &tab.wrap_width_row, &tab.editor_context_menu);
         Self::connect_popover_focus(
             this,
             tab.editor_context_menu.upcast_ref(),
+            this.focus_action_chosen.clone(),
+        );
+
+        let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
+        tab.editor_format_menu.connect_show(move |_| {
+            if let Some(tab) = weak_tab.upgrade() {
+                tab.sync_format_menu();
+            }
+            if let Some(this) = weak.upgrade() {
+                this.update_context_menu_actions();
+            }
+        });
+        Self::connect_wrap_width_row(this, &tab.format_wrap_width_row, &tab.editor_format_menu);
+        Self::connect_popover_focus(
+            this,
+            tab.editor_format_menu.upcast_ref(),
             this.focus_action_chosen.clone(),
         );
 
@@ -310,6 +342,34 @@ impl AppWindow {
             tab.popup_context_menu(Some((x, y)));
         });
         tab.editor_view.add_controller(right_click);
+
+        let format_shortcut = gtk::EventControllerKey::new();
+        format_shortcut.set_name(Some("based-format-menu-shortcut"));
+        format_shortcut.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
+        format_shortcut.connect_key_pressed(move |_, key, _, state| {
+            use gtk::gdk::{Key, ModifierType};
+            let mods = state & gtk::accelerator_get_default_mod_mask();
+            if !matches!(key, Key::f | Key::F) || mods != ModifierType::ALT_MASK {
+                return glib::Propagation::Proceed;
+            }
+            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                return glib::Propagation::Proceed;
+            };
+            if this.window.visible_dialog().is_some()
+                || !tab.editor_view.is_focus()
+                || tab.diff_active()
+                || tab.markdown_active()
+                || tab.flags.read_only.get()
+            {
+                return glib::Propagation::Proceed;
+            }
+            this.clear_alt_held_ui();
+            tab.popup_format_menu();
+            glib::Propagation::Stop
+        });
+        tab.editor_view.add_controller(format_shortcut);
     }
 
     /// Restore previous (or active content) focus when `popover` closes,

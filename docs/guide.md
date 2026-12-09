@@ -85,8 +85,9 @@ runner.
 - Right-click in the editor and open **Insert** for **Emoji** (`Ctrl+.`),
   **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**, and **Text from
   File…**.
-- Open **Trim Whitespace** in the right-click menu to strip leading/trailing
-  spaces and tabs or strip/remove blank lines.
+- Open **Format** (`Alt+F` in the editor, or right-click → **Format**) for
+  **Edit Indentation**, **Trim Whitespace** (strip leading/trailing spaces and
+  tabs or strip/remove blank lines), **Change Case**, and **Wrap Lines**.
 
 ### Status Bar Indicators
 
@@ -162,6 +163,7 @@ runner.
 | `Ctrl+A` | Select All |
 | `Ctrl+.` | Insert Emoji |
 | `Alt+.` | Insert Symbol |
+| `Alt+F` | Open the Format menu (in an editable editor tab) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
 | `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve Indentation |

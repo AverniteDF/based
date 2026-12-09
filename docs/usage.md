@@ -408,7 +408,14 @@ notes for details and workarounds.
   works on read-only documents, and is disabled in Diff Mode.
 - Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
   Mode).
-- **Format → Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
+- **Format** (**Alt+F** in an editable editor tab, or the right-click menu's
+  **Format** submenu — whose `< Format` header row advertises **Alt+F**) groups
+  **Edit Indentation**, **Trim Whitespace**, **Change Case**, and **Wrap
+  Lines**. Pressing **Alt+F** opens a standalone popover at the caret with just
+  those four submenus (clearing any Alt-held overlays and returning focus to the
+  editor when closed); it is unavailable in read-only documents, Diff Mode,
+  Markdown Preview, or when focus is outside the editor.
+- **Format → Edit Indentation** (right-click menu or **Alt+F**) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
   selected. Each indented line keeps its own style. If a target line's prefix
   mixes spaces and tabs, the command names the line and leaves the entire

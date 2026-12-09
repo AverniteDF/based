@@ -765,14 +765,23 @@ impl AppWindow {
         ] {
             self.set_action_enabled(name, enabled);
         }
-        tab.wrap_width_row.set_width(self.wrap_max_width.get());
+        let width = self.wrap_max_width.get();
+        tab.wrap_width_row.set_width(width);
         tab.wrap_width_row.root.set_sensitive(can_change_case);
+        tab.format_wrap_width_row.set_width(width);
+        tab.format_wrap_width_row
+            .root
+            .set_sensitive(can_change_case);
     }
 
-    pub(super) fn apply_wrap_from_row(&self, tab: &DocumentTab) {
-        let width = tab.wrap_width_row.width();
+    pub(super) fn apply_wrap_from_row(
+        &self,
+        row: &super::menus::WrapWidthRow,
+        popover: &gtk::PopoverMenu,
+    ) {
+        let width = row.width();
         self.wrap_max_width.set(width);
-        tab.editor_context_menu.popdown();
+        popover.popdown();
         self.wrap_lines_at(width);
     }
 

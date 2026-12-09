@@ -625,36 +625,17 @@ pub(super) fn build_mode_menu() -> gio::Menu {
     menu
 }
 
-/// Full right-click context menu for the editor view.
+/// Standalone Format menu containing the four formatting submenus without a
+/// top-level `< Format` back row (opened via `Alt+F`).
 ///
 /// When `multiline_selection` is true, **Edit Indentation** also lists the
 /// single-space and step-indent commands with their keyboard hints.
-pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
+pub(super) fn build_format_menu(multiline_selection: bool) -> gio::Menu {
     let append_with_accel = |menu: &gio::Menu, label: &str, action: &str, accel: &str| {
         let item = gio::MenuItem::new(Some(label), Some(action));
         item.set_attribute_value("accel", Some(&accel.to_variant()));
         menu.append_item(&item);
     };
-
-    let history = gio::Menu::new();
-    append_with_accel(&history, "Undo", "ctx.undo", "<Control>z");
-    append_with_accel(&history, "Redo", "ctx.redo", "<Control><Shift>z");
-
-    let clipboard = gio::Menu::new();
-    append_with_accel(&clipboard, "Cut", "ctx.cut", "<Control>x");
-    append_with_accel(&clipboard, "Copy", "ctx.copy", "<Control>c");
-    append_with_accel(&clipboard, "Paste", "ctx.paste", "<Control>v");
-    append_with_accel(&clipboard, "Delete", "ctx.delete", "Delete");
-
-    let selection = gio::Menu::new();
-    append_with_accel(&selection, "Select All", "ctx.select-all", "<Control>a");
-
-    let insert = gio::Menu::new();
-    append_with_accel(&insert, "Emoji", "ctx.insert-emoji", "<Control>period");
-    insert.append(Some("Symbol…"), Some("win.insert-symbol"));
-    insert.append(Some("File Path…"), Some("win.insert-path"));
-    insert.append(Some("Folder Path…"), Some("win.insert-folder-path"));
-    insert.append(Some("Text from File…"), Some("win.insert-file"));
 
     let indentation = gio::Menu::new();
     if multiline_selection {
@@ -716,6 +697,81 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     let wrap_lines_item = gio::MenuItem::new_submenu(Some("Wrap Lines"), &wrap_lines);
     wrap_lines_item.set_action_and_target_value(Some("win.wrap-lines-menu"), None);
     format.append_item(&wrap_lines_item);
+    format
+}
+
+/// Advertise the `Alt+F` shortcut on the editor context menu's `< Format`
+/// submenu back row (rather than on the top-level `Format >` trigger) and
+/// nudge `Format` slightly right to balance the trailing `Alt+F` label.
+pub(super) fn decorate_format_submenu_header(popover: &gtk::PopoverMenu) {
+    fn walk(widget: &gtk::Widget) -> bool {
+        if widget.css_name() == "modelbutton"
+            && widget.find_property("menu-name").is_some()
+            && widget.property::<Option<String>>("menu-name").as_deref() == Some("main")
+            && widget.find_property("text").is_some()
+            && widget.property::<Option<String>>("text").as_deref() == Some("Format")
+            && widget.find_property("accel").is_some()
+        {
+            if widget.property::<Option<String>>("accel").as_deref() != Some("<Alt>f") {
+                widget.set_property("accel", "<Alt>f");
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                if next.css_name() == "label" {
+                    next.set_margin_start(16);
+                    break;
+                }
+            }
+            return true;
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if walk(&next) {
+                return true;
+            }
+        }
+        false
+    }
+
+    if let Some(child) = popover.child() {
+        walk(&child);
+    }
+}
+
+/// Full right-click context menu for the editor view.
+///
+/// When `multiline_selection` is true, **Edit Indentation** also lists the
+/// single-space and step-indent commands with their keyboard hints.
+pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
+    let append_with_accel = |menu: &gio::Menu, label: &str, action: &str, accel: &str| {
+        let item = gio::MenuItem::new(Some(label), Some(action));
+        item.set_attribute_value("accel", Some(&accel.to_variant()));
+        menu.append_item(&item);
+    };
+
+    let history = gio::Menu::new();
+    append_with_accel(&history, "Undo", "ctx.undo", "<Control>z");
+    append_with_accel(&history, "Redo", "ctx.redo", "<Control><Shift>z");
+
+    let clipboard = gio::Menu::new();
+    append_with_accel(&clipboard, "Cut", "ctx.cut", "<Control>x");
+    append_with_accel(&clipboard, "Copy", "ctx.copy", "<Control>c");
+    append_with_accel(&clipboard, "Paste", "ctx.paste", "<Control>v");
+    append_with_accel(&clipboard, "Delete", "ctx.delete", "Delete");
+
+    let selection = gio::Menu::new();
+    append_with_accel(&selection, "Select All", "ctx.select-all", "<Control>a");
+
+    let insert = gio::Menu::new();
+    append_with_accel(&insert, "Emoji", "ctx.insert-emoji", "<Control>period");
+    insert.append(Some("Symbol…"), Some("win.insert-symbol"));
+    insert.append(Some("File Path…"), Some("win.insert-path"));
+    insert.append(Some("Folder Path…"), Some("win.insert-folder-path"));
+    insert.append(Some("Text from File…"), Some("win.insert-file"));
+
+    let format = build_format_menu(multiline_selection);
 
     let tools = gio::Menu::new();
     tools.append_submenu(Some("Insert"), &insert);
@@ -1053,6 +1109,32 @@ mod tests {
             attribute(&wrap_lines, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.unwrap-lines")
         );
+
+        let standalone = build_format_menu(false);
+        assert_eq!(standalone.n_items(), 4);
+        assert_eq!(
+            attribute(standalone.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Edit Indentation")
+        );
+        assert_eq!(
+            attribute(standalone.upcast_ref(), 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Trim Whitespace")
+        );
+        assert_eq!(
+            attribute(standalone.upcast_ref(), 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Change Case")
+        );
+        assert_eq!(
+            attribute(standalone.upcast_ref(), 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Wrap Lines")
+        );
+        let standalone_indent = standalone.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(standalone_indent.n_items(), 2);
+        let standalone_multi = build_format_menu(true);
+        let standalone_multi_indent = standalone_multi
+            .item_link(0, gio::MENU_LINK_SUBMENU)
+            .unwrap();
+        assert_eq!(standalone_multi_indent.n_items(), 6);
     }
 
     #[test]

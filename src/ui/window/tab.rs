@@ -100,8 +100,12 @@ pub(super) struct DocumentTab {
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
     pub(super) wrap_width_row: menus::WrapWidthRow,
+    /// Standalone Format menu parented to `editor_page` (`Alt+F`).
+    pub(super) editor_format_menu: gtk::PopoverMenu,
+    pub(super) format_wrap_width_row: menus::WrapWidthRow,
     editor_context_actions: gio::SimpleActionGroup,
     context_menu_multiline: Cell<bool>,
+    format_menu_multiline: Cell<bool>,
     pub(super) status: StatusBar,
     pub(super) status_state: status::StatusState,
     pub(super) search_bar: gtk::SearchBar,
@@ -206,6 +210,7 @@ impl DocumentTab {
             gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
         let wrap_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_context_menu.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        menus::decorate_format_submenu_header(&editor_context_menu);
         editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
         editor_context_menu.set_has_arrow(false);
         editor_context_menu.set_halign(gtk::Align::Start);
@@ -214,11 +219,28 @@ impl DocumentTab {
             &editor_context_menu,
             Some("based-editor-menu-keys"),
         );
+
+        let editor_format_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_format_menu(false)));
+        let format_wrap_width_row =
+            menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
+        editor_format_menu.add_child(&format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        editor_format_menu.set_has_arrow(false);
+        editor_format_menu.set_halign(gtk::Align::Start);
+        editor_format_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_format_menu,
+            Some("based-format-menu-keys"),
+        );
         {
-            let popover = editor_context_menu.clone();
+            let context_popover = editor_context_menu.clone();
+            let format_popover = editor_format_menu.clone();
             editor_page.connect_destroy(move |_| {
-                if popover.parent().is_some() {
-                    popover.unparent();
+                if context_popover.parent().is_some() {
+                    context_popover.unparent();
+                }
+                if format_popover.parent().is_some() {
+                    format_popover.unparent();
                 }
             });
         }
@@ -243,8 +265,11 @@ impl DocumentTab {
             _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
             wrap_width_row,
+            editor_format_menu,
+            format_wrap_width_row,
             editor_context_actions,
             context_menu_multiline: Cell::new(false),
+            format_menu_multiline: Cell::new(false),
             status,
             status_state: status::StatusState::default(),
             search_bar,
@@ -542,6 +567,7 @@ impl DocumentTab {
                 .set_menu_model(Some(&menus::build_context_menu(multiline)));
             self.editor_context_menu
                 .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_format_submenu_header(&self.editor_context_menu);
         }
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
@@ -579,10 +605,21 @@ impl DocumentTab {
         }
     }
 
-    /// Open the custom editor context menu at `editor_view` pointer coordinates
-    /// `at`, or at the current caret location when triggered from the keyboard.
-    pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
-        self.sync_context_menu_actions();
+    /// Update the standalone Format menu's **Edit Indentation** submenu for
+    /// the current selection.
+    pub(super) fn sync_format_menu(&self) {
+        let multiline = self.has_multiline_selection();
+        if self.format_menu_multiline.replace(multiline) != multiline {
+            self.editor_format_menu
+                .remove_child(&self.format_wrap_width_row.root);
+            self.editor_format_menu
+                .set_menu_model(Some(&menus::build_format_menu(multiline)));
+            self.editor_format_menu
+                .add_child(&self.format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        }
+    }
+
+    fn editor_menu_anchor_rect(&self, at: Option<(f64, f64)>) -> gtk::gdk::Rectangle {
         let (vx, vy) = if let Some((x, y)) = at {
             (x as f32, y as f32)
         } else {
@@ -601,9 +638,24 @@ impl DocumentTab {
             .editor_view
             .compute_point(&self.editor_page, &gtk::graphene::Point::new(vx, vy));
         let (px, py) = point.map_or((vx as i32, vy as i32), |p| (p.x() as i32, p.y() as i32));
-        let rect = gtk::gdk::Rectangle::new(px, py, 1, 1);
+        gtk::gdk::Rectangle::new(px, py, 1, 1)
+    }
+
+    /// Open the custom editor context menu at `editor_view` pointer coordinates
+    /// `at`, or at the current caret location when triggered from the keyboard.
+    pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
+        self.sync_context_menu_actions();
+        let rect = self.editor_menu_anchor_rect(at);
         self.editor_context_menu.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.editor_context_menu, None);
+    }
+
+    /// Open the standalone Format menu (`Alt+F`) at the current caret location.
+    pub(super) fn popup_format_menu(&self) {
+        self.sync_format_menu();
+        let rect = self.editor_menu_anchor_rect(None);
+        self.editor_format_menu.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.editor_format_menu, None);
     }
 }
 
