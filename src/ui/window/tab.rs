@@ -105,6 +105,13 @@ pub(super) struct DocumentTab {
     /// Standalone Format menu parented to `editor_page` (`Alt+F`).
     pub(super) editor_format_menu: gtk::PopoverMenu,
     pub(super) format_wrap_width_row: menus::WrapWidthRow,
+    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del` / `Alt+Backspace`).
+    pub(super) editor_trim_menu: gtk::PopoverMenu,
+    /// Standalone Change Case menu parented to `editor_page` (`Alt+C`).
+    pub(super) editor_change_case_menu: gtk::PopoverMenu,
+    /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
+    pub(super) editor_wrap_menu: gtk::PopoverMenu,
+    pub(super) wrap_menu_width_row: menus::WrapWidthRow,
     editor_context_actions: gio::SimpleActionGroup,
     context_menu_multiline: Cell<bool>,
     format_menu_multiline: Cell<bool>,
@@ -237,6 +244,7 @@ impl DocumentTab {
         let format_wrap_width_row =
             menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_format_menu.add_child(&format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        menus::decorate_context_submenu_headers(&editor_format_menu);
         editor_format_menu.set_has_arrow(false);
         editor_format_menu.set_halign(gtk::Align::Start);
         editor_format_menu.set_parent(&editor_page);
@@ -244,19 +252,46 @@ impl DocumentTab {
             &editor_format_menu,
             Some("based-format-menu-keys"),
         );
+
+        let editor_trim_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_trim_whitespace_menu()));
+        editor_trim_menu.set_has_arrow(false);
+        editor_trim_menu.set_halign(gtk::Align::Start);
+        editor_trim_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(&editor_trim_menu, Some("based-trim-menu-keys"));
+
+        let editor_change_case_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_change_case_menu()));
+        editor_change_case_menu.set_has_arrow(false);
+        editor_change_case_menu.set_halign(gtk::Align::Start);
+        editor_change_case_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_change_case_menu,
+            Some("based-change-case-menu-keys"),
+        );
+
+        let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_wrap_lines_menu()));
+        let wrap_menu_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
+        editor_wrap_menu.add_child(&wrap_menu_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        editor_wrap_menu.set_has_arrow(false);
+        editor_wrap_menu.set_halign(gtk::Align::Start);
+        editor_wrap_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
+
         {
-            let context_popover = editor_context_menu.clone();
-            let insert_popover = editor_insert_menu.clone();
-            let format_popover = editor_format_menu.clone();
+            let popovers = [
+                editor_context_menu.clone(),
+                editor_insert_menu.clone(),
+                editor_format_menu.clone(),
+                editor_trim_menu.clone(),
+                editor_change_case_menu.clone(),
+                editor_wrap_menu.clone(),
+            ];
             editor_page.connect_destroy(move |_| {
-                if context_popover.parent().is_some() {
-                    context_popover.unparent();
-                }
-                if insert_popover.parent().is_some() {
-                    insert_popover.unparent();
-                }
-                if format_popover.parent().is_some() {
-                    format_popover.unparent();
+                for popover in &popovers {
+                    if popover.parent().is_some() {
+                        popover.unparent();
+                    }
                 }
             });
         }
@@ -284,6 +319,10 @@ impl DocumentTab {
             editor_insert_menu,
             editor_format_menu,
             format_wrap_width_row,
+            editor_trim_menu,
+            editor_change_case_menu,
+            editor_wrap_menu,
+            wrap_menu_width_row,
             editor_context_actions,
             context_menu_multiline: Cell::new(false),
             format_menu_multiline: Cell::new(false),
@@ -633,6 +672,7 @@ impl DocumentTab {
                 .set_menu_model(Some(&menus::build_format_menu(multiline)));
             self.editor_format_menu
                 .add_child(&self.format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&self.editor_format_menu);
         }
     }
 
@@ -681,6 +721,14 @@ impl DocumentTab {
         let rect = self.editor_menu_anchor_rect(None);
         self.editor_format_menu.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.editor_format_menu, None);
+    }
+
+    /// Open a standalone submenu popover (`Trim Whitespace`, `Change Case`, or
+    /// `Wrap Lines`) at the current caret location.
+    pub(super) fn popup_editor_submenu(&self, popover: &gtk::PopoverMenu) {
+        let rect = self.editor_menu_anchor_rect(None);
+        popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(popover, None);
     }
 }
 

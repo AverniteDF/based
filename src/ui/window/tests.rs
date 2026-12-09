@@ -2294,6 +2294,35 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(!editor_focused());
     wait_for(editor_focused);
 
+    // Alt+Del / Alt+Backspace, Alt+C, and Alt+Enter open standalone Trim
+    // Whitespace, Change Case, and Wrap Lines menus when applicable, and stay
+    // closed when their submenu has no enabled actions (e.g. empty buffer).
+    let press_alt = |key: gdk::Key| {
+        format_shortcut
+            .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::ALT_MASK])
+    };
+    tab.editor_buffer.set_text("");
+    assert!(!press_alt(gdk::Key::Delete));
+    assert!(!press_alt(gdk::Key::BackSpace));
+    assert!(!press_alt(gdk::Key::c));
+    assert!(!press_alt(gdk::Key::Return));
+
+    tab.editor_buffer.set_text("hello   \n");
+    for key in [gdk::Key::Delete, gdk::Key::BackSpace] {
+        assert!(press_alt(key));
+        wait_for(|| tab.editor_trim_menu.is_mapped());
+        tab.editor_trim_menu.popdown();
+        wait_for(editor_focused);
+    }
+    assert!(press_alt(gdk::Key::c));
+    wait_for(|| tab.editor_change_case_menu.is_mapped());
+    tab.editor_change_case_menu.popdown();
+    wait_for(editor_focused);
+    assert!(press_alt(gdk::Key::Return));
+    wait_for(|| tab.editor_wrap_menu.is_mapped());
+    tab.editor_wrap_menu.popdown();
+    wait_for(editor_focused);
+
     // Alt+I and Alt+F are ignored in read-only mode (where `win.insert-menu`
     // and `win.format-menu` are also disabled) and when focus is outside the
     // editor.

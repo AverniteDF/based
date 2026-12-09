@@ -335,6 +335,7 @@ impl AppWindow {
         tab.editor_format_menu.connect_show(move |_| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_format_menu();
+                super::menus::decorate_context_submenu_headers(&tab.editor_format_menu);
             }
             if let Some(this) = weak.upgrade() {
                 this.update_context_menu_actions();
@@ -346,6 +347,25 @@ impl AppWindow {
             tab.editor_format_menu.upcast_ref(),
             this.focus_action_chosen.clone(),
         );
+
+        for popover in [
+            &tab.editor_trim_menu,
+            &tab.editor_change_case_menu,
+            &tab.editor_wrap_menu,
+        ] {
+            let weak = Rc::downgrade(this);
+            popover.connect_show(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_context_menu_actions();
+                }
+            });
+            Self::connect_popover_focus(
+                this,
+                popover.upcast_ref(),
+                this.focus_action_chosen.clone(),
+            );
+        }
+        Self::connect_wrap_width_row(this, &tab.wrap_menu_width_row, &tab.editor_wrap_menu);
 
         let right_click = gtk::GestureClick::new();
         right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
@@ -372,11 +392,21 @@ impl AppWindow {
             if mods != ModifierType::ALT_MASK {
                 return glib::Propagation::Proceed;
             }
-            let open_insert = matches!(key, Key::i | Key::I);
-            let open_format = matches!(key, Key::f | Key::F);
-            if !open_insert && !open_format {
-                return glib::Propagation::Proceed;
+            enum SubmenuTarget {
+                Insert,
+                Format,
+                Trim,
+                ChangeCase,
+                Wrap,
             }
+            let target = match key {
+                Key::i | Key::I => SubmenuTarget::Insert,
+                Key::f | Key::F => SubmenuTarget::Format,
+                Key::Delete | Key::KP_Delete | Key::BackSpace => SubmenuTarget::Trim,
+                Key::c | Key::C => SubmenuTarget::ChangeCase,
+                Key::Return | Key::KP_Enter | Key::ISO_Enter => SubmenuTarget::Wrap,
+                _ => return glib::Propagation::Proceed,
+            };
             let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return glib::Propagation::Proceed;
             };
@@ -388,11 +418,48 @@ impl AppWindow {
             {
                 return glib::Propagation::Proceed;
             }
-            this.clear_alt_held_ui();
-            if open_insert {
-                tab.popup_insert_menu();
-            } else {
-                tab.popup_format_menu();
+            match target {
+                SubmenuTarget::Insert => {
+                    this.clear_alt_held_ui();
+                    tab.popup_insert_menu();
+                }
+                SubmenuTarget::Format => {
+                    this.clear_alt_held_ui();
+                    tab.popup_format_menu();
+                }
+                SubmenuTarget::Trim => {
+                    this.update_context_menu_actions();
+                    if !this
+                        .lookup_simple_action("trim-whitespace-menu")
+                        .is_some_and(|a| a.is_enabled())
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    this.clear_alt_held_ui();
+                    tab.popup_editor_submenu(&tab.editor_trim_menu);
+                }
+                SubmenuTarget::ChangeCase => {
+                    this.update_context_menu_actions();
+                    if !this
+                        .lookup_simple_action("change-case-menu")
+                        .is_some_and(|a| a.is_enabled())
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    this.clear_alt_held_ui();
+                    tab.popup_editor_submenu(&tab.editor_change_case_menu);
+                }
+                SubmenuTarget::Wrap => {
+                    this.update_context_menu_actions();
+                    if !this
+                        .lookup_simple_action("wrap-lines-menu")
+                        .is_some_and(|a| a.is_enabled())
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    this.clear_alt_held_ui();
+                    tab.popup_editor_submenu(&tab.editor_wrap_menu);
+                }
             }
             glib::Propagation::Stop
         });

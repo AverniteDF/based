@@ -769,12 +769,14 @@ impl AppWindow {
             self.set_action_enabled(name, enabled);
         }
         let width = self.wrap_max_width.get();
-        tab.wrap_width_row.set_width(width);
-        tab.wrap_width_row.root.set_sensitive(can_change_case);
-        tab.format_wrap_width_row.set_width(width);
-        tab.format_wrap_width_row
-            .root
-            .set_sensitive(can_change_case);
+        for row in [
+            &tab.wrap_width_row,
+            &tab.format_wrap_width_row,
+            &tab.wrap_menu_width_row,
+        ] {
+            row.set_width(width);
+            row.root.set_sensitive(can_change_case);
+        }
     }
 
     pub(super) fn apply_wrap_from_row(

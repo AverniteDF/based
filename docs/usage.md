@@ -451,7 +451,10 @@ notes for details and workarounds.
     - **Decrease** (**Shift+Tab**) removes one step only if every participating
       line has enough indentation; otherwise it silently does nothing. Empty
       lines inside the selection participate and block the operation.
-- **Format → Trim Whitespace** (right-click menu) has four operations on the lines the
+- **Format → Trim Whitespace** (**Alt+Del** or **Alt+Backspace** in an editable
+  editor tab when whitespace can be trimmed, or right-click / **Alt+F** — whose
+  `< Trim Whitespace` header row shows an `Alt+Del` hint pill) has four
+  operations on the lines the
   selection touches, or on the whole document when nothing is selected. A blank
   line is empty or contains only spaces and tabs. Each item is greyed out when
   it would do nothing; the submenu heading is greyed out when all four are
@@ -466,13 +469,17 @@ notes for details and workarounds.
   Example toasts include `5 leading whitespace characters were removed`,
   `3 blank lines were removed`, and
   `3 blank lines were stripped of 5 whitespace characters`.
-- **Format → Change Case** (right-click menu) transforms the selected text — or the whole
+- **Format → Change Case** (**Alt+C** in a non-empty editable editor tab, or
+  right-click / **Alt+F** — whose `< Change Case` header row shows an `Alt+C`
+  hint pill) transforms the selected text — or the whole
   document when nothing is selected — via **All Upper Case**, **All Lower Case**,
   **Invert Case**, or **Title Case** as a single undo step (keeping a selection
   selected, or preserving the cursor position when operating on the whole
   document). The submenu is greyed out for empty or read-only documents and in
   Diff Mode.
-- **Format → Wrap Lines** (right-click menu) hard-wraps or unwraps plain-text paragraphs
+- **Format → Wrap Lines** (**Alt+Enter** in a non-empty editable editor tab, or
+  right-click / **Alt+F** — whose `< Wrap Lines` header row shows an
+  `Alt+Enter` hint pill) hard-wraps or unwraps plain-text paragraphs
   (runs of non-blank lines separated by blank lines) across the lines the
   selection touches, or the whole document when nothing is selected. Each
   operation is one undo step (keeping a selection selected, or preserving the

@@ -719,6 +719,45 @@ pub(super) fn build_mode_menu() -> gio::Menu {
     menu
 }
 
+/// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row
+/// (opened via `Alt+Del` / `Alt+Backspace`).
+pub(super) fn build_trim_whitespace_menu() -> gio::Menu {
+    let trim = gio::Menu::new();
+    trim.append(Some("Leading"), Some("win.trim-leading-whitespace"));
+    trim.append(Some("Trailing"), Some("win.trim-trailing-whitespace"));
+    trim.append(
+        Some("Blank Lines (strip)"),
+        Some("win.trim-blank-lines-strip"),
+    );
+    trim.append(
+        Some("Blank Lines (remove)"),
+        Some("win.trim-blank-lines-remove"),
+    );
+    trim
+}
+
+/// Standalone Change Case menu without a `< Change Case` back row
+/// (opened via `Alt+C`).
+pub(super) fn build_change_case_menu() -> gio::Menu {
+    let change_case = gio::Menu::new();
+    change_case.append(Some("All Upper Case"), Some("win.change-case-upper"));
+    change_case.append(Some("All Lower Case"), Some("win.change-case-lower"));
+    change_case.append(Some("Invert Case"), Some("win.change-case-toggle"));
+    change_case.append(Some("Title Case"), Some("win.change-case-title"));
+    change_case
+}
+
+/// Standalone Wrap Lines menu without a `< Wrap Lines` back row
+/// (opened via `Alt+Enter`).
+pub(super) fn build_wrap_lines_menu() -> gio::Menu {
+    let wrap_lines = gio::Menu::new();
+    let max_width = gio::MenuItem::new(Some("Max Width"), None);
+    max_width.set_attribute_value("custom", Some(&WRAP_MAX_WIDTH_ID.to_variant()));
+    wrap_lines.append_item(&max_width);
+    wrap_lines.append(Some("Unwrap"), Some("win.unwrap-lines"));
+    wrap_lines
+}
+
 /// Standalone Format menu containing the four formatting submenus without a
 /// top-level `< Format` back row (opened via `Alt+F`).
 ///
@@ -756,29 +795,9 @@ pub(super) fn build_format_menu(multiline_selection: bool) -> gio::Menu {
     indentation.append(Some("Double"), Some("win.indent-double"));
     indentation.append(Some("Halve"), Some("win.indent-halve"));
 
-    let trim = gio::Menu::new();
-    trim.append(Some("Leading"), Some("win.trim-leading-whitespace"));
-    trim.append(Some("Trailing"), Some("win.trim-trailing-whitespace"));
-    trim.append(
-        Some("Blank Lines (strip)"),
-        Some("win.trim-blank-lines-strip"),
-    );
-    trim.append(
-        Some("Blank Lines (remove)"),
-        Some("win.trim-blank-lines-remove"),
-    );
-
-    let change_case = gio::Menu::new();
-    change_case.append(Some("All Upper Case"), Some("win.change-case-upper"));
-    change_case.append(Some("All Lower Case"), Some("win.change-case-lower"));
-    change_case.append(Some("Invert Case"), Some("win.change-case-toggle"));
-    change_case.append(Some("Title Case"), Some("win.change-case-title"));
-
-    let wrap_lines = gio::Menu::new();
-    let max_width = gio::MenuItem::new(Some("Max Width"), None);
-    max_width.set_attribute_value("custom", Some(&WRAP_MAX_WIDTH_ID.to_variant()));
-    wrap_lines.append_item(&max_width);
-    wrap_lines.append(Some("Unwrap"), Some("win.unwrap-lines"));
+    let trim = build_trim_whitespace_menu();
+    let change_case = build_change_case_menu();
+    let wrap_lines = build_wrap_lines_menu();
 
     let format = gio::Menu::new();
     format.append_submenu(Some("Edit Indentation"), &indentation);
@@ -808,22 +827,24 @@ pub(super) fn build_insert_menu() -> gio::Menu {
     insert
 }
 
-/// Append `Alt+I` and `Alt+F` shortcut hint pills beside `Insert` and `Format`
-/// on the editor context menu's `< Insert` and `< Format` submenu back rows.
+/// Append shortcut hint pills beside submenu titles on `< Insert`, `< Format`,
+/// `< Trim Whitespace`, `< Change Case`, and `< Wrap Lines` back rows.
 pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
     fn walk(widget: &gtk::Widget) {
         if widget.css_name() == "modelbutton"
-            && widget.find_property("menu-name").is_some()
-            && widget.property::<Option<String>>("menu-name").as_deref() == Some("main")
+            && widget.has_css_class("title")
             && widget.find_property("text").is_some()
             && widget.find_property("accel").is_some()
         {
-            let accel = match widget.property::<Option<String>>("text").as_deref() {
-                Some("Insert") => Some("<Alt>i"),
-                Some("Format") => Some("<Alt>f"),
+            let hint = match widget.property::<Option<String>>("text").as_deref() {
+                Some("Insert") => Some(("<Alt>i", "Alt+I")),
+                Some("Format") => Some(("<Alt>f", "Alt+F")),
+                Some("Trim Whitespace") => Some(("<Alt>Delete", "Alt+Del")),
+                Some("Change Case") => Some(("<Alt>c", "Alt+C")),
+                Some("Wrap Lines") => Some(("<Alt>Return", "Alt+Enter")),
                 _ => None,
             };
-            if let Some(accel) = accel {
+            if let Some((accel, display)) = hint {
                 if widget.property::<Option<String>>("accel").as_deref() != Some(accel) {
                     widget.set_property("accel", accel);
                 }
@@ -838,6 +859,9 @@ pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
                             next.set_margin_end(0);
                         }
                         "accelerator" => {
+                            if let Some(label) = next.downcast_ref::<gtk::Label>() {
+                                label.set_text(display);
+                            }
                             next.add_css_class("based-submenu-hint-pill");
                             next.set_hexpand(true);
                             next.set_halign(gtk::Align::Start);

@@ -86,8 +86,8 @@ runner.
   (`Ctrl+.`), **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**, and
   **Text from File…**.
 - Open **Format** (`Alt+F` in the editor, or right-click → **Format**) for
-  **Edit Indentation**, **Trim Whitespace** (strip leading/trailing spaces and
-  tabs or strip/remove blank lines), **Change Case**, and **Wrap Lines**.
+  **Edit Indentation**, **Trim Whitespace** (`Alt+Del` / `Alt+Backspace`),
+  **Change Case** (`Alt+C`), and **Wrap Lines** (`Alt+Enter`).
 
 ### Status Bar Indicators
 
@@ -166,6 +166,9 @@ runner.
 | `Alt+.` | Insert Symbol |
 | `Alt+I` | Open the Insert menu (in an editable editor tab) |
 | `Alt+F` | Open the Format menu (in an editable editor tab) |
+| `Alt+Del` / `Alt+Backspace` | Open the Trim Whitespace menu (in an editable editor tab) |
+| `Alt+C` | Open the Change Case menu (in an editable editor tab) |
+| `Alt+Enter` | Open the Wrap Lines menu (in an editable editor tab) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
 | `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve Indentation |
