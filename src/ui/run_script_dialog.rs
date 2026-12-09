@@ -791,10 +791,13 @@ echo ok
         Some(script_a.display().to_string().as_str())
     );
 
-    // Test two-click arming and disarming between delete actions in the sidebar context menu.
+    // Test two-click arming and disarming between delete actions in the sidebar context menu,
+    // and verify row marker tooltips are suppressed while the context menu is open.
+    assert!(marker.has_tooltip());
     assert!(state.save_preset_from_current("Armed test"));
     let alpha_row = state.sidebar_list.row_at_index(0).unwrap();
     state.open_script_context_menu(&alpha_row, &script_a, 8.0, 8.0);
+    assert!(!marker.has_tooltip());
     let armed_menu = alpha_row
         .last_child()
         .unwrap()
@@ -833,6 +836,8 @@ echo ok
     assert!(armed_menu.is_visible());
     assert!(script_a.exists());
     armed_menu.popdown();
+    assert!(marker.has_tooltip());
+    assert_eq!(marker.tooltip_text().as_deref(), Some("Not installed"));
     state.delete_preset("Armed test");
 
     // The desktop may not support trashing files on the temporary filesystem.
@@ -1973,6 +1978,7 @@ impl DialogState {
         popover.set_parent(row);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         crate::ui::install_popover_menu_navigation(&popover, Some("based-script-menu-keys"));
+        suppress_row_tooltips_while_popover_open(row, &popover);
         popover.connect_closed(|popover| {
             let popover = popover.clone();
             let parent = popover.parent();
@@ -5741,6 +5747,43 @@ impl DialogState {
 }
 
 /// Flash the red error outline on `entry` for one second.
+fn collect_tooltip_descendants(root: &gtk::Widget, out: &mut Vec<glib::WeakRef<gtk::Widget>>) {
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if !widget.is::<gtk::Popover>() {
+            if widget.tooltip_text().is_some() {
+                out.push(widget.downgrade());
+            }
+            collect_tooltip_descendants(&widget, out);
+        }
+        child = next;
+    }
+}
+
+fn suppress_row_tooltips_while_popover_open(row: &gtk::ListBoxRow, popover: &gtk::Popover) {
+    let mut targets = Vec::new();
+    collect_tooltip_descendants(row.upcast_ref(), &mut targets);
+    if targets.is_empty() {
+        return;
+    }
+    let show_targets = targets.clone();
+    popover.connect_show(move |_| {
+        for weak in &show_targets {
+            if let Some(widget) = weak.upgrade() {
+                widget.set_has_tooltip(false);
+            }
+        }
+    });
+    popover.connect_closed(move |_| {
+        for weak in &targets {
+            if let Some(widget) = weak.upgrade() {
+                widget.set_has_tooltip(widget.tooltip_text().is_some());
+            }
+        }
+    });
+}
+
 fn flash_entry_error(entry: &gtk::Entry, flash_gen: &Rc<Cell<u64>>) {
     entry.add_css_class("based-open-location-error");
     let generation = flash_gen.get().wrapping_add(1);

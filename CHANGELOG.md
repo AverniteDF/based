@@ -39,6 +39,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   labels, keeping all menu rows flush-left and keyboard shortcuts flush-right at
   a consistent font size.
 
+### Fixed
+
+- Suppressed sidebar script status and missing-dependency tooltips in **Run
+  Script** while a row's context menu popover is open.
+
 ## [1.2.0] - 2026-12-08
 
 ### Changed
