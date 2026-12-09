@@ -24,6 +24,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Grouped **Edit Indentation**, **Trim Whitespace**, **Change Case**, and
   **Wrap Lines** under a **Format** submenu in the editor right-click menu.
+- Moved the toggle checkmarks for **Word Wrap** and **Folder Sidebar** in the
+  main menu next to their labels so all main menu rows sit flush-left while
+  keeping keyboard shortcuts flush-right.
 
 ## [1.2.0] - 2026-12-08
 

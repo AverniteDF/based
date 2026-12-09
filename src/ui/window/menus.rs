@@ -25,6 +25,84 @@ pub(super) fn build_main_menu_button() -> (gtk::MenuButton, gio::Menu) {
 }
 
 impl AppWindow {
+    pub(super) fn connect_main_menu_toggles(this: &Rc<Self>, main_menu: &gtk::MenuButton) {
+        let Some(popover) = main_menu
+            .popover()
+            .and_then(|p| p.downcast::<gtk::PopoverMenu>().ok())
+        else {
+            return;
+        };
+
+        let mut rows = Vec::new();
+        for (custom_id, label_text, accel_text, action_name) in [
+            (MAIN_WORD_WRAP_ID, "Word Wrap", "Alt+Z", "word-wrap"),
+            (
+                MAIN_FOLDER_SIDEBAR_ID,
+                "Folder Sidebar",
+                "Ctrl+B",
+                "toggle-explorer",
+            ),
+        ] {
+            let label = gtk::Label::new(Some(label_text));
+            label.set_xalign(0.0);
+
+            let check = gtk::Image::from_icon_name("object-select-symbolic");
+            check.set_opacity(0.0);
+
+            let accel = gtk::Label::new(Some(accel_text));
+            accel.add_css_class("dim-label");
+            accel.set_hexpand(true);
+            accel.set_halign(gtk::Align::End);
+            accel.set_margin_start(16);
+
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            content.append(&label);
+            content.append(&check);
+            content.append(&accel);
+
+            let button = gtk::Button::new();
+            button.set_child(Some(&content));
+            button.add_css_class("flat");
+            button.add_css_class("based-tab-menu-check-row");
+
+            let weak = Rc::downgrade(this);
+            let popover_weak = popover.downgrade();
+            button.connect_clicked(move |_| {
+                if let Some(popover) = popover_weak.upgrade() {
+                    popover.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    gtk::prelude::ActionGroupExt::activate_action(&this.window, action_name, None);
+                }
+            });
+
+            popover.add_child(&button, custom_id);
+            rows.push((button, check, action_name));
+        }
+
+        let sync_rows = {
+            let weak = Rc::downgrade(this);
+            move || {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                for (button, check, action_name) in &rows {
+                    let Some(action) = this.lookup_simple_action(action_name) else {
+                        continue;
+                    };
+                    let active = action
+                        .state()
+                        .and_then(|v| v.get::<bool>())
+                        .unwrap_or(false);
+                    button.set_sensitive(action.is_enabled());
+                    check.set_opacity(if active { 1.0 } else { 0.0 });
+                }
+            }
+        };
+        sync_rows();
+        popover.connect_show(move |_| sync_rows());
+    }
+
     pub(super) fn connect_menu_actions(this: &Rc<Self>) {
         let window = &this.window;
         add_action(window, this, "manage-app", |this| {
@@ -172,8 +250,12 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     tools.append(Some("Find in Files…"), Some("win.find-in-files"));
     tools.append(Some("Replace…"), Some("win.replace"));
     tools.append(Some("Go to Line…"), Some("win.goto-line"));
-    tools.append(Some("Word Wrap"), Some("win.word-wrap"));
-    tools.append(Some("Folder Sidebar"), Some("win.toggle-explorer"));
+    let word_wrap = gio::MenuItem::new(Some("Word Wrap"), None);
+    word_wrap.set_attribute_value("custom", Some(&MAIN_WORD_WRAP_ID.to_variant()));
+    tools.append_item(&word_wrap);
+    let folder_sidebar = gio::MenuItem::new(Some("Folder Sidebar"), None);
+    folder_sidebar.set_attribute_value("custom", Some(&MAIN_FOLDER_SIDEBAR_ID.to_variant()));
+    tools.append_item(&folder_sidebar);
     menu.append_section(None, &tools);
 
     let data = gio::Menu::new();
@@ -251,6 +333,8 @@ pub(super) fn build_tab_menu(
     menu
 }
 
+pub(super) const MAIN_WORD_WRAP_ID: &str = "main-word-wrap";
+pub(super) const MAIN_FOLDER_SIDEBAR_ID: &str = "main-folder-sidebar";
 pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 pub(super) const WRAP_MAX_WIDTH_ID: &str = "wrap-max-width";
@@ -1207,8 +1291,18 @@ mod tests {
         let tools = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
         assert_eq!(
-            action(&tools, tools.n_items() - 1).as_deref(),
-            Some("win.toggle-explorer")
+            tools
+                .item_attribute_value(tools.n_items() - 2, "custom", None)
+                .and_then(|value| value.get::<String>())
+                .as_deref(),
+            Some(MAIN_WORD_WRAP_ID)
+        );
+        assert_eq!(
+            tools
+                .item_attribute_value(tools.n_items() - 1, "custom", None)
+                .and_then(|value| value.get::<String>())
+                .as_deref(),
+            Some(MAIN_FOLDER_SIDEBAR_ID)
         );
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();

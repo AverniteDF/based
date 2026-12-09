@@ -502,6 +502,7 @@ impl AppWindow {
         Self::connect_signals(&this, &diff_button);
         Self::connect_markdown_actions(&this);
         Self::connect_explorer_actions(&this);
+        Self::connect_main_menu_toggles(&this, &main_menu);
         Self::connect_copy_button(&this, &copy_button);
         Self::connect_open_menu(&this);
         Self::connect_title_menu(&this);
