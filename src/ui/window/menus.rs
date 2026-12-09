@@ -24,6 +24,35 @@ pub(super) fn build_main_menu_button() -> (gtk::MenuButton, gio::Menu) {
     (button, file)
 }
 
+pub(super) fn build_menu_toggle_row(
+    label_text: &str,
+    accel_text: &str,
+    active: bool,
+) -> (gtk::Button, gtk::Image) {
+    let label = gtk::Label::new(Some(label_text));
+    label.set_xalign(0.0);
+
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.set_opacity(if active { 1.0 } else { 0.0 });
+
+    let accel = gtk::Label::new(Some(accel_text));
+    accel.add_css_class("dim-label");
+    accel.set_hexpand(true);
+    accel.set_halign(gtk::Align::End);
+    accel.set_margin_start(16);
+
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&label);
+    content.append(&check);
+    content.append(&accel);
+
+    let button = gtk::Button::new();
+    button.set_child(Some(&content));
+    button.add_css_class("flat");
+    button.add_css_class("based-tab-menu-check-row");
+    (button, check)
+}
+
 impl AppWindow {
     pub(super) fn connect_main_menu_toggles(this: &Rc<Self>, main_menu: &gtk::MenuButton) {
         let Some(popover) = main_menu
@@ -43,27 +72,7 @@ impl AppWindow {
                 "toggle-explorer",
             ),
         ] {
-            let label = gtk::Label::new(Some(label_text));
-            label.set_xalign(0.0);
-
-            let check = gtk::Image::from_icon_name("object-select-symbolic");
-            check.set_opacity(0.0);
-
-            let accel = gtk::Label::new(Some(accel_text));
-            accel.add_css_class("dim-label");
-            accel.set_hexpand(true);
-            accel.set_halign(gtk::Align::End);
-            accel.set_margin_start(16);
-
-            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            content.append(&label);
-            content.append(&check);
-            content.append(&accel);
-
-            let button = gtk::Button::new();
-            button.set_child(Some(&content));
-            button.add_css_class("flat");
-            button.add_css_class("based-tab-menu-check-row");
+            let (button, check) = build_menu_toggle_row(label_text, accel_text, false);
 
             let weak = Rc::downgrade(this);
             let popover_weak = popover.downgrade();

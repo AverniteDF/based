@@ -47,26 +47,8 @@ impl AppWindow {
     }
 
     pub(super) fn build_tab_markdown_row(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> gtk::Button {
-        let label = gtk::Label::new(Some("Markdown Preview"));
-        label.set_xalign(0.0);
-        label.set_hexpand(true);
-
-        let accel = gtk::Label::new(Some("Alt+V"));
-        accel.add_css_class("dim-label");
-        accel.add_css_class("caption");
-
-        let check = gtk::Image::from_icon_name("object-select-symbolic");
-        check.set_opacity(if tab.markdown_active() { 1.0 } else { 0.0 });
-
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        content.append(&label);
-        content.append(&accel);
-        content.append(&check);
-
-        let button = gtk::Button::new();
-        button.set_child(Some(&content));
-        button.add_css_class("flat");
-        button.add_css_class("based-tab-menu-check-row");
+        let (button, _) =
+            super::menus::build_menu_toggle_row("Markdown Preview", "Alt+V", tab.markdown_active());
 
         let weak = Rc::downgrade(self);
         let tab_id = tab.id;
