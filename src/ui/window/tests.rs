@@ -2261,6 +2261,13 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
         .unwrap();
     let submenu = window.window.lookup_action("trim-whitespace-menu").unwrap();
 
+    let open_format_submenu = |context: &gtk::PopoverMenu| {
+        let format_row = context_menu_model_button(context.upcast_ref(), "Format").unwrap();
+        assert!(format_row.is_sensitive());
+        assert!(format_row.activate());
+        wait_for(|| context_menu_model_button(context.upcast_ref(), "Trim Whitespace").is_some());
+    };
+
     // A clean document disables all four items and the submenu heading.
     window.set_editor_text("a\nb\n");
     open_editor_context_menu(&window);
@@ -2270,6 +2277,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!blank_strip.is_enabled());
     assert!(!submenu.is_enabled());
     let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
+    open_format_submenu(&context);
     assert!(
         !context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
@@ -2286,6 +2294,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!blank_strip.is_enabled());
     assert!(!submenu.is_enabled());
     let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
+    open_format_submenu(&context);
     assert!(
         !context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
@@ -2325,6 +2334,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(!trailing.is_enabled());
     assert!(submenu.is_enabled());
     let context = editor_context_menu(&window.active_tab().editor_view).unwrap();
+    open_format_submenu(&context);
     assert!(
         context_menu_model_button(context.upcast_ref(), "Trim Whitespace")
             .unwrap()
