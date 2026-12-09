@@ -166,48 +166,100 @@ impl AppWindow {
         });
         {
             const PRESSED_CLASS: &str = "based-wrap-width-pressed";
+            let is_in_max_width_area = |tab: &DocumentTab, x: f64, y: f64| -> bool {
+                tab.wrap_width_row.root.contains(x, y)
+                    && !tab
+                        .wrap_width_row
+                        .root
+                        .pick(x, y, gtk::PickFlags::DEFAULT)
+                        .is_some_and(|target| {
+                            target == tab.wrap_width_row.value_button
+                                || target.is_ancestor(&tab.wrap_width_row.value_button)
+                        })
+            };
+
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
+            let pressed = Rc::new(Cell::new(false));
             let click = gtk::GestureClick::new();
             click.set_button(gtk::gdk::BUTTON_PRIMARY);
             {
                 let weak_tab = weak_tab.clone();
+                let pressed = pressed.clone();
                 click.connect_pressed(move |_, _, x, y| {
                     let Some(tab) = weak_tab.upgrade() else {
                         return;
                     };
-                    if let Some(target) =
-                        tab.wrap_width_row.root.pick(x, y, gtk::PickFlags::DEFAULT)
-                        && (target == tab.wrap_width_row.value_button
-                            || target.is_ancestor(&tab.wrap_width_row.value_button))
-                    {
-                        return;
+                    if is_in_max_width_area(&tab, x, y) {
+                        pressed.set(true);
+                        tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
                     }
-                    tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
                 });
             }
             {
                 let weak_tab = weak_tab.clone();
+                let pressed = pressed.clone();
                 click.connect_end(move |_, _| {
+                    pressed.set(false);
                     if let Some(tab) = weak_tab.upgrade() {
                         tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
                     }
                 });
             }
-            click.connect_released(move |_, _, x, y| {
-                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
-                    return;
-                };
-                tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
-                if let Some(target) = tab.wrap_width_row.root.pick(x, y, gtk::PickFlags::DEFAULT)
-                    && (target == tab.wrap_width_row.value_button
-                        || target.is_ancestor(&tab.wrap_width_row.value_button))
-                {
-                    return;
-                }
-                this.apply_wrap_from_row(&tab);
-            });
+            {
+                let pressed = pressed.clone();
+                click.connect_released(move |_, _, x, y| {
+                    let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                        return;
+                    };
+                    tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
+                    if pressed.replace(false) && is_in_max_width_area(&tab, x, y) {
+                        this.apply_wrap_from_row(&tab);
+                    }
+                });
+            }
             tab.wrap_width_row.root.add_controller(click);
+
+            let motion = gtk::EventControllerMotion::new();
+            {
+                let weak_tab = Rc::downgrade(tab);
+                let pressed = pressed.clone();
+                motion.connect_motion(move |_, x, y| {
+                    if !pressed.get() {
+                        return;
+                    }
+                    let Some(tab) = weak_tab.upgrade() else {
+                        return;
+                    };
+                    if is_in_max_width_area(&tab, x, y) {
+                        tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
+                    } else {
+                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
+                    }
+                });
+            }
+            {
+                let weak_tab = Rc::downgrade(tab);
+                let pressed = pressed.clone();
+                motion.connect_leave(move |_| {
+                    if pressed.get()
+                        && let Some(tab) = weak_tab.upgrade()
+                    {
+                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
+                    }
+                });
+            }
+            tab.wrap_width_row.root.add_controller(motion);
+
+            {
+                let weak_tab = Rc::downgrade(tab);
+                tab.wrap_width_row.root.connect_unmap(move |_| {
+                    pressed.set(false);
+                    if let Some(tab) = weak_tab.upgrade() {
+                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
+                    }
+                });
+            }
         }
         {
             let weak_btn = tab.wrap_width_row.value_button.downgrade();

@@ -909,6 +909,53 @@ pub(crate) fn install_popover_menu_navigation(
         glib::Propagation::Stop
     });
     popover.as_ref().add_controller(keys);
+
+    // Clear lingering `ACTIVE` highlights on menu rows and buttons if a press
+    // is dragged outside the popover before release.
+    let clear_active = gtk::GestureClick::new();
+    clear_active.set_button(0);
+    clear_active.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let schedule_clear = {
+        let weak = popover.as_ref().downgrade();
+        move || {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(popover) = weak.upgrade()
+                    && let Some(child) = popover.child()
+                {
+                    clear_popover_item_active(&child);
+                }
+            });
+        }
+    };
+    {
+        let schedule_clear = schedule_clear.clone();
+        clear_active.connect_end(move |_, _| schedule_clear());
+    }
+    {
+        let schedule_clear = schedule_clear.clone();
+        clear_active.connect_unpaired_release(move |_, _, _, _, _| schedule_clear());
+    }
+    popover.as_ref().add_controller(clear_active);
+    popover.as_ref().connect_closed(move |popover| {
+        if let Some(child) = popover.child() {
+            clear_popover_item_active(&child);
+        }
+    });
+}
+
+fn clear_popover_item_active(widget: &gtk::Widget) {
+    use gtk::prelude::*;
+
+    if widget.css_name() == "modelbutton" || widget.is::<gtk::Button>() {
+        widget.unset_state_flags(gtk::StateFlags::ACTIVE);
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        child = next.next_sibling();
+        clear_popover_item_active(&next);
+    }
 }
 
 fn strip_modelbutton_hover_focus(widget: &gtk::Widget) {
