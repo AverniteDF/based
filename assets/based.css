@@ -426,7 +426,7 @@ button.based-tab-menu-check-row label {
     background-color: alpha(currentColor, 0.10);
 }
 
-.based-wrap-width-row:active {
+.based-wrap-width-row.based-wrap-width-pressed {
     background-color: alpha(currentColor, 0.16);
 }
 

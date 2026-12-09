@@ -165,14 +165,40 @@ impl AppWindow {
             }
         });
         {
+            const PRESSED_CLASS: &str = "based-wrap-width-pressed";
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
             let click = gtk::GestureClick::new();
             click.set_button(gtk::gdk::BUTTON_PRIMARY);
+            {
+                let weak_tab = weak_tab.clone();
+                click.connect_pressed(move |_, _, x, y| {
+                    let Some(tab) = weak_tab.upgrade() else {
+                        return;
+                    };
+                    if let Some(target) =
+                        tab.wrap_width_row.root.pick(x, y, gtk::PickFlags::DEFAULT)
+                        && (target == tab.wrap_width_row.value_button
+                            || target.is_ancestor(&tab.wrap_width_row.value_button))
+                    {
+                        return;
+                    }
+                    tab.wrap_width_row.root.add_css_class(PRESSED_CLASS);
+                });
+            }
+            {
+                let weak_tab = weak_tab.clone();
+                click.connect_end(move |_, _| {
+                    if let Some(tab) = weak_tab.upgrade() {
+                        tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
+                    }
+                });
+            }
             click.connect_released(move |_, _, x, y| {
                 let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                     return;
                 };
+                tab.wrap_width_row.root.remove_css_class(PRESSED_CLASS);
                 if let Some(target) = tab.wrap_width_row.root.pick(x, y, gtk::PickFlags::DEFAULT)
                     && (target == tab.wrap_width_row.value_button
                         || target.is_ancestor(&tab.wrap_width_row.value_button))
