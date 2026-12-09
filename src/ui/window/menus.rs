@@ -714,49 +714,6 @@ pub(super) fn build_insert_menu() -> gio::Menu {
     insert
 }
 
-/// Advertise `Alt+I` and `Alt+F` on the editor context menu's `< Insert` and
-/// `< Format` submenu back rows (rather than on the top-level triggers) and
-/// nudge their labels slightly right to balance the trailing shortcut text.
-pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
-    fn walk(widget: &gtk::Widget) {
-        if widget.css_name() == "modelbutton"
-            && widget.find_property("menu-name").is_some()
-            && widget.property::<Option<String>>("menu-name").as_deref() == Some("main")
-            && widget.find_property("text").is_some()
-            && widget.find_property("accel").is_some()
-        {
-            let accel = match widget.property::<Option<String>>("text").as_deref() {
-                Some("Insert") => Some("<Alt>i"),
-                Some("Format") => Some("<Alt>f"),
-                _ => None,
-            };
-            if let Some(accel) = accel {
-                if widget.property::<Option<String>>("accel").as_deref() != Some(accel) {
-                    widget.set_property("accel", accel);
-                }
-                let mut child = widget.first_child();
-                while let Some(next) = child {
-                    child = next.next_sibling();
-                    if next.css_name() == "label" {
-                        next.set_margin_start(16);
-                        break;
-                    }
-                }
-                return;
-            }
-        }
-        let mut child = widget.first_child();
-        while let Some(next) = child {
-            child = next.next_sibling();
-            walk(&next);
-        }
-    }
-
-    if let Some(child) = popover.child() {
-        walk(&child);
-    }
-}
-
 /// Full right-click context menu for the editor view.
 ///
 /// When `multiline_selection` is true, **Edit Indentation** also lists the

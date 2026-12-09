@@ -2173,19 +2173,13 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
 
     // Pressing Right on a submenu row opens it; pressing Left on its topmost
     // back row closes the submenu and returns focus to that submenu row.
-    // The `< Insert` back row advertises Alt+I while `Insert >` does not.
     let insert_row = context_menu_model_button(context.upcast_ref(), "Insert").unwrap();
-    assert_eq!(insert_row.property::<Option<String>>("accel"), None);
     insert_row.grab_focus();
     assert!(insert_row.is_focus());
     assert!(press_editor_key(gdk::Key::Right));
     let sub_items = crate::ui::enabled_popover_menu_items(&context);
     assert!(sub_items.len() >= 2);
     assert!(sub_items[0].is_focus());
-    assert_eq!(
-        sub_items[0].property::<Option<String>>("accel").as_deref(),
-        Some("<Alt>i")
-    );
     assert!(press_editor_key(gdk::Key::Right));
     assert!(sub_items[1].is_focus());
     assert!(press_editor_key(gdk::Key::Left));
@@ -2193,54 +2187,6 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(press_editor_key(gdk::Key::Left));
     assert!(insert_row.is_focus());
     assert!(window.window.gets_focus_visible());
-    // Pressing Right on Format opens its submenu; its `< Format` back row
-    // advertises Alt+F while the top-level `Format >` row does not.
-    let format_row = context_menu_model_button(context.upcast_ref(), "Format").unwrap();
-    assert_eq!(format_row.property::<Option<String>>("accel"), None);
-    format_row.grab_focus();
-    assert!(format_row.is_focus());
-    assert!(press_editor_key(gdk::Key::Right));
-    let format_sub_items = crate::ui::enabled_popover_menu_items(&context);
-    assert!(format_sub_items.len() >= 2);
-    assert_eq!(
-        format_sub_items[0]
-            .property::<Option<String>>("text")
-            .as_deref(),
-        Some("Format")
-    );
-    assert_eq!(
-        format_sub_items[0]
-            .property::<Option<String>>("accel")
-            .as_deref(),
-        Some("<Alt>f")
-    );
-    let mut found_alt_f_label = false;
-    fn has_visible_label(widget: &gtk::Widget, expected: &str) -> bool {
-        if let Some(label) = widget.downcast_ref::<gtk::Label>()
-            && label.is_visible()
-            && label.text() == expected
-        {
-            return true;
-        }
-        let mut child = widget.first_child();
-        while let Some(next) = child {
-            child = next.next_sibling();
-            if has_visible_label(&next, expected) {
-                return true;
-            }
-        }
-        false
-    }
-    if has_visible_label(&format_sub_items[0], "Alt+F") {
-        found_alt_f_label = true;
-    }
-    assert!(
-        found_alt_f_label,
-        "expected visible Alt+F accelerator label on `< Format` back row"
-    );
-    assert!(press_editor_key(gdk::Key::Left));
-    assert!(format_row.is_focus());
-
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.

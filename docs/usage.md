@@ -316,7 +316,7 @@ notes for details and workarounds.
   file's folder) to pick the new folder and name; the chosen path is filled into
   the field and nothing happens until you press **Rename**.
 - **Insert** (**Alt+I** in an editable editor tab, or the right-click menu's
-  **Insert** submenu — whose `< Insert` header row advertises **Alt+I**) groups
+  **Insert** submenu) groups
   **Emoji**, **Symbol…**, **File Path…**, **Folder Path…**, and **Text from
   File…**. Pressing **Alt+I** opens a standalone popover at the caret with just
   those five items (clearing any Alt-held overlays and returning focus to the
@@ -414,7 +414,7 @@ notes for details and workarounds.
 - Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
   Mode).
 - **Format** (**Alt+F** in an editable editor tab, or the right-click menu's
-  **Format** submenu — whose `< Format` header row advertises **Alt+F**) groups
+  **Format** submenu) groups
   **Edit Indentation**, **Trim Whitespace**, **Change Case**, and **Wrap
   Lines**. Pressing **Alt+F** opens a standalone popover at the caret with just
   those four submenus (clearing any Alt-held overlays and returning focus to the
