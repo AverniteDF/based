@@ -400,7 +400,7 @@ impl AppWindow {
                 Wrap,
             }
             let target = match key {
-                Key::i | Key::I => SubmenuTarget::Insert,
+                Key::i | Key::I | Key::Insert | Key::KP_Insert => SubmenuTarget::Insert,
                 Key::f | Key::F => SubmenuTarget::Format,
                 Key::Delete | Key::KP_Delete | Key::BackSpace => SubmenuTarget::Trim,
                 Key::c | Key::C => SubmenuTarget::ChangeCase,

@@ -82,9 +82,9 @@ runner.
 
 ### Insert and Trim Whitespace
 
-- Press `Alt+I` in the editor (or right-click → **Insert**) for **Emoji**
-  (`Ctrl+.`), **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**, and
-  **Text from File…**.
+- Press `Alt+I` / `Alt+Ins` in the editor (or right-click → **Insert**) for
+  **Emoji** (`Ctrl+.`), **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**,
+  and **Text from File…**.
 - Open **Format** (`Alt+F` in the editor, or right-click → **Format**) for
   **Edit Indentation**, **Trim Whitespace** (`Alt+Del` / `Alt+Backspace`),
   **Change Case** (`Alt+C`), and **Wrap Lines** (`Alt+Enter`).
@@ -164,7 +164,7 @@ runner.
 | `Ctrl+A` | Select All |
 | `Ctrl+.` | Insert Emoji |
 | `Alt+.` | Insert Symbol |
-| `Alt+I` | Open the Insert menu (in an editable editor tab) |
+| `Alt+I` / `Alt+Ins` | Open the Insert menu (in an editable editor tab) |
 | `Alt+F` | Open the Format menu (in an editable editor tab) |
 | `Alt+Del` / `Alt+Backspace` | Open the Trim Whitespace menu (in an editable editor tab) |
 | `Alt+C` | Open the Change Case menu (in an editable editor tab) |

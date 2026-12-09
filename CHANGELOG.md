@@ -16,9 +16,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Added a **Reload** (`Ctrl+R`) action to the main menu's File section to
   reload the active file-backed tab from disk (disabled for untitled tabs,
   scratchpads, and Diff Mode).
-- Added `Alt+I`, `Alt+F`, `Alt+Del` / `Alt+Backspace`, `Alt+C`, and `Alt+Enter`
-  in editable editor tabs to open standalone **Insert**, **Format**, **Trim
-  Whitespace**, **Change Case**, and **Wrap Lines** menus at the caret (each
+- Added `Alt+I` / `Alt+Ins`, `Alt+F`, `Alt+Del` / `Alt+Backspace`, `Alt+C`, and
+  `Alt+Enter` in editable editor tabs to open standalone **Insert**, **Format**,
+  **Trim Whitespace**, **Change Case**, and **Wrap Lines** menus at the caret (each
   with a left-aligned caption header and no back row), showed `Alt+I`, `Alt+F`,
   `Alt+Del`, `Alt+C`, and `Alt+Enter` hint pills on the corresponding submenu
   header rows, and disabled the **Insert** submenu heading in read-only mode to

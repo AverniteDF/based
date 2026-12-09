@@ -2263,36 +2263,43 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(!editor_focused());
     wait_for(editor_focused);
 
-    // Alt+I opens the standalone Insert menu (without `< Insert`) anchored at
-    // the caret, clears Alt-held UI, focuses Emoji, and restores editor focus.
+    // Alt+I and Alt+Ins open the standalone Insert menu (without `< Insert`)
+    // anchored at the caret, clear Alt-held UI, focus Emoji, and restore editor
+    // focus.
     let press_alt_i = || {
         format_shortcut.emit_by_name::<bool>(
             "key-pressed",
             &[&gdk::Key::i, &0u32, &gdk::ModifierType::ALT_MASK],
         )
     };
-    window.alt_keys.set((true, false));
-    tab.status.set_alt_held(true);
-    assert!(press_alt_i());
-    wait_for(|| tab.editor_insert_menu.is_mapped());
-    assert_eq!(window.alt_keys.get(), (false, false));
-    assert!(tab.editor_insert_menu.has_css_class("based-menu-popover"));
-    assert!(window.window.gets_focus_visible());
-    let standalone_insert_items = crate::ui::enabled_popover_menu_items(&tab.editor_insert_menu);
-    let standalone_insert_labels: Vec<Option<String>> = standalone_insert_items
-        .iter()
-        .map(|w| w.property::<Option<String>>("text"))
-        .collect();
-    assert!(!standalone_insert_labels.contains(&Some("Insert".to_string())));
-    assert_eq!(
-        standalone_insert_labels.first().and_then(|s| s.as_deref()),
-        Some("Emoji")
-    );
-    assert!(standalone_insert_items[0].is_focus());
-    tab.editor_insert_menu.popdown();
-    window.open_button.grab_focus();
-    assert!(!editor_focused());
-    wait_for(editor_focused);
+    for key in [gdk::Key::i, gdk::Key::Insert] {
+        window.alt_keys.set((true, false));
+        tab.status.set_alt_held(true);
+        assert!(
+            format_shortcut
+                .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::ALT_MASK],)
+        );
+        wait_for(|| tab.editor_insert_menu.is_mapped());
+        assert_eq!(window.alt_keys.get(), (false, false));
+        assert!(tab.editor_insert_menu.has_css_class("based-menu-popover"));
+        assert!(window.window.gets_focus_visible());
+        let standalone_insert_items =
+            crate::ui::enabled_popover_menu_items(&tab.editor_insert_menu);
+        let standalone_insert_labels: Vec<Option<String>> = standalone_insert_items
+            .iter()
+            .map(|w| w.property::<Option<String>>("text"))
+            .collect();
+        assert!(!standalone_insert_labels.contains(&Some("Insert".to_string())));
+        assert_eq!(
+            standalone_insert_labels.first().and_then(|s| s.as_deref()),
+            Some("Emoji")
+        );
+        assert!(standalone_insert_items[0].is_focus());
+        tab.editor_insert_menu.popdown();
+        window.open_button.grab_focus();
+        assert!(!editor_focused());
+        wait_for(editor_focused);
+    }
 
     // Alt+Del / Alt+Backspace, Alt+C, and Alt+Enter open standalone Trim
     // Whitespace, Change Case, and Wrap Lines menus when applicable, and stay
