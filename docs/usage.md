@@ -243,7 +243,9 @@ notes for details and workarounds.
   review in its tab. If the file is already open in another tab, Based selects
   that tab. A newly opened or reloaded document starts with the cursor and
   scroll position at the top.
-  Opening the file already loaded in the active editor tab reloads it from disk.
+  Opening the file already loaded in the active editor tab — or choosing
+  **Reload** (**Ctrl+R**, main menu) on a file-backed tab (disabled for
+  untitled tabs, scratchpads, and Diff Mode) — reloads it from disk.
   A dirty document first asks **Reload from Disk?** with the body
   **The document has unsaved changes.** and offers **Cancel** or
   **Reload from Disk**. A clean document reloads when the disk

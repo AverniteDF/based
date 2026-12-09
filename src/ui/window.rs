@@ -788,6 +788,7 @@ impl AppWindow {
         menus::update_save_as_label(&self.file_menu, tab.scratchpad.get().is_some());
         self.update_diff_button();
         self.sync_markdown_action();
+        self.update_file_actions();
         self.sync_editing_actions_for(&tab);
         self.update_search_actions();
         self.update_tab_history_ui();
@@ -1788,6 +1789,7 @@ impl AppWindow {
             return;
         }
         self.sync_markdown_action();
+        self.update_file_actions();
         let path = tab.doc.borrow().path().map(Path::to_path_buf);
         let name = tab.display_name();
         let is_scratchpad = tab.scratchpad.get().is_some();
@@ -2472,6 +2474,7 @@ impl AppWindow {
             self.enter_markdown_preview_for(&tab);
         } else {
             self.sync_markdown_action();
+            self.update_file_actions();
             tab.editor_view.grab_focus();
         }
     }

@@ -31,14 +31,21 @@ pub(super) fn save_action_label(has_path: bool) -> &'static str {
 }
 
 impl AppWindow {
-    /// Save As and Rename or Move are unavailable while the active tab is in
-    /// Diff Mode. New File and Open File remain enabled because they open tabs.
+    /// Save As, Rename or Move, and Reload are unavailable while the active tab
+    /// is in Diff Mode. Reload also requires a non-scratchpad file-backed tab.
+    /// New File and Open File remain enabled because they open tabs.
     pub(super) fn update_file_actions(&self) {
         let tab = self.try_active_tab();
         let enabled = !tab.as_ref().is_some_and(|tab| tab.diff_active());
-        let is_scratchpad = tab.is_some_and(|tab| tab.scratchpad.get().is_some());
+        let is_scratchpad = tab
+            .as_ref()
+            .is_some_and(|tab| tab.scratchpad.get().is_some());
+        let has_path = tab
+            .as_ref()
+            .is_some_and(|tab| tab.doc.borrow().path().is_some());
         self.set_action_enabled("save-as", enabled);
         self.set_action_enabled("rename", enabled && !is_scratchpad);
+        self.set_action_enabled("reload", enabled && has_path && !is_scratchpad);
         self.update_open_tooltip();
         self.update_tab_history_ui();
     }
@@ -71,6 +78,12 @@ impl AppWindow {
         add_action(window, this, "rename", |this| {
             let tab = this.active_tab();
             this.show_rename_for(&tab);
+        });
+        add_action(window, this, "reload", |this| {
+            let tab = this.active_tab();
+            if tab.doc.borrow().path().is_some() && tab.scratchpad.get().is_none() {
+                this.request_reload_for(&tab);
+            }
         });
 
         connect_button(&this.new_button, this, |this| {

@@ -127,6 +127,7 @@ runner.
 | `Ctrl+S` | Save |
 | `Ctrl+Shift+S` | Save As (or Save a Copy for scratchpads) |
 | `F2` | Rename or Move |
+| `Ctrl+R` | Reload from Disk |
 | `Ctrl+W` | Close Tab |
 | `Ctrl+Q` | Quit |
 

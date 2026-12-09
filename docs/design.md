@@ -272,7 +272,9 @@ commits only on completed quit.
   reuses an untouched empty untitled tab or opens in a new tab, including
   while the active tab is in Diff Mode. Successful opens, Save As and Rename
   or Move record the canonical path. If that path is already open, Based
-  focuses its existing tab; reopening it from the active editor tab requests
+  focuses its existing tab; reopening it from the active editor tab — or
+  choosing **Reload** (`win.reload`, `Ctrl+R`, main menu; enabled for
+  non-scratchpad file-backed tabs outside Diff Mode) — requests
   a reload. With unsaved edits it asks **Reload from Disk?** first; identical
   disk text for a clean document only updates the timestamp and keeps the
   cursor, scroll and undo history. Opening or reloading different text loads

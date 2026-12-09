@@ -229,6 +229,7 @@ fn build_file_menu() -> gio::Menu {
     file.append(Some("Save"), Some("win.save"));
     file.append(Some("Save As…"), Some("win.save-as"));
     file.append(Some("Rename or Move…"), Some("win.rename"));
+    file.append(Some("Reload"), Some("win.reload"));
     file
 }
 
@@ -914,6 +915,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.save", &["<Ctrl>s"]);
     app.set_accels_for_action("win.save-as", &["<Ctrl><Shift>s"]);
     app.set_accels_for_action("win.rename", &["F2"]);
+    app.set_accels_for_action("win.reload", &["<Ctrl>r"]);
     app.set_accels_for_action("win.enter-diff", &["F5"]);
     app.set_accels_for_action("win.manage-app", &["<Ctrl>comma"]);
     app.set_accels_for_action("win.run-script", &["F9"]);
@@ -1334,7 +1336,7 @@ mod tests {
         let file_menu = build_file_menu();
         let menu = build_main_menu(&file_menu);
         let file = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(file.n_items(), 3);
+        assert_eq!(file.n_items(), 4);
         assert_eq!(
             attribute(&file, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Save")
@@ -1354,6 +1356,14 @@ mod tests {
         assert_eq!(
             attribute(&file, 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.rename")
+        );
+        assert_eq!(
+            attribute(&file, 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Reload")
+        );
+        assert_eq!(
+            attribute(&file, 3, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.reload")
         );
 
         update_save_as_label(&file_menu, true);

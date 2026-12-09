@@ -13,6 +13,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   menu with an inline **Max Width** row (session-remembered positive width,
   applied on click or Enter) and **Unwrap** for undoable plain-text paragraph
   hard-wrapping and unwrapping across the selected lines or whole document.
+- Added a **Reload** (`Ctrl+R`) action to the main menu's File section to
+  reload the active file-backed tab from disk (disabled for untitled tabs,
+  scratchpads, and Diff Mode).
 - Added `Alt+I` and `Alt+F` in editable editor tabs to open standalone
   **Insert** and **Format** menus at the caret (listing their items directly
   without the `< Insert` / `< Format` back row), showed `Alt+I` / `Alt+F` hint

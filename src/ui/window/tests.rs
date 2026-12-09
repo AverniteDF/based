@@ -159,6 +159,10 @@ fn gtk_window_smoke() {
     assert_eq!(app.accels_for_action("win.quit").as_slice(), ["<Control>q"]);
     assert_eq!(app.accels_for_action("win.new").as_slice(), ["<Control>n"]);
     assert_eq!(
+        app.accels_for_action("win.reload").as_slice(),
+        ["<Control>r"]
+    );
+    assert_eq!(
         app.accels_for_action("win.toggle-explorer").as_slice(),
         ["<Control>b"]
     );
@@ -4579,6 +4583,7 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore
     assert_eq!(window.window.title().as_deref(), Some("○  Blue Tab"));
     assert!(!tab.is_empty_untitled());
     assert!(!window.lookup_simple_action("rename").unwrap().is_enabled());
+    assert!(!window.lookup_simple_action("reload").unwrap().is_enabled());
     window.enter_diff();
     assert!(!tab.diff_active());
 
@@ -5331,7 +5336,7 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
 
     // Save As and Rename are disabled on the Diff Mode tab, while New and Open
     // remain enabled so the user can open additional tabs.
-    for name in ["save-as", "rename"] {
+    for name in ["save-as", "rename", "reload"] {
         assert!(
             !window.window.lookup_action(name).unwrap().is_enabled(),
             "{name} must be disabled in Diff Mode"
@@ -5353,24 +5358,24 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Snapsh
     assert_eq!(tab1.page().title(), "▲  per-tab-diff-1.txt");
     assert!(!window.diff_active());
     assert!(window.active_tab().diff_page().is_none());
-    for name in ["save-as", "rename"] {
+    for name in ["save-as", "rename", "reload"] {
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
 
-    // Switching back to Tab 1 restores Diff Mode and disables Save As/Rename.
+    // Switching back to Tab 1 restores Diff Mode and disables Save As/Rename/Reload.
     window.tab_view.set_selected_page(tab1.page());
     assert!(window.diff_active());
     assert!(window.has_accepted_diff());
-    for name in ["save-as", "rename"] {
+    for name in ["save-as", "rename", "reload"] {
         assert!(!window.window.lookup_action(name).unwrap().is_enabled());
     }
 
-    // Leaving Diff Mode restores Save As and Rename.
+    // Leaving Diff Mode restores Save As, Rename, and Reload.
     window.undo_accept();
     assert_eq!(tab1.page().title(), "per-tab-diff-1.txt");
     window.exit_diff();
     assert!(!window.diff_active());
-    for name in ["save-as", "rename"] {
+    for name in ["save-as", "rename", "reload"] {
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
 
@@ -7582,9 +7587,23 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.active_tab().id, tab1.id);
 
+    // `win.reload` (Ctrl+R) reloads changed disk text and reports identical text.
+    let reload = window.lookup_simple_action("reload").unwrap();
+    assert!(reload.is_enabled());
+    std::fs::write(&shared, "reloaded via action\n").unwrap();
+    reload.activate(None);
+    assert_eq!(window.current_text(), "reloaded via action\n");
+    assert!(!window.active_tab().flags.dirty.get());
+    reload.activate(None);
+    assert_toast(
+        &window,
+        ToastKind::Info,
+        "Document is identical with its file on disk",
+    );
+
     // Re-opening the active tab's own path is a reload, not a duplicate.
     std::fs::write(&shared, "changed on disk\n").unwrap();
-    assert_eq!(window.current_text(), "shared\n");
+    assert_eq!(window.current_text(), "reloaded via action\n");
     AppWindow::finish_open_dialog(&window, Some(shared.clone()));
     assert_eq!(window.current_text(), "changed on disk\n");
     assert!(!window.active_tab().flags.dirty.get());
