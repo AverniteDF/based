@@ -408,7 +408,7 @@ notes for details and workarounds.
   works on read-only documents, and is disabled in Diff Mode.
 - Toggle **Fullscreen** with **F11** (works in both editing mode and Diff
   Mode).
-- **Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
+- **Format → Edit Indentation** (right-click menu) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
   selected. Each indented line keeps its own style. If a target line's prefix
   mixes spaces and tabs, the command names the line and leaves the entire
@@ -435,7 +435,7 @@ notes for details and workarounds.
     - **Decrease** (**Shift+Tab**) removes one step only if every participating
       line has enough indentation; otherwise it silently does nothing. Empty
       lines inside the selection participate and block the operation.
-- **Trim Whitespace** (right-click menu) has four operations on the lines the
+- **Format → Trim Whitespace** (right-click menu) has four operations on the lines the
   selection touches, or on the whole document when nothing is selected. A blank
   line is empty or contains only spaces and tabs. Each item is greyed out when
   it would do nothing; the submenu heading is greyed out when all four are
@@ -450,13 +450,13 @@ notes for details and workarounds.
   Example toasts include `5 leading whitespace characters were removed`,
   `3 blank lines were removed`, and
   `3 blank lines were stripped of 5 whitespace characters`.
-- **Change Case** (right-click menu) transforms the selected text — or the whole
+- **Format → Change Case** (right-click menu) transforms the selected text — or the whole
   document when nothing is selected — via **All Upper Case**, **All Lower Case**,
   **Invert Case**, or **Title Case** as a single undo step (keeping a selection
   selected, or preserving the cursor position when operating on the whole
   document). The submenu is greyed out for empty or read-only documents and in
   Diff Mode.
-- **Wrap Lines** (right-click menu) hard-wraps or unwraps plain-text paragraphs
+- **Format → Wrap Lines** (right-click menu) hard-wraps or unwraps plain-text paragraphs
   (runs of non-blank lines separated by blank lines) across the lines the
   selection touches, or the whole document when nothing is selected. Each
   operation is one undo step (keeping a selection selected, or preserving the

@@ -9,10 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Added a **Wrap Lines** submenu to the editor right-click menu with an inline
-  **Max Width** row (session-remembered positive width, applied on click or
-  Enter) and **Unwrap** for undoable plain-text paragraph hard-wrapping and
-  unwrapping across the selected lines or whole document.
+- Added a **Wrap Lines** submenu (under **Format**) in the editor right-click
+  menu with an inline **Max Width** row (session-remembered positive width,
+  applied on click or Enter) and **Unwrap** for undoable plain-text paragraph
+  hard-wrapping and unwrapping across the selected lines or whole document.
+
+### Changed
+
+- Grouped **Edit Indentation**, **Trim Whitespace**, **Change Case**, and
+  **Wrap Lines** under a **Format** submenu in the editor right-click menu.
 
 ## [1.2.0] - 2026-12-08
 

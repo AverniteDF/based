@@ -419,6 +419,15 @@ button.based-tab-menu-check-row label {
 .based-wrap-width-row {
     min-height: 28px;
     padding: 2px 6px 2px 12px;
+    border-radius: 6px;
+}
+
+.based-wrap-width-row:hover {
+    background-color: alpha(currentColor, 0.10);
+}
+
+.based-wrap-width-row:active {
+    background-color: alpha(currentColor, 0.16);
 }
 
 button.based-wrap-width-value {

@@ -705,18 +705,23 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     wrap_lines.append_item(&max_width);
     wrap_lines.append(Some("Unwrap"), Some("win.unwrap-lines"));
 
-    let tools = gio::Menu::new();
-    tools.append_submenu(Some("Insert"), &insert);
-    tools.append_submenu(Some("Edit Indentation"), &indentation);
+    let format = gio::Menu::new();
+    format.append_submenu(Some("Edit Indentation"), &indentation);
     let trim_item = gio::MenuItem::new_submenu(Some("Trim Whitespace"), &trim);
     trim_item.set_action_and_target_value(Some("win.trim-whitespace-menu"), None);
-    tools.append_item(&trim_item);
+    format.append_item(&trim_item);
     let change_case_item = gio::MenuItem::new_submenu(Some("Change Case"), &change_case);
     change_case_item.set_action_and_target_value(Some("win.change-case-menu"), None);
-    tools.append_item(&change_case_item);
+    format.append_item(&change_case_item);
     let wrap_lines_item = gio::MenuItem::new_submenu(Some("Wrap Lines"), &wrap_lines);
     wrap_lines_item.set_action_and_target_value(Some("win.wrap-lines-menu"), None);
-    tools.append_item(&wrap_lines_item);
+    format.append_item(&wrap_lines_item);
+
+    let tools = gio::Menu::new();
+    tools.append_submenu(Some("Insert"), &insert);
+    let format_item = gio::MenuItem::new_submenu(Some("Format"), &format);
+    format_item.set_action_and_target_value(Some("win.format-menu"), None);
+    tools.append_item(&format_item);
 
     let menu = gio::Menu::new();
     menu.append_section(None, &history);
@@ -854,9 +859,9 @@ mod tests {
             Some("ctx.select-all")
         );
 
-        // The bottom section has Insert, Edit Indentation, Trim Whitespace, Change Case, and Wrap Lines.
+        // The bottom section has Insert and Format (Edit Indentation, Trim Whitespace, Change Case, Wrap Lines).
         let edit_section = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(edit_section.n_items(), 5);
+        assert_eq!(edit_section.n_items(), 2);
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Insert")
@@ -886,9 +891,20 @@ mod tests {
 
         assert_eq!(
             attribute(&edit_section, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Format")
+        );
+        assert_eq!(
+            attribute(&edit_section, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.format-menu")
+        );
+        let format = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(format.n_items(), 4);
+
+        assert_eq!(
+            attribute(&format, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Edit Indentation")
         );
-        let indentation = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        let indentation = format.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
 
         assert_eq!(indentation.n_items(), 2);
         for (index, (label, action)) in [
@@ -912,7 +928,10 @@ mod tests {
         // A multi-line selection reveals Add/Remove Space and Increase/Decrease with hints.
         let multiline_menu = build_context_menu(true);
         let multiline_edit = multiline_menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        let multiline_indent = multiline_edit.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        let multiline_format = multiline_edit.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
+        let multiline_indent = multiline_format
+            .item_link(0, gio::MENU_LINK_SUBMENU)
+            .unwrap();
         assert_eq!(multiline_indent.n_items(), 6);
         for (index, (label, action, accel)) in [
             ("Add Space", "win.indent-add-space", Some("space")),
@@ -949,14 +968,14 @@ mod tests {
         }
 
         assert_eq!(
-            attribute(&edit_section, 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            attribute(&format, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Trim Whitespace")
         );
         assert_eq!(
-            attribute(&edit_section, 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            attribute(&format, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.trim-whitespace-menu")
         );
-        let trim = edit_section.item_link(2, gio::MENU_LINK_SUBMENU).unwrap();
+        let trim = format.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(trim.n_items(), 4);
         for (index, (label, action)) in [
             ("Leading", "win.trim-leading-whitespace"),
@@ -979,14 +998,14 @@ mod tests {
         }
 
         assert_eq!(
-            attribute(&edit_section, 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            attribute(&format, 2, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Change Case")
         );
         assert_eq!(
-            attribute(&edit_section, 3, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            attribute(&format, 2, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.change-case-menu")
         );
-        let change_case = edit_section.item_link(3, gio::MENU_LINK_SUBMENU).unwrap();
+        let change_case = format.item_link(2, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(change_case.n_items(), 4);
         for (index, (label, action)) in [
             ("All Upper Case", "win.change-case-upper"),
@@ -1009,14 +1028,14 @@ mod tests {
         }
 
         assert_eq!(
-            attribute(&edit_section, 4, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            attribute(&format, 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Wrap Lines")
         );
         assert_eq!(
-            attribute(&edit_section, 4, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            attribute(&format, 3, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.wrap-lines-menu")
         );
-        let wrap_lines = edit_section.item_link(4, gio::MENU_LINK_SUBMENU).unwrap();
+        let wrap_lines = format.item_link(3, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(wrap_lines.n_items(), 2);
         assert_eq!(
             attribute(&wrap_lines, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),

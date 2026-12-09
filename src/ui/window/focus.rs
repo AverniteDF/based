@@ -25,12 +25,13 @@ impl AppWindow {
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The submenu actions only control their headings' sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 28] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 29] = [
             "copy-file-name",
             "copy-full-path",
             "copy-tab-file-name",
             "copy-tab-full-path",
             "close-other-saved-tabs",
+            "format-menu",
             "trim-whitespace-menu",
             "change-case-menu",
             "change-case-upper",
