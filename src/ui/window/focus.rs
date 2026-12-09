@@ -183,13 +183,34 @@ impl AppWindow {
             tab.wrap_width_row.root.add_controller(click);
         }
         {
-            let weak = Rc::downgrade(this);
-            let weak_tab = Rc::downgrade(tab);
+            let weak_btn = tab.wrap_width_row.value_button.downgrade();
             tab.wrap_width_row.value_button.connect_clicked(move |_| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                    this.apply_wrap_from_row(&tab);
+                if let Some(btn) = weak_btn.upgrade() {
+                    crate::ui::focus_popover_menu_item(&btn);
                 }
             });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                use gtk::gdk::{Key, ModifierType};
+                if !modifiers.intersects(
+                    ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK,
+                ) && matches!(
+                    key,
+                    Key::Return | Key::KP_Enter | Key::ISO_Enter | Key::space | Key::KP_Space
+                ) {
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                        this.apply_wrap_from_row(&tab);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            tab.wrap_width_row.value_button.add_controller(keys);
         }
         Self::connect_popover_focus(
             this,

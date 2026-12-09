@@ -2666,13 +2666,18 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(window.active_tab().wrap_width_row.width(), 79);
     assert_eq!(window.current_text(), sample);
 
-    // Valid width wraps, remembers 12 for the session, and undoes as one step.
-    window.active_tab().wrap_width_row.set_width(12);
+    // Clicking the width button focuses it without wrapping.
     window
         .active_tab()
         .wrap_width_row
         .value_button
         .emit_clicked();
+    pump();
+    assert_eq!(window.current_text(), sample);
+
+    // Valid width wraps, remembers 12 for the session, and undoes as one step.
+    window.active_tab().wrap_width_row.set_width(12);
+    window.apply_wrap_from_row(&window.active_tab());
     pump();
     assert_eq!(
         window.current_text(),
@@ -2708,11 +2713,7 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     line2_mid.forward_chars(5);
     buffer.select_range(&line2_start, &line2_mid);
     open_editor_context_menu(&window);
-    window
-        .active_tab()
-        .wrap_width_row
-        .value_button
-        .emit_clicked();
+    window.apply_wrap_from_row(&window.active_tab());
     pump();
     assert_eq!(
         window.current_text(),
