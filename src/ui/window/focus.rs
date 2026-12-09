@@ -25,7 +25,7 @@ impl AppWindow {
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The submenu actions only control their headings' sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 26] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 28] = [
             "copy-file-name",
             "copy-full-path",
             "copy-tab-file-name",
@@ -37,6 +37,8 @@ impl AppWindow {
             "change-case-lower",
             "change-case-toggle",
             "change-case-title",
+            "wrap-lines-menu",
+            "unwrap-lines",
             "indent-add-space",
             "indent-remove-space",
             "indent-increase-include-empty",
@@ -161,6 +163,34 @@ impl AppWindow {
                 this.update_context_menu_actions();
             }
         });
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            let click = gtk::GestureClick::new();
+            click.set_button(gtk::gdk::BUTTON_PRIMARY);
+            click.connect_released(move |_, _, x, y| {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return;
+                };
+                if let Some(target) = tab.wrap_width_row.root.pick(x, y, gtk::PickFlags::DEFAULT)
+                    && (target == tab.wrap_width_row.value_button
+                        || target.is_ancestor(&tab.wrap_width_row.value_button))
+                {
+                    return;
+                }
+                this.apply_wrap_from_row(&tab);
+            });
+            tab.wrap_width_row.root.add_controller(click);
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.wrap_width_row.value_button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.apply_wrap_from_row(&tab);
+                }
+            });
+        }
         Self::connect_popover_focus(
             this,
             tab.editor_context_menu.upcast_ref(),

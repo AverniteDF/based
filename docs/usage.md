@@ -456,6 +456,23 @@ notes for details and workarounds.
   selected, or preserving the cursor position when operating on the whole
   document). The submenu is greyed out for empty or read-only documents and in
   Diff Mode.
+- **Wrap Lines** (right-click menu) hard-wraps or unwraps plain-text paragraphs
+  (runs of non-blank lines separated by blank lines) across the lines the
+  selection touches, or the whole document when nothing is selected. Each
+  operation is one undo step (keeping a selection selected, or preserving the
+  cursor position when operating on the whole document) and is unavailable for
+  empty or read-only documents, in Diff Mode, and in Markdown Preview.
+  - **Max Width** shows an inline non-selectable positive integer field
+    (default `80`, remembered for the session). While focused, type digits (or
+    use **Backspace**, **+**, or **-**) to adjust the width without altering
+    the document or editor selection; click **Max Width** (or the width field)
+    or press **Enter** / **Space** to apply. Lines within each paragraph are
+    joined and re-broken at word boundaries to stay within that column width
+    (measuring literal tabs at **Tab Width** without converting them to
+    spaces), preserving each paragraph's leading indentation, blank lines, and
+    line-ending style; words longer than the width are kept intact.
+  - **Unwrap** removes hard line breaks inside each paragraph, leaving blank
+    lines and each paragraph's leading indentation intact.
 - **EOL Conversion** (click the status-bar line-ending field) converts every line ending in the document to
   Windows (CRLF) or Unix (LF), including mixed endings. It is one undo step and
   leaves the document with unsaved changes. It is unavailable in Diff Mode and

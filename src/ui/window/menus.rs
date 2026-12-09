@@ -1,5 +1,6 @@
 //! Menu models, shared menu actions and application-wide accelerators.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -252,6 +253,7 @@ pub(super) fn build_tab_menu(
 
 pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
+pub(super) const WRAP_MAX_WIDTH_ID: &str = "wrap-max-width";
 
 /// The id used for the Open menu's path-entry row.
 pub(super) const OPEN_LOCATION_ID: &str = "open-location";
@@ -478,6 +480,136 @@ pub(super) fn display_directory(path: &Path, home: &Path) -> String {
     text
 }
 
+/// The editor context menu's inline Max Width row: a non-focusable `Max Width`
+/// label beside a focusable, non-selectable numeric button (`[ 80 ]`).
+#[derive(Clone)]
+pub(super) struct WrapWidthRow {
+    pub root: gtk::Box,
+    pub value_button: gtk::Button,
+    value_label: gtk::Label,
+    width: Rc<Cell<u32>>,
+    typing_fresh: Rc<Cell<bool>>,
+}
+
+impl WrapWidthRow {
+    pub(super) fn width(&self) -> u32 {
+        self.width.get()
+    }
+
+    pub(super) fn set_width(&self, value: u32) {
+        let clamped = value.clamp(
+            crate::core::wrap::MIN_MAX_WIDTH,
+            crate::core::wrap::MAX_MAX_WIDTH,
+        );
+        self.width.set(clamped);
+        self.typing_fresh.set(true);
+        self.value_label.set_text(&clamped.to_string());
+    }
+
+    pub(super) fn step(&self, delta: i32) {
+        let next = (self.width.get() as i32).saturating_add(delta).clamp(
+            crate::core::wrap::MIN_MAX_WIDTH as i32,
+            crate::core::wrap::MAX_MAX_WIDTH as i32,
+        ) as u32;
+        self.set_width(next);
+    }
+}
+
+pub(super) fn build_wrap_width_row(initial_width: u32) -> WrapWidthRow {
+    let label = gtk::Label::new(Some("Max Width"));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.set_selectable(false);
+    label.set_focusable(false);
+
+    let value_label = gtk::Label::new(Some(&initial_width.to_string()));
+    value_label.set_width_chars(4);
+    value_label.set_xalign(1.0);
+    value_label.set_selectable(false);
+    value_label.set_focusable(false);
+
+    let value_button = gtk::Button::new();
+    value_button.set_child(Some(&value_label));
+    value_button.set_valign(gtk::Align::Center);
+    value_button.add_css_class("based-wrap-width-value");
+
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    root.add_css_class("based-wrap-width-row");
+    root.append(&label);
+    root.append(&value_button);
+
+    let row = WrapWidthRow {
+        root,
+        value_button,
+        value_label,
+        width: Rc::new(Cell::new(initial_width)),
+        typing_fresh: Rc::new(Cell::new(true)),
+    };
+    row.set_width(initial_width);
+
+    {
+        let typing_fresh = row.typing_fresh.clone();
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(move |_| typing_fresh.set(true));
+        row.value_button.add_controller(focus);
+    }
+    {
+        let row_ref = row.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            use gtk::gdk::Key;
+            if modifiers.intersects(
+                gtk::gdk::ModifierType::CONTROL_MASK
+                    | gtk::gdk::ModifierType::ALT_MASK
+                    | gtk::gdk::ModifierType::SUPER_MASK,
+            ) {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                Key::plus | Key::KP_Add | Key::equal => {
+                    row_ref.step(1);
+                    glib::Propagation::Stop
+                }
+                Key::minus | Key::KP_Subtract => {
+                    row_ref.step(-1);
+                    glib::Propagation::Stop
+                }
+                Key::BackSpace => {
+                    let cur = row_ref.width();
+                    let next = (cur / 10).max(crate::core::wrap::MIN_MAX_WIDTH);
+                    row_ref.set_width(next);
+                    row_ref.typing_fresh.set(false);
+                    glib::Propagation::Stop
+                }
+                _ => {
+                    if let Some(digit) = key.to_unicode().and_then(|c| c.to_digit(10)) {
+                        let cur = row_ref.width();
+                        let next = if row_ref.typing_fresh.get() {
+                            if digit == 0 {
+                                return glib::Propagation::Stop;
+                            }
+                            digit
+                        } else {
+                            cur.saturating_mul(10).saturating_add(digit)
+                        };
+                        if next <= crate::core::wrap::MAX_MAX_WIDTH {
+                            row_ref.set_width(next);
+                            row_ref.typing_fresh.set(false);
+                        }
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
+                }
+            }
+        });
+        row.value_button.add_controller(keys);
+    }
+
+    row
+}
+
 /// The EOL conversion choices for the status-bar popover.
 pub(super) fn build_eol_menu() -> gio::Menu {
     let menu = gio::Menu::new();
@@ -567,6 +699,12 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     change_case.append(Some("Invert Case"), Some("win.change-case-toggle"));
     change_case.append(Some("Title Case"), Some("win.change-case-title"));
 
+    let wrap_lines = gio::Menu::new();
+    let max_width = gio::MenuItem::new(Some("Max Width"), None);
+    max_width.set_attribute_value("custom", Some(&WRAP_MAX_WIDTH_ID.to_variant()));
+    wrap_lines.append_item(&max_width);
+    wrap_lines.append(Some("Unwrap"), Some("win.unwrap-lines"));
+
     let tools = gio::Menu::new();
     tools.append_submenu(Some("Insert"), &insert);
     tools.append_submenu(Some("Edit Indentation"), &indentation);
@@ -576,6 +714,9 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     let change_case_item = gio::MenuItem::new_submenu(Some("Change Case"), &change_case);
     change_case_item.set_action_and_target_value(Some("win.change-case-menu"), None);
     tools.append_item(&change_case_item);
+    let wrap_lines_item = gio::MenuItem::new_submenu(Some("Wrap Lines"), &wrap_lines);
+    wrap_lines_item.set_action_and_target_value(Some("win.wrap-lines-menu"), None);
+    tools.append_item(&wrap_lines_item);
 
     let menu = gio::Menu::new();
     menu.append_section(None, &history);
@@ -713,9 +854,9 @@ mod tests {
             Some("ctx.select-all")
         );
 
-        // The bottom section has Insert, Edit Indentation, Trim Whitespace, and Change Case.
+        // The bottom section has Insert, Edit Indentation, Trim Whitespace, Change Case, and Wrap Lines.
         let edit_section = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(edit_section.n_items(), 4);
+        assert_eq!(edit_section.n_items(), 5);
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Insert")
@@ -866,6 +1007,33 @@ mod tests {
                 Some(*action)
             );
         }
+
+        assert_eq!(
+            attribute(&edit_section, 4, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Wrap Lines")
+        );
+        assert_eq!(
+            attribute(&edit_section, 4, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.wrap-lines-menu")
+        );
+        let wrap_lines = edit_section.item_link(4, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(wrap_lines.n_items(), 2);
+        assert_eq!(
+            attribute(&wrap_lines, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Max Width")
+        );
+        assert_eq!(
+            attribute(&wrap_lines, 0, "custom").as_deref(),
+            Some(WRAP_MAX_WIDTH_ID)
+        );
+        assert_eq!(
+            attribute(&wrap_lines, 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Unwrap")
+        );
+        assert_eq!(
+            attribute(&wrap_lines, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.unwrap-lines")
+        );
     }
 
     #[test]

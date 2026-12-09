@@ -17,6 +17,7 @@ use crate::core::insert::{self, InsertError};
 use crate::core::textlines;
 use crate::core::textstats::{self, LineEnding};
 use crate::core::whitespace;
+use crate::core::wrap;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::insert_symbol_dialog;
 use crate::ui::toast::ToastKind;
@@ -169,6 +170,10 @@ impl AppWindow {
         });
         // Sensitivity-only action for the Change Case submenu heading.
         add_action(window, this, "change-case-menu", |_| {});
+
+        add_action(window, this, "unwrap-lines", |this| this.unwrap_lines());
+        // Sensitivity-only action for the Wrap Lines submenu heading.
+        add_action(window, this, "wrap-lines-menu", |_| {});
 
         add_action(window, this, "insert-symbol", |this| {
             this.request_insert_symbol()
@@ -383,6 +388,8 @@ impl AppWindow {
             "change-case-toggle",
             "change-case-title",
             "change-case-menu",
+            "unwrap-lines",
+            "wrap-lines-menu",
             "insert-symbol",
             "insert-path",
             "insert-folder-path",
@@ -750,9 +757,60 @@ impl AppWindow {
             ("change-case-toggle", can_change_case),
             ("change-case-title", can_change_case),
             ("change-case-menu", can_change_case),
+            ("unwrap-lines", can_change_case),
+            ("wrap-lines-menu", can_change_case),
         ] {
             self.set_action_enabled(name, enabled);
         }
+        tab.wrap_width_row.set_width(self.wrap_max_width.get());
+        tab.wrap_width_row.root.set_sensitive(can_change_case);
+    }
+
+    pub(super) fn apply_wrap_from_row(&self, tab: &DocumentTab) {
+        let width = tab.wrap_width_row.width();
+        self.wrap_max_width.set(width);
+        tab.editor_context_menu.popdown();
+        self.wrap_lines_at(width);
+    }
+
+    pub(super) fn wrap_lines_at(&self, max_width: u32) {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.markdown_active() || tab.flags.read_only.get() {
+            return;
+        }
+        let buffer = &tab.editor_buffer;
+        if buffer.char_count() == 0 {
+            return;
+        }
+        let text = tab.current_text();
+        let lines = target_lines_for(&tab, &text);
+        let had_selection = lines.is_some();
+        let tab_width = self.behavior.get().tab_width as usize;
+        let Some(replacement) = wrap::wrap_lines(&text, lines, max_width as usize, tab_width)
+        else {
+            self.toast(ToastKind::Info, "Text is already wrapped");
+            return;
+        };
+        apply_wrap_replacement_for(&tab, &replacement, had_selection);
+    }
+
+    pub(super) fn unwrap_lines(&self) {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.markdown_active() || tab.flags.read_only.get() {
+            return;
+        }
+        let buffer = &tab.editor_buffer;
+        if buffer.char_count() == 0 {
+            return;
+        }
+        let text = tab.current_text();
+        let lines = target_lines_for(&tab, &text);
+        let had_selection = lines.is_some();
+        let Some(replacement) = wrap::unwrap_lines(&text, lines) else {
+            self.toast(ToastKind::Info, "No line breaks to unwrap");
+            return;
+        };
+        apply_wrap_replacement_for(&tab, &replacement, had_selection);
     }
 
     pub(super) fn change_case(&self, case_type: sourceview5::ChangeCaseType) {
@@ -1020,6 +1078,33 @@ fn target_lines_for(tab: &DocumentTab, text: &str) -> Option<RangeInclusive<usiz
     tab.selection_offsets()
         .and_then(|(start, end)| textstats::selection_stats(text, start, end))
         .map(|selection| selection.line_range())
+}
+
+fn apply_wrap_replacement_for(
+    tab: &DocumentTab,
+    replacement: &wrap::WrapReplacement,
+    had_selection: bool,
+) {
+    let buffer = &tab.editor_buffer;
+    let cursor_offset = buffer.cursor_position();
+    tab.begin_editor_action();
+    let mut start = buffer.iter_at_offset(replacement.start_char as i32);
+    let mut end = buffer.iter_at_offset(replacement.end_char as i32);
+    buffer.delete(&mut start, &mut end);
+    let prev_keep = tab.flags.keep_inserted_line_endings.replace(true);
+    buffer.insert(&mut start, &replacement.replacement);
+    tab.flags.keep_inserted_line_endings.set(prev_keep);
+    if had_selection {
+        let new_start = buffer.iter_at_offset(replacement.start_char as i32);
+        let new_end = buffer.iter_at_offset(
+            (replacement.start_char + replacement.replacement.chars().count()) as i32,
+        );
+        buffer.select_range(&new_start, &new_end);
+    } else {
+        let restored = buffer.iter_at_offset(cursor_offset.min(buffer.char_count()));
+        buffer.place_cursor(&restored);
+    }
+    buffer.end_user_action();
 }
 
 fn apply_trim_changes_for(tab: &DocumentTab, changes: &[whitespace::TrimChange]) {

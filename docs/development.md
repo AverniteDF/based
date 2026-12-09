@@ -51,6 +51,8 @@ src/
                         blank-line detection, the next wrapped trailing or
                         blank-line run, leading/trailing trim plans, and
                         blank-line remove/strip plans
+    wrap.rs             plain-text paragraph hard-wrapping and unwrapping with
+                        indentation, tab-width measurement, and EOL preservation
     inline.rs           byte-exact word, line-ending and fallback change units,
                         with the same diff deadline as `diff.rs`
     insert.rs           preparing a file's text for insertion: size limits,

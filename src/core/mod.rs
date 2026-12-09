@@ -36,6 +36,7 @@ pub mod themes;
 pub mod trash;
 pub mod undo;
 pub mod whitespace;
+pub mod wrap;
 
 pub const LARGE_FILE_WARNING_BYTES: u64 = 1024 * 1024;
 

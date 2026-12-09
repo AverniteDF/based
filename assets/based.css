@@ -416,6 +416,17 @@ button.based-tab-menu-check-row label {
     font-weight: normal;
 }
 
+.based-wrap-width-row {
+    min-height: 28px;
+    padding: 2px 6px 2px 12px;
+}
+
+button.based-wrap-width-value {
+    min-height: 24px;
+    padding: 0 8px;
+    font-weight: normal;
+}
+
 .based-md-rule {
     background-color: alpha(currentColor, 0.18);
     min-height: {{md_line_px}}px;

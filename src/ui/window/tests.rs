@@ -2639,6 +2639,93 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     close_editor_context_menu(&window);
     window.set_read_only(false);
 
+    // Wrap Lines submenu: disabled on empty/read-only documents, inline Max
+    // Width row edits without auto-applying, clicking Max Width or activating
+    // the width button wraps and remembers the width for the session, single
+    // undo step, selection expands to touched lines, and Unwrap joins paragraphs.
+    let pump = || while gtk::glib::MainContext::default().iteration(false) {};
+    let wrap_menu = window.window.lookup_action("wrap-lines-menu").unwrap();
+    let unwrap_action = window.window.lookup_action("unwrap-lines").unwrap();
+
+    window.set_editor_text("");
+    open_editor_context_menu(&window);
+    assert!(!wrap_menu.is_enabled());
+    assert!(!unwrap_action.is_enabled());
+    close_editor_context_menu(&window);
+
+    let sample = "  one two three four five\n\nalpha beta gamma delta\n";
+    window.set_editor_text(sample);
+    open_editor_context_menu(&window);
+    assert!(wrap_menu.is_enabled());
+    assert!(unwrap_action.is_enabled());
+    assert_eq!(window.active_tab().wrap_width_row.width(), 80);
+
+    // Stepping or setting the width does not wrap until applied.
+    window.active_tab().wrap_width_row.step(-1);
+    pump();
+    assert_eq!(window.active_tab().wrap_width_row.width(), 79);
+    assert_eq!(window.current_text(), sample);
+
+    // Valid width wraps, remembers 12 for the session, and undoes as one step.
+    window.active_tab().wrap_width_row.set_width(12);
+    window
+        .active_tab()
+        .wrap_width_row
+        .value_button
+        .emit_clicked();
+    pump();
+    assert_eq!(
+        window.current_text(),
+        "  one two\n  three four\n  five\n\nalpha beta\ngamma delta\n"
+    );
+    open_editor_context_menu(&window);
+    assert_eq!(window.active_tab().wrap_width_row.width(), 12);
+    close_editor_context_menu(&window);
+
+    // Unwrap joins paragraphs back together, preserving indentation & blank lines.
+    unwrap_action.activate(None);
+    assert_eq!(window.current_text(), sample);
+    window
+        .active_tab()
+        .editor_view
+        .activate_action("text.undo", None)
+        .unwrap();
+    assert_eq!(
+        window.current_text(),
+        "  one two\n  three four\n  five\n\nalpha beta\ngamma delta\n"
+    );
+    window
+        .active_tab()
+        .editor_view
+        .activate_action("text.undo", None)
+        .unwrap();
+    assert_eq!(window.current_text(), sample);
+
+    // Partial-line selection expands to touched lines only.
+    let buffer = &window.active_tab().editor_buffer;
+    let line2_start = buffer.iter_at_line(2).unwrap();
+    let mut line2_mid = line2_start;
+    line2_mid.forward_chars(5);
+    buffer.select_range(&line2_start, &line2_mid);
+    open_editor_context_menu(&window);
+    window
+        .active_tab()
+        .wrap_width_row
+        .value_button
+        .emit_clicked();
+    pump();
+    assert_eq!(
+        window.current_text(),
+        "  one two three four five\n\nalpha beta\ngamma delta\n"
+    );
+
+    window.set_read_only(true);
+    open_editor_context_menu(&window);
+    assert!(!wrap_menu.is_enabled());
+    assert!(!unwrap_action.is_enabled());
+    close_editor_context_menu(&window);
+    window.set_read_only(false);
+
     window.window.destroy();
 }
 
