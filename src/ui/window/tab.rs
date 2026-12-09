@@ -229,7 +229,14 @@ impl DocumentTab {
             Some("based-editor-menu-keys"),
         );
 
-        let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_insert_menu()));
+        let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_insert_menu(),
+        )));
+        editor_insert_menu.add_css_class("based-standalone-menu");
+        editor_insert_menu.add_child(
+            &menus::build_standalone_header("Insert"),
+            menus::STANDALONE_HEADER_ID,
+        );
         editor_insert_menu.insert_action_group("ctx", Some(&editor_context_actions));
         editor_insert_menu.set_has_arrow(false);
         editor_insert_menu.set_halign(gtk::Align::Start);
@@ -239,8 +246,14 @@ impl DocumentTab {
             Some("based-insert-menu-keys"),
         );
 
-        let editor_format_menu =
-            gtk::PopoverMenu::from_model(Some(&menus::build_format_menu(false)));
+        let editor_format_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_format_menu(false),
+        )));
+        editor_format_menu.add_css_class("based-standalone-menu");
+        editor_format_menu.add_child(
+            &menus::build_standalone_header("Format"),
+            menus::STANDALONE_HEADER_ID,
+        );
         let format_wrap_width_row =
             menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_format_menu.add_child(&format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
@@ -253,15 +266,27 @@ impl DocumentTab {
             Some("based-format-menu-keys"),
         );
 
-        let editor_trim_menu =
-            gtk::PopoverMenu::from_model(Some(&menus::build_trim_whitespace_menu()));
+        let editor_trim_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_trim_whitespace_menu(),
+        )));
+        editor_trim_menu.add_css_class("based-standalone-menu");
+        editor_trim_menu.add_child(
+            &menus::build_standalone_header("Trim Whitespace"),
+            menus::STANDALONE_HEADER_ID,
+        );
         editor_trim_menu.set_has_arrow(false);
         editor_trim_menu.set_halign(gtk::Align::Start);
         editor_trim_menu.set_parent(&editor_page);
         crate::ui::install_popover_menu_navigation(&editor_trim_menu, Some("based-trim-menu-keys"));
 
-        let editor_change_case_menu =
-            gtk::PopoverMenu::from_model(Some(&menus::build_change_case_menu()));
+        let editor_change_case_menu = gtk::PopoverMenu::from_model(Some(
+            &menus::build_standalone_menu(&menus::build_change_case_menu()),
+        ));
+        editor_change_case_menu.add_css_class("based-standalone-menu");
+        editor_change_case_menu.add_child(
+            &menus::build_standalone_header("Change Case"),
+            menus::STANDALONE_HEADER_ID,
+        );
         editor_change_case_menu.set_has_arrow(false);
         editor_change_case_menu.set_halign(gtk::Align::Start);
         editor_change_case_menu.set_parent(&editor_page);
@@ -270,7 +295,14 @@ impl DocumentTab {
             Some("based-change-case-menu-keys"),
         );
 
-        let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_wrap_lines_menu()));
+        let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_wrap_lines_menu(),
+        )));
+        editor_wrap_menu.add_css_class("based-standalone-menu");
+        editor_wrap_menu.add_child(
+            &menus::build_standalone_header("Wrap Lines"),
+            menus::STANDALONE_HEADER_ID,
+        );
         let wrap_menu_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_wrap_menu.add_child(&wrap_menu_width_row.root, menus::WRAP_MAX_WIDTH_ID);
         editor_wrap_menu.set_has_arrow(false);
@@ -669,7 +701,13 @@ impl DocumentTab {
             self.editor_format_menu
                 .remove_child(&self.format_wrap_width_row.root);
             self.editor_format_menu
-                .set_menu_model(Some(&menus::build_format_menu(multiline)));
+                .set_menu_model(Some(&menus::build_standalone_menu(
+                    &menus::build_format_menu(multiline),
+                )));
+            self.editor_format_menu.add_child(
+                &menus::build_standalone_header("Format"),
+                menus::STANDALONE_HEADER_ID,
+            );
             self.editor_format_menu
                 .add_child(&self.format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
             menus::decorate_context_submenu_headers(&self.editor_format_menu);

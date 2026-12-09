@@ -124,6 +124,14 @@ popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill
     opacity: 0.8;
 }
 
+popover.based-standalone-menu label.based-standalone-menu-header {
+    font-size: 0.78em;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 4px 12px 0 12px;
+    color: alpha(@popover_fg_color, 0.6);
+}
+
 .status-bar .baseline-diff {
     font-size: 0.85em;
     padding: 0 1px;

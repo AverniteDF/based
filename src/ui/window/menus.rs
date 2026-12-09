@@ -345,6 +345,7 @@ pub(super) fn build_tab_menu(
 
 pub(super) const MAIN_WORD_WRAP_ID: &str = "main-word-wrap";
 pub(super) const MAIN_FOLDER_SIDEBAR_ID: &str = "main-folder-sidebar";
+pub(super) const STANDALONE_HEADER_ID: &str = "standalone-header";
 pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 pub(super) const WRAP_MAX_WIDTH_ID: &str = "wrap-max-width";
@@ -717,6 +718,32 @@ pub(super) fn build_mode_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Read Only"), Some("win.read-only"));
     menu
+}
+
+/// Wrap a standalone shortcut-opened menu's items in a second section below a
+/// custom caption header section so `GtkPopoverMenu` renders a native full-width
+/// menu separator between the header and the items.
+pub(super) fn build_standalone_menu(items: &gio::Menu) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let header = gio::Menu::new();
+    let item = gio::MenuItem::new(None, None);
+    item.set_attribute_value("custom", Some(&STANDALONE_HEADER_ID.to_variant()));
+    header.append_item(&item);
+    menu.append_section(None, &header);
+    menu.append_section(None, items);
+    menu
+}
+
+/// Build the left-aligned, non-interactive all-caps caption header label for a
+/// standalone shortcut menu.
+pub(super) fn build_standalone_header(title: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(&title.to_uppercase()));
+    label.set_xalign(0.0);
+    label.set_halign(gtk::Align::Fill);
+    label.set_hexpand(true);
+    label.set_focusable(false);
+    label.add_css_class("based-standalone-menu-header");
+    label
 }
 
 /// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row
