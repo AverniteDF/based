@@ -43,6 +43,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Suppressed sidebar script status and missing-dependency tooltips in **Run
   Script** while a row's context menu popover is open.
+- Populated the Run Script sidebar context menu and header **Install** popover
+  before GTK presents them and suppressed spurious initial hover highlighting so
+  they open cleanly without flickering out of position.
 
 ## [1.2.0] - 2026-12-08
 

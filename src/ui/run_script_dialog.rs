@@ -1207,12 +1207,6 @@ impl DialogState {
             .visible(false)
             .build();
         let install_bundled_popover = gtk::Popover::new();
-        let install_bundled_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        install_bundled_box.set_margin_top(8);
-        install_bundled_box.set_margin_bottom(8);
-        install_bundled_box.set_margin_start(8);
-        install_bundled_box.set_margin_end(8);
-        install_bundled_popover.set_child(Some(&install_bundled_box));
         install_bundled_button.set_popover(Some(&install_bundled_popover));
         let title_label = gtk::Label::new(Some("Run Script"));
         title_label.add_css_class("title");
@@ -1436,14 +1430,13 @@ impl DialogState {
             });
         }
 
-        // Header Install menu: populate missing bundled scripts on open.
-        if let Some(popover) = self.install_bundled_button.popover()
-            && let Some(content) = popover.child().and_downcast::<gtk::Box>()
-        {
+        // Header Install menu: populate missing bundled scripts before popup.
+        if let Some(popover) = self.install_bundled_button.popover() {
             let weak = Rc::downgrade(self);
-            popover.connect_show(move |pop| {
-                if let Some(this) = weak.upgrade() {
-                    this.populate_install_bundled_popover(pop, &content);
+            let pop_weak = popover.downgrade();
+            self.install_bundled_button.set_create_popup_func(move |_| {
+                if let (Some(this), Some(pop)) = (weak.upgrade(), pop_weak.upgrade()) {
+                    this.populate_install_bundled_popover(&pop);
                 }
             });
             crate::ui::install_menu_button_popover_navigation(
@@ -2024,20 +2017,20 @@ impl DialogState {
         self.install_bundled_button.set_visible(has_missing);
     }
 
-    fn populate_install_bundled_popover(
-        self: &Rc<Self>,
-        popover: &gtk::Popover,
-        content: &gtk::Box,
-    ) {
-        while let Some(child) = content.first_child() {
-            content.remove(&child);
-        }
+    fn populate_install_bundled_popover(self: &Rc<Self>, popover: &gtk::Popover) {
         let missing = scripts::missing_bundled_scripts(&scripts::scripts_directory());
         if missing.is_empty() {
             self.install_bundled_button.set_visible(false);
+            popover.set_child(gtk::Widget::NONE);
             popover.popdown();
             return;
         }
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
 
         for bundled in &missing {
             let button = gtk::Button::new();
@@ -2080,6 +2073,9 @@ impl DialogState {
             });
             content.append(&all_btn);
         }
+
+        crate::ui::clear_initial_popover_prelight(&content);
+        popover.set_child(Some(&content));
     }
 
     fn install_missing_bundled_script(self: &Rc<Self>, bundled: &'static scripts::BundledScript) {
@@ -2533,33 +2529,25 @@ impl DialogState {
             });
             (choice, label)
         };
-        let delete_only_label = add_armed_action(0, "Delete script", |this, path| {
-            this.trash_script(path, None)
-        })
-        .1;
-        let delete_all = add_armed_action(1, "Delete script and presets", |this, path| {
-            let key = script_state::canonical_script_key(path);
-            this.trash_script(path, Some(&key));
-        })
-        .0;
-
-        let weak = Rc::downgrade(self);
-        let path = path.to_path_buf();
-        popover.connect_show(move |_| {
-            if let Some((_, previous)) = armed.borrow_mut().take() {
-                previous.remove_css_class("error");
-            }
-            let key = script_state::canonical_script_key(&path);
-            let has_presets = weak
-                .upgrade()
-                .is_some_and(|this| this.saved_state.borrow().presets_for(&key).is_some());
-            delete_all.set_visible(has_presets);
-            delete_only_label.set_label(if has_presets {
+        let key = script_state::canonical_script_key(path);
+        let has_presets = self.saved_state.borrow().presets_for(&key).is_some();
+        add_armed_action(
+            0,
+            if has_presets {
                 "Delete script only"
             } else {
                 "Delete script"
+            },
+            |this, path| this.trash_script(path, None),
+        );
+        if has_presets {
+            add_armed_action(1, "Delete script and presets", |this, path| {
+                let key = script_state::canonical_script_key(path);
+                this.trash_script(path, Some(&key));
             });
-        });
+        }
+
+        crate::ui::clear_initial_popover_prelight(&content);
         popover.set_child(Some(&content));
         popover
     }
