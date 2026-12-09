@@ -13,11 +13,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   menu with an inline **Max Width** row (session-remembered positive width,
   applied on click or Enter) and **Unwrap** for undoable plain-text paragraph
   hard-wrapping and unwrapping across the selected lines or whole document.
-- Added `Alt+F` in editable editor tabs to open a standalone **Format** menu at
-  the caret (listing **Edit Indentation**, **Trim Whitespace**, **Change Case**,
-  and **Wrap Lines** directly without the `< Format` back row), and advertised
-  `Alt+F` on the `< Format` submenu header row in the regular editor context
-  menu.
+- Added `Alt+I` and `Alt+F` in editable editor tabs to open standalone
+  **Insert** and **Format** menus at the caret (listing their items directly
+  without the `< Insert` / `< Format` back row), advertised those shortcuts on
+  the `< Insert` and `< Format` submenu header rows in the regular editor
+  context menu, and disabled the **Insert** submenu heading in read-only mode
+  to match **Format**.
 
 ### Changed
 

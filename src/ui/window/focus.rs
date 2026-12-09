@@ -25,12 +25,13 @@ impl AppWindow {
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The submenu actions only control their headings' sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 29] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 30] = [
             "copy-file-name",
             "copy-full-path",
             "copy-tab-file-name",
             "copy-tab-full-path",
             "close-other-saved-tabs",
+            "insert-menu",
             "format-menu",
             "trim-whitespace-menu",
             "change-case-menu",
@@ -290,16 +291,16 @@ impl AppWindow {
         }
     }
 
-    /// Connect the editor's custom context menu and standalone Format menu
-    /// (`Alt+F`) for activation, dynamic action state updates, and focus
-    /// restoration.
+    /// Connect the editor's custom context menu and standalone Insert (`Alt+I`)
+    /// / Format (`Alt+F`) menus for activation, dynamic action state updates,
+    /// and focus restoration.
     pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
         tab.editor_context_menu.connect_show(move |_| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_context_menu_actions();
-                super::menus::decorate_format_submenu_header(&tab.editor_context_menu);
+                super::menus::decorate_context_submenu_headers(&tab.editor_context_menu);
             }
             if let Some(this) = weak.upgrade() {
                 this.update_context_menu_actions();
@@ -309,6 +310,22 @@ impl AppWindow {
         Self::connect_popover_focus(
             this,
             tab.editor_context_menu.upcast_ref(),
+            this.focus_action_chosen.clone(),
+        );
+
+        let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
+        tab.editor_insert_menu.connect_show(move |_| {
+            if let Some(tab) = weak_tab.upgrade() {
+                tab.sync_context_menu_actions();
+            }
+            if let Some(this) = weak.upgrade() {
+                this.update_context_menu_actions();
+            }
+        });
+        Self::connect_popover_focus(
+            this,
+            tab.editor_insert_menu.upcast_ref(),
             this.focus_action_chosen.clone(),
         );
 
@@ -343,15 +360,20 @@ impl AppWindow {
         });
         tab.editor_view.add_controller(right_click);
 
-        let format_shortcut = gtk::EventControllerKey::new();
-        format_shortcut.set_name(Some("based-format-menu-shortcut"));
-        format_shortcut.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let submenu_shortcuts = gtk::EventControllerKey::new();
+        submenu_shortcuts.set_name(Some("based-format-menu-shortcut"));
+        submenu_shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
-        format_shortcut.connect_key_pressed(move |_, key, _, state| {
+        submenu_shortcuts.connect_key_pressed(move |_, key, _, state| {
             use gtk::gdk::{Key, ModifierType};
             let mods = state & gtk::accelerator_get_default_mod_mask();
-            if !matches!(key, Key::f | Key::F) || mods != ModifierType::ALT_MASK {
+            if mods != ModifierType::ALT_MASK {
+                return glib::Propagation::Proceed;
+            }
+            let open_insert = matches!(key, Key::i | Key::I);
+            let open_format = matches!(key, Key::f | Key::F);
+            if !open_insert && !open_format {
                 return glib::Propagation::Proceed;
             }
             let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
@@ -366,10 +388,14 @@ impl AppWindow {
                 return glib::Propagation::Proceed;
             }
             this.clear_alt_held_ui();
-            tab.popup_format_menu();
+            if open_insert {
+                tab.popup_insert_menu();
+            } else {
+                tab.popup_format_menu();
+            }
             glib::Propagation::Stop
         });
-        tab.editor_view.add_controller(format_shortcut);
+        tab.editor_view.add_controller(submenu_shortcuts);
     }
 
     /// Restore previous (or active content) focus when `popover` closes,

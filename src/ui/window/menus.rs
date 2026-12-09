@@ -700,39 +700,56 @@ pub(super) fn build_format_menu(multiline_selection: bool) -> gio::Menu {
     format
 }
 
-/// Advertise the `Alt+F` shortcut on the editor context menu's `< Format`
-/// submenu back row (rather than on the top-level `Format >` trigger) and
-/// nudge `Format` slightly right to balance the trailing `Alt+F` label.
-pub(super) fn decorate_format_submenu_header(popover: &gtk::PopoverMenu) {
-    fn walk(widget: &gtk::Widget) -> bool {
+/// Standalone Insert menu containing the five insert actions without a
+/// top-level `< Insert` back row (opened via `Alt+I`).
+pub(super) fn build_insert_menu() -> gio::Menu {
+    let insert = gio::Menu::new();
+    let emoji = gio::MenuItem::new(Some("Emoji"), Some("ctx.insert-emoji"));
+    emoji.set_attribute_value("accel", Some(&"<Control>period".to_variant()));
+    insert.append_item(&emoji);
+    insert.append(Some("Symbol…"), Some("win.insert-symbol"));
+    insert.append(Some("File Path…"), Some("win.insert-path"));
+    insert.append(Some("Folder Path…"), Some("win.insert-folder-path"));
+    insert.append(Some("Text from File…"), Some("win.insert-file"));
+    insert
+}
+
+/// Advertise `Alt+I` and `Alt+F` on the editor context menu's `< Insert` and
+/// `< Format` submenu back rows (rather than on the top-level triggers) and
+/// nudge their labels slightly right to balance the trailing shortcut text.
+pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
+    fn walk(widget: &gtk::Widget) {
         if widget.css_name() == "modelbutton"
             && widget.find_property("menu-name").is_some()
             && widget.property::<Option<String>>("menu-name").as_deref() == Some("main")
             && widget.find_property("text").is_some()
-            && widget.property::<Option<String>>("text").as_deref() == Some("Format")
             && widget.find_property("accel").is_some()
         {
-            if widget.property::<Option<String>>("accel").as_deref() != Some("<Alt>f") {
-                widget.set_property("accel", "<Alt>f");
-            }
-            let mut child = widget.first_child();
-            while let Some(next) = child {
-                child = next.next_sibling();
-                if next.css_name() == "label" {
-                    next.set_margin_start(16);
-                    break;
+            let accel = match widget.property::<Option<String>>("text").as_deref() {
+                Some("Insert") => Some("<Alt>i"),
+                Some("Format") => Some("<Alt>f"),
+                _ => None,
+            };
+            if let Some(accel) = accel {
+                if widget.property::<Option<String>>("accel").as_deref() != Some(accel) {
+                    widget.set_property("accel", accel);
                 }
+                let mut child = widget.first_child();
+                while let Some(next) = child {
+                    child = next.next_sibling();
+                    if next.css_name() == "label" {
+                        next.set_margin_start(16);
+                        break;
+                    }
+                }
+                return;
             }
-            return true;
         }
         let mut child = widget.first_child();
         while let Some(next) = child {
             child = next.next_sibling();
-            if walk(&next) {
-                return true;
-            }
+            walk(&next);
         }
-        false
     }
 
     if let Some(child) = popover.child() {
@@ -764,17 +781,13 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     let selection = gio::Menu::new();
     append_with_accel(&selection, "Select All", "ctx.select-all", "<Control>a");
 
-    let insert = gio::Menu::new();
-    append_with_accel(&insert, "Emoji", "ctx.insert-emoji", "<Control>period");
-    insert.append(Some("Symbol…"), Some("win.insert-symbol"));
-    insert.append(Some("File Path…"), Some("win.insert-path"));
-    insert.append(Some("Folder Path…"), Some("win.insert-folder-path"));
-    insert.append(Some("Text from File…"), Some("win.insert-file"));
-
+    let insert = build_insert_menu();
     let format = build_format_menu(multiline_selection);
 
     let tools = gio::Menu::new();
-    tools.append_submenu(Some("Insert"), &insert);
+    let insert_item = gio::MenuItem::new_submenu(Some("Insert"), &insert);
+    insert_item.set_action_and_target_value(Some("win.insert-menu"), None);
+    tools.append_item(&insert_item);
     let format_item = gio::MenuItem::new_submenu(Some("Format"), &format);
     format_item.set_action_and_target_value(Some("win.format-menu"), None);
     tools.append_item(&format_item);
@@ -921,6 +934,10 @@ mod tests {
         assert_eq!(
             attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Insert")
+        );
+        assert_eq!(
+            attribute(&edit_section, 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.insert-menu")
         );
         let insert = edit_section.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(insert.n_items(), 5);
@@ -1108,6 +1125,26 @@ mod tests {
         assert_eq!(
             attribute(&wrap_lines, 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
             Some("win.unwrap-lines")
+        );
+
+        let standalone_insert = build_insert_menu();
+        assert_eq!(standalone_insert.n_items(), 5);
+        assert_eq!(
+            attribute(standalone_insert.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Emoji")
+        );
+        assert_eq!(
+            attribute(
+                standalone_insert.upcast_ref(),
+                0,
+                gio::MENU_ATTRIBUTE_ACTION
+            )
+            .as_deref(),
+            Some("ctx.insert-emoji")
+        );
+        assert_eq!(
+            attribute(standalone_insert.upcast_ref(), 4, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Text from File…")
         );
 
         let standalone = build_format_menu(false);

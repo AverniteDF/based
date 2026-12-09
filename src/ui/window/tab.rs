@@ -100,6 +100,8 @@ pub(super) struct DocumentTab {
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
     pub(super) wrap_width_row: menus::WrapWidthRow,
+    /// Standalone Insert menu parented to `editor_page` (`Alt+I`).
+    pub(super) editor_insert_menu: gtk::PopoverMenu,
     /// Standalone Format menu parented to `editor_page` (`Alt+F`).
     pub(super) editor_format_menu: gtk::PopoverMenu,
     pub(super) format_wrap_width_row: menus::WrapWidthRow,
@@ -210,7 +212,7 @@ impl DocumentTab {
             gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
         let wrap_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_context_menu.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-        menus::decorate_format_submenu_header(&editor_context_menu);
+        menus::decorate_context_submenu_headers(&editor_context_menu);
         editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
         editor_context_menu.set_has_arrow(false);
         editor_context_menu.set_halign(gtk::Align::Start);
@@ -218,6 +220,16 @@ impl DocumentTab {
         crate::ui::install_popover_menu_navigation(
             &editor_context_menu,
             Some("based-editor-menu-keys"),
+        );
+
+        let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_insert_menu()));
+        editor_insert_menu.insert_action_group("ctx", Some(&editor_context_actions));
+        editor_insert_menu.set_has_arrow(false);
+        editor_insert_menu.set_halign(gtk::Align::Start);
+        editor_insert_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_insert_menu,
+            Some("based-insert-menu-keys"),
         );
 
         let editor_format_menu =
@@ -234,10 +246,14 @@ impl DocumentTab {
         );
         {
             let context_popover = editor_context_menu.clone();
+            let insert_popover = editor_insert_menu.clone();
             let format_popover = editor_format_menu.clone();
             editor_page.connect_destroy(move |_| {
                 if context_popover.parent().is_some() {
                     context_popover.unparent();
+                }
+                if insert_popover.parent().is_some() {
+                    insert_popover.unparent();
                 }
                 if format_popover.parent().is_some() {
                     format_popover.unparent();
@@ -265,6 +281,7 @@ impl DocumentTab {
             _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
             wrap_width_row,
+            editor_insert_menu,
             editor_format_menu,
             format_wrap_width_row,
             editor_context_actions,
@@ -567,7 +584,7 @@ impl DocumentTab {
                 .set_menu_model(Some(&menus::build_context_menu(multiline)));
             self.editor_context_menu
                 .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-            menus::decorate_format_submenu_header(&self.editor_context_menu);
+            menus::decorate_context_submenu_headers(&self.editor_context_menu);
         }
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
@@ -648,6 +665,14 @@ impl DocumentTab {
         let rect = self.editor_menu_anchor_rect(at);
         self.editor_context_menu.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.editor_context_menu, None);
+    }
+
+    /// Open the standalone Insert menu (`Alt+I`) at the current caret location.
+    pub(super) fn popup_insert_menu(&self) {
+        self.sync_context_menu_actions();
+        let rect = self.editor_menu_anchor_rect(None);
+        self.editor_insert_menu.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.editor_insert_menu, None);
     }
 
     /// Open the standalone Format menu (`Alt+F`) at the current caret location.

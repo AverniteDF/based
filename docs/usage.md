@@ -315,8 +315,13 @@ notes for details and workarounds.
 - In the Rename or Move dialog, **...** (to the right of the input field) opens a file browser (starting in the
   file's folder) to pick the new folder and name; the chosen path is filled into
   the field and nothing happens until you press **Rename**.
-- **Insert** (right-click menu) groups **Emoji**, **Symbol…**, **File Path…**,
-  **Folder Path…**, and **Text from File…**:
+- **Insert** (**Alt+I** in an editable editor tab, or the right-click menu's
+  **Insert** submenu — whose `< Insert` header row advertises **Alt+I**) groups
+  **Emoji**, **Symbol…**, **File Path…**, **Folder Path…**, and **Text from
+  File…**. Pressing **Alt+I** opens a standalone popover at the caret with just
+  those five items (clearing any Alt-held overlays and returning focus to the
+  editor when closed); it is unavailable in read-only documents, Diff Mode,
+  Markdown Preview, or when focus is outside the editor.
   - **Emoji** opens GTK's emoji chooser at the cursor.
   - **Symbol…** (**Alt+.**) opens a paged 4×4 symbol picker with a category
     dropdown (**Common**, **Punctuation & Quotes**, **Arrows**, **Math &

@@ -174,6 +174,7 @@ impl AppWindow {
         add_action(window, this, "unwrap-lines", |this| this.unwrap_lines());
         // Sensitivity-only actions for submenu headings.
         add_action(window, this, "wrap-lines-menu", |_| {});
+        add_action(window, this, "insert-menu", |_| {});
         add_action(window, this, "format-menu", |_| {});
 
         add_action(window, this, "insert-symbol", |this| {
@@ -391,6 +392,7 @@ impl AppWindow {
             "change-case-menu",
             "unwrap-lines",
             "wrap-lines-menu",
+            "insert-menu",
             "format-menu",
             "insert-symbol",
             "insert-path",
@@ -761,6 +763,7 @@ impl AppWindow {
             ("change-case-menu", can_change_case),
             ("unwrap-lines", can_change_case),
             ("wrap-lines-menu", can_change_case),
+            ("insert-menu", editable),
             ("format-menu", editable),
         ] {
             self.set_action_enabled(name, enabled);

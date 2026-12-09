@@ -2173,13 +2173,19 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
 
     // Pressing Right on a submenu row opens it; pressing Left on its topmost
     // back row closes the submenu and returns focus to that submenu row.
+    // The `< Insert` back row advertises Alt+I while `Insert >` does not.
     let insert_row = context_menu_model_button(context.upcast_ref(), "Insert").unwrap();
+    assert_eq!(insert_row.property::<Option<String>>("accel"), None);
     insert_row.grab_focus();
     assert!(insert_row.is_focus());
     assert!(press_editor_key(gdk::Key::Right));
     let sub_items = crate::ui::enabled_popover_menu_items(&context);
     assert!(sub_items.len() >= 2);
     assert!(sub_items[0].is_focus());
+    assert_eq!(
+        sub_items[0].property::<Option<String>>("accel").as_deref(),
+        Some("<Alt>i")
+    );
     assert!(press_editor_key(gdk::Key::Right));
     assert!(sub_items[1].is_focus());
     assert!(press_editor_key(gdk::Key::Left));
@@ -2277,16 +2283,65 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(!editor_focused());
     wait_for(editor_focused);
 
-    // Alt+F is ignored in read-only mode and when focus is outside the editor.
+    // Alt+I opens the standalone Insert menu (without `< Insert`) anchored at
+    // the caret, clears Alt-held UI, focuses Emoji, and restores editor focus.
+    let press_alt_i = || {
+        format_shortcut.emit_by_name::<bool>(
+            "key-pressed",
+            &[&gdk::Key::i, &0u32, &gdk::ModifierType::ALT_MASK],
+        )
+    };
+    window.alt_keys.set((true, false));
+    tab.status.set_alt_held(true);
+    assert!(press_alt_i());
+    wait_for(|| tab.editor_insert_menu.is_mapped());
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(tab.editor_insert_menu.has_css_class("based-menu-popover"));
+    assert!(window.window.gets_focus_visible());
+    let standalone_insert_items = crate::ui::enabled_popover_menu_items(&tab.editor_insert_menu);
+    let standalone_insert_labels: Vec<Option<String>> = standalone_insert_items
+        .iter()
+        .map(|w| w.property::<Option<String>>("text"))
+        .collect();
+    assert!(!standalone_insert_labels.contains(&Some("Insert".to_string())));
+    assert_eq!(
+        standalone_insert_labels.first().and_then(|s| s.as_deref()),
+        Some("Emoji")
+    );
+    assert!(standalone_insert_items[0].is_focus());
+    tab.editor_insert_menu.popdown();
+    window.open_button.grab_focus();
+    assert!(!editor_focused());
+    wait_for(editor_focused);
+
+    // Alt+I and Alt+F are ignored in read-only mode (where `win.insert-menu`
+    // and `win.format-menu` are also disabled) and when focus is outside the
+    // editor.
     window.set_read_only(true);
+    assert!(
+        !window
+            .lookup_simple_action("insert-menu")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(
+        !window
+            .lookup_simple_action("format-menu")
+            .unwrap()
+            .is_enabled()
+    );
+    assert!(!press_alt_i());
     assert!(!press_alt_f());
     while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(!tab.editor_insert_menu.is_mapped());
     assert!(!tab.editor_format_menu.is_mapped());
     window.set_read_only(false);
     window.open_button.grab_focus();
     assert!(!editor_focused());
+    assert!(!press_alt_i());
     assert!(!press_alt_f());
     while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(!tab.editor_insert_menu.is_mapped());
     assert!(!tab.editor_format_menu.is_mapped());
     tab.editor_view.grab_focus();
     wait_for(editor_focused);
