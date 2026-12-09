@@ -15,8 +15,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   hard-wrapping and unwrapping across the selected lines or whole document.
 - Added `Alt+I` and `Alt+F` in editable editor tabs to open standalone
   **Insert** and **Format** menus at the caret (listing their items directly
-  without the `< Insert` / `< Format` back row), and disabled the **Insert**
-  submenu heading in read-only mode to match **Format**.
+  without the `< Insert` / `< Format` back row), showed `Alt+I` / `Alt+F` hint
+  pills beside `Insert` and `Format` on the regular context menu's submenu
+  header rows, and disabled the **Insert** submenu heading in read-only mode to
+  match **Format**.
 
 ### Changed
 

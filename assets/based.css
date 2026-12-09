@@ -112,6 +112,18 @@ popover.based-menu-popover modelbutton:focus-visible {
     outline-offset: -2px;
 }
 
+popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill {
+    font-size: 0.78em;
+    font-weight: normal;
+    padding: 1px 6px;
+    margin-left: 12px;
+    margin-right: 0;
+    border-radius: 999px;
+    border: 1px solid alpha(currentColor, 0.3);
+    background-color: alpha(currentColor, 0.07);
+    opacity: 0.8;
+}
+
 .status-bar .baseline-diff {
     font-size: 0.85em;
     padding: 0 1px;

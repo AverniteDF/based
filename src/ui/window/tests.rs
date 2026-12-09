@@ -2173,6 +2173,18 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
 
     // Pressing Right on a submenu row opens it; pressing Left on its topmost
     // back row closes the submenu and returns focus to that submenu row.
+    // The `< Insert` and `< Format` back rows append styled Alt+I / Alt+F hint
+    // pills beside their titles.
+    let find_hint_pill = |row: &gtk::Widget| -> Option<gtk::Label> {
+        let mut child = row.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if next.has_css_class("based-submenu-hint-pill") {
+                return next.downcast::<gtk::Label>().ok();
+            }
+        }
+        None
+    };
     let insert_row = context_menu_model_button(context.upcast_ref(), "Insert").unwrap();
     insert_row.grab_focus();
     assert!(insert_row.is_focus());
@@ -2180,6 +2192,12 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     let sub_items = crate::ui::enabled_popover_menu_items(&context);
     assert!(sub_items.len() >= 2);
     assert!(sub_items[0].is_focus());
+    assert_eq!(
+        find_hint_pill(&sub_items[0])
+            .map(|l| l.text().to_string())
+            .as_deref(),
+        Some("Alt+I")
+    );
     assert!(press_editor_key(gdk::Key::Right));
     assert!(sub_items[1].is_focus());
     assert!(press_editor_key(gdk::Key::Left));
@@ -2187,6 +2205,18 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Snaps
     assert!(press_editor_key(gdk::Key::Left));
     assert!(insert_row.is_focus());
     assert!(window.window.gets_focus_visible());
+    let format_row = context_menu_model_button(context.upcast_ref(), "Format").unwrap();
+    format_row.grab_focus();
+    assert!(press_editor_key(gdk::Key::Right));
+    let format_sub_items = crate::ui::enabled_popover_menu_items(&context);
+    assert_eq!(
+        find_hint_pill(&format_sub_items[0])
+            .map(|l| l.text().to_string())
+            .as_deref(),
+        Some("Alt+F")
+    );
+    assert!(press_editor_key(gdk::Key::Left));
+    assert!(format_row.is_focus());
     context.popdown();
     // Keep focus outside the editor until the deferred restoration runs, as a
     // click-away leaves it. Without the hook it would stay on this button.

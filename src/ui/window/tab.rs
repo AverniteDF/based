@@ -212,6 +212,7 @@ impl DocumentTab {
             gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
         let wrap_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
         editor_context_menu.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        menus::decorate_context_submenu_headers(&editor_context_menu);
         editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
         editor_context_menu.set_has_arrow(false);
         editor_context_menu.set_halign(gtk::Align::Start);
@@ -583,6 +584,7 @@ impl DocumentTab {
                 .set_menu_model(Some(&menus::build_context_menu(multiline)));
             self.editor_context_menu
                 .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&self.editor_context_menu);
         }
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();

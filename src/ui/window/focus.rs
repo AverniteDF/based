@@ -300,6 +300,7 @@ impl AppWindow {
         tab.editor_context_menu.connect_show(move |_| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_context_menu_actions();
+                super::menus::decorate_context_submenu_headers(&tab.editor_context_menu);
             }
             if let Some(this) = weak.upgrade() {
                 this.update_context_menu_actions();
