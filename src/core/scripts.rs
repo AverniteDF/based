@@ -51,6 +51,10 @@ pub const BUNDLED_SCRIPTS: &[BundledScript] = &[
     },
 ];
 
+/// Bundled scripting guide embedded in the binary so bundled presets referencing
+/// `@DOCS_DIR@/scripts.md` can ensure it exists even without running `install.sh`.
+pub const BUNDLED_SCRIPTS_DOC: &str = include_str!("../../docs/scripts.md");
+
 /// Metadata blocks are read from the top of the script file, bounded so large
 /// scripts do not waste I/O during discovery.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -64,6 +68,26 @@ const END_MARKER: &str = "--- end-based-script ---";
 /// Default user scripts directory (`$XDG_DATA_HOME/based/scripts`).
 pub fn scripts_directory() -> PathBuf {
     data_home().join("based/scripts")
+}
+
+/// Default user docs directory (`$XDG_DATA_HOME/based/docs`).
+pub fn docs_directory() -> PathBuf {
+    data_home().join("based/docs")
+}
+
+/// Ensure `$XDG_DATA_HOME/based/docs/scripts.md` exists on disk without
+/// overwriting an existing file.
+pub fn ensure_bundled_scripts_doc(docs_dir: &Path) -> io::Result<PathBuf> {
+    let destination = docs_dir.join("scripts.md");
+    if fs::symlink_metadata(&destination).is_ok() {
+        return Ok(destination);
+    }
+    fs::create_dir_all(docs_dir)?;
+    match write_bytes_atomic(&destination, BUNDLED_SCRIPTS_DOC.as_bytes(), 0o644, false) {
+        Ok(()) => Ok(destination),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(destination),
+        Err(err) => Err(err),
+    }
 }
 
 /// Whether this path is an entry in the installed scripts directory.

@@ -1239,14 +1239,20 @@ and selects it. Dependencies must be copied separately. If the filename is
 already taken, Based asks for a different
 name. **Reinstall script** appears for an installed script whose filename
 matches a bundled script and whose contents differ from the bundled copy; after
-confirmation, it atomically replaces the file with the bundled version. **Make
+confirmation, it atomically replaces the file with the bundled version.
+**Reinstall presets** appears for an installed bundled script whenever any of
+its bundled presets is missing or differs from the bundled copy; it installs
+missing bundled presets immediately and asks for confirmation before overwriting
+each modified bundled preset (preserving any pinned state and ensuring
+`$XDG_DATA_HOME/based/docs/scripts.md` exists when referenced). **Make
 executable** appears for non-executable scripts and changes the selected file's
 permissions without running it.
 
 When one or more bundled scripts are missing from the Based scripts folder, an
 **Install** menu button appears beside **Browse…** in the header bar listing
 each missing bundled script (plus **Install all missing** when multiple scripts
-are missing).
+are missing). Installing a bundled script also seeds any missing bundled presets
+for that script without overwriting existing presets of the same name.
 
 The last-selected script, each script's parameter drafts, any overridden
 sandbox mode, and the chosen writable folder are saved automatically when

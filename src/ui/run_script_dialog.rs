@@ -8,7 +8,7 @@ mod launch;
 pub(super) use launch::run as run_for_smoke;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -24,7 +24,7 @@ use gtk::{gio, glib};
 use crate::core::explorer;
 use crate::core::recent::RecentDocuments;
 use crate::core::script_state::{
-    self, SavedFieldValue, ScriptDialogState, ScriptParams, ScriptStateStore,
+    self, ResolvedBundledPreset, SavedFieldValue, ScriptDialogState, ScriptParams, ScriptStateStore,
 };
 #[cfg(test)]
 use crate::core::scripts::FieldValue;
@@ -2081,6 +2081,7 @@ impl DialogState {
         match scripts::install_bundled_script(bundled, &directory) {
             Ok(destination) => {
                 self.capture_current_script_state();
+                self.seed_missing_bundled_presets_for_paths(std::slice::from_ref(&destination));
                 let select_idx = self.upsert_installed_scripts(&[destination]);
                 self.rebuild_sidebar(select_idx);
                 (self.on_pins_changed)();
@@ -2111,6 +2112,7 @@ impl DialogState {
         if !installed.is_empty() {
             let count = installed.len();
             self.capture_current_script_state();
+            self.seed_missing_bundled_presets_for_paths(&installed);
             let select_idx = self.upsert_installed_scripts(&installed);
             self.rebuild_sidebar(select_idx);
             (self.on_pins_changed)();
@@ -2127,6 +2129,176 @@ impl DialogState {
                 &format!("Could not install script: {err}"),
             ));
         }
+    }
+
+    fn seed_missing_bundled_presets_for_paths(&self, paths: &[PathBuf]) {
+        let scripts_dir = scripts::scripts_directory();
+        let docs_dir = scripts::docs_directory();
+        let needs_docs = paths.iter().any(|path| {
+            script_state::diff_bundled_presets(
+                &self.saved_state.borrow(),
+                path,
+                &scripts_dir,
+                &docs_dir,
+            )
+            .missing
+            .iter()
+            .any(|preset| preset.uses_docs_dir)
+        });
+        if needs_docs && let Err(err) = scripts::ensure_bundled_scripts_doc(&docs_dir) {
+            self.toasts.add_toast(toast::new(
+                ToastKind::Warning,
+                &format!("Could not install scripting guide: {err}"),
+            ));
+        }
+
+        let mut state = self.saved_state.borrow().clone();
+        let mut added = 0usize;
+        let mut first_err: Option<&'static str> = None;
+        for path in paths {
+            let diff = script_state::diff_bundled_presets(&state, path, &scripts_dir, &docs_dir);
+            if diff.missing.is_empty() {
+                continue;
+            }
+            let key = script_state::canonical_script_key(path);
+            for preset in diff.missing {
+                match state.save_preset(key.clone(), &preset.name, preset.params) {
+                    Ok(_) => added += 1,
+                    Err(err) if first_err.is_none() => first_err = Some(err),
+                    Err(_) => {}
+                }
+            }
+        }
+        if added > 0 {
+            self.commit_preset_state(state);
+        }
+        if let Some(err) = first_err {
+            let t = toast::new(ToastKind::Warning, err);
+            t.set_timeout(3);
+            self.toasts.add_toast(t);
+        }
+    }
+
+    fn reinstall_presets(self: &Rc<Self>, path: &Path) {
+        let scripts_dir = scripts::scripts_directory();
+        let docs_dir = scripts::docs_directory();
+        let mut diff = script_state::diff_bundled_presets(
+            &self.saved_state.borrow(),
+            path,
+            &scripts_dir,
+            &docs_dir,
+        );
+        if diff.is_empty() {
+            return;
+        }
+        let needs_docs = diff
+            .missing
+            .iter()
+            .chain(diff.modified.iter())
+            .any(|preset| preset.uses_docs_dir);
+        if needs_docs {
+            if let Err(err) = scripts::ensure_bundled_scripts_doc(&docs_dir) {
+                self.toasts.add_toast(toast::new(
+                    ToastKind::Error,
+                    &format!("Could not install scripting guide: {err}"),
+                ));
+                return;
+            }
+            diff = script_state::diff_bundled_presets(
+                &self.saved_state.borrow(),
+                path,
+                &scripts_dir,
+                &docs_dir,
+            );
+        }
+
+        let key = script_state::canonical_script_key(path);
+        let mut restored_names = Vec::new();
+        if !diff.missing.is_empty() {
+            let mut state = self.saved_state.borrow().clone();
+            let mut first_err: Option<&'static str> = None;
+            for preset in diff.missing {
+                match state.save_preset(key.clone(), &preset.name, preset.params) {
+                    Ok(_) => restored_names.push(preset.name),
+                    Err(err) if first_err.is_none() => first_err = Some(err),
+                    Err(_) => {}
+                }
+            }
+            if !restored_names.is_empty() {
+                if !self.commit_preset_state(state) {
+                    return;
+                }
+                self.refresh_presets_button_label();
+                (self.on_pins_changed)();
+            }
+            if let Some(err) = first_err {
+                let t = toast::new(ToastKind::Warning, err);
+                t.set_timeout(3);
+                self.toasts.add_toast(t);
+            }
+        }
+
+        self.confirm_reinstall_modified_presets(key, VecDeque::from(diff.modified), restored_names);
+    }
+
+    fn confirm_reinstall_modified_presets(
+        self: &Rc<Self>,
+        key: PathBuf,
+        mut remaining: VecDeque<ResolvedBundledPreset>,
+        restored_names: Vec<String>,
+    ) {
+        let Some(preset) = remaining.pop_front() else {
+            if !restored_names.is_empty() {
+                let msg = if restored_names.len() == 1 {
+                    format!("Reinstalled preset \"{}\"", restored_names[0])
+                } else {
+                    format!("Reinstalled {} presets", restored_names.len())
+                };
+                self.toasts.add_toast(toast::new(ToastKind::Success, &msg));
+            }
+            return;
+        };
+
+        let body = format!(
+            "<b>“{}”</b>\n\nThis preset has been modified. Overwrite it with the bundled copy?",
+            glib::markup_escape_text(&preset.name),
+        );
+        let dialog = dialogs::build(
+            "Overwrite Preset?",
+            &body,
+            &[
+                Response::new("skip", "Skip"),
+                Response::destructive("overwrite", "Overwrite"),
+            ],
+            "skip",
+            "skip",
+        );
+        dialog.set_body_use_markup(true);
+        let weak = Rc::downgrade(self);
+        dialogs::choose(&dialog, &self.dialog, move |response| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let mut restored_names = restored_names;
+            if response == "overwrite" {
+                let mut state = this.saved_state.borrow().clone();
+                match state.save_preset(key.clone(), &preset.name, preset.params) {
+                    Ok(_) => {
+                        if this.commit_preset_state(state) {
+                            restored_names.push(preset.name);
+                            this.refresh_presets_button_label();
+                            (this.on_pins_changed)();
+                        }
+                    }
+                    Err(err) => {
+                        let t = toast::new(ToastKind::Warning, err);
+                        t.set_timeout(3);
+                        this.toasts.add_toast(t);
+                    }
+                }
+            }
+            this.confirm_reinstall_modified_presets(key, remaining, restored_names);
+        });
     }
 
     fn upsert_installed_scripts(&self, paths: &[PathBuf]) -> Option<usize> {
@@ -2293,10 +2465,23 @@ impl DialogState {
             (this.on_open_script)(path);
         });
         let directory = scripts::scripts_directory();
+        let docs_dir = scripts::docs_directory();
         if !scripts::is_installed(path, &directory) {
             add_action("Install script", Self::install_script);
-        } else if scripts::differs_from_bundled(path, &directory).is_some() {
-            add_action("Reinstall script", Self::confirm_reinstall_script);
+        } else {
+            if scripts::differs_from_bundled(path, &directory).is_some() {
+                add_action("Reinstall script", Self::confirm_reinstall_script);
+            }
+            if !script_state::diff_bundled_presets(
+                &self.saved_state.borrow(),
+                path,
+                &directory,
+                &docs_dir,
+            )
+            .is_empty()
+            {
+                add_action("Reinstall presets", Self::reinstall_presets);
+            }
         }
         if self
             .scripts
@@ -5126,14 +5311,14 @@ impl DialogState {
                     return false;
                 }
                 self.refresh_presets_button_label();
-                let msg = if replaced {
-                    format!("Updated preset \"{display_name}\"")
-                } else {
-                    format!("Saved preset \"{display_name}\"")
-                };
-                let t = toast::new(ToastKind::Success, &msg);
-                t.set_timeout(2);
-                self.toasts.add_toast(t);
+                if !replaced {
+                    let t = toast::new(
+                        ToastKind::Success,
+                        &format!("Saved preset \"{display_name}\""),
+                    );
+                    t.set_timeout(2);
+                    self.toasts.add_toast(t);
+                }
                 true
             }
             Err(err) => {

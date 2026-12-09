@@ -23,6 +23,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `Alt+Del`, `Alt+C`, and `Alt+Enter` hint pills on the corresponding submenu
   header rows, and disabled the **Insert** submenu heading in read-only mode to
   match **Format**.
+- Added **Reinstall presets** to the Run Script sidebar context menu for
+  installed bundled scripts with missing or modified bundled presets (restoring
+  missing presets immediately and confirming before overwriting each modified
+  one), and updated the Run Script header **Install** menu to seed missing
+  bundled presets (and `$XDG_DATA_HOME/based/docs/scripts.md` when referenced)
+  when installing a bundled script.
 
 ### Changed
 

@@ -5,12 +5,13 @@
 //! is read at startup; state is loaded when the Run Script dialog opens and
 //! written atomically only when changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::fsutil::{ReadError, atomic_write, data_home, read_utf8_limited};
-use super::scripts::SandboxDefault;
+use super::scripts::{self, FieldSpec, FieldType, SandboxDefault, ScriptMetadata};
 
 /// Refuse unexpectedly large state files.
 const MAX_STATE_BYTES: u64 = 1024 * 1024;
@@ -683,6 +684,261 @@ pub fn render(state: &ScriptDialogState) -> String {
     out
 }
 
+/// A bundled example preset embedded in the binary so it can be seeded when
+/// installing a bundled script or restored via Run Script's context menu.
+#[derive(Clone, Copy, Debug)]
+pub struct BundledPreset {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub filename: &'static str,
+    pub contents: &'static str,
+}
+
+pub const BUNDLED_PRESETS: &[BundledPreset] = &[
+    BundledPreset {
+        filename: "create-a-based-script.preset",
+        contents: include_str!("../../examples/presets/create-a-based-script.preset"),
+    },
+    BundledPreset {
+        filename: "greenfield-project-development.preset",
+        contents: include_str!("../../examples/presets/greenfield-project-development.preset"),
+    },
+];
+
+/// A bundled preset parsed and resolved for the active scripts and docs directories.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedBundledPreset {
+    pub script_filename: String,
+    pub name: String,
+    pub params: ScriptParams,
+    pub uses_docs_dir: bool,
+}
+
+/// Missing and modified bundled presets for an installed bundled script.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundledPresetDiff {
+    pub missing: Vec<ResolvedBundledPreset>,
+    pub modified: Vec<ResolvedBundledPreset>,
+}
+
+impl BundledPresetDiff {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.modified.is_empty()
+    }
+}
+
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+    {
+        return canonicalize_best_effort(parent).join(name);
+    }
+    path.to_path_buf()
+}
+
+/// Parse an embedded `.preset` file into a [`ResolvedBundledPreset`].
+pub fn parse_bundled_preset(
+    preset: &BundledPreset,
+    scripts_dir: &Path,
+    docs_dir: &Path,
+) -> Option<ResolvedBundledPreset> {
+    let scripts_dir_real = canonicalize_best_effort(scripts_dir);
+    let docs_dir_real = canonicalize_best_effort(docs_dir);
+    let scripts_dir_str = scripts_dir_real.to_str()?;
+    let docs_dir_str = docs_dir_real.to_str()?;
+
+    let mut script_filename = None;
+    let mut name = None;
+    let mut body_field = None;
+    let mut params = ScriptParams::default();
+    let mut uses_docs_dir = false;
+    let mut in_body = false;
+    let mut body_lines: Vec<&str> = Vec::new();
+
+    for raw_line in preset.contents.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if !in_body {
+            if line == "---" {
+                in_body = true;
+                continue;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, val)) = split_key_value(line) else {
+                continue;
+            };
+            match key {
+                "script" => script_filename = Some(val.trim().to_string()),
+                "name" => name = validate_preset_name(val),
+                "body_field" => {
+                    let field = val.trim();
+                    if !field.is_empty() {
+                        body_field = Some(field.to_string());
+                    }
+                }
+                _ => {
+                    let mut resolved = val.to_string();
+                    if resolved.contains("@DOCS_DIR@") {
+                        uses_docs_dir = true;
+                        resolved = resolved.replace("@DOCS_DIR@", docs_dir_str);
+                    }
+                    if resolved.contains("@SCRIPTS_DIR@") {
+                        resolved = resolved.replace("@SCRIPTS_DIR@", scripts_dir_str);
+                    }
+                    apply_param_entry(&mut params, key, &resolved);
+                }
+            }
+        } else {
+            body_lines.push(line);
+        }
+    }
+
+    if let Some(field) = body_field
+        && !body_lines.is_empty()
+    {
+        params
+            .fields
+            .insert(field, SavedFieldValue::Text(body_lines.join("\n")));
+    }
+
+    Some(ResolvedBundledPreset {
+        script_filename: script_filename.filter(|s| !s.is_empty())?,
+        name: name?,
+        params,
+        uses_docs_dir,
+    })
+}
+
+/// Bundled presets belonging to `script_filename` (in catalog order).
+pub fn bundled_presets_for_script(
+    script_filename: &OsStr,
+    scripts_dir: &Path,
+    docs_dir: &Path,
+) -> Vec<ResolvedBundledPreset> {
+    BUNDLED_PRESETS
+        .iter()
+        .filter_map(|preset| parse_bundled_preset(preset, scripts_dir, docs_dir))
+        .filter(|resolved| OsStr::new(&resolved.script_filename) == script_filename)
+        .collect()
+}
+
+fn is_default_saved_value(spec: &FieldSpec, value: &SavedFieldValue) -> bool {
+    match (&spec.field_type, value) {
+        (FieldType::Int, SavedFieldValue::Text(text)) => {
+            text.parse::<i64>().ok() == Some(scripts::default_int(spec))
+        }
+        (FieldType::Bool, SavedFieldValue::Text(text)) => {
+            let default_bool = matches!(spec.default.as_deref(), Some("true" | "1"));
+            (text == "true") == default_bool
+        }
+        (FieldType::Choice | FieldType::Slider, SavedFieldValue::Text(text)) => {
+            let max_idx = spec.options.len().saturating_sub(1);
+            let default_idx = spec
+                .default
+                .as_deref()
+                .and_then(|def| spec.options.iter().position(|o| o == def))
+                .unwrap_or(0)
+                .min(max_idx);
+            spec.options.get(default_idx).map(String::as_str) == Some(text.as_str())
+        }
+        (FieldType::Paths, SavedFieldValue::Paths { include, exclude }) => {
+            include.is_empty() && exclude.is_empty()
+        }
+        (
+            FieldType::Text
+            | FieldType::Multiline
+            | FieldType::List
+            | FieldType::File
+            | FieldType::Dir,
+            SavedFieldValue::Text(text),
+        ) => text.as_str() == spec.default.as_deref().unwrap_or(""),
+        _ => false,
+    }
+}
+
+fn bundled_params_match(
+    saved: &ScriptParams,
+    bundled: &ScriptParams,
+    meta: Option<&ScriptMetadata>,
+) -> bool {
+    let default_sandbox = meta.map_or(SandboxDefault::ReadOnly, |m| m.sandbox);
+    if saved.sandbox.unwrap_or(default_sandbox) != bundled.sandbox.unwrap_or(default_sandbox) {
+        return false;
+    }
+    if saved.writable_dir != bundled.writable_dir {
+        return false;
+    }
+    let all_keys: BTreeSet<&str> = saved
+        .fields
+        .keys()
+        .chain(bundled.fields.keys())
+        .map(String::as_str)
+        .collect();
+    for key in all_keys {
+        match (saved.fields.get(key), bundled.fields.get(key)) {
+            (Some(a), Some(b)) => {
+                if a != b {
+                    return false;
+                }
+            }
+            (Some(only), None) | (None, Some(only)) => {
+                let is_default = meta
+                    .and_then(|m| m.fields.iter().find(|f| f.id == key))
+                    .is_some_and(|spec| is_default_saved_value(spec, only));
+                if !is_default {
+                    return false;
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    true
+}
+
+/// Compare saved presets for `script_path` against the bundled presets for that
+/// script. Returns an empty diff if `script_path` is not an installed bundled script.
+pub fn diff_bundled_presets(
+    state: &ScriptDialogState,
+    script_path: &Path,
+    scripts_dir: &Path,
+    docs_dir: &Path,
+) -> BundledPresetDiff {
+    let mut diff = BundledPresetDiff::default();
+    if !scripts::is_installed(script_path, scripts_dir) {
+        return diff;
+    }
+    let Some(filename) = script_path.file_name() else {
+        return diff;
+    };
+    let bundled_presets = bundled_presets_for_script(filename, scripts_dir, docs_dir);
+    if bundled_presets.is_empty() {
+        return diff;
+    }
+    let meta = scripts::bundled_script(filename).and_then(|script| {
+        std::str::from_utf8(script.bytes)
+            .ok()
+            .and_then(|text| scripts::parse_metadata(text, Path::new(script.filename)).ok())
+    });
+    let key = canonical_script_key(script_path);
+    let existing = state.presets_for(&key);
+
+    for preset in bundled_presets {
+        match existing.and_then(|map| map.get(&preset.name)) {
+            None => diff.missing.push(preset),
+            Some(saved) => {
+                if !bundled_params_match(saved, &preset.params, meta.as_ref()) {
+                    diff.modified.push(preset);
+                }
+            }
+        }
+    }
+    diff
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -989,5 +1245,139 @@ exclude.paths = *.tmp
 
         assert!(state.delete_preset(&script, "Fast"));
         assert_eq!(state.active_preset(&script), None);
+    }
+
+    #[test]
+    fn bundled_presets_match_examples_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/presets");
+        let mut disk_files: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (entry.file_type().ok()?.is_file() && name.ends_with(".preset")).then_some(name)
+            })
+            .collect();
+        disk_files.sort();
+        let mut bundled_files: Vec<String> = BUNDLED_PRESETS
+            .iter()
+            .map(|preset| preset.filename.to_string())
+            .collect();
+        bundled_files.sort();
+        assert_eq!(bundled_files, disk_files);
+
+        let scripts_dir = Path::new("/tmp/based-test-scripts");
+        let docs_dir = Path::new("/tmp/based-test-docs");
+        for preset in BUNDLED_PRESETS {
+            let on_disk = fs::read_to_string(root.join(preset.filename)).unwrap();
+            assert_eq!(preset.contents, on_disk, "{}", preset.filename);
+            let parsed = parse_bundled_preset(preset, scripts_dir, docs_dir)
+                .unwrap_or_else(|| panic!("failed to parse {}", preset.filename));
+            assert!(
+                scripts::bundled_script(OsStr::new(&parsed.script_filename)).is_some(),
+                "preset {} targets unknown bundled script {}",
+                preset.filename,
+                parsed.script_filename
+            );
+            assert!(!parsed.name.is_empty());
+        }
+    }
+
+    #[test]
+    fn bundled_presets_detect_missing_modified_and_ignore_explicit_defaults() {
+        let dir =
+            std::env::temp_dir().join(format!("based-bundled-presets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let scripts_dir = dir.join("scripts");
+        let docs_dir = dir.join("docs");
+        let external_dir = dir.join("external");
+        fs::create_dir_all(&external_dir).unwrap();
+
+        let packer = scripts::bundled_script(OsStr::new("prompt-packer.py")).unwrap();
+        let installed_packer = scripts::install_bundled_script(packer, &scripts_dir).unwrap();
+        let archive = scripts::bundled_script(OsStr::new("create-archive.sh")).unwrap();
+        let installed_archive = scripts::install_bundled_script(archive, &scripts_dir).unwrap();
+
+        // ensure_bundled_scripts_doc writes docs/scripts.md once without overwriting.
+        let doc_path = scripts::ensure_bundled_scripts_doc(&docs_dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(&doc_path).unwrap(),
+            scripts::BUNDLED_SCRIPTS_DOC
+        );
+        fs::write(&doc_path, "custom doc\n").unwrap();
+        scripts::ensure_bundled_scripts_doc(&docs_dir).unwrap();
+        assert_eq!(fs::read_to_string(&doc_path).unwrap(), "custom doc\n");
+
+        let mut state = ScriptDialogState::default();
+
+        // External copy of prompt-packer.py is ignored.
+        let external_packer = external_dir.join("prompt-packer.py");
+        fs::write(&external_packer, packer.bytes).unwrap();
+        assert!(diff_bundled_presets(&state, &external_packer, &scripts_dir, &docs_dir).is_empty());
+
+        // Bundled script with no presets returns an empty diff.
+        assert!(
+            diff_bundled_presets(&state, &installed_archive, &scripts_dir, &docs_dir).is_empty()
+        );
+
+        // Installed prompt-packer.py reports both bundled presets as missing.
+        let diff = diff_bundled_presets(&state, &installed_packer, &scripts_dir, &docs_dir);
+        assert_eq!(diff.missing.len(), 2);
+        assert!(diff.modified.is_empty());
+
+        let key = canonical_script_key(&installed_packer);
+        for preset in diff.missing {
+            state
+                .save_preset(key.clone(), &preset.name, preset.params)
+                .unwrap();
+        }
+        assert!(
+            diff_bundled_presets(&state, &installed_packer, &scripts_dir, &docs_dir).is_empty()
+        );
+
+        // Explicit default slider values and default sandbox mode still match bundled.
+        let mut explicit_defaults = state
+            .presets_for(&key)
+            .unwrap()
+            .get("Create a Based Script!")
+            .unwrap()
+            .clone();
+        explicit_defaults.sandbox = Some(SandboxDefault::ReadOnly);
+        explicit_defaults
+            .fields
+            .insert("max_file_size".into(), SavedFieldValue::Text("1M".into()));
+        explicit_defaults
+            .fields
+            .insert("max_total_size".into(), SavedFieldValue::Text("8M".into()));
+        state
+            .save_preset(key.clone(), "Create a Based Script!", explicit_defaults)
+            .unwrap();
+        assert!(
+            diff_bundled_presets(&state, &installed_packer, &scripts_dir, &docs_dir).is_empty()
+        );
+
+        // Modifying one preset and deleting the other reports one modified and one missing.
+        let mut edited = state
+            .presets_for(&key)
+            .unwrap()
+            .get("Create a Based Script!")
+            .unwrap()
+            .clone();
+        edited.fields.insert(
+            "prompt".into(),
+            SavedFieldValue::Text("Edited prompt".into()),
+        );
+        state
+            .save_preset(key.clone(), "Create a Based Script!", edited)
+            .unwrap();
+        assert!(state.delete_preset(&key, "Greenfield Project Development"));
+
+        let diff = diff_bundled_presets(&state, &installed_packer, &scripts_dir, &docs_dir);
+        assert_eq!(diff.missing.len(), 1);
+        assert_eq!(diff.missing[0].name, "Greenfield Project Development");
+        assert_eq!(diff.modified.len(), 1);
+        assert_eq!(diff.modified[0].name, "Create a Based Script!");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
