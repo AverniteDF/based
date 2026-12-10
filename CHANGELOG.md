@@ -17,6 +17,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed renaming or moving a script file (or a folder containing scripts) via
+  the Folder Sidebar or **Rename or Move…** leaving its **Run Script** presets,
+  drafts, and status-bar pins orphaned at the old path.
 - Fixed **Run Script** form sections that start hidden (when all of their fields
   are hidden by `visible_when`) failing to reappear dynamically when a field or
   section diagnostic inside them becomes visible.

@@ -372,6 +372,35 @@ impl ScriptDialogState {
         self.prune_empty();
         changed
     }
+
+    /// Move all saved script state whose path lies under `from_dir` to the
+    /// corresponding path under `to_dir` (for example, when renaming or moving
+    /// a folder containing scripts). Returns `true` if any state was moved.
+    pub fn transfer_script_state_under(&mut self, from_dir: &Path, to_dir: &Path) -> bool {
+        if from_dir == to_dir || !rememberable_path(to_dir) {
+            return false;
+        }
+        let matching: BTreeSet<PathBuf> = self
+            .selected_script
+            .iter()
+            .chain(self.scripts.keys())
+            .chain(self.presets.keys())
+            .chain(self.active_presets.keys())
+            .chain(self.pinned.iter().map(|(path, _)| path))
+            .filter(|path| path.starts_with(from_dir) && path.as_path() != from_dir)
+            .cloned()
+            .collect();
+        let mut changed = false;
+        for old_path in matching {
+            if let Ok(rel) = old_path.strip_prefix(from_dir) {
+                let new_path = to_dir.join(rel);
+                if self.transfer_script_state(&old_path, new_path) {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
 }
 
 /// Normalize and validate a user-supplied preset name.
@@ -455,6 +484,36 @@ impl ScriptStateStore {
             return Ok(());
         }
         atomic_write(path, &text, true)
+    }
+
+    /// Relocate persisted Run Script state after a live file or directory move.
+    ///
+    /// Returns `Ok(false)` without touching disk when no state file exists or
+    /// no entries match `from`.
+    pub fn transfer_path(&self, from: &Path, to: &Path, is_dir: bool) -> std::io::Result<bool> {
+        let Some(path) = &self.path else {
+            return Ok(false);
+        };
+        let Some(text) = read_state(path).map_err(|err| {
+            std::io::Error::other(format!(
+                "Cannot read existing script state at {}: {err}",
+                path.display()
+            ))
+        })?
+        else {
+            return Ok(false);
+        };
+        let mut state = parse(&text);
+        let changed = if is_dir {
+            state.transfer_script_state_under(from, to)
+        } else {
+            state.transfer_script_state(from, to.to_path_buf())
+        };
+        if !changed {
+            return Ok(false);
+        }
+        self.try_save(&state)?;
+        Ok(true)
     }
 }
 
@@ -1786,5 +1845,87 @@ exclude.paths = *.tmp
             state.presets_for(&old_script).unwrap().get("Existing"),
             Some(&p1)
         );
+    }
+
+    #[test]
+    fn transfer_path_relocates_single_file_and_directory_subtrees() {
+        let dir = temp_dir();
+        let store = ScriptStateStore::at(dir.join("script-state"));
+
+        // Missing state file is a no-op.
+        assert!(
+            !store
+                .transfer_path(Path::new("/a/tool.py"), Path::new("/b/tool.py"), false)
+                .unwrap()
+        );
+
+        let old_dir = PathBuf::from("/workspace/scripts");
+        let new_dir = PathBuf::from("/workspace/tools");
+        let s1 = old_dir.join("one.py");
+        let s2 = old_dir.join("nested/two.py");
+        let sibling = PathBuf::from("/workspace/scripts-other/stay.py");
+
+        let mut state = ScriptDialogState {
+            selected_script: Some(s1.clone()),
+            ..Default::default()
+        };
+        let mut params = ScriptParams::default();
+        params
+            .fields
+            .insert("q".into(), SavedFieldValue::Text("hello".into()));
+        state.save_preset(s1.clone(), "P1", params.clone()).unwrap();
+        state.save_preset(s2.clone(), "P2", params.clone()).unwrap();
+        state
+            .save_preset(sibling.clone(), "Stay", params.clone())
+            .unwrap();
+        state.active_presets.insert(s1.clone(), "P1".into());
+        assert!(state.toggle_pin(s2.clone(), "P2".into()));
+        store.try_save(&state).unwrap();
+
+        // Unrelated file move does not rewrite state.
+        assert!(
+            !store
+                .transfer_path(Path::new("/unrelated.txt"), Path::new("/moved.txt"), false)
+                .unwrap()
+        );
+
+        // Single-file rename moves just that script's state.
+        let s1_renamed = old_dir.join("one-renamed.py");
+        assert!(store.transfer_path(&s1, &s1_renamed, false).unwrap());
+        let after_file = store.load();
+        assert_eq!(after_file.selected_script.as_ref(), Some(&s1_renamed));
+        assert!(after_file.presets_for(&s1).is_none());
+        assert_eq!(
+            after_file
+                .presets_for(&s1_renamed)
+                .and_then(|m| m.get("P1")),
+            Some(&params)
+        );
+        assert_eq!(after_file.active_preset(&s1_renamed), Some("P1"));
+
+        // Directory rename relocates all nested scripts without touching sibling directories.
+        assert!(store.transfer_path(&old_dir, &new_dir, true).unwrap());
+        let after_dir = store.load();
+        let s1_final = new_dir.join("one-renamed.py");
+        let s2_final = new_dir.join("nested/two.py");
+        assert_eq!(after_dir.selected_script.as_ref(), Some(&s1_final));
+        assert!(after_dir.presets_for(&s1_renamed).is_none());
+        assert!(after_dir.presets_for(&s2).is_none());
+        assert_eq!(
+            after_dir.presets_for(&s1_final).and_then(|m| m.get("P1")),
+            Some(&params)
+        );
+        assert_eq!(
+            after_dir.presets_for(&s2_final).and_then(|m| m.get("P2")),
+            Some(&params)
+        );
+        assert_eq!(after_dir.active_preset(&s1_final), Some("P1"));
+        assert_eq!(after_dir.pinned_presets(), vec![(s2_final, "P2".into())]);
+        assert_eq!(
+            after_dir.presets_for(&sibling).and_then(|m| m.get("Stay")),
+            Some(&params)
+        );
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

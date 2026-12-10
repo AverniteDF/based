@@ -172,8 +172,8 @@ checkout.
   **Enter** or **Space** activates the focused action. **Delete** opens the
   popover with its Trash or permanent-delete action already armed and focused.
   **Esc** dismisses the popover and returns focus to the sidebar list. Renaming
-   or moving a file or folder carries along its baseline(s) and updates any open
-   tabs. A move cannot replace an existing destination or take a path already
+   or moving a file or folder carries along its baseline(s), updates any open
+   tabs, and relocates any associated Run Script presets, drafts, and pins. A move cannot replace an existing destination or take a path already
    owned by another tab, even when that tab's file is missing. In a batch, items
    that can move still do so; failures are listed in **Could not move some items**.
    Moving an item to Trash deletes its associated baseline(s) and closes
@@ -314,8 +314,9 @@ notes for details and workarounds.
   menu. Enter a new name to rename in place, or a path to move it (absolute,
   relative to the file's folder, or starting with `~/`; a folder keeps the file
   name). The destination folder must exist, and an existing live destination is
-  never overwritten. The file and its baseline move together; the moved baseline
-  can replace an orphaned baseline at the destination. Unsaved edits are
+  never overwritten. The file, its baseline, and any associated Run Script
+  presets, drafts, and pins move together; the moved baseline can replace an
+  orphaned baseline at the destination. Unsaved edits are
   untouched. Unavailable in Diff Mode. For an untitled document, this opens
   Save As instead.
 - In the Rename or Move dialog, **...** (to the right of the input field) opens a file browser (starting in the

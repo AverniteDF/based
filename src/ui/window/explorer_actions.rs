@@ -596,6 +596,20 @@ impl AppWindow {
             return Err(RenameError::OpenDestination);
         }
         let outcome = plan.execute(&self.store)?;
+        if self.persist_settings && plan.kind != MoveKind::Symlink {
+            match crate::core::script_state::ScriptStateStore::default().transfer_path(
+                &plan.source,
+                &plan.destination,
+                plan.kind == MoveKind::Directory,
+            ) {
+                Ok(true) => self.refresh_pinned_scripts(),
+                Ok(false) => {}
+                Err(err) => self.toast(
+                    ToastKind::Warning,
+                    &format!("Moved, but could not update script presets: {err}"),
+                ),
+            }
+        }
         for tab in tabs {
             let path = tab.path_for_snapshot().expect("a moved tab has a path");
             let destination = if plan.kind == MoveKind::Directory {
