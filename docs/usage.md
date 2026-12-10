@@ -1281,6 +1281,20 @@ before every run even when remembered or loaded from a preset.
 Click the script path shown below the title in the right-hand pane to copy the
 full path to the clipboard (showing a **Copied full path** toast).
 
+A sticky **Scripts** / **Presets** toggle bar at the bottom of the left sidebar
+switches between the discovered scripts list and a list of all saved presets
+across scripts (active presets sorted alphabetically first, followed by
+orphaned presets whose original script file is missing, marked with a red `✕`
+and tooltip **Script file not found**). Selecting an available preset loads its
+script and applies the preset in the right-hand pane; selecting an orphaned
+preset shows a read-only summary of its saved values alongside **Link to
+script…** and two-click armed **Delete preset** actions. Right-clicking a
+preset row (or pressing **Menu** / **Shift+F10**) opens a context menu with
+**Pin to status bar** / **Unpin from status bar**, **Rename preset…**, **Show
+in Scripts**, **Open script in editor**, and two-click armed **Delete preset**
+for available presets, or **Link to script…**, **Rename preset…**, **Copy
+original path**, and two-click armed **Delete preset** for orphaned presets.
+
 The sidebar row context menu offers **Delete script** (moving the file to
 Trash). If the script has saved presets, it instead offers **Delete script
 only** (keeping saved presets and pins so they become available again when the

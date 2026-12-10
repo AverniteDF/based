@@ -919,6 +919,110 @@ echo ok
     state.scripts.borrow_mut().pop();
     state.rebuild_sidebar(Some(0));
 
+    // Presets sidebar toggle: lists available and orphaned presets, supports orphan summary,
+    // rename, relink, context menu, and deletion.
+    assert!(state.save_preset_from_current("AlphaPreset"));
+    assert_eq!(presets_label().as_deref(), Some("AlphaPreset"));
+    let missing_script = temp_root.join("gone.sh");
+    {
+        let mut s = state.saved_state.borrow().clone();
+        let mut ghost_params = ScriptParams::default();
+        ghost_params
+            .fields
+            .insert("query".into(), SavedFieldValue::Text("ghost-query".into()));
+        s.save_preset(missing_script.clone(), "GhostPreset", ghost_params)
+            .unwrap();
+        assert!(state.commit_preset_state(s));
+    }
+    state.presets_mode_button.set_active(true);
+    assert_eq!(state.sidebar_mode.get(), SidebarMode::Presets);
+    assert_eq!(state.preset_entries.borrow().len(), 3);
+    assert!(!state.preset_entries.borrow()[0].orphaned);
+    assert_eq!(state.preset_entries.borrow()[0].preset_name, "AlphaPreset");
+    assert!(!state.preset_entries.borrow()[1].orphaned);
+    assert_eq!(state.preset_entries.borrow()[1].preset_name, "MyPresets");
+    assert!(state.preset_entries.borrow()[2].orphaned);
+    assert_eq!(state.preset_entries.borrow()[2].preset_name, "GhostPreset");
+
+    let ghost_row = state.presets_list.row_at_index(2).unwrap();
+    state.presets_list.select_row(Some(&ghost_row));
+    assert_eq!(
+        state.showing_orphan_preset.borrow().as_ref(),
+        Some(&(missing_script.clone(), "GhostPreset".to_string()))
+    );
+    assert!(!state.run_button.is_sensitive());
+    assert!(!state.sandbox_dropdown.is_sensitive());
+
+    // Returning to Scripts after viewing an orphaned preset preserves the script's
+    // loaded preset values and clean (non-dirty) preset label.
+    state.scripts_mode_button.set_active(true);
+    assert_eq!(state.sidebar_mode.get(), SidebarMode::Scripts);
+    assert!(state.showing_orphan_preset.borrow().is_none());
+    assert_eq!(state.selected_script().unwrap().path, script_a);
+    assert_eq!(
+        state.controls.borrow()[0].value(),
+        FieldValue::Text("saved-query".into())
+    );
+    assert_eq!(presets_label().as_deref(), Some("AlphaPreset"));
+    state.delete_preset("AlphaPreset");
+
+    // Switch back to Presets and select the orphaned preset again for context menu,
+    // rename, relink, and delete coverage.
+    state.presets_mode_button.set_active(true);
+    let ghost_row = state.presets_list.row_at_index(1).unwrap();
+    state.presets_list.select_row(Some(&ghost_row));
+    assert_eq!(
+        state.showing_orphan_preset.borrow().as_ref(),
+        Some(&(missing_script.clone(), "GhostPreset".to_string()))
+    );
+
+    // Open preset context menu on the orphaned row.
+    state.open_preset_context_menu(&ghost_row, 1, 8.0, 8.0);
+    let preset_menu = ghost_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    assert!(preset_menu.has_css_class("based-menu-popover"));
+    preset_menu.popdown();
+
+    // Rename and relink the orphaned preset to script_a.
+    assert!(state.rename_preset_for_path(&missing_script, "GhostPreset", "RenamedGhost"));
+    assert_eq!(
+        state.showing_orphan_preset.borrow().as_ref(),
+        Some(&(missing_script.clone(), "RenamedGhost".to_string()))
+    );
+    assert!(state.relink_preset_to(&missing_script, "RenamedGhost", &script_a));
+    assert!(state.showing_orphan_preset.borrow().is_none());
+    assert_eq!(state.selected_script().unwrap().path, script_a);
+    assert_eq!(
+        state.controls.borrow()[0].value(),
+        FieldValue::Text("ghost-query".into())
+    );
+    assert_eq!(presets_label().as_deref(), Some("RenamedGhost"));
+    let script_a_key = script_state::canonical_script_key(&script_a);
+    let after_relink = state.state_store.load();
+    assert!(after_relink.presets_for(&missing_script).is_none());
+    assert!(
+        after_relink
+            .presets_for(&script_a_key)
+            .and_then(|m| m.get("RenamedGhost"))
+            .is_some()
+    );
+
+    // Delete the relinked preset and return to Scripts mode.
+    state.delete_preset_for_path(&script_a_key, "RenamedGhost");
+    assert!(
+        state
+            .state_store
+            .load()
+            .presets_for(&script_a_key)
+            .is_none()
+    );
+    state.scripts_mode_button.set_active(true);
+    assert_eq!(state.sidebar_mode.get(), SidebarMode::Scripts);
+    state.rebuild_sidebar(Some(0));
+
     // The desktop may not support trashing files on the temporary filesystem.
     let probe = temp_root.join("trash-probe");
     fs::write(&probe, "").unwrap();
@@ -1212,6 +1316,20 @@ fn default_option_index(spec: &FieldSpec, options: &[String]) -> usize {
         .min(max_idx)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarMode {
+    Scripts,
+    Presets,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PresetRowEntry {
+    script_path: PathBuf,
+    preset_name: String,
+    pinned: bool,
+    orphaned: bool,
+}
+
 struct DialogState {
     dialog: adw::Dialog,
     toolbar: adw::ToolbarView,
@@ -1220,8 +1338,19 @@ struct DialogState {
     install_bundled_button: gtk::MenuButton,
     guide_button: gtk::Button,
     run_button: gtk::Button,
+    sidebar_stack: gtk::Stack,
     sidebar_scroll: gtk::ScrolledWindow,
     sidebar_list: gtk::ListBox,
+    presets_scroll: gtk::ScrolledWindow,
+    presets_list: gtk::ListBox,
+    sidebar_mode_bar: gtk::Box,
+    scripts_mode_button: gtk::ToggleButton,
+    presets_mode_button: gtk::ToggleButton,
+    sidebar_mode: Cell<SidebarMode>,
+    preset_entries: RefCell<Vec<PresetRowEntry>>,
+    selected_preset_index: Cell<Option<usize>>,
+    rebuilding_presets: Cell<bool>,
+    showing_orphan_preset: RefCell<Option<(PathBuf, String)>>,
     dependency_markers: RefCell<Vec<gtk::Box>>,
     form_header: gtk::Box,
     form_scroll: gtk::ScrolledWindow,
@@ -1311,7 +1440,7 @@ impl DialogState {
         header.pack_start(&browse_button);
         header.pack_start(&install_bundled_button);
 
-        // Left sidebar: discovered scripts list.
+        // Left sidebar: Scripts / Presets stack above sticky mode toggle bar.
         let sidebar_list = gtk::ListBox::new();
         sidebar_list.set_selection_mode(gtk::SelectionMode::Single);
         sidebar_list.add_css_class("navigation-sidebar");
@@ -1321,6 +1450,48 @@ impl DialogState {
             .width_request(230)
             .child(&sidebar_list)
             .build();
+
+        let presets_list = gtk::ListBox::new();
+        presets_list.set_selection_mode(gtk::SelectionMode::Single);
+        presets_list.add_css_class("navigation-sidebar");
+        let presets_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .width_request(230)
+            .child(&presets_list)
+            .build();
+
+        let sidebar_stack = gtk::Stack::new();
+        sidebar_stack.set_vexpand(true);
+        sidebar_stack.set_transition_type(gtk::StackTransitionType::None);
+        sidebar_stack.add_named(&sidebar_scroll, Some("scripts"));
+        sidebar_stack.add_named(&presets_scroll, Some("presets"));
+        sidebar_stack.set_visible_child_name("scripts");
+
+        let scripts_mode_button = gtk::ToggleButton::with_label("Scripts");
+        scripts_mode_button.set_active(true);
+        scripts_mode_button.set_hexpand(true);
+        let presets_mode_button = gtk::ToggleButton::with_label("Presets");
+        presets_mode_button.set_group(Some(&scripts_mode_button));
+        presets_mode_button.set_hexpand(true);
+
+        let toggle_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        toggle_group.add_css_class("linked");
+        toggle_group.set_homogeneous(true);
+        toggle_group.set_hexpand(true);
+        toggle_group.append(&scripts_mode_button);
+        toggle_group.append(&presets_mode_button);
+
+        let sidebar_mode_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sidebar_mode_bar.add_css_class("script-sidebar-footer");
+        sidebar_mode_bar.append(&toggle_group);
+
+        let left_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        left_pane.set_width_request(230);
+        left_pane.set_hexpand(false);
+        left_pane.set_vexpand(true);
+        left_pane.append(&sidebar_stack);
+        left_pane.append(&sidebar_mode_bar);
 
         // Right pane: sticky header (title + Presets) above scrollable form.
         let form_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -1348,7 +1519,7 @@ impl DialogState {
 
         let split = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         split.set_vexpand(true);
-        split.append(&sidebar_scroll);
+        split.append(&left_pane);
         split.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         split.append(&right_pane);
 
@@ -1433,8 +1604,19 @@ impl DialogState {
             install_bundled_button,
             guide_button,
             run_button,
+            sidebar_stack,
             sidebar_scroll,
             sidebar_list,
+            presets_scroll,
+            presets_list,
+            sidebar_mode_bar,
+            scripts_mode_button,
+            presets_mode_button,
+            sidebar_mode: Cell::new(SidebarMode::Scripts),
+            preset_entries: RefCell::new(Vec::new()),
+            selected_preset_index: Cell::new(None),
+            rebuilding_presets: Cell::new(false),
+            showing_orphan_preset: RefCell::new(None),
             dependency_markers: RefCell::new(Vec::new()),
             form_header,
             form_scroll,
@@ -1506,6 +1688,43 @@ impl DialogState {
                 };
                 let index = row.map(|r| r.index() as usize);
                 this.select_script(index);
+            });
+        }
+
+        // Presets sidebar selection.
+        {
+            let weak = Rc::downgrade(self);
+            self.presets_list.connect_row_selected(move |_, row| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                if this.rebuilding_presets.get() {
+                    return;
+                }
+                let index = row.map(|r| r.index() as usize);
+                this.select_preset_row(index);
+            });
+        }
+
+        // Left-pane mode toggle: Scripts vs Presets.
+        {
+            let weak = Rc::downgrade(self);
+            self.scripts_mode_button.connect_toggled(move |btn| {
+                if btn.is_active()
+                    && let Some(this) = weak.upgrade()
+                {
+                    this.set_sidebar_mode(SidebarMode::Scripts);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.presets_mode_button.connect_toggled(move |btn| {
+                if btn.is_active()
+                    && let Some(this) = weak.upgrade()
+                {
+                    this.set_sidebar_mode(SidebarMode::Presets);
+                }
             });
         }
 
@@ -1711,6 +1930,822 @@ impl DialogState {
         self.update_install_bundled_visibility();
     }
 
+    fn set_sidebar_mode(self: &Rc<Self>, mode: SidebarMode) {
+        if self.sidebar_mode.get() == mode {
+            return;
+        }
+        match mode {
+            SidebarMode::Scripts => {
+                self.sidebar_mode.set(SidebarMode::Scripts);
+                self.sidebar_stack.set_visible_child_name("scripts");
+                if !self.scripts_mode_button.is_active() {
+                    self.scripts_mode_button.set_active(true);
+                }
+                if self.showing_orphan_preset.borrow().is_some() {
+                    let target = self
+                        .selected_index
+                        .get()
+                        .or_else(|| (!self.scripts.borrow().is_empty()).then_some(0));
+                    self.select_script(target);
+                }
+            }
+            SidebarMode::Presets => {
+                self.capture_current_script_state();
+                self.sidebar_mode.set(SidebarMode::Presets);
+                self.sidebar_stack.set_visible_child_name("presets");
+                if !self.presets_mode_button.is_active() {
+                    self.presets_mode_button.set_active(true);
+                }
+                let active_target = self.selected_script().and_then(|script| {
+                    let key = script_state::canonical_script_key(&script.path);
+                    let active = self
+                        .saved_state
+                        .borrow()
+                        .active_preset(&key)
+                        .map(str::to_string)?;
+                    Some((key, active))
+                });
+                let target_ref = active_target
+                    .as_ref()
+                    .map(|(path, name)| (path.as_path(), name.as_str()));
+                self.rebuild_presets_sidebar(target_ref);
+            }
+        }
+    }
+
+    fn refresh_presets_sidebar_if_visible(self: &Rc<Self>) {
+        if self.sidebar_mode.get() != SidebarMode::Presets {
+            return;
+        }
+        let target = self.showing_orphan_preset.borrow().clone().or_else(|| {
+            let idx = self.selected_preset_index.get()?;
+            self.preset_entries
+                .borrow()
+                .get(idx)
+                .map(|e| (e.script_path.clone(), e.preset_name.clone()))
+        });
+        let target_ref = target
+            .as_ref()
+            .map(|(path, name)| (path.as_path(), name.as_str()));
+        self.rebuild_presets_sidebar(target_ref);
+    }
+
+    fn rebuild_presets_sidebar(self: &Rc<Self>, select_target: Option<(&Path, &str)>) {
+        self.rebuilding_presets.set(true);
+        self.selected_preset_index.set(None);
+        while let Some(child) = self.presets_list.first_child() {
+            self.presets_list.remove(&child);
+        }
+
+        let mut entries: Vec<PresetRowEntry> = {
+            let state = self.saved_state.borrow();
+            let mut list = Vec::new();
+            for (script_path, preset_map) in &state.presets {
+                let orphaned = !script_path.is_file();
+                for preset_name in preset_map.keys() {
+                    list.push(PresetRowEntry {
+                        script_path: script_path.clone(),
+                        preset_name: preset_name.clone(),
+                        pinned: state.is_pinned(script_path, preset_name),
+                        orphaned,
+                    });
+                }
+            }
+            list
+        };
+        entries.sort_by(|a, b| {
+            a.orphaned
+                .cmp(&b.orphaned)
+                .then_with(|| {
+                    a.preset_name
+                        .to_lowercase()
+                        .cmp(&b.preset_name.to_lowercase())
+                })
+                .then_with(|| a.preset_name.cmp(&b.preset_name))
+                .then_with(|| a.script_path.cmp(&b.script_path))
+        });
+
+        if entries.is_empty() {
+            *self.preset_entries.borrow_mut() = Vec::new();
+            let empty = gtk::Label::new(Some("No saved presets."));
+            empty.set_xalign(0.0);
+            empty.set_margin_top(12);
+            empty.set_margin_bottom(12);
+            empty.set_margin_start(12);
+            empty.set_margin_end(12);
+            empty.add_css_class("dim-label");
+            let row = gtk::ListBoxRow::new();
+            row.set_selectable(false);
+            row.set_activatable(false);
+            row.set_child(Some(&empty));
+            self.presets_list.append(&row);
+            self.rebuilding_presets.set(false);
+            return;
+        }
+
+        let directory = scripts::scripts_directory();
+        let loaded_scripts = self.scripts.borrow();
+        let mut target_idx = None;
+        for (idx, entry) in entries.iter().enumerate() {
+            if let Some((target_path, target_name)) = select_target
+                && entry.script_path == target_path
+                && entry.preset_name == target_name
+            {
+                target_idx = Some(idx);
+            }
+
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            row.set_margin_top(6);
+            row.set_margin_bottom(6);
+            row.set_margin_start(6);
+            row.set_margin_end(6);
+
+            let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            let title = gtk::Label::new(Some(&entry.preset_name));
+            title.set_xalign(0.0);
+            title.set_hexpand(true);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.add_css_class("heading");
+            title_row.append(&title);
+            if entry.pinned {
+                let pin_icon = gtk::Image::from_icon_name("view-pin-symbolic");
+                pin_icon.set_pixel_size(12);
+                pin_icon.set_valign(gtk::Align::Center);
+                pin_icon.add_css_class("dim-label");
+                title_row.append(&pin_icon);
+            }
+
+            let file_name = entry
+                .script_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| entry.script_path.display().to_string());
+            let subtitle = gtk::Label::new(Some(&file_name));
+            subtitle.set_xalign(0.0);
+            subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            subtitle.add_css_class("caption");
+            subtitle.add_css_class("dim-label");
+
+            let file_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            file_row.append(&subtitle);
+
+            if entry.orphaned {
+                let marker = gtk::Label::new(Some(" ✕"));
+                marker.add_css_class("caption");
+                marker.add_css_class("script-orphaned");
+                marker.set_tooltip_text(Some("Script file not found"));
+                marker
+                    .update_property(&[gtk::accessible::Property::Label("Script file not found")]);
+                file_row.append(&marker);
+            } else {
+                let installed = scripts::is_installed(&entry.script_path, &directory);
+                let executable = loaded_scripts
+                    .iter()
+                    .find(|s| script_state::canonical_script_key(&s.path) == entry.script_path)
+                    .map(|s| s.executable)
+                    .unwrap_or_else(|| scripts::inspect_script(&entry.script_path).executable);
+                let status = match (installed, executable) {
+                    (false, false) => Some((
+                        " ■",
+                        "script-not-executable",
+                        "Not installed and not executable",
+                    )),
+                    (false, true) => Some((" ●", "script-uninstalled", "Not installed")),
+                    (true, false) => Some((" ■", "script-not-executable", "Not executable")),
+                    (true, true) => None,
+                };
+                if let Some((symbol, style, tip)) = status {
+                    let marker = gtk::Label::new(Some(symbol));
+                    marker.add_css_class("caption");
+                    marker.add_css_class(style);
+                    marker.set_tooltip_text(Some(tip));
+                    marker.update_property(&[gtk::accessible::Property::Label(tip)]);
+                    file_row.append(&marker);
+                }
+            }
+
+            row.append(&title_row);
+            row.append(&file_row);
+
+            let list_row = gtk::ListBoxRow::new();
+            list_row.set_child(Some(&row));
+            let right_click = gtk::GestureClick::new();
+            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            let weak = Rc::downgrade(self);
+            let row_ref = list_row.downgrade();
+            right_click.connect_pressed(move |gesture, _, x, y| {
+                let (Some(this), Some(row)) = (weak.upgrade(), row_ref.upgrade()) else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                this.open_preset_context_menu(&row, idx, x, y);
+            });
+            list_row.add_controller(right_click);
+            self.presets_list.append(&list_row);
+        }
+        drop(loaded_scripts);
+        *self.preset_entries.borrow_mut() = entries;
+
+        if let Some(idx) = target_idx
+            && let Some(row) = self.presets_list.row_at_index(idx as i32)
+        {
+            self.selected_preset_index.set(Some(idx));
+            self.presets_list.select_row(Some(&row));
+        }
+        self.rebuilding_presets.set(false);
+    }
+
+    fn ensure_script_in_sidebar(self: &Rc<Self>, path: &Path) -> usize {
+        let key = script_state::canonical_script_key(path);
+        if let Some(pos) = self
+            .scripts
+            .borrow()
+            .iter()
+            .position(|s| script_state::canonical_script_key(&s.path) == key)
+        {
+            return pos;
+        }
+        let inspected = scripts::inspect_script(path);
+        let idx = {
+            let mut scripts = self.scripts.borrow_mut();
+            scripts.push(inspected);
+            scripts.len() - 1
+        };
+        let keep_selected = self.selected_index.get();
+        self.rebuild_sidebar(keep_selected);
+        idx
+    }
+
+    fn select_preset_row(self: &Rc<Self>, index: Option<usize>) {
+        if self.rebuilding_presets.get() {
+            return;
+        }
+        let Some(idx) = index else {
+            self.selected_preset_index.set(None);
+            return;
+        };
+        let Some(entry) = self.preset_entries.borrow().get(idx).cloned() else {
+            self.selected_preset_index.set(None);
+            return;
+        };
+        self.selected_preset_index.set(Some(idx));
+        if entry.orphaned {
+            self.capture_current_script_state();
+            *self.showing_orphan_preset.borrow_mut() =
+                Some((entry.script_path.clone(), entry.preset_name.clone()));
+            self.show_orphaned_preset_pane(&entry.script_path, &entry.preset_name);
+            return;
+        }
+
+        let was_orphan = self.showing_orphan_preset.borrow().is_some();
+        let script_idx = self.ensure_script_in_sidebar(&entry.script_path);
+        if self.selected_index.get() != Some(script_idx) {
+            if let Some(row) = self.sidebar_list.row_at_index(script_idx as i32) {
+                self.sidebar_list.select_row(Some(&row));
+            }
+        } else if was_orphan {
+            self.select_script(Some(script_idx));
+        }
+        self.apply_preset(&entry.preset_name);
+    }
+
+    fn show_orphaned_preset_pane(self: &Rc<Self>, script_path: &Path, preset_name: &str) {
+        self.clear_form();
+        self.run_button.set_sensitive(false);
+        self.writable_dir_button.set_visible(false);
+        self.sandbox_dropdown.set_sensitive(false);
+
+        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        title_col.set_hexpand(true);
+        let heading = gtk::Label::new(Some(preset_name));
+        heading.set_xalign(0.0);
+        heading.set_wrap(true);
+        heading.add_css_class("title-3");
+        title_col.append(&heading);
+
+        let home = glib::home_dir();
+        let path_button = gtk::Button::new();
+        path_button.add_css_class("flat");
+        path_button.add_css_class("script-path-button");
+        path_button.set_halign(gtk::Align::Start);
+        path_button.set_cursor_from_name(Some("pointer"));
+        let path_label = gtk::Label::new(Some(&display_path(script_path, &home)));
+        path_label.set_xalign(0.0);
+        path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        path_label.add_css_class("caption");
+        path_label.add_css_class("dim-label");
+        path_button.set_child(Some(&path_label));
+        {
+            let full_path = script_path.display().to_string();
+            let weak = Rc::downgrade(self);
+            path_button.connect_clicked(move |btn| {
+                btn.clipboard().set_text(&full_path);
+                if let Some(this) = weak.upgrade() {
+                    this.toasts
+                        .add_toast(toast::new(ToastKind::Info, "Copied full path"));
+                }
+            });
+        }
+        title_col.append(&path_button);
+
+        let actions_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        actions_box.set_valign(gtk::Align::Center);
+
+        let link_btn = gtk::Button::with_label("Link to script…");
+        {
+            let weak = Rc::downgrade(self);
+            let path = script_path.to_path_buf();
+            let name = preset_name.to_string();
+            link_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.relink_preset_with_chooser(path.clone(), name.clone());
+                }
+            });
+        }
+        actions_box.append(&link_btn);
+
+        let delete_btn = gtk::Button::with_label("Delete preset");
+        let delete_armed = Rc::new(Cell::new(false));
+        {
+            let weak = Rc::downgrade(self);
+            let path = script_path.to_path_buf();
+            let name = preset_name.to_string();
+            delete_btn.connect_clicked(move |btn| {
+                if delete_armed.get() {
+                    delete_armed.set(false);
+                    btn.remove_css_class("destructive-action");
+                    if let Some(this) = weak.upgrade() {
+                        this.delete_preset_for_path(&path, &name);
+                    }
+                } else {
+                    delete_armed.set(true);
+                    btn.add_css_class("destructive-action");
+                }
+            });
+        }
+        actions_box.append(&delete_btn);
+
+        self.form_header.append(&title_col);
+        self.form_header.append(&actions_box);
+        self.form_header.set_visible(true);
+
+        let notice = gtk::Label::new(Some(
+            "The original script file was not found. Link this preset to an existing script or delete it.",
+        ));
+        notice.set_xalign(0.0);
+        notice.set_wrap(true);
+        notice.add_css_class("error");
+        self.form_box.append(&notice);
+        self.form_box
+            .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let params = self
+            .saved_state
+            .borrow()
+            .presets_for(script_path)
+            .and_then(|map| map.get(preset_name))
+            .cloned()
+            .unwrap_or_default();
+
+        if params.is_empty() {
+            let empty = gtk::Label::new(Some("All fields use script defaults."));
+            empty.set_xalign(0.0);
+            empty.set_wrap(true);
+            empty.add_css_class("dim-label");
+            self.form_box.append(&empty);
+            return;
+        }
+
+        let add_row = |key: &str, value: &str| {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            let key_label = gtk::Label::new(Some(key));
+            key_label.set_xalign(0.0);
+            key_label.add_css_class("caption-heading");
+            let val_label = gtk::Label::new(Some(value));
+            val_label.set_xalign(0.0);
+            val_label.set_wrap(true);
+            val_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            val_label.set_selectable(true);
+            val_label.add_css_class("dim-label");
+            row.append(&key_label);
+            row.append(&val_label);
+            self.form_box.append(&row);
+        };
+
+        if let Some(sandbox) = params.sandbox {
+            let label = match sandbox {
+                SandboxDefault::ReadOnly => "Read-Only Sandbox",
+                SandboxDefault::WritableDir => "Allow Writing to Folder…",
+                SandboxDefault::None => "No Sandbox",
+            };
+            add_row("Sandbox", label);
+        }
+        if let Some(ref dir) = params.writable_dir {
+            add_row("Writable folder", &display_path(dir, &home));
+        }
+        for (field_id, value) in &params.fields {
+            match value {
+                SavedFieldValue::Text(text) => {
+                    let shown = if text.is_empty() { "(empty)" } else { text };
+                    add_row(field_id, shown);
+                }
+                SavedFieldValue::Paths { include, exclude } => {
+                    let mut lines = Vec::new();
+                    for item in include {
+                        lines.push(item.clone());
+                    }
+                    for item in exclude {
+                        lines.push(format!("Exclude: {item}"));
+                    }
+                    let shown = if lines.is_empty() {
+                        "(empty)".to_string()
+                    } else {
+                        lines.join("\n")
+                    };
+                    add_row(field_id, &shown);
+                }
+            }
+        }
+    }
+
+    fn open_preset_context_menu(
+        self: &Rc<Self>,
+        row: &gtk::ListBoxRow,
+        index: usize,
+        x: f64,
+        y: f64,
+    ) {
+        let Some(entry) = self.preset_entries.borrow().get(index).cloned() else {
+            return;
+        };
+        self.presets_list.select_row(Some(row));
+        let popover = self.preset_actions_popover(&entry);
+        popover.set_has_arrow(false);
+        popover.set_parent(row);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        crate::ui::install_popover_menu_navigation(&popover, Some("based-preset-menu-keys"));
+        suppress_row_tooltips_while_popover_open(row, &popover);
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            let parent = popover.parent();
+            glib::idle_add_local_once(move || {
+                if parent.is_some() && popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        });
+        crate::ui::popup_menu_popover(&popover, None);
+    }
+
+    fn open_preset_context_menu_for_focus(self: &Rc<Self>, focus: &gtk::Widget) -> bool {
+        let row = focus
+            .ancestor(gtk::ListBoxRow::static_type())
+            .and_downcast::<gtk::ListBoxRow>()
+            .or_else(|| self.presets_list.selected_row());
+        let Some(row) = row else {
+            return false;
+        };
+        let Ok(index) = usize::try_from(row.index()) else {
+            return false;
+        };
+        if self.preset_entries.borrow().get(index).is_none() {
+            return false;
+        }
+        self.open_preset_context_menu(
+            &row,
+            index,
+            f64::from(row.width().max(16) / 2),
+            f64::from(row.height().max(16) / 2),
+        );
+        true
+    }
+
+    fn preset_actions_popover(self: &Rc<Self>, entry: &PresetRowEntry) -> gtk::Popover {
+        let popover = gtk::Popover::new();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.set_margin_start(8);
+        content.set_margin_end(8);
+
+        type PresetMenuAction = Box<dyn Fn(&Rc<DialogState>)>;
+        let add_action = |text: &str, action: PresetMenuAction| {
+            let choice = gtk::Button::new();
+            let label = gtk::Label::new(Some(text));
+            label.set_xalign(0.0);
+            choice.set_child(Some(&label));
+            choice.add_css_class("flat");
+            content.append(&choice);
+            let weak = Rc::downgrade(self);
+            let popover = popover.downgrade();
+            choice.connect_clicked(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    action(&this);
+                }
+            });
+        };
+
+        if entry.orphaned {
+            {
+                let path = entry.script_path.clone();
+                let name = entry.preset_name.clone();
+                add_action(
+                    "Link to script…",
+                    Box::new(move |this| {
+                        this.relink_preset_with_chooser(path.clone(), name.clone());
+                    }),
+                );
+            }
+            {
+                let path = entry.script_path.clone();
+                let name = entry.preset_name.clone();
+                add_action(
+                    "Rename preset…",
+                    Box::new(move |this| {
+                        this.prompt_rename_preset(path.clone(), name.clone());
+                    }),
+                );
+            }
+            {
+                let full_path = entry.script_path.display().to_string();
+                add_action(
+                    "Copy original path",
+                    Box::new(move |this| {
+                        this.dialog.clipboard().set_text(&full_path);
+                        this.toasts
+                            .add_toast(toast::new(ToastKind::Info, "Copied full path"));
+                    }),
+                );
+            }
+        } else {
+            {
+                let path = entry.script_path.clone();
+                let name = entry.preset_name.clone();
+                let label = if entry.pinned {
+                    "Unpin from status bar"
+                } else {
+                    "Pin to status bar"
+                };
+                add_action(
+                    label,
+                    Box::new(move |this| {
+                        this.toggle_pin_for_preset(&path, &name);
+                    }),
+                );
+            }
+            {
+                let path = entry.script_path.clone();
+                let name = entry.preset_name.clone();
+                add_action(
+                    "Rename preset…",
+                    Box::new(move |this| {
+                        this.prompt_rename_preset(path.clone(), name.clone());
+                    }),
+                );
+            }
+            {
+                let path = entry.script_path.clone();
+                add_action(
+                    "Show in Scripts",
+                    Box::new(move |this| {
+                        let idx = this.ensure_script_in_sidebar(&path);
+                        this.set_sidebar_mode(SidebarMode::Scripts);
+                        if let Some(row) = this.sidebar_list.row_at_index(idx as i32) {
+                            this.sidebar_list.select_row(Some(&row));
+                        }
+                    }),
+                );
+            }
+            {
+                let path = entry.script_path.clone();
+                add_action(
+                    "Open script in editor",
+                    Box::new(move |this| {
+                        (this.on_open_script)(&path);
+                    }),
+                );
+            }
+        }
+
+        // Two-click armed Delete preset.
+        {
+            let choice = gtk::Button::new();
+            let label = gtk::Label::new(Some("Delete preset"));
+            label.set_xalign(0.0);
+            choice.set_child(Some(&label));
+            choice.add_css_class("flat");
+            content.append(&choice);
+            let armed = Rc::new(Cell::new(false));
+            let weak = Rc::downgrade(self);
+            let popover_weak = popover.downgrade();
+            let path = entry.script_path.clone();
+            let name = entry.preset_name.clone();
+            choice.connect_clicked(move |btn| {
+                if armed.get() {
+                    armed.set(false);
+                    btn.remove_css_class("error");
+                    if let Some(popover) = popover_weak.upgrade() {
+                        popover.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.delete_preset_for_path(&path, &name);
+                    }
+                } else {
+                    armed.set(true);
+                    btn.add_css_class("error");
+                }
+            });
+        }
+
+        crate::ui::clear_initial_popover_prelight(&content);
+        popover.set_child(Some(&content));
+        popover
+    }
+
+    fn toggle_pin_for_preset(self: &Rc<Self>, script_path: &Path, preset_name: &str) {
+        let mut state = self.saved_state.borrow().clone();
+        let pinned = state.toggle_pin(script_path.to_path_buf(), preset_name.to_string());
+        if !self.commit_preset_state(state) {
+            return;
+        }
+        (self.on_pins_changed)();
+        self.refresh_presets_sidebar_if_visible();
+        self.toasts.add_toast(toast::new(
+            ToastKind::Info,
+            if pinned {
+                "Preset pinned to status bar"
+            } else {
+                "Preset unpinned from status bar"
+            },
+        ));
+    }
+
+    fn prompt_rename_preset(self: &Rc<Self>, script_path: PathBuf, old_name: String) {
+        let dialog = dialogs::build(
+            "Rename preset",
+            "Enter a new name for this preset.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::suggested("rename", "Rename"),
+            ],
+            "rename",
+            "cancel",
+        );
+        let entry = gtk::Entry::new();
+        entry.set_text(&old_name);
+        entry.select_region(0, -1);
+        entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&entry));
+        let weak = Rc::downgrade(self);
+        dialogs::choose(&dialog, &self.dialog, move |response| {
+            if response == "rename"
+                && let Some(this) = weak.upgrade()
+            {
+                let _ = this.rename_preset_for_path(&script_path, &old_name, entry.text().trim());
+            }
+        });
+    }
+
+    fn rename_preset_for_path(
+        self: &Rc<Self>,
+        script_path: &Path,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> bool {
+        let mut state = self.saved_state.borrow().clone();
+        let new_name = match state.rename_preset(script_path, old_name, raw_new_name) {
+            Ok(name) => name,
+            Err(msg) => {
+                self.toasts.add_toast(toast::new(ToastKind::Warning, msg));
+                return false;
+            }
+        };
+        if new_name == old_name {
+            return true;
+        }
+        if !self.commit_preset_state(state) {
+            return false;
+        }
+        (self.on_pins_changed)();
+        let is_orphan_shown = self
+            .showing_orphan_preset
+            .borrow()
+            .as_ref()
+            .is_some_and(|(p, n)| p == script_path && n == old_name);
+        if is_orphan_shown {
+            *self.showing_orphan_preset.borrow_mut() =
+                Some((script_path.to_path_buf(), new_name.clone()));
+            self.show_orphaned_preset_pane(script_path, &new_name);
+        } else {
+            self.refresh_presets_button_label();
+        }
+        if self.sidebar_mode.get() == SidebarMode::Presets {
+            self.rebuild_presets_sidebar(Some((script_path, &new_name)));
+        }
+        self.toasts
+            .add_toast(toast::new(ToastKind::Success, "Preset renamed"));
+        true
+    }
+
+    fn relink_preset_with_chooser(self: &Rc<Self>, from_path: PathBuf, preset_name: String) {
+        let start = if scripts::scripts_directory().is_dir() {
+            scripts::scripts_directory()
+        } else {
+            self.initial_folder()
+        };
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Choose Script")
+            .initial_folder(Some(start))
+            .context_folders(self.chooser_context_folders());
+        let weak = Rc::downgrade(self);
+        crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
+            let (Some(this), Some(dest_path)) = (weak.upgrade(), result) else {
+                return;
+            };
+            let _ = this.relink_preset_to(&from_path, &preset_name, &dest_path);
+        });
+    }
+
+    fn relink_preset_to(
+        self: &Rc<Self>,
+        from_path: &Path,
+        preset_name: &str,
+        dest_path: &Path,
+    ) -> bool {
+        let to_key = script_state::canonical_script_key(dest_path);
+        let mut state = self.saved_state.borrow().clone();
+        if let Err(msg) = state.relink_preset(from_path, preset_name, to_key.clone()) {
+            self.toasts.add_toast(toast::new(ToastKind::Warning, msg));
+            return false;
+        }
+        if !from_path.is_file() && state.presets_for(from_path).is_none() {
+            state.scripts.remove(from_path);
+        }
+        if !self.commit_preset_state(state) {
+            return false;
+        }
+        (self.on_pins_changed)();
+        let script_idx = self.ensure_script_in_sidebar(dest_path);
+        if self.selected_index.get() != Some(script_idx) {
+            if let Some(row) = self.sidebar_list.row_at_index(script_idx as i32) {
+                self.sidebar_list.select_row(Some(&row));
+            }
+        } else {
+            self.select_script(Some(script_idx));
+        }
+        self.apply_preset(preset_name);
+        if self.sidebar_mode.get() == SidebarMode::Presets {
+            self.rebuild_presets_sidebar(Some((&to_key, preset_name)));
+        }
+        self.toasts
+            .add_toast(toast::new(ToastKind::Success, "Preset linked to script"));
+        true
+    }
+
+    fn delete_preset_for_path(self: &Rc<Self>, script_path: &Path, preset_name: &str) {
+        let mut state = self.saved_state.borrow().clone();
+        if !state.delete_preset(script_path, preset_name) {
+            return;
+        }
+        if !script_path.is_file() && state.presets_for(script_path).is_none() {
+            state.scripts.remove(script_path);
+        }
+        if !self.commit_preset_state(state) {
+            return;
+        }
+        (self.on_pins_changed)();
+        let was_showing_orphan = self
+            .showing_orphan_preset
+            .borrow()
+            .as_ref()
+            .is_some_and(|(p, n)| p == script_path && n == preset_name);
+        if self.sidebar_mode.get() == SidebarMode::Presets {
+            self.rebuild_presets_sidebar(None);
+            if was_showing_orphan {
+                if !self.preset_entries.borrow().is_empty() {
+                    if let Some(row) = self.presets_list.row_at_index(0) {
+                        self.presets_list.select_row(Some(&row));
+                    }
+                } else {
+                    let target = self
+                        .selected_index
+                        .get()
+                        .or_else(|| (!self.scripts.borrow().is_empty()).then_some(0));
+                    self.select_script(target);
+                }
+            }
+        } else if was_showing_orphan {
+            *self.showing_orphan_preset.borrow_mut() = None;
+        }
+        if self.showing_orphan_preset.borrow().is_none() {
+            self.refresh_presets_button_label();
+        }
+        self.toasts
+            .add_toast(toast::new(ToastKind::Info, "Preset deleted"));
+    }
+
     fn clear_form(&self) {
         self.controls.borrow_mut().clear();
         self.sections.borrow_mut().clear();
@@ -1730,6 +2765,8 @@ impl DialogState {
             return;
         }
         self.capture_current_script_state();
+        *self.showing_orphan_preset.borrow_mut() = None;
+        self.sandbox_dropdown.set_sensitive(self.bwrap_ok);
         self.selected_index.set(index);
         self.clear_form();
 
@@ -2165,6 +3202,7 @@ impl DialogState {
                 self.seed_missing_bundled_presets_for_paths(std::slice::from_ref(&destination));
                 let select_idx = self.upsert_installed_scripts(&[destination]);
                 self.rebuild_sidebar(select_idx);
+                self.refresh_presets_sidebar_if_visible();
                 (self.on_pins_changed)();
                 self.toasts
                     .add_toast(toast::new(ToastKind::Success, "Script installed"));
@@ -2196,6 +3234,7 @@ impl DialogState {
             self.seed_missing_bundled_presets_for_paths(&installed);
             let select_idx = self.upsert_installed_scripts(&installed);
             self.rebuild_sidebar(select_idx);
+            self.refresh_presets_sidebar_if_visible();
             (self.on_pins_changed)();
             let msg = if count == 1 {
                 "Script installed".to_string()
@@ -2310,6 +3349,7 @@ impl DialogState {
                     return;
                 }
                 self.refresh_presets_button_label();
+                self.refresh_presets_sidebar_if_visible();
                 (self.on_pins_changed)();
             }
             if let Some(err) = first_err {
@@ -2368,6 +3408,7 @@ impl DialogState {
                         if this.commit_preset_state(state) {
                             restored_names.push(preset.name);
                             this.refresh_presets_button_label();
+                            this.refresh_presets_sidebar_if_visible();
                             (this.on_pins_changed)();
                         }
                     }
@@ -2500,6 +3541,7 @@ impl DialogState {
                 };
                 self.scripts.borrow_mut()[index] = scripts::inspect_script(&destination);
                 self.rebuild_sidebar(Some(index));
+                self.refresh_presets_sidebar_if_visible();
                 (self.on_pins_changed)();
                 self.toasts
                     .add_toast(toast::new(toast_kind, &toast_message));
@@ -2724,6 +3766,7 @@ impl DialogState {
                 .or_else(|| scripts.len().checked_sub(1).map(|last| next.min(last)))
         };
         self.rebuild_sidebar(next);
+        self.refresh_presets_sidebar_if_visible();
         (self.on_pins_changed)();
         self.toasts.add_toast(toast::new(kind, &message));
     }
@@ -4277,7 +5320,8 @@ impl DialogState {
         let is_page_up = matches!(key, Key::Page_Up | Key::KP_Page_Up);
         let is_page_down = matches!(key, Key::Page_Down | Key::KP_Page_Down);
 
-        let in_sidebar = is_same_or_descendant(focus, self.sidebar_scroll.upcast_ref());
+        let in_sidebar = is_same_or_descendant(focus, self.sidebar_stack.upcast_ref());
+        let in_mode_bar = is_same_or_descendant(focus, self.sidebar_mode_bar.upcast_ref());
 
         if mods.contains(ModifierType::CONTROL_MASK)
             && !mods.intersects(ModifierType::ALT_MASK | ModifierType::SUPER_MASK)
@@ -4290,16 +5334,19 @@ impl DialogState {
             }
             if is_tab {
                 let backward = key == Key::ISO_Left_Tab || mods.contains(ModifierType::SHIFT_MASK);
-                self.switch_script_by(if backward { -1 } else { 1 }, in_sidebar);
+                self.switch_sidebar_item_by(if backward { -1 } else { 1 }, in_sidebar);
                 return glib::Propagation::Stop;
             }
             if !mods.contains(ModifierType::SHIFT_MASK) && (is_page_up || is_page_down) {
-                self.switch_script_by(if is_page_up { -1 } else { 1 }, in_sidebar);
+                self.switch_sidebar_item_by(if is_page_up { -1 } else { 1 }, in_sidebar);
                 return glib::Propagation::Stop;
             }
             if !mods.contains(ModifierType::SHIFT_MASK) && (is_up || is_down) {
-                let scroller = if in_sidebar {
-                    &self.sidebar_scroll
+                let scroller = if in_sidebar || in_mode_bar {
+                    match self.sidebar_mode.get() {
+                        SidebarMode::Scripts => &self.sidebar_scroll,
+                        SidebarMode::Presets => &self.presets_scroll,
+                    }
                 } else {
                     &self.form_scroll
                 };
@@ -4319,11 +5366,14 @@ impl DialogState {
             return glib::Propagation::Proceed;
         }
 
-        if crate::ui::is_context_menu_key(key, state)
-            && in_sidebar
-            && self.open_script_context_menu_for_focus(focus)
-        {
-            return glib::Propagation::Stop;
+        if crate::ui::is_context_menu_key(key, state) && in_sidebar {
+            let opened = match self.sidebar_mode.get() {
+                SidebarMode::Scripts => self.open_script_context_menu_for_focus(focus),
+                SidebarMode::Presets => self.open_preset_context_menu_for_focus(focus),
+            };
+            if opened {
+                return glib::Propagation::Stop;
+            }
         }
 
         if is_tab {
@@ -4338,6 +5388,38 @@ impl DialogState {
         }
 
         if mods.contains(ModifierType::SHIFT_MASK) || !(is_up || is_down || is_left || is_right) {
+            return glib::Propagation::Proceed;
+        }
+
+        if in_mode_bar {
+            if is_left || is_right {
+                let target: &gtk::Widget =
+                    if is_same_or_descendant(focus, self.scripts_mode_button.upcast_ref()) {
+                        self.presets_mode_button.upcast_ref()
+                    } else {
+                        self.scripts_mode_button.upcast_ref()
+                    };
+                focus_widget(target);
+                return glib::Propagation::Stop;
+            }
+            if is_up {
+                let row = match self.sidebar_mode.get() {
+                    SidebarMode::Scripts => self
+                        .sidebar_list
+                        .selected_row()
+                        .or_else(|| self.sidebar_list.row_at_index(0)),
+                    SidebarMode::Presets => self
+                        .presets_list
+                        .selected_row()
+                        .or_else(|| self.presets_list.row_at_index(0)),
+                };
+                if let Some(row) = row
+                    && row.is_selectable()
+                {
+                    grab_keyboard_focus(&row);
+                    return glib::Propagation::Stop;
+                }
+            }
             return glib::Propagation::Proceed;
         }
 
@@ -4437,6 +5519,36 @@ impl DialogState {
         }
 
         glib::Propagation::Proceed
+    }
+
+    fn switch_sidebar_item_by(self: &Rc<Self>, delta: isize, keep_sidebar_focus: bool) {
+        match self.sidebar_mode.get() {
+            SidebarMode::Scripts => self.switch_script_by(delta, keep_sidebar_focus),
+            SidebarMode::Presets => {
+                let count = self.preset_entries.borrow().len();
+                if count == 0 {
+                    return;
+                }
+                let next = match self.selected_preset_index.get() {
+                    Some(current) => (current as isize + delta).rem_euclid(count as isize) as usize,
+                    None if delta < 0 => count - 1,
+                    None => 0,
+                };
+                if let Some(row) = self.presets_list.row_at_index(next as i32) {
+                    self.presets_list.select_row(Some(&row));
+                    if keep_sidebar_focus {
+                        grab_keyboard_focus(&row);
+                    } else {
+                        let rows = self.collect_form_rows();
+                        if let Some(first_row) = rows.first() {
+                            self.focus_form_row(first_row, true);
+                        } else {
+                            grab_keyboard_focus(&row);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn switch_script_by(self: &Rc<Self>, delta: isize, keep_sidebar_focus: bool) {
@@ -4758,6 +5870,7 @@ impl DialogState {
                 }
             };
             this.rebuild_sidebar(Some(idx));
+            this.set_sidebar_mode(SidebarMode::Scripts);
         });
     }
 
@@ -5010,6 +6123,9 @@ impl DialogState {
     }
 
     fn capture_current_script_state(&self) {
+        if self.showing_orphan_preset.borrow().is_some() {
+            return;
+        }
         if let Some((key, mut params)) = self.snapshot_current_script_params(false) {
             // Only keep a per-script writable folder in the draft when it
             // differs from the global default (e.g., from a loaded preset).
@@ -5120,7 +6236,7 @@ impl DialogState {
         }
     }
 
-    fn handle_save_preset_shortcut(&self) -> bool {
+    fn handle_save_preset_shortcut(self: &Rc<Self>) -> bool {
         if self.running_cancel.borrow().is_some() {
             return false;
         }
@@ -5387,7 +6503,7 @@ impl DialogState {
         });
     }
 
-    fn save_preset_from_current(&self, raw_name: &str) -> bool {
+    fn save_preset_from_current(self: &Rc<Self>, raw_name: &str) -> bool {
         let Some((key, params)) = self.snapshot_current_script_params(true) else {
             return false;
         };
@@ -5407,11 +6523,16 @@ impl DialogState {
                 if let Some(draft_params) = draft {
                     state.set_script_params(key.clone(), draft_params);
                 }
-                state.active_presets.insert(key, display_name.clone());
+                state
+                    .active_presets
+                    .insert(key.clone(), display_name.clone());
                 if !self.commit_preset_state(state) {
                     return false;
                 }
                 self.refresh_presets_button_label();
+                if self.sidebar_mode.get() == SidebarMode::Presets {
+                    self.rebuild_presets_sidebar(Some((&key, &display_name)));
+                }
                 if !replaced {
                     let t = toast::new(
                         ToastKind::Success,
@@ -5458,7 +6579,7 @@ impl DialogState {
         self.select_script(Some(idx));
     }
 
-    fn toggle_preset_pin(&self, name: &str) {
+    fn toggle_preset_pin(self: &Rc<Self>, name: &str) {
         let Some(script) = self.selected_script() else {
             return;
         };
@@ -5467,10 +6588,11 @@ impl DialogState {
         state.toggle_pin(key, name.to_string());
         if self.commit_preset_state(state) {
             (self.on_pins_changed)();
+            self.refresh_presets_sidebar_if_visible();
         }
     }
 
-    fn delete_preset(&self, name: &str) {
+    fn delete_preset(self: &Rc<Self>, name: &str) {
         let Some(script) = self.selected_script() else {
             return;
         };
@@ -5479,6 +6601,7 @@ impl DialogState {
         if state.delete_preset(&key, name) && self.commit_preset_state(state) {
             self.refresh_presets_button_label();
             (self.on_pins_changed)();
+            self.refresh_presets_sidebar_if_visible();
             let t = toast::new(ToastKind::Info, &format!("Deleted preset \"{name}\""));
             t.set_timeout(2);
             self.toasts.add_toast(t);
@@ -5660,6 +6783,9 @@ impl DialogState {
         let running = cancel.is_some();
         *self.running_cancel.borrow_mut() = cancel;
         self.sidebar_list.set_sensitive(!running);
+        self.presets_list.set_sensitive(!running);
+        self.scripts_mode_button.set_sensitive(!running);
+        self.presets_mode_button.set_sensitive(!running);
         self.form_box.set_sensitive(!running);
         self.browse_button.set_sensitive(!running);
         self.sandbox_dropdown

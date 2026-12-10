@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Added a sticky **Scripts** / **Presets** toggle bar at the bottom of the **Run
+  Script** sidebar to browse all saved presets (including orphaned presets whose
+  script file is missing), inspect orphaned preset values, and manage presets via
+  a right-click context menu (**Pin/Unpin**, **Rename preset…**, **Show in
+  Scripts**, **Open script in editor**, **Link to script…**, **Copy original
+  path**, and two-click armed **Delete preset**).
+
 ### Fixed
 
 - Fixed **Run Script** form sections that start hidden (when all of their fields

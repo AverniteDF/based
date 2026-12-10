@@ -173,6 +173,103 @@ impl ScriptDialogState {
         removed
     }
 
+    /// Rename a saved preset for `key`, preserving its active state and pin order.
+    pub fn rename_preset(
+        &mut self,
+        key: &Path,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> Result<String, &'static str> {
+        let Some(new_name) = validate_preset_name(raw_new_name) else {
+            return Err("Enter a preset name (up to 64 characters).");
+        };
+        let Some(map) = self.presets.get_mut(key) else {
+            return Err("Preset no longer exists.");
+        };
+        if !map.contains_key(old_name) {
+            return Err("Preset no longer exists.");
+        }
+        if new_name == old_name {
+            return Ok(new_name);
+        }
+        if map.contains_key(&new_name) {
+            return Err("A preset with that name already exists for this script.");
+        }
+        let params = map.remove(old_name).unwrap();
+        map.insert(new_name.clone(), params);
+        if self.active_presets.get(key).map(String::as_str) == Some(old_name) {
+            self.active_presets
+                .insert(key.to_path_buf(), new_name.clone());
+        }
+        for (k, n) in &mut self.pinned {
+            if k == key && n == old_name {
+                *n = new_name.clone();
+            }
+        }
+        Ok(new_name)
+    }
+
+    /// Move a single saved preset (and its pin, if any) from `from_key` to `to_key`.
+    pub fn relink_preset(
+        &mut self,
+        from_key: &Path,
+        name: &str,
+        to_key: PathBuf,
+    ) -> Result<(), &'static str> {
+        if !rememberable_path(&to_key) {
+            return Err("Could not link preset to this script path.");
+        }
+        if !self
+            .presets
+            .get(from_key)
+            .is_some_and(|map| map.contains_key(name))
+        {
+            return Err("Preset no longer exists.");
+        }
+        if from_key == to_key {
+            return Ok(());
+        }
+        if let Some(dest) = self.presets.get(&to_key) {
+            if dest.contains_key(name) {
+                return Err("That script already has a preset with the same name.");
+            }
+            if dest.len() >= MAX_PRESETS_PER_SCRIPT {
+                return Err("A script can have at most 32 saved presets.");
+            }
+        }
+        let params = self
+            .presets
+            .get_mut(from_key)
+            .unwrap()
+            .remove(name)
+            .unwrap();
+        if self.presets.get(from_key).is_some_and(BTreeMap::is_empty) {
+            self.presets.remove(from_key);
+        }
+        self.presets
+            .entry(to_key.clone())
+            .or_default()
+            .insert(name.to_string(), params);
+        if self.active_presets.get(from_key).map(String::as_str) == Some(name) {
+            self.active_presets.remove(from_key);
+        }
+        let mut seen = BTreeSet::new();
+        let mut new_pinned = Vec::with_capacity(self.pinned.len());
+        for (path, pinned_name) in std::mem::take(&mut self.pinned) {
+            let target = if path == from_key && pinned_name == name {
+                to_key.clone()
+            } else {
+                path
+            };
+            if seen.insert((target.clone(), pinned_name.clone())) {
+                new_pinned.push((target, pinned_name));
+            }
+        }
+        self.pinned = new_pinned;
+        self.prune_empty();
+        Ok(())
+    }
+
     /// True if `(key, name)` is pinned to the status bar.
     pub fn is_pinned(&self, key: &Path, name: &str) -> bool {
         self.pinned.iter().any(|(k, n)| k == key && n == name)
@@ -1577,5 +1674,117 @@ exclude.paths = *.tmp
         assert!(merged.contains_key("incoming-00"));
         assert!(!merged.contains_key("zzz-leftover-04"));
         assert!(capped.pinned_presets().is_empty());
+    }
+
+    #[test]
+    fn rename_preset_updates_active_and_pin_and_rejects_collisions() {
+        let mut state = ScriptDialogState::default();
+        let script = PathBuf::from("/scripts/tool.py");
+        let other = PathBuf::from("/scripts/other.py");
+
+        let mut p1 = ScriptParams::default();
+        p1.fields
+            .insert("q".into(), SavedFieldValue::Text("one".into()));
+        state
+            .save_preset(script.clone(), "Old", p1.clone())
+            .unwrap();
+        state
+            .save_preset(script.clone(), "Taken", ScriptParams::default())
+            .unwrap();
+        state
+            .save_preset(other.clone(), "Other", ScriptParams::default())
+            .unwrap();
+        state.active_presets.insert(script.clone(), "Old".into());
+        assert!(state.toggle_pin(other.clone(), "Other".into()));
+        assert!(state.toggle_pin(script.clone(), "Old".into()));
+
+        assert!(state.rename_preset(&script, "Old", "Taken").is_err());
+        assert!(state.rename_preset(&script, "Old", "   ").is_err());
+        assert!(state.rename_preset(&script, "Missing", "New").is_err());
+        assert_eq!(
+            state.rename_preset(&script, "Old", "  New  "),
+            Ok("New".into())
+        );
+
+        assert!(state.presets_for(&script).unwrap().get("Old").is_none());
+        assert_eq!(state.presets_for(&script).unwrap().get("New"), Some(&p1));
+        assert_eq!(state.active_preset(&script), Some("New"));
+        assert_eq!(
+            state.pinned_presets(),
+            vec![(other, "Other".into()), (script, "New".into())]
+        );
+    }
+
+    #[test]
+    fn relink_preset_moves_single_preset_and_pin_and_rejects_collisions() {
+        let mut state = ScriptDialogState::default();
+        let old_script = PathBuf::from("/deleted/tool.py");
+        let new_script = PathBuf::from("/scripts/tool.py");
+
+        let mut p1 = ScriptParams::default();
+        p1.fields
+            .insert("q".into(), SavedFieldValue::Text("alpha".into()));
+        let mut p2 = ScriptParams::default();
+        p2.fields
+            .insert("q".into(), SavedFieldValue::Text("beta".into()));
+        state
+            .save_preset(old_script.clone(), "Keep", p1.clone())
+            .unwrap();
+        state
+            .save_preset(old_script.clone(), "MoveMe", p2.clone())
+            .unwrap();
+        state
+            .save_preset(new_script.clone(), "Existing", ScriptParams::default())
+            .unwrap();
+        state
+            .active_presets
+            .insert(old_script.clone(), "MoveMe".into());
+        assert!(state.toggle_pin(old_script.clone(), "MoveMe".into()));
+
+        assert!(
+            state
+                .relink_preset(&old_script, "MoveMe", PathBuf::from("relative.py"))
+                .is_err()
+        );
+        assert!(
+            state
+                .relink_preset(&old_script, "MoveMe", new_script.clone())
+                .is_ok()
+        );
+
+        assert_eq!(
+            state.presets_for(&old_script).unwrap().get("Keep"),
+            Some(&p1)
+        );
+        assert!(
+            state
+                .presets_for(&old_script)
+                .unwrap()
+                .get("MoveMe")
+                .is_none()
+        );
+        assert_eq!(
+            state.presets_for(&new_script).unwrap().get("MoveMe"),
+            Some(&p2)
+        );
+        assert_eq!(state.active_preset(&old_script), None);
+        assert_eq!(
+            state.pinned_presets(),
+            vec![(new_script.clone(), "MoveMe".into())]
+        );
+
+        // Collision on destination is rejected without mutating either side.
+        state
+            .save_preset(old_script.clone(), "Existing", p1.clone())
+            .unwrap();
+        assert!(
+            state
+                .relink_preset(&old_script, "Existing", new_script.clone())
+                .is_err()
+        );
+        assert_eq!(
+            state.presets_for(&old_script).unwrap().get("Existing"),
+            Some(&p1)
+        );
     }
 }
