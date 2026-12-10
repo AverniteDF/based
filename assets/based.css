@@ -82,7 +82,9 @@ button.based-script-cancelling label.warning:disabled {
 }
 
 .status-bar button.diffs-clean-button:hover,
-.status-bar button.diffs-clean-button:active {
+.status-bar button.diffs-clean-button:active,
+.status-bar button.orphan-presets-button:hover,
+.status-bar button.orphan-presets-button:active {
     background: transparent;
 }
 
@@ -156,12 +158,12 @@ popover.based-standalone-menu label.based-standalone-menu-header {
 .status-bar .trailing-dot.trailing-blank,
 .whitespace-find-glyph.trailing-blank,
 .script-not-executable,
-.script-missing-dependency,
-.script-orphaned {
+.script-missing-dependency {
     color: #e01b24;
 }
 
-.whitespace-find-row label {
+.whitespace-find-row label,
+.orphan-preset-row label {
     font-weight: normal;
 }
 
@@ -206,12 +208,6 @@ button.tab-switcher-button:focus-visible {
     border-top: 1px solid alpha(currentColor, 0.12);
     background: alpha(currentColor, 0.03);
     padding: 8px 12px;
-}
-
-.script-sidebar-footer {
-    border-top: 1px solid alpha(currentColor, 0.12);
-    background: alpha(currentColor, 0.03);
-    padding: 8px 10px;
 }
 
 .script-text-frame {
