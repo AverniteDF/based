@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed **Run Script** form sections that start hidden (when all of their fields
+  are hidden by `visible_when`) failing to reappear dynamically when a field or
+  section diagnostic inside them becomes visible.
 - Fixed **Run Script → Install script** leaving saved presets, active preset
   selection, form drafts, and pinned status-bar entries behind on the browsed
   source path; installing an external script now moves that state to the newly

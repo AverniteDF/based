@@ -361,6 +361,11 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
 # label = Strict Compatibility
 # [field.latitude.option.radical]
 # label = Radical Redesign
+# [section.export]
+# label = Export
+# [field.export_note]
+# type = text
+# visible_when = checked("more")
 # [rule.note_required]
 # assert = !empty("notes")
 # when = checked("more")
@@ -471,11 +476,23 @@ echo ok
             panic!("missing conditional notes field");
         };
         assert!(!controls[2].container.is_visible());
+        let export_section = state1
+            .sections
+            .borrow()
+            .iter()
+            .find(|(id, _)| id == "export")
+            .unwrap()
+            .1
+            .clone();
+        assert!(!export_section.is_visible());
+        assert!(!controls[4].container.is_visible());
         assert_eq!(controls[0].container.margin_top(), 0);
         assert_eq!(controls[1].container.parent().unwrap().margin_top(), 8);
         assert!(state1.run_button.is_sensitive());
         check.set_active(true);
         assert!(controls[2].container.is_visible());
+        assert!(export_section.is_visible());
+        assert!(controls[4].container.is_visible());
         assert_eq!(controls[2].container.margin_top(), 6);
         assert!(!state1.run_button.is_sensitive());
         assert_eq!(
@@ -486,6 +503,8 @@ echo ok
         assert!(state1.run_button.is_sensitive());
         check.set_active(false);
         assert!(!controls[2].container.is_visible());
+        assert!(!export_section.is_visible());
+        assert!(!controls[4].container.is_visible());
         assert_eq!(notes.text(), "Retained draft");
         let (_, preset) = state1.snapshot_current_script_params(true).unwrap();
         assert_eq!(
@@ -5530,25 +5549,6 @@ impl DialogState {
                     .set_margin_top(if follows_separator { 0 } else { 6 });
             }
         }
-        if let Some(index) = displaced {
-            let candidates = controls
-                .iter()
-                .skip(index + 1)
-                .chain(controls[..index].iter().rev());
-            if !candidates
-                .filter(|control| {
-                    control.container.is_visible() && control.container.is_sensitive()
-                })
-                .any(|control| {
-                    control
-                        .container
-                        .child_focus(gtk::DirectionType::TabForward)
-                })
-            {
-                self.sidebar_list
-                    .child_focus(gtk::DirectionType::TabForward);
-            }
-        }
         let mut messages: HashMap<&FormTarget, Vec<String>> = HashMap::new();
         let labels = self.diagnostics.borrow();
         for diagnostic in &form.diagnostics {
@@ -5580,19 +5580,36 @@ impl DialogState {
         for (section_id, group) in self.sections.borrow().iter() {
             let mut has_fields = false;
             let mut any_visible = false;
-            for control in controls.iter() {
+            for (control, state) in controls.iter().zip(&form.fields) {
                 if control.spec.section.as_deref() == Some(section_id.as_str()) {
                     has_fields = true;
-                    if control.container.is_visible() {
+                    if state.visible {
                         any_visible = true;
                         break;
                     }
                 }
             }
-            let has_visible_diag = labels
-                .get(&FormTarget::Section(section_id.clone()))
-                .is_some_and(|label| label.is_visible());
+            let has_visible_diag = messages.contains_key(&FormTarget::Section(section_id.clone()));
             group.set_visible(!has_fields || any_visible || has_visible_diag);
+        }
+        if let Some(index) = displaced {
+            let candidates = controls
+                .iter()
+                .skip(index + 1)
+                .chain(controls[..index].iter().rev());
+            if !candidates
+                .filter(|control| {
+                    control.container.is_visible() && control.container.is_sensitive()
+                })
+                .any(|control| {
+                    control
+                        .container
+                        .child_focus(gtk::DirectionType::TabForward)
+                })
+            {
+                self.sidebar_list
+                    .child_focus(gtk::DirectionType::TabForward);
+            }
         }
         self.run_button.set_sensitive(
             script.executable
