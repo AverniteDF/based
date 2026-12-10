@@ -25,6 +25,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed a redundant `/` separator immediately after the root `/` segment in the
+  file/folder chooser breadcrumb bar.
 - Fixed a brief **Scanning baselines…** flicker in **Manage App… → Baselines**
   after creating, linking, or deleting a baseline by only showing the scanning
   placeholder when a background scan takes longer than 150 ms.

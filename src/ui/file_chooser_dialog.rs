@@ -1258,8 +1258,8 @@ impl ChooserState {
         }
         let segments = path_breadcrumbs(dir);
         let last_idx = segments.len().saturating_sub(1);
-        for (i, seg) in segments.into_iter().enumerate() {
-            if i > 0 {
+        for (i, seg) in segments.iter().enumerate() {
+            if i > 0 && segments[i - 1].label != "/" {
                 let sep = gtk::Label::new(Some("/"));
                 sep.add_css_class("dim-label");
                 self.breadcrumbs_box.append(&sep);
@@ -1270,7 +1270,7 @@ impl ChooserState {
                 btn.add_css_class("heading");
             }
             let weak = Rc::downgrade(self);
-            let target = seg.path;
+            let target = seg.path.clone();
             btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.load_directory(target.clone(), true);

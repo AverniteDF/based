@@ -120,11 +120,7 @@ impl CleanupPage {
         if selected.is_empty() {
             return;
         }
-        let heading = format!(
-            "{verb} {} {}?",
-            selected.len(),
-            counted(selected.len(), noun)
-        );
+        let heading = format!("{verb} {}?", counted(selected.len(), noun));
         dialogs::ask(
             parent,
             &heading,
