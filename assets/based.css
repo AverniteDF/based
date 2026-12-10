@@ -92,7 +92,8 @@ button.based-script-cancelling label.warning:disabled {
     color: #2ec27e;
 }
 
-.status-bar .diffs-delta.diffs-dirty {
+.status-bar .diffs-delta.diffs-dirty,
+.status-bar .orphan-preset-icon {
     color: #f5c211;
 }
 

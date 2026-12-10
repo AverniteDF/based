@@ -9,10 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Added a conditional **Orphaned presets: `<n>`** status bar at the bottom of
-  the **Run Script** sidebar (shown only when saved presets point to missing
-  script files) that opens a popover listing orphaned presets and displays a
-  read-only summary in the right pane to link, rename, or delete them.
+- Added a conditional orphaned-presets status bar indicator (`× <n>` with a
+  yellow sad-face icon) at the bottom of the **Run Script** sidebar (shown only
+  when saved presets point to missing script files) that opens a popover listing
+  orphaned presets and displays a read-only summary in the right pane to rename,
+  link, or delete them.
 
 ### Fixed
 

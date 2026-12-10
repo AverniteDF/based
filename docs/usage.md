@@ -1282,13 +1282,13 @@ Click the script path shown below the title in the right-hand pane to copy the
 full path to the clipboard (showing a **Copied full path** toast).
 
 When one or more saved presets belong to script files that no longer exist on
-disk, a status bar appears at the bottom of the left sidebar reading **Orphaned
-presets: `<n>`**. Clicking it opens a popover listing the orphaned preset
-names (duplicate names show their associated script filename as a tooltip);
-choosing one closes the popover and shows a read-only summary of its saved
-values in the right-hand pane alongside **Link…** (to link the preset to an
-existing script), a pencil button (to rename it), and a two-click armed
-trashcan button (to delete it).
+disk, a status bar appears at the bottom of the left sidebar showing a yellow
+sad-face icon and `× <n>` (with tooltip **Orphaned presets**). Clicking it
+opens a popover listing the orphaned preset names (duplicate names show their
+associated script filename as a tooltip); choosing one closes the popover and
+shows a read-only summary of its saved values in the right-hand pane alongside
+a pencil button (to rename it), a chain-link button (to link the preset to an
+existing script), and a two-click armed trashcan button (to delete it).
 
 The sidebar row context menu offers **Delete script** (moving the file to
 Trash). If the script has saved presets, it instead offers **Delete script
