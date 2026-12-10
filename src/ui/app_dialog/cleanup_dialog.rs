@@ -11,6 +11,8 @@ use gtk::glib;
 
 use crate::ui::dialogs::{self, Response};
 
+pub const PATH_LABEL_NAME: &str = "based-cleanup-path";
+
 pub enum Lead {
     Check(gtk::CheckButton),
     Button(gtk::Button),
@@ -336,10 +338,12 @@ pub fn build_row(
     let title_label = match title {
         RowTitle::Path(path) => {
             let label = gtk::Label::new(Some(path));
-            label.set_selectable(true);
+            label.set_widget_name(PATH_LABEL_NAME);
+            label.set_halign(gtk::Align::Start);
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             label.set_xalign(0.0);
             label.add_css_class("monospace");
+            label.set_cursor_from_name(Some("pointer"));
             label.set_has_tooltip(true);
             let full_path = path.to_string();
             label.connect_query_tooltip(move |label, _, _, _, tooltip| {

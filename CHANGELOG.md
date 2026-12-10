@@ -23,6 +23,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   orphaned presets and displays a read-only summary in the right pane to rename,
   link, or delete them.
 
+### Changed
+
+- Changed path labels in **Manage App… → Baselines** from selectable text to
+  clickable labels that copy the full path to the clipboard on click.
+
 ### Fixed
 
 - Fixed a redundant `/` separator immediately after the root `/` segment in the

@@ -23,8 +23,8 @@ use adw::prelude::*;
 use gtk::glib;
 
 use super::cleanup_dialog::{
-    CleanupPage, Lead, RowTitle, build_row, connect_weak, empty_label, note_label, section_label,
-    show_error,
+    CleanupPage, Lead, PATH_LABEL_NAME, RowTitle, build_row, connect_weak, empty_label, note_label,
+    section_label, show_error,
 };
 use crate::core::relink::{self, Candidate};
 use crate::core::scratchpads::Scratchpad;
@@ -480,6 +480,29 @@ impl State {
                 toasts.add_toast(notice);
             }
         });
+        if let Some(path_label) = find_named_child(row.upcast_ref(), PATH_LABEL_NAME) {
+            let click = gtk::GestureClick::new();
+            click.set_button(gtk::gdk::BUTTON_PRIMARY);
+            let label_weak = path_label.downgrade();
+            let toasts_weak = self.toasts.downgrade();
+            let full_text = path.display().to_string();
+            click.connect_released(move |gesture, _, _, _| {
+                let Some(label) = label_weak.upgrade() else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                label.display().clipboard().set_text(&full_text);
+                if let Some(toasts) = toasts_weak.upgrade() {
+                    let notice = toast::new(
+                        ToastKind::Success,
+                        crate::ui::CopyPathKind::FullPath.toast_message(),
+                    );
+                    notice.set_timeout(2);
+                    toasts.add_toast(notice);
+                }
+            });
+            path_label.add_controller(click);
+        }
     }
 
     fn apply_filter(&self) {
@@ -754,6 +777,10 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
         unavailable: Vec::new(),
     }));
     let check = find_widget::<gtk::CheckButton>(state.page.list.upcast_ref()).expect("checkbox");
+    let path_label = find_named_child(state.page.list.upcast_ref(), PATH_LABEL_NAME)
+        .and_then(|w| w.downcast::<gtk::Label>().ok())
+        .expect("path label");
+    assert!(!path_label.is_selectable());
     let check_holder = check.parent().expect("check holder");
     assert!(!check_holder.compute_expand(gtk::Orientation::Horizontal));
     let check_holder_width = check_holder.measure(gtk::Orientation::Horizontal, -1).1;
@@ -856,6 +883,20 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
         swatch_holder.measure(gtk::Orientation::Horizontal, -1).1,
         check_holder_width
     );
+}
+
+fn find_named_child(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if widget.widget_name() == name {
+        return Some(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = find_named_child(&current, name) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
 }
 
 fn format_time(time: Option<SystemTime>) -> String {
