@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added the ability to delete the current document's baseline from **Manage
+  App… → Baselines**: promoted **Current document** to a section header above a
+  matching card with a selection checkbox (disabled with tooltip `Leave Diff
+  Mode to delete this baseline` while Diff Mode is active) and caption-sized
+  status note.
 - Added a conditional orphaned-presets status bar indicator (`× <n>` with a
   yellow sad-face icon) at the bottom of the **Run Script** sidebar (shown only
   when saved presets point to missing script files) that opens a popover listing

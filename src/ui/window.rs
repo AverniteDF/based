@@ -2304,6 +2304,7 @@ impl AppWindow {
         Some(LinkTarget {
             path,
             text: tab.current_text(),
+            diff_active: tab.diff_active() || tab.has_accepted_diff(),
         })
     }
 

@@ -309,6 +309,7 @@ fn appearance_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStor
 fn review_scenarios(app: &adw::Application, dir: &Path, store: &SnapshotStore) {
     crate::ui::diff_page::DiffPage::incremental_review_smoke();
     crate::ui::app_dialog::snapshots_tab::link_buttons_smoke(store, dir);
+    crate::ui::app_dialog::snapshots_tab::current_document_checkbox_smoke(store, dir);
     per_tab_diff_mode_scenario(app, dir, store);
     external_change_in_diff_scenario(app, dir, store);
     diff_actions_scenario(app, dir, store);

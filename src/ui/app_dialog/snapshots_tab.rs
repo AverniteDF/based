@@ -36,6 +36,8 @@ pub struct LinkTarget {
     pub path: PathBuf,
     /// The document's current editor text, used to rank candidates.
     pub text: String,
+    /// Whether Diff Mode is active (or has accepted hunks) on the open document.
+    pub diff_active: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,7 +90,7 @@ impl SnapshotsTab {
     ) -> Self {
         let page = CleanupPage::new(
             "A file that is renamed or moved outside of Based will dissociate from its \
-             baseline. Use this tool to re-link or delete orphaned snapshots.",
+             baseline. Use this tool to re-link or delete baselines.",
         );
         page.connect_close(dialog);
         let root = page.root.clone();
@@ -231,7 +233,8 @@ impl State {
             }
         };
 
-        list.append(&self.context_banner(link));
+        list.append(&section_label("Current document"));
+        list.append(&self.current_document_card(link));
 
         if orphans.is_empty() && existing.is_empty() && unavailable.is_empty() {
             list.append(&empty_label(if link == LinkState::Ready {
@@ -294,54 +297,62 @@ impl State {
         self.page.refresh_delete_button();
     }
 
-    /// The banner that says whether the open document can receive a baseline.
-    fn context_banner(&self, link: LinkState) -> gtk::Box {
-        let (heading, note) = match link {
-            LinkState::NoPath => (
-                "Linking unavailable",
-                "The current document has no file path yet. Save it first, then a baseline \
-                 can be associated.",
-            ),
-            LinkState::HasBaseline => (
-                "Current document",
-                "This document already has a baseline. Linking only applies to documents without one.",
-            ),
-            LinkState::Ready => (
-                "Current document: no baseline",
-                "Link an orphaned baseline below, or copy the baseline of another file.",
-            ),
-        };
+    /// The card showing the open document and, when it has a baseline, a
+    /// checkbox to select that baseline for deletion.
+    fn current_document_card(&self, link: LinkState) -> gtk::Box {
+        match (link, &self.target) {
+            (LinkState::HasBaseline, Some(target)) => {
+                let snapshot_path = self.store.snapshot_path_for_canonical(&target.path);
+                let check = self.page.new_check(snapshot_path);
+                if target.diff_active {
+                    check.set_sensitive(false);
+                    check.set_tooltip_text(Some("Leave Diff Mode to delete this baseline"));
+                }
+                let row = build_row(
+                    Lead::Check(check),
+                    &target.path.display().to_string(),
+                    "This document already has a baseline. Linking only applies to documents without one.",
+                    &[],
+                    None,
+                );
+                self.attach_copy_menu(&row, &target.path);
+                row
+            }
+            (LinkState::Ready, Some(target)) => {
+                let row = build_row(
+                    Lead::Plain,
+                    &target.path.display().to_string(),
+                    "No baseline. Link an orphaned baseline below, or copy the baseline of another file.",
+                    &[],
+                    None,
+                );
+                self.attach_copy_menu(&row, &target.path);
+                row
+            }
+            _ => {
+                let note = gtk::Label::new(Some(
+                    "The current document has no file path yet. Save it first, then a baseline \
+                     can be associated.",
+                ));
+                note.set_wrap(true);
+                note.set_xalign(0.0);
+                note.add_css_class("dim-label");
+                note.add_css_class("caption");
+                note.set_margin_start(12);
+                note.set_margin_end(12);
+                note.set_margin_top(10);
+                note.set_margin_bottom(10);
 
-        let inner = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        inner.set_margin_start(12);
-        inner.set_margin_end(12);
-        inner.set_margin_top(10);
-        inner.set_margin_bottom(10);
-
-        let heading_label = gtk::Label::new(Some(heading));
-        heading_label.add_css_class("heading");
-        heading_label.set_xalign(0.0);
-        inner.append(&heading_label);
-
-        if let Some(target) = &self.target {
-            let path = target.path.display().to_string();
-            let path_label = gtk::Label::new(Some(&path));
-            path_label.set_selectable(true);
-            path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            path_label.set_xalign(0.0);
-            path_label.add_css_class("monospace");
-            path_label.set_tooltip_text(Some(&path));
-            inner.append(&path_label);
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                card.add_css_class("card");
+                card.set_margin_start(2);
+                card.set_margin_end(2);
+                card.set_margin_top(2);
+                card.set_margin_bottom(2);
+                card.append(&note);
+                card
+            }
         }
-
-        inner.append(&note_label(note));
-
-        let banner = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        banner.add_css_class("card");
-        banner.set_margin_start(2);
-        banner.set_margin_end(2);
-        banner.append(&inner);
-        banner
     }
 
     /// The collapsed "copy from another file" section, with a path filter.
@@ -471,9 +482,8 @@ impl State {
         self.page.confirm_removal(
             &dialog,
             "Delete",
-            "snapshot",
-            "Only the baselines will be removed. Live documents remain untouched. \
-             This cannot be undone.",
+            "Baseline",
+            "Live documents remain untouched.",
             "Delete",
             move |selected| {
                 let mut failures = Vec::new();
@@ -549,6 +559,7 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
             target: Some(LinkTarget {
                 path: target.clone(),
                 text: "live text\n".into(),
+                diff_active: false,
             }),
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(""),
@@ -568,6 +579,109 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
         assert_eq!(store.has_for_canonical(&source), mode == LinkMode::Copy);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "live text\n");
     }
+}
+
+/// Verify the current-document checkbox in normal and Diff Mode states.
+#[cfg(test)]
+pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::path::Path) {
+    fn find_check(widget: &gtk::Widget) -> Option<gtk::CheckButton> {
+        if let Ok(check) = widget.clone().downcast::<gtk::CheckButton>() {
+            return Some(check);
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(found) = find_check(&current) {
+                return Some(found);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    let doc = dir.join("current-doc-delete.md");
+    std::fs::write(&doc, "live text\n").unwrap();
+    let doc = doc.canonicalize().unwrap();
+    store.write_for_canonical(&doc, "baseline text\n").unwrap();
+    let expected_snapshot = store.snapshot_path_for_canonical(&doc);
+
+    let make_state = |diff_active: bool| {
+        let dialog = adw::Dialog::new();
+        Rc::new(State {
+            dialog: dialog.downgrade(),
+            store: store.clone(),
+            target: Some(LinkTarget {
+                path: doc.clone(),
+                text: "live text\n".into(),
+                diff_active,
+            }),
+            toasts: adw::ToastOverlay::new(),
+            page: CleanupPage::new(""),
+            copy_rows: RefCell::new(Vec::new()),
+            filter: RefCell::new(String::new()),
+            copy_expanded: Cell::new(false),
+            built: Cell::new(true),
+            generation: Cell::new(0),
+        })
+    };
+
+    // Diff Mode active: checkbox is disabled with explanatory tooltip.
+    let diff_state = make_state(true);
+    diff_state.render(Ok(Scan {
+        link: LinkState::HasBaseline,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    let diff_check = find_check(diff_state.page.list.upcast_ref()).expect("current-doc checkbox");
+    assert!(!diff_check.is_sensitive());
+    assert_eq!(
+        diff_check.tooltip_text().as_deref(),
+        Some("Leave Diff Mode to delete this baseline")
+    );
+    assert_eq!(
+        diff_check
+            .parent()
+            .and_then(|parent| parent.tooltip_text())
+            .as_deref(),
+        Some("Leave Diff Mode to delete this baseline")
+    );
+
+    // Normal mode: checkbox is enabled, has no tooltip, selects the current baseline.
+    let state = make_state(false);
+    state.render(Ok(Scan {
+        link: LinkState::HasBaseline,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    let check = find_check(state.page.list.upcast_ref()).expect("current-doc checkbox");
+    assert!(check.is_sensitive());
+    assert!(check.tooltip_text().is_none());
+    assert!(!state.page.delete_button.is_sensitive());
+
+    check.set_active(true);
+    assert!(state.page.delete_button.is_sensitive());
+    assert_eq!(
+        state.page.delete_button.label().as_deref(),
+        Some("Delete Selected (1)")
+    );
+    let selected = state.page.selected();
+    assert_eq!(selected, vec![expected_snapshot]);
+
+    // Deleting the selected snapshot removes the baseline and keeps the live file.
+    store.delete_snapshot_path(&selected[0]).unwrap();
+    assert!(!store.has_for_canonical(&doc));
+    assert_eq!(std::fs::read_to_string(&doc).unwrap(), "live text\n");
+
+    // Re-rendering in Ready state has no checkbox.
+    state.render(Ok(Scan {
+        link: LinkState::Ready,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    assert!(find_check(state.page.list.upcast_ref()).is_none());
+    assert!(!state.page.delete_button.is_sensitive());
 }
 
 fn format_time(time: Option<SystemTime>) -> String {

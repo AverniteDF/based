@@ -283,6 +283,11 @@ pub fn build_row(
             let holder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             holder.set_margin_start(10);
             holder.set_valign(gtk::Align::Center);
+            if !check.is_sensitive()
+                && let Some(tip) = check.tooltip_text()
+            {
+                holder.set_tooltip_text(Some(&tip));
+            }
             holder.append(&check);
             row.append(&holder);
         }
@@ -315,6 +320,10 @@ pub fn build_row(
     detail_label.set_xalign(0.0);
     detail_label.add_css_class("dim-label");
     detail_label.add_css_class("caption");
+    if badges.is_empty() {
+        detail_label.set_wrap(true);
+        detail_label.set_hexpand(true);
+    }
     meta.append(&detail_label);
     for (text, class) in badges {
         let badge = gtk::Label::new(Some(text));

@@ -1163,16 +1163,21 @@ responsive, and the result is reused until a link or delete rescans) and lists:
   an unshared `/mnt/chromeos/...` folder). A missing folder below a mounted
   volume is treated as an orphan instead.
 
-Only checked orphans can be deleted, and deletion always requires confirmation.
-Deleting an orphan discards only a baseline; live files are never touched.
+Only checked baselines (the current document's baseline, if present, and any
+checked orphans) can be deleted, and deletion always requires confirmation.
+Deleting a baseline discards only the snapshot; live files are never touched.
+While Diff Mode is active on the current document, its checkbox is disabled
+with the tooltip `Leave Diff Mode to delete this baseline`.
 
 ### Re-linking baselines
 
 If a file is renamed or moved outside Based, its baseline is left behind as
 an orphan and the file shows **Create Baseline**. Open the file, then open
-**Manage App… → Baselines**: a banner at the top shows the current document and
-whether linking is available. It is not available for an untitled document, or
-for a document that already has a baseline (linking never replaces one).
+**Manage App… → Baselines**: a **Current document** section at the top shows
+the current document, whether it has a baseline (with a checkbox to delete it
+when not in Diff Mode), and whether linking is available. Linking is not
+available for an untitled document, or for a document that already has a
+baseline (linking never replaces one).
 
 - **Link** (on each orphan row) *moves* the orphan's baseline to the current
   document. The old entry disappears.
