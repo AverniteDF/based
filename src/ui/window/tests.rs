@@ -11136,10 +11136,7 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Snaps
                 .is_some_and(|l| l.text().starts_with(prefix))
         })
     };
-    wait_for(|| label_with("Scanning baselines").is_none());
-    assert!(
-        label_with("Current document").is_some() || label_with("Linking unavailable").is_some()
-    );
+    wait_for(|| label_with("Current document").is_some());
     assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
     assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
     assert_eq!(current_focus(), initial_tab);

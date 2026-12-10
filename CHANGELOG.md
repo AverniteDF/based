@@ -25,6 +25,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed a brief **Scanning baselines…** flicker in **Manage App… → Baselines**
+  after creating, linking, or deleting a baseline by only showing the scanning
+  placeholder when a background scan takes longer than 150 ms.
 - Fixed renaming or moving a script file (or a folder containing scripts) via
   the Folder Sidebar or **Rename or Move…** leaving its **Run Script** presets,
   drafts, and status-bar pins orphaned at the old path.

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -30,6 +30,9 @@ use crate::core::relink::{self, Candidate};
 use crate::core::scratchpads::Scratchpad;
 use crate::core::snapshot_store::{LinkMode, LivePathState, SnapshotEntry, SnapshotStore};
 use crate::ui::toast::{self, ToastKind};
+
+const SCAN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SCAN_PLACEHOLDER_DELAY: Duration = Duration::from_millis(150);
 
 /// The document that linking would give a baseline to.
 #[derive(Clone)]
@@ -92,6 +95,8 @@ struct State {
     /// Whether the store has been scanned yet; the scan is deferred until the
     /// tab is first shown.
     built: Cell<bool>,
+    /// Whether a background scan is currently in flight.
+    scanning: Cell<bool>,
     /// Identifies the latest scan; results of older scans are discarded.
     generation: Cell<u64>,
 }
@@ -126,6 +131,7 @@ impl SnapshotsTab {
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(false),
+            scanning: Cell::new(false),
             generation: Cell::new(0),
         });
         connect_weak(&delete_button, &state, |state| state.confirm_delete());
@@ -197,15 +203,14 @@ fn scan_store(store: &SnapshotStore, target: Option<&LinkTarget>) -> Result<Scan
 }
 
 impl State {
-    /// Show a placeholder and scan the store on a worker thread.
+    /// Scan the store on a worker thread, showing a placeholder only if the
+    /// scan takes longer than `SCAN_PLACEHOLDER_DELAY`.
     fn rebuild(self: &Rc<Self>) {
-        self.page.clear();
-        self.copy_rows.borrow_mut().clear();
-        self.page.list.append(&scanning_placeholder());
-        self.page.refresh_delete_button();
-
+        self.scanning.set(true);
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
+        let started = Instant::now();
+        let mut placeholder_shown = false;
 
         let store = self.store.clone();
         let target = self
@@ -219,7 +224,7 @@ impl State {
         });
 
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(25), move || {
+        glib::timeout_add_local(SCAN_POLL_INTERVAL, move || {
             let Some(state) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
@@ -228,11 +233,24 @@ impl State {
             }
             match rx.try_recv() {
                 Ok(result) => {
+                    state.scanning.set(false);
                     state.render(result);
                     glib::ControlFlow::Break
                 }
-                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
-                Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                Err(TryRecvError::Empty) => {
+                    if !placeholder_shown && started.elapsed() >= SCAN_PLACEHOLDER_DELAY {
+                        placeholder_shown = true;
+                        state.page.clear();
+                        state.copy_rows.borrow_mut().clear();
+                        state.page.list.append(&scanning_placeholder());
+                        state.page.refresh_delete_button();
+                    }
+                    glib::ControlFlow::Continue
+                }
+                Err(TryRecvError::Disconnected) => {
+                    state.scanning.set(false);
+                    glib::ControlFlow::Break
+                }
             }
         });
     }
@@ -488,6 +506,9 @@ impl State {
     }
 
     fn create_baseline(self: &Rc<Self>) {
+        if self.scanning.get() {
+            return;
+        }
         let Some(target) = self.current.as_ref().and_then(CurrentDocument::link_target) else {
             return;
         };
@@ -521,6 +542,9 @@ impl State {
     }
 
     fn perform_link(self: &Rc<Self>, entry: &SnapshotEntry, mode: LinkMode) {
+        if self.scanning.get() {
+            return;
+        }
         let Some(target) = self.current.as_ref().and_then(CurrentDocument::link_target) else {
             return;
         };
@@ -543,6 +567,9 @@ impl State {
     }
 
     fn confirm_delete(self: &Rc<Self>) {
+        if self.scanning.get() {
+            return;
+        }
         let Some(dialog) = self.dialog.upgrade() else {
             return;
         };
@@ -636,6 +663,7 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(true),
+            scanning: Cell::new(false),
             generation: Cell::new(0),
         });
         let button = state.link_button(&entry, mode);
@@ -685,6 +713,7 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(true),
+            scanning: Cell::new(false),
             generation: Cell::new(0),
         })
     };

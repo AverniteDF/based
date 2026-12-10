@@ -1153,9 +1153,10 @@ user rather than waiting for another write. Also check any backups or copies
 of the store.
 
 The **Baselines** tab in **Manage App…** (menu or **Ctrl+,**) walks the
-store in the background the first time it is shown (a spinner and
-**Scanning baselines…** appear meanwhile; the rest of the dialog stays
-responsive, and the result is reused until a link or delete rescans) and lists:
+store in the background the first time it is shown (if a scan takes more than a
+moment, a spinner and **Scanning baselines…** appear meanwhile; the rest of the
+dialog stays responsive, and the result is reused until a create, link or
+delete rescans) and lists:
 
 - snapshots whose live file no longer exists (orphans), with a checkbox and
   last-modified date;
