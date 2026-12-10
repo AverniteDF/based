@@ -344,7 +344,6 @@ pub fn build_row(
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             label.set_xalign(0.0);
             label.add_css_class("monospace");
-            label.set_cursor_from_name(Some("pointer"));
             label.set_has_tooltip(true);
             let full_path = path.to_string();
             label.connect_query_tooltip(move |label, _, _, _, tooltip| {
@@ -357,7 +356,8 @@ pub fn build_row(
             });
             // A flat button gives the path the same hover/active highlighting
             // as the clickable script path in Run Script. It is not focusable,
-            // so keyboard traversal of the dialog is unchanged.
+            // so keyboard traversal of the dialog is unchanged. No cursor is
+            // set, so it uses the default arrow like the dialog's other buttons.
             let button = gtk::Button::new();
             button.set_widget_name(PATH_BUTTON_NAME);
             button.set_child(Some(&label));
@@ -366,7 +366,6 @@ pub fn build_row(
             button.add_css_class("based-copy-path-button");
             button.set_can_focus(false);
             button.set_focusable(false);
-            button.set_cursor_from_name(Some("pointer"));
             button.update_property(&[gtk::accessible::Property::Label("Copy full path")]);
             button.upcast()
         }

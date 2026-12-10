@@ -9,8 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- Changed paths in **Manage App… → Baselines** to highlight on hover, matching
-  the clickable script path in **Run Script**.
+- Changed clickable paths in **Manage App… → Baselines** and **Run Script** to
+  highlight on hover with the default arrow cursor, matching other buttons.
 
 ## [1.4.0] - 2026-12-10
 

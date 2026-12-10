@@ -812,13 +812,8 @@ echo ok
         .downcast::<gtk::Button>()
         .unwrap();
     assert!(path_button.tooltip_text().is_none());
-    assert_eq!(
-        path_button
-            .cursor()
-            .and_then(|cursor| cursor.name())
-            .as_deref(),
-        Some("pointer")
-    );
+    // No explicit cursor: the default arrow applies, like other buttons.
+    assert!(path_button.cursor().is_none());
     let path_label = path_button
         .child()
         .unwrap()
@@ -2091,7 +2086,6 @@ impl DialogState {
         path_button.add_css_class("flat");
         path_button.add_css_class("based-copy-path-button");
         path_button.set_halign(gtk::Align::Start);
-        path_button.set_cursor_from_name(Some("pointer"));
         path_button.update_property(&[gtk::accessible::Property::Label("Copy script path")]);
         let path_label = gtk::Label::new(Some(&display_path(script_path, &home)));
         path_label.set_xalign(0.0);
@@ -2484,7 +2478,6 @@ impl DialogState {
         path_button.set_halign(gtk::Align::Start);
         path_button.add_css_class("flat");
         path_button.add_css_class("based-copy-path-button");
-        path_button.set_cursor_from_name(Some("pointer"));
         path_button.update_property(&[gtk::accessible::Property::Label("Copy script path")]);
         {
             let full_path = script.path.display().to_string();

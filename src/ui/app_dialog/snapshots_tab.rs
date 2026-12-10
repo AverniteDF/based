@@ -785,6 +785,10 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
     assert!(path_button.has_css_class("flat"));
     assert!(path_button.has_css_class("based-copy-path-button"));
     assert!(!path_button.is_focusable());
+    // No explicit cursor on either widget: the default arrow applies, like
+    // the dialog's other buttons; the hover highlight carries the affordance.
+    assert!(path_button.cursor().is_none());
+    assert!(path_label.cursor().is_none());
     assert!(
         path_button
             .child()
