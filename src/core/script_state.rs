@@ -173,6 +173,42 @@ impl ScriptDialogState {
         removed
     }
 
+    /// Rename a saved preset for `key`, preserving its active state and pin order.
+    pub fn rename_preset(
+        &mut self,
+        key: &Path,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> Result<String, &'static str> {
+        let Some(new_name) = validate_preset_name(raw_new_name) else {
+            return Err("Enter a preset name (up to 64 characters).");
+        };
+        let Some(map) = self.presets.get_mut(key) else {
+            return Err("Preset no longer exists.");
+        };
+        if !map.contains_key(old_name) {
+            return Err("Preset no longer exists.");
+        }
+        if new_name == old_name {
+            return Ok(new_name);
+        }
+        if map.contains_key(&new_name) {
+            return Err("A preset with that name already exists for this script.");
+        }
+        let params = map.remove(old_name).unwrap();
+        map.insert(new_name.clone(), params);
+        if self.active_presets.get(key).map(String::as_str) == Some(old_name) {
+            self.active_presets
+                .insert(key.to_path_buf(), new_name.clone());
+        }
+        for (k, n) in &mut self.pinned {
+            if k == key && n == old_name {
+                *n = new_name.clone();
+            }
+        }
+        Ok(new_name)
+    }
+
     /// Move a single saved preset (and its pin, if any) from `from_key` to `to_key`.
     pub fn relink_preset(
         &mut self,
@@ -1638,6 +1674,45 @@ exclude.paths = *.tmp
         assert!(merged.contains_key("incoming-00"));
         assert!(!merged.contains_key("zzz-leftover-04"));
         assert!(capped.pinned_presets().is_empty());
+    }
+
+    #[test]
+    fn rename_preset_updates_active_and_pin_and_rejects_collisions() {
+        let mut state = ScriptDialogState::default();
+        let script = PathBuf::from("/scripts/tool.py");
+        let other = PathBuf::from("/scripts/other.py");
+
+        let mut p1 = ScriptParams::default();
+        p1.fields
+            .insert("q".into(), SavedFieldValue::Text("one".into()));
+        state
+            .save_preset(script.clone(), "Old", p1.clone())
+            .unwrap();
+        state
+            .save_preset(script.clone(), "Taken", ScriptParams::default())
+            .unwrap();
+        state
+            .save_preset(other.clone(), "Other", ScriptParams::default())
+            .unwrap();
+        state.active_presets.insert(script.clone(), "Old".into());
+        assert!(state.toggle_pin(other.clone(), "Other".into()));
+        assert!(state.toggle_pin(script.clone(), "Old".into()));
+
+        assert!(state.rename_preset(&script, "Old", "Taken").is_err());
+        assert!(state.rename_preset(&script, "Old", "   ").is_err());
+        assert!(state.rename_preset(&script, "Missing", "New").is_err());
+        assert_eq!(
+            state.rename_preset(&script, "Old", "  New  "),
+            Ok("New".into())
+        );
+
+        assert!(state.presets_for(&script).unwrap().get("Old").is_none());
+        assert_eq!(state.presets_for(&script).unwrap().get("New"), Some(&p1));
+        assert_eq!(state.active_preset(&script), Some("New"));
+        assert_eq!(
+            state.pinned_presets(),
+            vec![(other, "Other".into()), (script, "New".into())]
+        );
     }
 
     #[test]

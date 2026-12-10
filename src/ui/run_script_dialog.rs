@@ -973,8 +973,57 @@ echo ok
     assert_eq!(presets_label().as_deref(), Some("AlphaPreset"));
     state.delete_preset("AlphaPreset");
 
-    // Relinking the orphaned preset to script_a applies it and hides the orphan bar.
-    assert!(state.relink_preset_to(&missing_script, "GhostPreset", &script_a));
+    // Rename and relink the orphaned preset to script_a, and verify duplicate-name
+    // tooltip disambiguation in the popover.
+    let missing_other = temp_root.join("other-gone.sh");
+    {
+        let mut s = state.saved_state.borrow().clone();
+        s.save_preset(
+            missing_other.clone(),
+            "GhostPreset",
+            ScriptParams::default(),
+        )
+        .unwrap();
+        s.save_preset(
+            missing_other.clone(),
+            "UniqueGhost",
+            ScriptParams::default(),
+        )
+        .unwrap();
+        assert!(state.commit_preset_state(s));
+    }
+    state.open_orphan_popover();
+    let orphan_list = state.orphan_popover.child().unwrap().first_child().unwrap();
+    let dup1 = orphan_list
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    let dup2 = dup1
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    let unique = dup2
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert_eq!(dup1.tooltip_text().as_deref(), Some("gone.sh"));
+    assert_eq!(dup2.tooltip_text().as_deref(), Some("other-gone.sh"));
+    assert!(unique.tooltip_text().is_none());
+    state.orphan_popover.popdown();
+    state.delete_preset_for_path(&missing_other, "GhostPreset");
+    state.delete_preset_for_path(&missing_other, "UniqueGhost");
+
+    state.inspect_orphaned_preset(&missing_script, "GhostPreset");
+    assert!(state.rename_preset_for_path(&missing_script, "GhostPreset", "RenamedGhost"));
+    assert_eq!(
+        state.showing_orphan_preset.borrow().as_ref(),
+        Some(&(missing_script.clone(), "RenamedGhost".to_string()))
+    );
+
+    assert!(state.relink_preset_to(&missing_script, "RenamedGhost", &script_a));
     assert!(!state.orphan_bar.is_visible());
     assert!(state.showing_orphan_preset.borrow().is_none());
     assert_eq!(state.selected_script().unwrap().path, script_a);
@@ -982,19 +1031,19 @@ echo ok
         state.controls.borrow()[0].value(),
         FieldValue::Text("ghost-query".into())
     );
-    assert_eq!(presets_label().as_deref(), Some("GhostPreset"));
+    assert_eq!(presets_label().as_deref(), Some("RenamedGhost"));
     let script_a_key = script_state::canonical_script_key(&script_a);
     let after_relink = state.state_store.load();
     assert!(after_relink.presets_for(&missing_script).is_none());
     assert!(
         after_relink
             .presets_for(&script_a_key)
-            .and_then(|m| m.get("GhostPreset"))
+            .and_then(|m| m.get("RenamedGhost"))
             .is_some()
     );
 
     // Delete the relinked preset.
-    state.delete_preset_for_path(&script_a_key, "GhostPreset");
+    state.delete_preset_for_path(&script_a_key, "RenamedGhost");
     assert!(
         state
             .state_store
@@ -1910,11 +1959,23 @@ impl DialogState {
         content.set_margin_start(6);
         content.set_margin_end(6);
 
+        let mut name_counts: HashMap<&str, usize> = HashMap::new();
+        for (_, preset_name) in &orphans {
+            *name_counts.entry(preset_name.as_str()).or_insert(0) += 1;
+        }
+
         let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         for (script_path, preset_name) in &orphans {
             let btn = gtk::Button::new();
             btn.add_css_class("flat");
             btn.add_css_class("orphan-preset-row");
+            if name_counts
+                .get(preset_name.as_str())
+                .is_some_and(|&count| count > 1)
+                && let Some(file_name) = script_path.file_name()
+            {
+                btn.set_tooltip_text(Some(&file_name.to_string_lossy()));
+            }
             let name_label = gtk::Label::new(Some(preset_name));
             name_label.set_xalign(0.0);
             name_label.set_max_width_chars(36);
@@ -2036,6 +2097,20 @@ impl DialogState {
         }
         actions_box.append(&link_btn);
 
+        let rename_btn = gtk::Button::from_icon_name("document-edit-symbolic");
+        rename_btn.set_valign(gtk::Align::Center);
+        {
+            let weak = Rc::downgrade(self);
+            let path = script_path.to_path_buf();
+            let name = preset_name.to_string();
+            rename_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.prompt_rename_preset(path.clone(), name.clone());
+                }
+            });
+        }
+        actions_box.append(&rename_btn);
+
         let delete_btn = gtk::Button::from_icon_name("user-trash-symbolic");
         delete_btn.set_valign(gtk::Align::Center);
         let delete_armed = Rc::new(Cell::new(false));
@@ -2139,6 +2214,74 @@ impl DialogState {
                 }
             }
         }
+    }
+
+    fn prompt_rename_preset(self: &Rc<Self>, script_path: PathBuf, old_name: String) {
+        let dialog = dialogs::build(
+            "Rename Preset",
+            "Enter a new name for this preset.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::suggested("rename", "Rename"),
+            ],
+            "rename",
+            "cancel",
+        );
+        let entry = gtk::Entry::new();
+        entry.set_text(&old_name);
+        entry.select_region(0, -1);
+        entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&entry));
+        dialog.set_focus(Some(&entry));
+        let weak = Rc::downgrade(self);
+        dialogs::choose(&dialog, &self.dialog, move |response| {
+            if response == "rename"
+                && let Some(this) = weak.upgrade()
+            {
+                let _ = this.rename_preset_for_path(&script_path, &old_name, entry.text().trim());
+            }
+        });
+    }
+
+    fn rename_preset_for_path(
+        self: &Rc<Self>,
+        script_path: &Path,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> bool {
+        let mut state = self.saved_state.borrow().clone();
+        let new_name = match state.rename_preset(script_path, old_name, raw_new_name) {
+            Ok(name) => name,
+            Err(msg) => {
+                self.toasts.add_toast(toast::new(ToastKind::Warning, msg));
+                return false;
+            }
+        };
+        if new_name == old_name {
+            return true;
+        }
+        if !self.commit_preset_state(state) {
+            return false;
+        }
+        (self.on_pins_changed)();
+        let is_orphan_shown = self
+            .showing_orphan_preset
+            .borrow()
+            .as_ref()
+            .is_some_and(|(p, n)| p == script_path && n == old_name);
+        if is_orphan_shown {
+            *self.showing_orphan_preset.borrow_mut() =
+                Some((script_path.to_path_buf(), new_name.clone()));
+            self.show_orphaned_preset_pane(script_path, &new_name);
+        } else {
+            self.refresh_presets_button_label();
+        }
+        if self.orphan_popover.is_visible() {
+            self.populate_orphan_popover();
+        }
+        self.toasts
+            .add_toast(toast::new(ToastKind::Success, "Preset renamed"));
+        true
     }
 
     fn relink_preset_with_chooser(self: &Rc<Self>, from_path: PathBuf, preset_name: String) {
