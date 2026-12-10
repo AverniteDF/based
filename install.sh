@@ -54,10 +54,34 @@ cargo install --locked --path "$PROJECT_DIR" --force
 
 mkdir -p "$APPLICATIONS_DIR"
 mkdir -p "$ICONS_DIR/scalable/apps" "$ICONS_DIR/128x128/apps"
+
+# ChromeOS (Crostini) caches a Linux app's launcher icon on the host, keyed
+# by its desktop entry, and only refetches it when the entry is removed and
+# re-added; replacing the icon files in place (even with a fresh GTK icon
+# cache) leaves the old launcher icon indefinitely. Garcon, the in-container
+# bridge, rescans the applications directory a few seconds after a change,
+# so a detected PNG change cycles the entry below with a pause for the host
+# to process the removal. A first install needs no cycle: creating the entry
+# is already an insertion. An interrupted cycle also self-heals, because the
+# next run simply recreates the missing entry.
+png_icon_changed=0
+if [[ -f "$DESKTOP_FILE" ]]; then
+  if [[ ! -f "$ICON_FILE" ]] ||
+    ! cmp -s "$PROJECT_DIR/assets/$ICON_NAME.png" "$ICON_FILE"; then
+    png_icon_changed=1
+  fi
+fi
+
 install -m 644 "$PROJECT_DIR/assets/$ICON_NAME.svg" \
   "$ICONS_DIR/scalable/apps/$ICON_NAME.svg"
 install -m 644 "$PROJECT_DIR/assets/$ICON_NAME.png" \
   "$ICON_FILE"
+
+if (( png_icon_changed )); then
+  echo "Desktop icon changed; briefly removing the launcher entry so ChromeOS refetches the new icon..."
+  rm -f -- "$DESKTOP_FILE"
+  sleep 10
+fi
 
 # Desktop Exec arguments are quoted. Escape backslashes, double quotes,
 # backticks, dollar signs and percent signs so an unusual CARGO_HOME still

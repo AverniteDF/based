@@ -1,6 +1,10 @@
 # Using Based
 
-Look for the bold blue **B** icon in your desktop's app launcher.
+Look for the bold blue **B** icon in your desktop's app launcher. On
+ChromeOS, if the launcher still shows an older icon after an update, remove
+the Based desktop entry from `~/.local/share/applications/`, wait until
+Based disappears from the launcher, and run `./install.sh` again from a
+checkout.
 
 ## Tabs and Folder Sidebar
 

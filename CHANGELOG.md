@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed the ChromeOS launcher keeping an outdated Based icon after an icon
+  update: `install.sh` now detects an icon change and briefly removes and
+  recreates the desktop entry so ChromeOS refetches the new icon.
+
 ## [1.3.0] - 2026-12-09
 
 ### Added

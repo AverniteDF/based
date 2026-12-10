@@ -94,6 +94,14 @@ versions first. To remove it:
 
 Snapshots, scratchpads and settings under `$XDG_DATA_HOME/based` are left alone.
 
+On ChromeOS, the launcher caches a Linux app's icon and does not refetch it
+when the icon files alone are replaced. `./install.sh` detects an icon
+change and briefly removes and recreates the desktop entry so the new icon
+is picked up. If you replaced the icon files by hand and the launcher still
+shows the old icon, delete the installed desktop entry (by default
+`~/.local/share/applications/io.github.AverniteDF.Based.desktop`), wait
+until Based disappears from the launcher, and run `./install.sh` again.
+
 Distribution builds can be made about a third smaller with stripping and fat
 LTO; see [Production builds](docs/development.md#production-builds).
 
