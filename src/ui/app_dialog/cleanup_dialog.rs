@@ -364,6 +364,7 @@ pub fn build_row(
             button.set_halign(gtk::Align::Start);
             button.add_css_class("flat");
             button.add_css_class("based-copy-path-button");
+            button.add_css_class("based-card-path-button");
             button.set_can_focus(false);
             button.set_focusable(false);
             button.update_property(&[gtk::accessible::Property::Label("Copy full path")]);

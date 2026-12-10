@@ -378,6 +378,17 @@ button.based-copy-path-button {
     font-weight: normal;
 }
 
+/* The stock flat-button hover (about 8% foreground alpha) washes out on the
+   raised card background these path buttons sit on, so Baselines paths get a
+   stronger foreground-derived highlight. Run Script keeps the stock hover. */
+button.based-card-path-button:hover {
+    background-color: alpha(currentColor, 0.13);
+}
+
+button.based-card-path-button:active {
+    background-color: alpha(currentColor, 0.19);
+}
+
 .about-app-name {
     font-size: 2.25em;
     font-weight: 800;

@@ -10,7 +10,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 
 - Changed clickable paths in **Manage App… → Baselines** and **Run Script** to
-  highlight on hover with the default arrow cursor, matching other buttons.
+  highlight on hover with the default arrow cursor, matching other buttons; the
+  Baselines highlight is stronger so it reads clearly on the card background.
+- Changed similarity badges in **Manage App… → Baselines** to show in green at
+  80% similarity or higher.
 
 ## [1.4.0] - 2026-12-10
 

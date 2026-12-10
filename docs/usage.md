@@ -1195,7 +1195,8 @@ highlighted on hover, and clicking a path copies the full path to the clipboard.
 
 Both lists show the best matches first: same file name, then content similarity
 to the current editor text, then most recently modified, with badges such as
-"Same file name" and "87% similar". Link and Copy act immediately, without a
+"Same file name" and "87% similar" (similarity of 80% or more is shown in
+green). Link and Copy act immediately, without a
 confirmation dialog; neither replaces an existing baseline. Live files are never
 modified, and unsaved edits do not need to be
 saved first. Renaming or moving with **Rename or Move** needs none of this,

@@ -627,6 +627,18 @@ fn scanning_placeholder() -> gtk::Box {
     row
 }
 
+/// Style class for a similarity badge: green (`success`, as used for
+/// "Same file name") at 80% similarity or higher, dim below that. The
+/// displayed percentage is floored, so an 80% badge shows exactly when the
+/// raw similarity reaches 0.80.
+fn similarity_class(similarity: f64) -> &'static str {
+    if similarity >= 0.80 {
+        "success"
+    } else {
+        "dim-label"
+    }
+}
+
 /// Badge texts (with a style class) for a ranked candidate.
 fn badges(candidate: &Candidate) -> Vec<(String, &'static str)> {
     let mut out = Vec::new();
@@ -636,7 +648,7 @@ fn badges(candidate: &Candidate) -> Vec<(String, &'static str)> {
     if let Some(similarity) = candidate.similarity {
         out.push((
             format!("{}% similar", (similarity * 100.0).floor() as u32),
-            "dim-label",
+            similarity_class(similarity),
         ));
     }
     out
@@ -784,6 +796,7 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
         .expect("path button");
     assert!(path_button.has_css_class("flat"));
     assert!(path_button.has_css_class("based-copy-path-button"));
+    assert!(path_button.has_css_class("based-card-path-button"));
     assert!(!path_button.is_focusable());
     // No explicit cursor on either widget: the default arrow applies, like
     // the dialog's other buttons; the hover highlight carries the affordance.
@@ -921,4 +934,20 @@ fn find_named_child(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
 fn format_time(time: Option<SystemTime>) -> String {
     time.and_then(crate::ui::format_local_time)
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::similarity_class;
+
+    #[test]
+    fn similarity_badges_are_green_at_eighty_percent() {
+        assert_eq!(similarity_class(0.0), "dim-label");
+        assert_eq!(similarity_class(0.79), "dim-label");
+        // Floored display would read 79% here, so it stays dim.
+        assert_eq!(similarity_class(0.799), "dim-label");
+        assert_eq!(similarity_class(0.80), "success");
+        assert_eq!(similarity_class(0.87), "success");
+        assert_eq!(similarity_class(1.0), "success");
+    }
 }
