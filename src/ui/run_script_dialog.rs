@@ -2089,9 +2089,10 @@ impl DialogState {
         let home = glib::home_dir();
         let path_button = gtk::Button::new();
         path_button.add_css_class("flat");
-        path_button.add_css_class("script-path-button");
+        path_button.add_css_class("based-copy-path-button");
         path_button.set_halign(gtk::Align::Start);
         path_button.set_cursor_from_name(Some("pointer"));
+        path_button.update_property(&[gtk::accessible::Property::Label("Copy script path")]);
         let path_label = gtk::Label::new(Some(&display_path(script_path, &home)));
         path_label.set_xalign(0.0);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -2482,7 +2483,7 @@ impl DialogState {
         path_button.set_child(Some(&path_label));
         path_button.set_halign(gtk::Align::Start);
         path_button.add_css_class("flat");
-        path_button.add_css_class("script-path-button");
+        path_button.add_css_class("based-copy-path-button");
         path_button.set_cursor_from_name(Some("pointer"));
         path_button.update_property(&[gtk::accessible::Property::Label("Copy script path")]);
         {

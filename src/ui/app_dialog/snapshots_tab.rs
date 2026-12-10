@@ -23,8 +23,8 @@ use adw::prelude::*;
 use gtk::glib;
 
 use super::cleanup_dialog::{
-    CleanupPage, Lead, PATH_LABEL_NAME, RowTitle, build_row, connect_weak, empty_label, note_label,
-    section_label, show_error,
+    CleanupPage, Lead, PATH_BUTTON_NAME, RowTitle, build_row, connect_weak, empty_label,
+    note_label, section_label, show_error,
 };
 use crate::core::relink::{self, Candidate};
 use crate::core::scratchpads::Scratchpad;
@@ -480,18 +480,13 @@ impl State {
                 toasts.add_toast(notice);
             }
         });
-        if let Some(path_label) = find_named_child(row.upcast_ref(), PATH_LABEL_NAME) {
-            let click = gtk::GestureClick::new();
-            click.set_button(gtk::gdk::BUTTON_PRIMARY);
-            let label_weak = path_label.downgrade();
+        if let Some(path_button) = find_named_child(row.upcast_ref(), PATH_BUTTON_NAME)
+            .and_then(|widget| widget.downcast::<gtk::Button>().ok())
+        {
             let toasts_weak = self.toasts.downgrade();
             let full_text = path.display().to_string();
-            click.connect_released(move |gesture, _, _, _| {
-                let Some(label) = label_weak.upgrade() else {
-                    return;
-                };
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                label.display().clipboard().set_text(&full_text);
+            path_button.connect_clicked(move |button| {
+                button.clipboard().set_text(&full_text);
                 if let Some(toasts) = toasts_weak.upgrade() {
                     let notice = toast::new(
                         ToastKind::Success,
@@ -501,7 +496,6 @@ impl State {
                     toasts.add_toast(notice);
                 }
             });
-            path_label.add_controller(click);
         }
     }
 
@@ -700,6 +694,8 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
 /// Verify the current-document checkbox and Create Baseline button states.
 #[cfg(test)]
 pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::path::Path) {
+    use super::cleanup_dialog::PATH_LABEL_NAME;
+
     fn find_widget<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
         if let Ok(found) = widget.clone().downcast::<T>() {
             return Some(found);
@@ -781,6 +777,25 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
         .and_then(|w| w.downcast::<gtk::Label>().ok())
         .expect("path label");
     assert!(!path_label.is_selectable());
+    // The path label sits in a non-focusable flat button (like Run Script's
+    // script path) so it gets hover highlighting; clicking it copies the path.
+    let path_button = find_named_child(state.page.list.upcast_ref(), PATH_BUTTON_NAME)
+        .and_then(|w| w.downcast::<gtk::Button>().ok())
+        .expect("path button");
+    assert!(path_button.has_css_class("flat"));
+    assert!(path_button.has_css_class("based-copy-path-button"));
+    assert!(!path_button.is_focusable());
+    assert!(
+        path_button
+            .child()
+            .is_some_and(|child| child == path_label.clone().upcast::<gtk::Widget>())
+    );
+    path_button.emit_clicked();
+    let copied = glib::MainContext::default()
+        .block_on(path_button.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert_eq!(copied.as_str(), doc.display().to_string());
     let check_holder = check.parent().expect("check holder");
     assert!(!check_holder.compute_expand(gtk::Orientation::Horizontal));
     let check_holder_width = check_holder.measure(gtk::Orientation::Horizontal, -1).1;

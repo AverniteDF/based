@@ -1182,8 +1182,8 @@ for unsaved or untitled documents — or the tab's color swatch and *"Scratchpad
 cannot have baselines."* for a scratchpad), and whether linking is available.
 Linking is not available for an untitled document, a scratchpad, or a document
 that already has a baseline (linking never replaces one). Path tooltips in the
-Baselines tab only appear when a path is truncated with ellipses, and clicking
-a path copies the full path to the clipboard.
+Baselines tab only appear when a path is truncated with ellipses, paths are
+highlighted on hover, and clicking a path copies the full path to the clipboard.
 
 - **Link** (on each orphan row) *moves* the orphan's baseline to the current
   document. The old entry disappears.

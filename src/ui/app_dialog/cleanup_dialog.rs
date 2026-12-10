@@ -12,6 +12,7 @@ use gtk::glib;
 use crate::ui::dialogs::{self, Response};
 
 pub const PATH_LABEL_NAME: &str = "based-cleanup-path";
+pub const PATH_BUTTON_NAME: &str = "based-cleanup-path-button";
 
 pub enum Lead {
     Check(gtk::CheckButton),
@@ -335,7 +336,7 @@ pub fn build_row(
     if plain {
         details.set_margin_start(12);
     }
-    let title_label = match title {
+    let title_label: gtk::Widget = match title {
         RowTitle::Path(path) => {
             let label = gtk::Label::new(Some(path));
             label.set_widget_name(PATH_LABEL_NAME);
@@ -354,13 +355,26 @@ pub fn build_row(
                     false
                 }
             });
-            label
+            // A flat button gives the path the same hover/active highlighting
+            // as the clickable script path in Run Script. It is not focusable,
+            // so keyboard traversal of the dialog is unchanged.
+            let button = gtk::Button::new();
+            button.set_widget_name(PATH_BUTTON_NAME);
+            button.set_child(Some(&label));
+            button.set_halign(gtk::Align::Start);
+            button.add_css_class("flat");
+            button.add_css_class("based-copy-path-button");
+            button.set_can_focus(false);
+            button.set_focusable(false);
+            button.set_cursor_from_name(Some("pointer"));
+            button.update_property(&[gtk::accessible::Property::Label("Copy full path")]);
+            button.upcast()
         }
         RowTitle::Text(text) => {
             let label = gtk::Label::new(Some(text));
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             label.set_xalign(0.0);
-            label
+            label.upcast()
         }
     };
     details.append(&title_label);

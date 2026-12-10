@@ -371,7 +371,7 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
     font-variant-numeric: tabular-nums;
 }
 
-button.script-path-button {
+button.based-copy-path-button {
     min-height: 0;
     min-width: 0;
     padding: 0;

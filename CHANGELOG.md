@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Changed paths in **Manage App… → Baselines** to highlight on hover, matching
+  the clickable script path in **Run Script**.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added
