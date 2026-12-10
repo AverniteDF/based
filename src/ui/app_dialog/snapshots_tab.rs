@@ -514,12 +514,8 @@ impl State {
         };
         let result = self.store.write_for_canonical(&target.path, &target.text);
         self.rebuild();
-        match result {
-            Ok(()) => {
-                self.toasts
-                    .add_toast(toast::new(ToastKind::Success, "Baseline created"));
-            }
-            Err(err) => show_error(&self.dialog, "Could not create baseline", &err.to_string()),
+        if let Err(err) = result {
+            show_error(&self.dialog, "Could not create baseline", &err.to_string());
         }
     }
 
