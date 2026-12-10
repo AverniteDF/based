@@ -1238,8 +1238,11 @@ After restoring the files beside the script, reselect it or reopen Run Script.
 Right-click a script in the list to select it and open its context menu.
 **Open in editor** opens the script file in a tab behind the dialog (or
 focuses its existing tab). **Install script**
-copies a script from outside the Based scripts folder, makes the copy executable
-and selects it. Dependencies must be copied separately. If the filename is
+copies a script from outside the Based scripts folder, makes the copy executable,
+selects it, and moves any saved presets, active preset, parameter draft, and
+status-bar pins from the browsed path to the installed path (merging with any
+leftover presets at the destination, with incoming presets taking precedence on
+name collisions). Dependencies must be copied separately. If the filename is
 already taken, Based asks for a different
 name. **Reinstall script** appears for an installed script whose filename
 matches a bundled script and whose contents differ from the bundled copy; after

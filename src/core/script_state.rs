@@ -207,6 +207,74 @@ impl ScriptDialogState {
             .cloned()
             .collect()
     }
+
+    /// Move a script's saved draft, named presets, active preset, selection,
+    /// and status-bar pins from `from` to `to` (for example, when installing a
+    /// browsed script into the Based scripts folder).
+    ///
+    /// If `to` already has leftover presets (e.g. from "Delete script only"),
+    /// presets are merged with incoming presets taking precedence on name
+    /// collisions and when enforcing [`MAX_PRESETS_PER_SCRIPT`]. Returns `true`
+    /// if any state was moved.
+    pub fn transfer_script_state(&mut self, from: &Path, to: PathBuf) -> bool {
+        if from == to || !rememberable_path(&to) {
+            return false;
+        }
+        let mut changed = false;
+
+        if self.selected_script.as_deref() == Some(from) {
+            self.selected_script = Some(to.clone());
+            changed = true;
+        }
+
+        if let Some(draft) = self.scripts.remove(from) {
+            changed = true;
+            if !draft.is_empty() {
+                self.set_script_params(to.clone(), draft);
+            }
+        }
+
+        if let Some(incoming) = self.presets.remove(from)
+            && !incoming.is_empty()
+        {
+            changed = true;
+            let existing = self.presets.remove(&to).unwrap_or_default();
+            let mut merged: BTreeMap<String, ScriptParams> =
+                incoming.into_iter().take(MAX_PRESETS_PER_SCRIPT).collect();
+            for (name, params) in existing {
+                if merged.len() >= MAX_PRESETS_PER_SCRIPT {
+                    break;
+                }
+                merged.entry(name).or_insert(params);
+            }
+            if !merged.is_empty() {
+                self.presets.insert(to.clone(), merged);
+            }
+        }
+
+        if let Some(active) = self.active_presets.remove(from) {
+            changed = true;
+            self.active_presets.insert(to.clone(), active);
+        }
+
+        let mut seen = BTreeSet::new();
+        let mut new_pinned = Vec::with_capacity(self.pinned.len());
+        for (path, name) in std::mem::take(&mut self.pinned) {
+            let target = if path == from {
+                changed = true;
+                to.clone()
+            } else {
+                path
+            };
+            if seen.insert((target.clone(), name.clone())) {
+                new_pinned.push((target, name));
+            }
+        }
+        self.pinned = new_pinned;
+
+        self.prune_empty();
+        changed
+    }
 }
 
 /// Normalize and validate a user-supplied preset name.
@@ -1379,5 +1447,135 @@ exclude.paths = *.tmp
         assert_eq!(diff.modified[0].name, "Create a Based Script!");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transfer_script_state_moves_draft_presets_active_and_pins() {
+        let mut state = ScriptDialogState::default();
+        let src = PathBuf::from("/tmp/browsed/tool.py");
+        let dst = PathBuf::from("/home/user/.local/share/based/scripts/tool.py");
+        let other = PathBuf::from("/home/user/.local/share/based/scripts/other.py");
+
+        state.selected_script = Some(src.clone());
+
+        let mut draft = ScriptParams {
+            sandbox: Some(SandboxDefault::None),
+            ..Default::default()
+        };
+        draft
+            .fields
+            .insert("q".into(), SavedFieldValue::Text("draft-val".into()));
+        state.set_script_params(src.clone(), draft.clone());
+
+        let mut preset_params = ScriptParams::default();
+        preset_params
+            .fields
+            .insert("q".into(), SavedFieldValue::Text("preset-val".into()));
+        state
+            .save_preset(src.clone(), "MyPresets", preset_params.clone())
+            .unwrap();
+        state
+            .save_preset(other.clone(), "Other", ScriptParams::default())
+            .unwrap();
+        state.active_presets.insert(src.clone(), "MyPresets".into());
+        assert!(state.toggle_pin(other.clone(), "Other".into()));
+        assert!(state.toggle_pin(src.clone(), "MyPresets".into()));
+
+        assert!(state.transfer_script_state(&src, dst.clone()));
+
+        assert_eq!(state.selected_script.as_ref(), Some(&dst));
+        assert!(!state.scripts.contains_key(&src));
+        assert_eq!(state.scripts.get(&dst), Some(&draft));
+        assert!(state.presets_for(&src).is_none());
+        assert_eq!(
+            state.presets_for(&dst).and_then(|m| m.get("MyPresets")),
+            Some(&preset_params)
+        );
+        assert_eq!(state.active_preset(&src), None);
+        assert_eq!(state.active_preset(&dst), Some("MyPresets"));
+        assert_eq!(
+            state.pinned_presets(),
+            vec![
+                (other.clone(), "Other".into()),
+                (dst.clone(), "MyPresets".into()),
+            ]
+        );
+
+        let parsed = parse(&render(&state));
+        assert_eq!(parsed, state);
+
+        // No-op when source has no remaining state, same path, or relative destination.
+        assert!(!state.transfer_script_state(&src, dst.clone()));
+        assert!(!state.transfer_script_state(&dst, dst.clone()));
+        assert!(!state.transfer_script_state(&dst, PathBuf::from("relative/tool.py")));
+    }
+
+    #[test]
+    fn transfer_script_state_merges_leftover_destination_presets_and_respects_cap() {
+        let mut state = ScriptDialogState::default();
+        let src = PathBuf::from("/tmp/browsed/tool.py");
+        let dst = PathBuf::from("/home/user/.local/share/based/scripts/tool.py");
+
+        // Leftover presets at dst from a previous "Delete script only".
+        let mut stale = ScriptParams::default();
+        stale
+            .fields
+            .insert("q".into(), SavedFieldValue::Text("stale".into()));
+        state.save_preset(dst.clone(), "MyPresets", stale).unwrap();
+        let mut kept = ScriptParams::default();
+        kept.fields
+            .insert("q".into(), SavedFieldValue::Text("kept".into()));
+        state
+            .save_preset(dst.clone(), "Leftover", kept.clone())
+            .unwrap();
+        assert!(state.toggle_pin(dst.clone(), "MyPresets".into()));
+
+        // Incoming preset with the same name plus another preset.
+        let mut fresh = ScriptParams::default();
+        fresh
+            .fields
+            .insert("q".into(), SavedFieldValue::Text("fresh".into()));
+        state
+            .save_preset(src.clone(), "MyPresets", fresh.clone())
+            .unwrap();
+        assert!(state.toggle_pin(src.clone(), "MyPresets".into()));
+
+        assert!(state.transfer_script_state(&src, dst.clone()));
+        let presets = state.presets_for(&dst).unwrap();
+        assert_eq!(presets.get("MyPresets"), Some(&fresh));
+        assert_eq!(presets.get("Leftover"), Some(&kept));
+        // Duplicate pin on (dst, "MyPresets") is deduplicated.
+        assert_eq!(
+            state.pinned_presets(),
+            vec![(dst.clone(), "MyPresets".into())]
+        );
+
+        // Cap enforcement: incoming presets take precedence over leftover destination presets.
+        let mut capped = ScriptDialogState::default();
+        for i in 0..5 {
+            capped
+                .save_preset(
+                    dst.clone(),
+                    &format!("zzz-leftover-{i:02}"),
+                    ScriptParams::default(),
+                )
+                .unwrap();
+        }
+        assert!(capped.toggle_pin(dst.clone(), "zzz-leftover-04".into()));
+        for i in 0..MAX_PRESETS_PER_SCRIPT {
+            capped
+                .save_preset(
+                    src.clone(),
+                    &format!("incoming-{i:02}"),
+                    ScriptParams::default(),
+                )
+                .unwrap();
+        }
+        assert!(capped.transfer_script_state(&src, dst.clone()));
+        let merged = capped.presets_for(&dst).unwrap();
+        assert_eq!(merged.len(), MAX_PRESETS_PER_SCRIPT);
+        assert!(merged.contains_key("incoming-00"));
+        assert!(!merged.contains_key("zzz-leftover-04"));
+        assert!(capped.pinned_presets().is_empty());
     }
 }

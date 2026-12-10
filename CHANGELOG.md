@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed **Run Script → Install script** leaving saved presets, active preset
+  selection, form drafts, and pinned status-bar entries behind on the browsed
+  source path; installing an external script now moves that state to the newly
+  installed copy (merging with any leftover destination presets, with incoming
+  presets taking precedence on name collisions).
 - Fixed the ChromeOS launcher keeping an outdated Based icon after an icon
   update: `install.sh` now detects an icon change and briefly removes and
   recreates the desktop entry so ChromeOS refetches the new icon.

@@ -840,6 +840,66 @@ echo ok
     assert_eq!(marker.tooltip_text().as_deref(), Some("Not installed"));
     state.delete_preset("Armed test");
 
+    // Installing a browsed script moves its presets, active preset, draft, and pins.
+    let external_dir = temp_root.join("external");
+    let installed_dir = temp_root.join("installed");
+    fs::create_dir_all(&external_dir).unwrap();
+    let external_script = external_dir.join("gamma.sh");
+    fs::write(
+        &external_script,
+        "#!/bin/sh\n# --- based-script ---\n# name = Gamma\n# [field.query]\n# type = text\n# default = init\n# --- end-based-script ---\necho ok\n",
+    )
+    .unwrap();
+    fs::set_permissions(&external_script, fs::Permissions::from_mode(0o755)).unwrap();
+    let gamma_idx = {
+        let mut scripts = state.scripts.borrow_mut();
+        scripts.push(scripts::inspect_script(&external_script));
+        scripts.len() - 1
+    };
+    state.rebuild_sidebar(Some(gamma_idx));
+    if let FieldWidget::Text(ref entry) = state.controls.borrow()[0].widget {
+        entry.set_text("my-val");
+    }
+    assert!(state.save_preset_from_current("MyPresets"));
+    state.toggle_preset_pin("MyPresets");
+    if let FieldWidget::Text(ref entry) = state.controls.borrow()[0].widget {
+        entry.set_text("my-val-tweaked");
+    }
+    assert_eq!(presets_label().as_deref(), Some("• MyPresets"));
+    state.install_script_to(&external_script, &installed_dir, OsStr::new("gamma.sh"));
+    let installed_script = installed_dir.join("gamma.sh");
+    assert!(installed_script.exists());
+    assert_eq!(state.selected_script().unwrap().path, installed_script);
+    assert_eq!(
+        state.controls.borrow()[0].value(),
+        FieldValue::Text("my-val-tweaked".into())
+    );
+    assert_eq!(presets_label().as_deref(), Some("• MyPresets"));
+    let external_key = script_state::canonical_script_key(&external_script);
+    let installed_key = script_state::canonical_script_key(&installed_script);
+    let persisted = state.state_store.load();
+    assert!(persisted.presets_for(&external_key).is_none());
+    assert!(!persisted.scripts.contains_key(&external_key));
+    assert!(!persisted.is_pinned(&external_key, "MyPresets"));
+    assert_eq!(
+        persisted
+            .presets_for(&installed_key)
+            .and_then(|m| m.get("MyPresets"))
+            .and_then(|p| p.fields.get("query")),
+        Some(&SavedFieldValue::Text("my-val".into()))
+    );
+    assert_eq!(persisted.active_preset(&installed_key), Some("MyPresets"));
+    assert_eq!(
+        persisted
+            .scripts
+            .get(&installed_key)
+            .and_then(|p| p.fields.get("query")),
+        Some(&SavedFieldValue::Text("my-val-tweaked".into()))
+    );
+    assert!(persisted.is_pinned(&installed_key, "MyPresets"));
+    state.scripts.borrow_mut().pop();
+    state.rebuild_sidebar(Some(0));
+
     // The desktop may not support trashing files on the temporary filesystem.
     let probe = temp_root.join("trash-probe");
     fs::write(&probe, "").unwrap();
@@ -2381,21 +2441,49 @@ impl DialogState {
     }
 
     fn install_script_as(self: &Rc<Self>, path: &Path, name: &OsStr) {
+        let directory = scripts::scripts_directory();
+        self.install_script_to(path, &directory, name);
+    }
+
+    fn install_script_to(self: &Rc<Self>, path: &Path, directory: &Path, name: &OsStr) {
         let Some(index) = self.script_index(path) else {
             return;
         };
-        let directory = scripts::scripts_directory();
-        if scripts::is_installed(path, &directory) {
+        if scripts::is_installed(path, directory) {
             return;
         }
-        match scripts::install_script(path, &directory, name) {
+        match scripts::install_script(path, directory, name) {
             Ok(destination) => {
                 self.capture_current_script_state();
+                let old_key = script_state::canonical_script_key(path);
+                let new_key = script_state::canonical_script_key(&destination);
+                let mut state = self.saved_state.borrow().clone();
+                let had_presets = state.presets_for(&old_key).is_some()
+                    || state.pinned.iter().any(|(k, _)| k == &old_key);
+                let transferred = state.transfer_script_state(&old_key, new_key);
+                let (toast_kind, toast_message) = if transferred {
+                    match self.state_store.try_save(&state) {
+                        Ok(()) => {
+                            *self.saved_state.borrow_mut() = state;
+                            (ToastKind::Success, "Script installed".to_string())
+                        }
+                        Err(err) if had_presets => (
+                            ToastKind::Error,
+                            format!("Script installed, but could not save preset changes: {err}"),
+                        ),
+                        Err(_) => {
+                            *self.saved_state.borrow_mut() = state;
+                            (ToastKind::Success, "Script installed".to_string())
+                        }
+                    }
+                } else {
+                    (ToastKind::Success, "Script installed".to_string())
+                };
                 self.scripts.borrow_mut()[index] = scripts::inspect_script(&destination);
                 self.rebuild_sidebar(Some(index));
                 (self.on_pins_changed)();
                 self.toasts
-                    .add_toast(toast::new(ToastKind::Success, "Script installed"));
+                    .add_toast(toast::new(toast_kind, &toast_message));
             }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 self.prompt_install_name(path, name);
