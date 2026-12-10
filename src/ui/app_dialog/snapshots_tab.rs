@@ -23,9 +23,11 @@ use adw::prelude::*;
 use gtk::glib;
 
 use super::cleanup_dialog::{
-    CleanupPage, Lead, build_row, connect_weak, empty_label, note_label, section_label, show_error,
+    CleanupPage, Lead, RowTitle, build_row, connect_weak, empty_label, note_label, section_label,
+    show_error,
 };
 use crate::core::relink::{self, Candidate};
+use crate::core::scratchpads::Scratchpad;
 use crate::core::snapshot_store::{LinkMode, LivePathState, SnapshotEntry, SnapshotStore};
 use crate::ui::toast::{self, ToastKind};
 
@@ -36,8 +38,27 @@ pub struct LinkTarget {
     pub path: PathBuf,
     /// The document's current editor text, used to rank candidates.
     pub text: String,
+    /// Whether the open document has unsaved edits.
+    pub dirty: bool,
     /// Whether Diff Mode is active (or has accepted hunks) on the open document.
     pub diff_active: bool,
+}
+
+/// The active tab in the main window.
+#[derive(Clone)]
+pub enum CurrentDocument {
+    File(LinkTarget),
+    Scratchpad(Scratchpad),
+    Untitled(String),
+}
+
+impl CurrentDocument {
+    fn link_target(&self) -> Option<&LinkTarget> {
+        match self {
+            Self::File(target) => Some(target),
+            Self::Scratchpad(_) | Self::Untitled(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,7 +82,7 @@ struct Scan {
 struct State {
     dialog: glib::WeakRef<adw::Dialog>,
     store: SnapshotStore,
-    target: Option<LinkTarget>,
+    current: Option<CurrentDocument>,
     toasts: adw::ToastOverlay,
     page: CleanupPage,
     /// Lower-cased live path and row, for the copy-section filter.
@@ -86,7 +107,7 @@ impl SnapshotsTab {
         dialog: &adw::Dialog,
         toasts: &adw::ToastOverlay,
         store: SnapshotStore,
-        target: Option<LinkTarget>,
+        current: Option<CurrentDocument>,
     ) -> Self {
         let page = CleanupPage::new(
             "A file that is renamed or moved outside of Based will dissociate from its \
@@ -98,7 +119,7 @@ impl SnapshotsTab {
         let state = Rc::new(State {
             dialog: dialog.downgrade(),
             store,
-            target,
+            current,
             toasts: toasts.clone(),
             page,
             copy_rows: RefCell::new(Vec::new()),
@@ -187,7 +208,11 @@ impl State {
         self.generation.set(generation);
 
         let store = self.store.clone();
-        let target = self.target.clone();
+        let target = self
+            .current
+            .as_ref()
+            .and_then(CurrentDocument::link_target)
+            .cloned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let _ = tx.send(scan_store(&store, target.as_ref()));
@@ -256,7 +281,7 @@ impl State {
                     .then(|| self.link_button(&candidate.entry, LinkMode::Move));
                 let row = build_row(
                     Lead::Check(check),
-                    &candidate.entry.live_path.display().to_string(),
+                    RowTitle::Path(&candidate.entry.live_path.display().to_string()),
                     &format!("Last modified {}", format_time(candidate.entry.modified)),
                     &badges(candidate),
                     action.as_ref(),
@@ -284,7 +309,7 @@ impl State {
             for entry in unavailable {
                 let row = build_row(
                     Lead::Warning,
-                    &entry.live_path.display().to_string(),
+                    RowTitle::Path(&entry.live_path.display().to_string()),
                     &format!("Last modified {}", format_time(entry.modified)),
                     &[],
                     None,
@@ -298,10 +323,11 @@ impl State {
     }
 
     /// The card showing the open document and, when it has a baseline, a
-    /// checkbox to select that baseline for deletion.
-    fn current_document_card(&self, link: LinkState) -> gtk::Box {
-        match (link, &self.target) {
-            (LinkState::HasBaseline, Some(target)) => {
+    /// checkbox to select that baseline for deletion, a `+` button to create a
+    /// baseline, or the scratchpad swatch.
+    fn current_document_card(self: &Rc<Self>, link: LinkState) -> gtk::Box {
+        match (link, &self.current) {
+            (LinkState::HasBaseline, Some(CurrentDocument::File(target))) => {
                 let snapshot_path = self.store.snapshot_path_for_canonical(&target.path);
                 let check = self.page.new_check(snapshot_path);
                 if target.diff_active {
@@ -310,7 +336,7 @@ impl State {
                 }
                 let row = build_row(
                     Lead::Check(check),
-                    &target.path.display().to_string(),
+                    RowTitle::Path(&target.path.display().to_string()),
                     "This document already has a baseline. Linking only applies to documents without one.",
                     &[],
                     None,
@@ -318,10 +344,11 @@ impl State {
                 self.attach_copy_menu(&row, &target.path);
                 row
             }
-            (LinkState::Ready, Some(target)) => {
+            (LinkState::Ready, Some(CurrentDocument::File(target))) => {
+                let button = self.create_baseline_button(target.dirty);
                 let row = build_row(
-                    Lead::Plain,
-                    &target.path.display().to_string(),
+                    Lead::Button(button),
+                    RowTitle::Path(&target.path.display().to_string()),
                     "No baseline. Link an orphaned baseline below, or copy the baseline of another file.",
                     &[],
                     None,
@@ -329,28 +356,38 @@ impl State {
                 self.attach_copy_menu(&row, &target.path);
                 row
             }
-            _ => {
-                let note = gtk::Label::new(Some(
+            (_, Some(CurrentDocument::Scratchpad(pad))) => {
+                let swatch = gtk::Image::from_gicon(&crate::ui::window::swatch_icon(*pad));
+                swatch.set_pixel_size(20);
+                build_row(
+                    Lead::Icon(swatch),
+                    RowTitle::Text(pad.name()),
+                    "Scratchpads cannot have baselines.",
+                    &[],
+                    None,
+                )
+            }
+            (_, Some(CurrentDocument::Untitled(name))) => {
+                let button = self.create_baseline_button(true);
+                build_row(
+                    Lead::Button(button),
+                    RowTitle::Text(name),
                     "The current document has no file path yet. Save it first, then a baseline \
                      can be associated.",
-                ));
-                note.set_wrap(true);
-                note.set_xalign(0.0);
-                note.add_css_class("dim-label");
-                note.add_css_class("caption");
-                note.set_margin_start(12);
-                note.set_margin_end(12);
-                note.set_margin_top(10);
-                note.set_margin_bottom(10);
-
-                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-                card.add_css_class("card");
-                card.set_margin_start(2);
-                card.set_margin_end(2);
-                card.set_margin_top(2);
-                card.set_margin_bottom(2);
-                card.append(&note);
-                card
+                    &[],
+                    None,
+                )
+            }
+            _ => {
+                let button = self.create_baseline_button(true);
+                build_row(
+                    Lead::Button(button),
+                    RowTitle::Text("Untitled"),
+                    "The current document has no file path yet. Save it first, then a baseline \
+                     can be associated.",
+                    &[],
+                    None,
+                )
             }
         }
     }
@@ -399,7 +436,7 @@ impl State {
             let button = self.link_button(entry, LinkMode::Copy);
             let row = build_row(
                 Lead::Plain,
-                &path,
+                RowTitle::Path(&path),
                 &format!("Last modified {}", format_time(entry.modified)),
                 &badges(candidate),
                 Some(&button),
@@ -434,6 +471,37 @@ impl State {
         }
     }
 
+    fn create_baseline_button(self: &Rc<Self>, dirty: bool) -> gtk::Button {
+        let button = gtk::Button::with_label("+");
+        button.add_css_class("suggested-action");
+        button.add_css_class("baseline-create-button");
+        button.set_size_request(20, 20);
+        button.set_valign(gtk::Align::Center);
+        if dirty {
+            button.set_sensitive(false);
+            button.set_tooltip_text(Some("Save the document to create a baseline"));
+        } else {
+            button.set_tooltip_text(Some("Create Baseline"));
+            connect_weak(&button, self, |state| state.create_baseline());
+        }
+        button
+    }
+
+    fn create_baseline(self: &Rc<Self>) {
+        let Some(target) = self.current.as_ref().and_then(CurrentDocument::link_target) else {
+            return;
+        };
+        let result = self.store.write_for_canonical(&target.path, &target.text);
+        self.rebuild();
+        match result {
+            Ok(()) => {
+                self.toasts
+                    .add_toast(toast::new(ToastKind::Success, "Baseline created"));
+            }
+            Err(err) => show_error(&self.dialog, "Could not create baseline", &err.to_string()),
+        }
+    }
+
     fn link_button(self: &Rc<Self>, entry: &SnapshotEntry, mode: LinkMode) -> gtk::Button {
         let label = match mode {
             LinkMode::Move => "Link",
@@ -453,7 +521,7 @@ impl State {
     }
 
     fn perform_link(self: &Rc<Self>, entry: &SnapshotEntry, mode: LinkMode) {
-        let Some(target) = &self.target else {
+        let Some(target) = self.current.as_ref().and_then(CurrentDocument::link_target) else {
             return;
         };
         let result = self.store.link(&entry.snapshot_path, &target.path, mode);
@@ -556,11 +624,12 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
         let state = Rc::new(State {
             dialog: dialog.downgrade(),
             store: store.clone(),
-            target: Some(LinkTarget {
+            current: Some(CurrentDocument::File(LinkTarget {
                 path: target.clone(),
                 text: "live text\n".into(),
+                dirty: false,
                 diff_active: false,
-            }),
+            })),
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(""),
             copy_rows: RefCell::new(Vec::new()),
@@ -581,16 +650,16 @@ pub(crate) fn link_buttons_smoke(store: &SnapshotStore, dir: &std::path::Path) {
     }
 }
 
-/// Verify the current-document checkbox in normal and Diff Mode states.
+/// Verify the current-document checkbox and Create Baseline button states.
 #[cfg(test)]
 pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::path::Path) {
-    fn find_check(widget: &gtk::Widget) -> Option<gtk::CheckButton> {
-        if let Ok(check) = widget.clone().downcast::<gtk::CheckButton>() {
-            return Some(check);
+    fn find_widget<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
+        if let Ok(found) = widget.clone().downcast::<T>() {
+            return Some(found);
         }
         let mut child = widget.first_child();
         while let Some(current) = child {
-            if let Some(found) = find_check(&current) {
+            if let Some(found) = find_widget::<T>(&current) {
                 return Some(found);
             }
             child = current.next_sibling();
@@ -604,16 +673,12 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
     store.write_for_canonical(&doc, "baseline text\n").unwrap();
     let expected_snapshot = store.snapshot_path_for_canonical(&doc);
 
-    let make_state = |diff_active: bool| {
+    let make_state = |current: Option<CurrentDocument>| {
         let dialog = adw::Dialog::new();
         Rc::new(State {
             dialog: dialog.downgrade(),
             store: store.clone(),
-            target: Some(LinkTarget {
-                path: doc.clone(),
-                text: "live text\n".into(),
-                diff_active,
-            }),
+            current,
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(""),
             copy_rows: RefCell::new(Vec::new()),
@@ -623,16 +688,25 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
             generation: Cell::new(0),
         })
     };
+    let file_state = |dirty: bool, diff_active: bool| {
+        make_state(Some(CurrentDocument::File(LinkTarget {
+            path: doc.clone(),
+            text: "live text\n".into(),
+            dirty,
+            diff_active,
+        })))
+    };
 
     // Diff Mode active: checkbox is disabled with explanatory tooltip.
-    let diff_state = make_state(true);
+    let diff_state = file_state(false, true);
     diff_state.render(Ok(Scan {
         link: LinkState::HasBaseline,
         orphans: Vec::new(),
         existing: Vec::new(),
         unavailable: Vec::new(),
     }));
-    let diff_check = find_check(diff_state.page.list.upcast_ref()).expect("current-doc checkbox");
+    let diff_check =
+        find_widget::<gtk::CheckButton>(diff_state.page.list.upcast_ref()).expect("checkbox");
     assert!(!diff_check.is_sensitive());
     assert_eq!(
         diff_check.tooltip_text().as_deref(),
@@ -647,14 +721,17 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
     );
 
     // Normal mode: checkbox is enabled, has no tooltip, selects the current baseline.
-    let state = make_state(false);
+    let state = file_state(false, false);
     state.render(Ok(Scan {
         link: LinkState::HasBaseline,
         orphans: Vec::new(),
         existing: Vec::new(),
         unavailable: Vec::new(),
     }));
-    let check = find_check(state.page.list.upcast_ref()).expect("current-doc checkbox");
+    let check = find_widget::<gtk::CheckButton>(state.page.list.upcast_ref()).expect("checkbox");
+    let check_holder = check.parent().expect("check holder");
+    assert!(!check_holder.compute_expand(gtk::Orientation::Horizontal));
+    let check_holder_width = check_holder.measure(gtk::Orientation::Horizontal, -1).1;
     assert!(check.is_sensitive());
     assert!(check.tooltip_text().is_none());
     assert!(!state.page.delete_button.is_sensitive());
@@ -673,15 +750,87 @@ pub(crate) fn current_document_checkbox_smoke(store: &SnapshotStore, dir: &std::
     assert!(!store.has_for_canonical(&doc));
     assert_eq!(std::fs::read_to_string(&doc).unwrap(), "live text\n");
 
-    // Re-rendering in Ready state has no checkbox.
+    // Ready + dirty: `+` button is disabled with save tooltip.
+    let dirty_state = file_state(true, false);
+    dirty_state.render(Ok(Scan {
+        link: LinkState::Ready,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    let dirty_plus =
+        find_widget::<gtk::Button>(dirty_state.page.list.upcast_ref()).expect("create button");
+    assert_eq!(dirty_plus.label().as_deref(), Some("+"));
+    assert!(!dirty_plus.is_sensitive());
+    assert_eq!(
+        dirty_plus.tooltip_text().as_deref(),
+        Some("Save the document to create a baseline")
+    );
+    assert_eq!(
+        dirty_plus
+            .parent()
+            .and_then(|parent| parent.tooltip_text())
+            .as_deref(),
+        Some("Save the document to create a baseline")
+    );
+
+    // Ready + clean: `+` button is enabled with Create Baseline tooltip and creates the baseline.
     state.render(Ok(Scan {
         link: LinkState::Ready,
         orphans: Vec::new(),
         existing: Vec::new(),
         unavailable: Vec::new(),
     }));
-    assert!(find_check(state.page.list.upcast_ref()).is_none());
+    assert!(find_widget::<gtk::CheckButton>(state.page.list.upcast_ref()).is_none());
     assert!(!state.page.delete_button.is_sensitive());
+    let plus = find_widget::<gtk::Button>(state.page.list.upcast_ref()).expect("create button");
+    let plus_holder = plus.parent().expect("plus holder");
+    assert!(!plus_holder.compute_expand(gtk::Orientation::Horizontal));
+    let plus_holder_width = plus_holder.measure(gtk::Orientation::Horizontal, -1).1;
+    assert_eq!(plus_holder_width, check_holder_width);
+    assert_eq!(plus.label().as_deref(), Some("+"));
+    assert!(plus.is_sensitive());
+    assert_eq!(plus.tooltip_text().as_deref(), Some("Create Baseline"));
+    plus.emit_clicked();
+    assert_eq!(
+        store.read_for_canonical(&doc).unwrap().as_deref(),
+        Some("live text\n")
+    );
+
+    // Untitled document: disabled `+` button with save tooltip.
+    let untitled_state = make_state(Some(CurrentDocument::Untitled("Untitled".into())));
+    untitled_state.render(Ok(Scan {
+        link: LinkState::NoPath,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    let untitled_plus =
+        find_widget::<gtk::Button>(untitled_state.page.list.upcast_ref()).expect("untitled button");
+    assert_eq!(untitled_plus.label().as_deref(), Some("+"));
+    assert!(!untitled_plus.is_sensitive());
+    assert_eq!(
+        untitled_plus.tooltip_text().as_deref(),
+        Some("Save the document to create a baseline")
+    );
+
+    // Scratchpad: color swatch in same-width holder, no checkbox or `+` button.
+    let pad_state = make_state(Some(CurrentDocument::Scratchpad(Scratchpad::Blue)));
+    pad_state.render(Ok(Scan {
+        link: LinkState::NoPath,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    assert!(find_widget::<gtk::CheckButton>(pad_state.page.list.upcast_ref()).is_none());
+    assert!(find_widget::<gtk::Button>(pad_state.page.list.upcast_ref()).is_none());
+    let swatch = find_widget::<gtk::Image>(pad_state.page.list.upcast_ref()).expect("swatch");
+    let swatch_holder = swatch.parent().expect("swatch holder");
+    assert!(!swatch_holder.compute_expand(gtk::Orientation::Horizontal));
+    assert_eq!(
+        swatch_holder.measure(gtk::Orientation::Horizontal, -1).1,
+        check_holder_width
+    );
 }
 
 fn format_time(time: Option<SystemTime>) -> String {

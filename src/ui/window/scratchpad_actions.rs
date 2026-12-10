@@ -15,7 +15,7 @@ use super::{AppWindow, DocumentTab};
 
 pub(super) const SAVE_COPY_LABEL: &str = "Save a Copy…";
 
-fn swatch_icon(pad: Scratchpad) -> gio::BytesIcon {
+pub(crate) fn swatch_icon(pad: Scratchpad) -> gio::BytesIcon {
     let color = match pad {
         Scratchpad::Red => "#e45a65",
         Scratchpad::Amber => "#efaa36",

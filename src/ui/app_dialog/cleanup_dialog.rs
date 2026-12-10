@@ -13,8 +13,15 @@ use crate::ui::dialogs::{self, Response};
 
 pub enum Lead {
     Check(gtk::CheckButton),
+    Button(gtk::Button),
+    Icon(gtk::Image),
     Warning,
     Plain,
+}
+
+pub enum RowTitle<'a> {
+    Path(&'a str),
+    Text(&'a str),
 }
 
 type Checks = RefCell<Vec<(PathBuf, gtk::CheckButton)>>;
@@ -262,10 +269,10 @@ pub fn section_label(text: &str) -> gtk::Label {
     label
 }
 
-/// A card row with an optional lead/action, path, detail, badges and warning.
+/// A card row with an optional lead/action, title, detail, badges and warning.
 pub fn build_row(
     lead: Lead,
-    path: &str,
+    title: RowTitle<'_>,
     detail: &str,
     badges: &[(String, &'static str)],
     action: Option<&gtk::Button>,
@@ -280,15 +287,37 @@ pub fn build_row(
     let plain = matches!(lead, Lead::Plain);
     match lead {
         Lead::Check(check) => {
-            let holder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let holder = gtk::CenterBox::new();
             holder.set_margin_start(10);
             holder.set_valign(gtk::Align::Center);
+            holder.set_size_request(check_lead_width(), -1);
             if !check.is_sensitive()
                 && let Some(tip) = check.tooltip_text()
             {
                 holder.set_tooltip_text(Some(&tip));
             }
-            holder.append(&check);
+            holder.set_center_widget(Some(&check));
+            row.append(&holder);
+        }
+        Lead::Button(button) => {
+            let holder = gtk::CenterBox::new();
+            holder.set_margin_start(10);
+            holder.set_valign(gtk::Align::Center);
+            holder.set_size_request(check_lead_width(), -1);
+            if !button.is_sensitive()
+                && let Some(tip) = button.tooltip_text()
+            {
+                holder.set_tooltip_text(Some(&tip));
+            }
+            holder.set_center_widget(Some(&button));
+            row.append(&holder);
+        }
+        Lead::Icon(icon) => {
+            let holder = gtk::CenterBox::new();
+            holder.set_margin_start(10);
+            holder.set_valign(gtk::Align::Center);
+            holder.set_size_request(check_lead_width(), -1);
+            holder.set_center_widget(Some(&icon));
             row.append(&holder);
         }
         Lead::Warning => {
@@ -308,13 +337,33 @@ pub fn build_row(
     if plain {
         details.set_margin_start(12);
     }
-    let path_label = gtk::Label::new(Some(path));
-    path_label.set_selectable(true);
-    path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    path_label.set_xalign(0.0);
-    path_label.add_css_class("monospace");
-    path_label.set_tooltip_text(Some(path));
-    details.append(&path_label);
+    let title_label = match title {
+        RowTitle::Path(path) => {
+            let label = gtk::Label::new(Some(path));
+            label.set_selectable(true);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            label.set_xalign(0.0);
+            label.add_css_class("monospace");
+            label.set_has_tooltip(true);
+            let full_path = path.to_string();
+            label.connect_query_tooltip(move |label, _, _, _, tooltip| {
+                if label.layout().is_ellipsized() {
+                    tooltip.set_text(Some(&full_path));
+                    true
+                } else {
+                    false
+                }
+            });
+            label
+        }
+        RowTitle::Text(text) => {
+            let label = gtk::Label::new(Some(text));
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.set_xalign(0.0);
+            label
+        }
+    };
+    details.append(&title_label);
     let meta = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let detail_label = gtk::Label::new(Some(detail));
     detail_label.set_xalign(0.0);
@@ -345,6 +394,12 @@ pub fn build_row(
         row.append(button);
     }
     row
+}
+
+/// Natural width of a theme checkbox so button leads match its exact footprint.
+fn check_lead_width() -> i32 {
+    let (_, natural, _, _) = gtk::CheckButton::new().measure(gtk::Orientation::Horizontal, -1);
+    natural.max(24)
 }
 
 #[cfg(test)]

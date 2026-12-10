@@ -7554,7 +7554,9 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
         .path()
         .unwrap()
         .to_path_buf();
-    let target = linker.link_target().unwrap();
+    let Some(super::CurrentDocument::File(target)) = linker.current_document() else {
+        panic!("expected file current document");
+    };
     assert_eq!(target.path, fresh_canonical);
     assert_eq!(target.text, "fresh\n");
     assert_eq!(linker.diff_button.label().as_deref(), Some(CREATE_LABEL));
@@ -7572,7 +7574,10 @@ fn file_actions_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
     linker.update_diff_button();
     assert_eq!(linker.diff_button.label().as_deref(), Some(REVIEW_LABEL));
     assert!(!orphan_snapshot.exists());
-    assert!(linker.link_target().is_some());
+    assert!(matches!(
+        linker.current_document(),
+        Some(super::CurrentDocument::File(_))
+    ));
 
     // Save As carry-over: copy the baseline of the moved file.
     let copier = AppWindow::with_store(app, store.clone());

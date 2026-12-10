@@ -120,7 +120,7 @@ impl AppWindow {
             app_dialog::present(
                 &this.window,
                 this.store.clone(),
-                this.link_target(),
+                this.current_document(),
                 this.persist_settings,
                 this.behavior.get(),
                 this.manage_app_page.get(),

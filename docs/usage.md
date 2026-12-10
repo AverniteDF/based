@@ -1175,9 +1175,13 @@ If a file is renamed or moved outside Based, its baseline is left behind as
 an orphan and the file shows **Create Baseline**. Open the file, then open
 **Manage App… → Baselines**: a **Current document** section at the top shows
 the current document, whether it has a baseline (with a checkbox to delete it
-when not in Diff Mode), and whether linking is available. Linking is not
-available for an untitled document, or for a document that already has a
-baseline (linking never replaces one).
+when not in Diff Mode, a square **+** **Create Baseline** button when it has no
+baseline — disabled with the tooltip `Save the document to create a baseline`
+for unsaved or untitled documents — or the tab's color swatch and *"Scratchpads
+cannot have baselines."* for a scratchpad), and whether linking is available.
+Linking is not available for an untitled document, a scratchpad, or a document
+that already has a baseline (linking never replaces one). Path tooltips in the
+Baselines tab only appear when a path is truncated with ellipses.
 
 - **Link** (on each orphan row) *moves* the orphan's baseline to the current
   document. The old entry disappears.

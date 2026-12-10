@@ -13,7 +13,7 @@ use self::appearance_tab::AppearanceTab;
 use crate::core::behavior::Behavior;
 use crate::core::snapshot_store::SnapshotStore;
 use crate::core::themes;
-use crate::ui::app_dialog::snapshots_tab::{LinkTarget, SnapshotsTab};
+use crate::ui::app_dialog::snapshots_tab::{CurrentDocument, SnapshotsTab};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -46,7 +46,7 @@ impl Page {
 pub fn present(
     parent: &adw::ApplicationWindow,
     store: SnapshotStore,
-    target: Option<LinkTarget>,
+    target: Option<CurrentDocument>,
     persist_settings: bool,
     behavior: Behavior,
     initial_page: Page,

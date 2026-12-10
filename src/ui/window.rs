@@ -31,6 +31,7 @@ mod history;
 mod markdown_actions;
 mod menus;
 mod scratchpad_actions;
+pub(crate) use self::scratchpad_actions::swatch_icon;
 mod search;
 mod status;
 mod tab;
@@ -58,7 +59,7 @@ use crate::core::scripts::{self, ScriptOutput};
 use crate::core::snapshot_store::SnapshotStore;
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
-use crate::ui::app_dialog::snapshots_tab::LinkTarget;
+use crate::ui::app_dialog::snapshots_tab::{CurrentDocument, LinkTarget};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerPanel;
 use crate::ui::find_in_files_dialog::{self, SearchJump};
@@ -2298,14 +2299,20 @@ impl AppWindow {
         );
     }
 
-    fn link_target(&self) -> Option<LinkTarget> {
+    fn current_document(&self) -> Option<CurrentDocument> {
         let tab = self.try_active_tab()?;
-        let path = tab.path_for_snapshot()?;
-        Some(LinkTarget {
-            path,
-            text: tab.current_text(),
-            diff_active: tab.diff_active() || tab.has_accepted_diff(),
-        })
+        if let Some(pad) = tab.scratchpad.get() {
+            return Some(CurrentDocument::Scratchpad(pad));
+        }
+        if let Some(path) = tab.path_for_snapshot() {
+            return Some(CurrentDocument::File(LinkTarget {
+                path,
+                text: tab.current_text(),
+                dirty: tab.flags.dirty.get(),
+                diff_active: tab.diff_active() || tab.has_accepted_diff(),
+            }));
+        }
+        Some(CurrentDocument::Untitled(tab.display_name()))
     }
 
     fn load_script_output_into(&self, tab: &DocumentTab, title: String, output: ScriptOutput) {

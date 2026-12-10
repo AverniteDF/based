@@ -555,3 +555,11 @@ button.based-wrap-width-value {
     border-top: 1px solid alpha(currentColor, 0.12);
     background: alpha(currentColor, 0.02);
 }
+
+button.baseline-create-button {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 6px;
+    font-weight: 700;
+}
