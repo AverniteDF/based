@@ -70,7 +70,9 @@ impl AppWindow {
 
         if !scratchpads.is_empty() {
             if !documents.is_empty() {
-                section.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+                separator.add_css_class("based-tab-switcher-separator");
+                section.append(&separator);
             }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
             row.set_homogeneous(true);

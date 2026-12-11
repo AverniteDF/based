@@ -154,6 +154,14 @@ popover.based-pinned-popover separator {
     margin-bottom: 4px;
 }
 
+/* The tab switcher's separator is internal to its 4px-spaced section box,
+   not a menu section separator, so it drops the menu separator margins
+   and leaving only the box spacing around it. */
+popover.menu separator.based-tab-switcher-separator {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
 /* Trimmed popovers (headed lists, menu-like action lists, the status-bar
    whitespace popover, and the Folder Sidebar folder, diffs, item, Search,
    and Trash popovers) keep their own content margins as the only edge

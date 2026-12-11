@@ -3845,7 +3845,9 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSto
 
     let section = show_switcher();
     let swatch_row = section.last_child().and_downcast::<gtk::Box>().unwrap();
-    assert!(swatch_row.prev_sibling().unwrap().is::<gtk::Separator>());
+    let switcher_separator = swatch_row.prev_sibling().unwrap();
+    assert!(switcher_separator.is::<gtk::Separator>());
+    assert!(switcher_separator.has_css_class("based-tab-switcher-separator"));
     let swatches = buttons(swatch_row.upcast_ref());
     assert_eq!(
         swatches.iter().map(target).collect::<Vec<_>>(),

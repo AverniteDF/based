@@ -272,7 +272,10 @@ shared helpers in `src/ui/mod.rs`):
     underneath. `GtkPopoverMenu`s already carry that padding (zero
     contents padding plus the menu box's 6px), so their custom rows
     (Open location and Scratchpads, the tab switcher) carry no extra
-    edge margins on top of it. Every headed popover standardizes on 6px
+    edge margins on top of it. The tab switcher's internal separator
+    likewise zeroes the menu separator margins
+    (`based-tab-switcher-separator`), leaving only its section box's
+    4px spacing around it. Every headed popover standardizes on 6px
     above and below its separator: standalone menus natively, the
     status-bar headed menus (EOL Conversion, MODE, built by
     `headed_popover_menu_with_header` with class

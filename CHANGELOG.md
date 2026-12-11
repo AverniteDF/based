@@ -20,6 +20,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed the tab-overflow jump list's internal separator to drop the
+  extra menu margins around it, leaving only its regular row spacing.
 - Standardized headed popover spacing at 6px above and below the
   separator: **Unsynced baselines** and **Run Script** headers sit a
   touch further from their separators (with matching space below), and
