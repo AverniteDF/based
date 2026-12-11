@@ -6883,6 +6883,10 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(mode_header.get_visible());
     assert_eq!(crate::ui::enabled_popover_menu_items(popover).len(), 2);
     assert!(window.window.gets_focus_visible());
+    // Custom toggle rows match native menu rows' height (see based.css);
+    // compared against the EOL popover's model buttons below.
+    wait_for(|| mode_row.height() > 0);
+    let mode_row_height = mode_row.height();
     // Clicking the toggle row toggles Read Only, dismisses the popover,
     // and restores the tooltip.
     mode_row.downcast::<gtk::Button>().unwrap().emit_clicked();
@@ -6937,6 +6941,8 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(crate::ui::enabled_popover_menu_items(&eol_popover).len(), 2);
     assert!(crlf_item.is_focus());
     assert!(window.window.gets_focus_visible());
+    wait_for(|| crlf_item.height() == mode_row_height);
+    assert_eq!(crlf_item.height(), mode_row_height);
     let eol_keys = named_key_controller(eol_popover.upcast_ref(), "based-status-menu-keys");
     assert!(eol_keys.emit_by_name::<bool>("key-pressed", &[&Key::Down, &0u32, &Mod::empty()],));
     assert!(lf_item.is_focus());

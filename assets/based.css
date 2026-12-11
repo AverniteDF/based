@@ -109,16 +109,28 @@ popover.based-read-only-warning button.based-tab-menu-check-row {
     outline-offset: -2px;
 }
 
-/* Match Adwaita's button focus outline on GtkModelButton items in navigated menus,
-   and keep keyboard focus visually independent from pointer hover. */
+/* Give every focusable item (GtkModelButton or button) in navigated
+   menus the same focus outline (Adwaita defines none for model buttons),
+   and keep keyboard focus visually independent from pointer hover.
+   Buttons opt out of Adwaita's button outline transition so their ring
+   snaps on and off like a model button's. Two surfaces keep their own
+   ring instead: the tab-overflow jump list's document-accent ring
+   (button.tab-switcher-button), and the Orphaned presets rows, which
+   sit inside the Run Script dialog and keep that dialog's dimmer,
+   fading Adwaita button ring (button.orphan-preset-row). */
 popover.based-menu-popover modelbutton:focus:not(:hover):not(:active),
 popover.based-menu-popover modelbutton:selected:not(:hover):not(:active) {
     background-color: transparent;
 }
 
-popover.based-menu-popover modelbutton:focus-visible {
+popover.based-menu-popover modelbutton:focus-visible,
+popover.based-menu-popover button:not(.tab-switcher-button):not(.orphan-preset-row):focus-visible {
     outline: 2px solid alpha(@accent_color, 0.7);
     outline-offset: -2px;
+}
+
+popover.based-menu-popover button:not(.tab-switcher-button):not(.orphan-preset-row) {
+    transition: none;
 }
 
 popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill {
@@ -489,9 +501,12 @@ textview.based-markdown-view,
     font-size: {{font_size}}pt;
 }
 
+/* Same minimum height and horizontal padding as native
+   `popover.menu modelbutton` rows, so custom toggle rows line up with
+   neighbouring menu items. */
 button.based-tab-menu-check-row {
     font-weight: normal;
-    min-height: 28px;
+    min-height: 32px;
     padding: 0 12px;
 }
 

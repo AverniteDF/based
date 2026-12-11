@@ -20,6 +20,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed the custom toggle rows in menus (the status-bar **MODE**
+  popover, and the **Word Wrap** and **Folder Sidebar** rows in the main
+  menu) to use the same row height and keyboard focus outline as native
+  menu items, so they line up with neighbouring rows instead of sitting
+  shorter with a fainter, fading focus ring.
+- Changed every custom button row in navigated menu popovers (including
+  the **Unsynced baselines** rows and the **Wrap Lines** width controls)
+  to use the same keyboard focus outline as native menu items instead
+  of a fainter, fading ring; the tab-overflow jump list keeps its
+  document-accent ring, and the **Orphaned presets** rows inside the
+  Run Script dialog keep that dialog's dimmer outline.
 - Changed the tab-overflow jump list's internal separator to drop the
   extra menu margins around it, leaving only its regular row spacing.
 - Standardized headed popover spacing at 6px above and below the
