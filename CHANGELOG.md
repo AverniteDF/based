@@ -18,6 +18,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   show caption headers (**Unsynced baselines**, **Run Script**, and
   **Orphaned presets**) with standalone-menu padding, since their icon-only
   anchors do not name their contents while open.
+- Changed error and empty-state messages that said “snapshot” or “snapshot
+  store” to say “baseline” or “baseline store”, matching the rest of the
+  user interface.
 
 ## [1.4.0] - 2026-12-10
 

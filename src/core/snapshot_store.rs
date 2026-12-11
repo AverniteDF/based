@@ -128,7 +128,7 @@ impl SnapshotStore {
         if !within_store(&self.root, snapshot_path) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refusing to delete a path outside the snapshot store",
+                "refusing to delete a path outside the baseline store",
             ));
         }
         delete_file_and_prune(snapshot_path, &self.root)
@@ -148,7 +148,7 @@ impl SnapshotStore {
         if !within_store(&self.root, source_snapshot) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refusing to link a baseline from outside the snapshot store",
+                "refusing to link a baseline from outside the baseline store",
             ));
         }
         let destination = self.snapshot_path_for_canonical(target_canonical);
@@ -274,7 +274,7 @@ impl SnapshotStore {
                 io::Error::new(
                     err.kind(),
                     format!(
-                        "the baseline was moved, but the old snapshot could not be removed: {err}"
+                        "the baseline was moved, but the old baseline could not be removed: {err}"
                     ),
                 )
             })?;

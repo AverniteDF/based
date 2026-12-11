@@ -677,7 +677,7 @@ the baseline and its header reads `Baseline`. Each header has a right-aligned
 local timestamp in `YYYY-MM-DD HH:MM` form. The live side shows the last
 in-memory edit, or the file's last-save time before any edit; its tooltip says
 **Last edit** after an edit, or **Last saved** before one. The baseline side
-shows the saved snapshot's modification time, with the tooltip **Last saved**.
+shows the baseline's modification time, with the tooltip **Last saved**.
 Accepts and undos in memory do not change the baseline timestamp.
 The Confirm button shows how many
 changes have been accepted since the last Confirm, for example `Confirm (3 changes)`.
@@ -857,7 +857,7 @@ The header button reflects the state of the open file:
   (suggested-action) background, and opens the Save As dialog. It has no
   tooltip. Once saved, the button becomes **Create Baseline**.
 - **Saved file with no baseline yet:** the button reads **Create Baseline**.
-  Clicking it writes the saved text to the snapshot store
+  Clicking it writes the saved text to the baseline store
   and nothing else: you stay in the editor, and the button becomes **Review
   Changes (F5)**, disabled while the text matches the new baseline. A document
   with unsaved edits gets the usual Cancel / Save prompt
@@ -1124,7 +1124,7 @@ If saving fails, the font still applies for this session and a warning is shown.
 Theme selection remains in the separate `theme` state file. Per-window zoom is
 future work; the font size here is an application-wide preference.
 
-## Snapshot storage
+## Baseline storage
 
 Baselines live under:
 
@@ -1143,7 +1143,7 @@ Each baseline is an exact byte-for-byte copy of the text, with no metadata or
 header, and uses the same 16 MiB cap as documents. Symlinks are resolved, so a
 link and its target share one baseline.
 No baseline or other persistent artifact is written next to user documents.
-Snapshot writes and live-file saves use a short-lived hidden temporary file and
+Baseline writes and live-file saves use a short-lived hidden temporary file and
 a rename. A failure while writing the temporary file leaves the original file
 untouched. Only live-file saves can fall back to direct writes if a shared
 mount rejects the rename. New baseline files and directories are private to the
@@ -1158,15 +1158,15 @@ moment, a spinner and **Scanning baselines…** appear meanwhile; the rest of th
 dialog stays responsive, and the result is reused until a create, link or
 delete rescans) and lists:
 
-- snapshots whose live file no longer exists (orphans), with a checkbox and
+- baselines whose live file no longer exists (orphans), with a checkbox and
   last-modified date;
-- snapshots whose live path is under an unavailable volume mount (for example
+- baselines whose live path is under an unavailable volume mount (for example
   an unshared `/mnt/chromeos/...` folder). A missing folder below a mounted
   volume is treated as an orphan instead.
 
 Only checked baselines (the current document's baseline, if present, and any
 checked orphans) can be deleted, and deletion always requires confirmation.
-Deleting a baseline discards only the snapshot; live files are never touched.
+Deleting a baseline discards only the baseline; live files are never touched.
 While Diff Mode is active on the current document, its checkbox is disabled
 with the tooltip `Leave Diff Mode to delete this baseline`.
 
@@ -1188,7 +1188,7 @@ highlighted on hover, and clicking a path copies the full path to the clipboard.
 - **Link** (on each orphan row) *moves* the orphan's baseline to the current
   document. The old entry disappears.
 - **Copy a baseline from another file** (a collapsed section, with a path
-  filter) lists snapshots whose file still exists. **Copy** gives the current
+  filter) lists baselines whose file still exists. **Copy** gives the current
   document its own copy of that baseline and leaves the original alone. This is
   useful after Save As, when you want to compare the new file against the old
   file's last baseline.

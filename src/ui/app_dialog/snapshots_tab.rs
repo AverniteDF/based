@@ -182,7 +182,7 @@ fn candidates(
 fn scan_store(store: &SnapshotStore, target: Option<&LinkTarget>) -> Result<Scan, String> {
     let entries = store
         .scan()
-        .map_err(|err| format!("Could not read the snapshot store: {err}"))?;
+        .map_err(|err| format!("Could not read the baseline store: {err}"))?;
     let link = link_state(store, target);
     let orphans = candidates(&entries, LivePathState::Orphan, target, link);
     let existing = if link == LinkState::Ready {
@@ -281,9 +281,9 @@ impl State {
 
         if orphans.is_empty() && existing.is_empty() && unavailable.is_empty() {
             list.append(&empty_label(if link == LinkState::Ready {
-                "No other snapshots exist to link."
+                "No other baselines exist to link."
             } else {
-                "No orphaned snapshots."
+                "No orphaned baselines."
             }));
         }
 
@@ -606,7 +606,7 @@ impl State {
                 if !failures.is_empty() {
                     show_error(
                         &this.dialog,
-                        "Some snapshots could not be deleted",
+                        "Some baselines could not be deleted",
                         &failures.join("\n"),
                     );
                 }
