@@ -408,6 +408,13 @@ listview.navigation-sidebar.explorer-tree {
     padding: 0 1px;
 }
 
+/* Adwaita's navigation-sidebar rows carry a 2px bottom margin, which
+   leaves a dead strip between tree rows where hover does not paint.
+   Drop it so rows sit directly against each other. */
+listview.navigation-sidebar.explorer-tree > row {
+    margin-bottom: 0;
+}
+
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
     outline: 1px solid {{accent}};
     outline-offset: -1px;

@@ -20,6 +20,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed Folder Sidebar tree rows to sit directly against each other
+  instead of leaving a 2px gap with no hover highlight between them.
 - Changed the custom toggle rows in menus (the status-bar **MODE**
   popover, and the **Word Wrap** and **Folder Sidebar** rows in the main
   menu) to use the same row height as native menu items, so they line
