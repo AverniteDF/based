@@ -5793,6 +5793,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     .downcast::<gtk::Label>()
     .unwrap();
     assert_eq!(diffs_header.text(), "UNSYNCED BASELINES");
+    assert_eq!(diffs_header.margin_bottom(), 2);
     assert!(!diffs_header.is_focusable());
     assert_eq!(diffs_header.halign(), gtk::Align::Start);
     assert_eq!(diffs_header.ellipsize(), gtk::pango::EllipsizeMode::None);
@@ -6840,6 +6841,8 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(mode_header.text(), "MODE");
+    assert_eq!(mode_header.margin_bottom(), 0);
+    assert!(popover.has_css_class("based-status-headed-popover"));
     assert!(mode_header.get_visible());
     assert_eq!(crate::ui::enabled_popover_menu_items(popover).len(), 2);
     assert!(window.window.gets_focus_visible());
@@ -6889,6 +6892,8 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(eol_header.text(), "EOL CONVERSION");
+    assert_eq!(eol_header.margin_bottom(), 0);
+    assert!(eol_popover.has_css_class("based-status-headed-popover"));
     assert!(!eol_header.is_focusable());
     assert_eq!(eol_header.halign(), gtk::Align::Start);
     assert_eq!(eol_header.ellipsize(), gtk::pango::EllipsizeMode::None);

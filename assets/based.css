@@ -135,6 +135,25 @@ popover label.based-popover-header {
     color: alpha(@popover_fg_color, 0.6);
 }
 
+/* The status-bar headed menus (EOL Conversion, MODE) are anchored inside
+   `.status-bar`, whose own separator rule (2px margins, application
+   priority) would otherwise shrink the native menu separator's standard
+   6px margins. Pin them back to the standalone menus' spacing. */
+popover.menu.based-status-headed-popover separator {
+    margin-top: 6px;
+    margin-bottom: 6px;
+}
+
+/* The Unsynced baselines and pinned Run Script popovers are anchored in
+   a status bar too, so their separators already get its 2px top margin
+   (their header gap totals 6px with the header's 2px bottom margin and
+   2px box spacing); widen the bottom margin so the gap below the
+   separator also totals the standard 6px. */
+popover.explorer-diffs-popover separator,
+popover.based-pinned-popover separator {
+    margin-bottom: 4px;
+}
+
 /* Trimmed popovers (headed lists, menu-like action lists, the status-bar
    whitespace popover, and the Folder Sidebar folder, diffs, item, Search,
    and Trash popovers) keep their own content margins as the only edge

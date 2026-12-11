@@ -605,8 +605,13 @@ pub(crate) fn headed_popover_menu_with_header(
     items: &gtk::gio::Menu,
     header_title: &str,
 ) -> (gtk::PopoverMenu, gtk::Label) {
+    use gtk::prelude::*;
     let popover = gtk::PopoverMenu::from_model(Some(&wrap_menu_with_header(items)));
     let header = popover_header_label(header_title);
+    // Pin this popover's separator to the standard 6px menu margins in
+    // based.css: anchored in the status bar, it would otherwise inherit
+    // the status bar's own 2px separator margins.
+    popover.add_css_class("based-status-headed-popover");
     popover.add_child(&header, POPOVER_MENU_HEADER_ID);
     (popover, header)
 }

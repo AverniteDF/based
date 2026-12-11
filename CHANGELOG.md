@@ -20,6 +20,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Standardized headed popover spacing at 6px above and below the
+  separator: **Unsynced baselines** and **Run Script** headers sit a
+  touch further from their separators (with matching space below), and
+  the status-bar **EOL Conversion** and **MODE** separators use standard
+  menu spacing instead of the status bar's shrunk margins.
 - Changed the Folder Sidebar folder popover and the status-bar whitespace
   popover to use standalone-menu padding instead of the generic popover
   padding.

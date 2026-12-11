@@ -2014,6 +2014,7 @@ impl AppWindow {
         button.set_tooltip_text(None);
         let popover = gtk::Popover::new();
         popover.add_css_class("based-trim-popover");
+        popover.add_css_class("based-pinned-popover");
         popover.set_parent(button);
         popover.set_autohide(true);
 
@@ -2022,7 +2023,9 @@ impl AppWindow {
         content.set_margin_bottom(6);
         content.set_margin_start(6);
         content.set_margin_end(6);
-        content.append(&crate::ui::popover_header_label("Run Script"));
+        let pinned_header = crate::ui::popover_header_label("Run Script");
+        pinned_header.set_margin_bottom(2);
+        content.append(&pinned_header);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =

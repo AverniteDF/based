@@ -1028,6 +1028,7 @@ echo ok
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(orphan_header.text(), "ORPHANED PRESETS");
+    assert_eq!(orphan_header.margin_bottom(), 0);
     assert!(orphan_header.has_css_class("based-popover-header"));
     assert!(!orphan_header.is_focusable());
     assert_eq!(orphan_header.halign(), gtk::Align::Start);

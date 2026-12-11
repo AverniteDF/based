@@ -843,7 +843,9 @@ impl ExplorerPanel {
         list.set_margin_bottom(6);
         list.set_margin_start(6);
         list.set_margin_end(6);
-        list.append(&crate::ui::popover_header_label("Unsynced baselines"));
+        let diffs_header = crate::ui::popover_header_label("Unsynced baselines");
+        diffs_header.set_margin_bottom(2);
+        list.append(&diffs_header);
         list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         // Suppress spurious first-map hover (`PRELIGHT`) from compositor
