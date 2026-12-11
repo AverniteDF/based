@@ -258,7 +258,8 @@ shared helpers in `src/ui/mod.rs`):
     label, and menus whose items self-describe (context/copy menus, tiny
     value menus), have no header. Headed custom popovers and custom
     action-list popovers (Run Script script actions, presets and install
-    lists, Explorer item menus) zero the generic popover contents padding
+    lists, writable-folder picker, Explorer item menus) zero the generic
+    popover contents padding
     (`based-trim-popover`) and keep their own 6px content margins with 2px
     row spacing, matching standalone-menu padding instead of stacking
     generic-popover padding underneath.

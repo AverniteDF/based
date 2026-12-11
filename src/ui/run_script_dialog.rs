@@ -973,6 +973,11 @@ echo ok
     state.open_orphan_popover();
     assert!(state.orphan_popover.is_visible());
     state.orphan_popover.popdown();
+    assert!(
+        state
+            .writable_dir_popover
+            .has_css_class("based-trim-popover")
+    );
 
     // Inspecting an orphaned preset unselects the script row and shows the summary pane;
     // re-selecting script_a restores its loaded preset values without a dirty dot.
@@ -1620,6 +1625,7 @@ impl DialogState {
         writable_dir_button.set_tooltip_text(Some(&writable_tooltip));
         writable_dir_button.set_visible(false);
         let writable_dir_popover = gtk::Popover::new();
+        writable_dir_popover.add_css_class("based-trim-popover");
         writable_dir_popover.set_parent(&writable_dir_button);
         crate::ui::suppress_tooltip_while_popover_open(&writable_dir_button, &writable_dir_popover);
         {
@@ -5557,11 +5563,11 @@ impl DialogState {
         let base_dir = current.clone().unwrap_or_else(|| self.initial_folder());
         let home = glib::home_dir();
 
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        content.set_margin_top(10);
-        content.set_margin_bottom(10);
-        content.set_margin_start(10);
-        content.set_margin_end(10);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
 
         let location_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let path_entry = gtk::Entry::new();
