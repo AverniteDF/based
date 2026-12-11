@@ -22,15 +22,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Changed the custom toggle rows in menus (the status-bar **MODE**
   popover, and the **Word Wrap** and **Folder Sidebar** rows in the main
-  menu) to use the same row height and keyboard focus outline as native
-  menu items, so they line up with neighbouring rows instead of sitting
-  shorter with a fainter, fading focus ring.
-- Changed every custom button row in navigated menu popovers (including
-  the **Unsynced baselines** rows and the **Wrap Lines** width controls)
-  to use the same keyboard focus outline as native menu items instead
-  of a fainter, fading ring; the tab-overflow jump list keeps its
-  document-accent ring, and the **Orphaned presets** rows inside the
-  Run Script dialog keep that dialog's dimmer outline.
+  menu) to use the same row height as native menu items, so they line
+  up with neighbouring rows instead of sitting shorter.
+- Changed keyboard focus outlines everywhere to one faint, snappy
+  style: menu items and dialog script rows dropped from 70% accent to
+  Adwaita's 50%, custom button rows in menu popovers (such as the
+  **Unsynced baselines** rows, **Orphaned presets** rows, and **Wrap
+  Lines** width controls) joined them, and buttons, list rows
+  (including entry rows and the Run Script script lists), entries,
+  switches, check buttons, and scale sliders no longer fade over
+  200ms — red error-on-invalid-entry and green duplicate-path rings
+  snap too. The tab-overflow jump list keeps its document-accent
+  colour, now snappy like everything else; popover open/close
+  transitions are unchanged for now.
 - Changed the tab-overflow jump list's internal separator to drop the
   extra menu margins around it, leaving only its regular row spacing.
 - Standardized headed popover spacing at 6px above and below the

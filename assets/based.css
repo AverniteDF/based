@@ -11,8 +11,7 @@ textview.{{content_class}} border gutter {
     {{gutter_fallback}}
 }
 
-/* A path typed into the Open menu that cannot be read. Adwaita's entry
-   transition fades the ring back when the class is removed. */
+/* A path typed into the Open menu that cannot be read. */
 entry.based-open-location-error:focus-within {
     outline-color: #e01b24;
 }
@@ -109,27 +108,39 @@ popover.based-read-only-warning button.based-tab-menu-check-row {
     outline-offset: -2px;
 }
 
-/* Give every focusable item (GtkModelButton or button) in navigated
-   menus the same focus outline (Adwaita defines none for model buttons),
-   and keep keyboard focus visually independent from pointer hover.
-   Buttons opt out of Adwaita's button outline transition so their ring
-   snaps on and off like a model button's. Two surfaces keep their own
-   ring instead: the tab-overflow jump list's document-accent ring
-   (button.tab-switcher-button), and the Orphaned presets rows, which
-   sit inside the Run Script dialog and keep that dialog's dimmer,
-   fading Adwaita button ring (button.orphan-preset-row). */
+/* One keyboard-focus outline everywhere: faint (Adwaita's 50% accent
+   button colour) and snappy (no fade). Plain buttons keep Adwaita's
+   per-variant outline width/offset (suggested-action, OSD, pills), so
+   only their colour is pinned here; model buttons, which Adwaita
+   leaves outline-less, need the full shorthand. The tab-overflow jump
+   list keeps its document-accent colour (button.tab-switcher-button)
+   but snaps like everything else. Buttons, rows (entry rows
+   included), entries, switches, check buttons, and scale sliders all
+   snap — red error and green duplicate rings included. Popover
+   open/close transitions are untouched for now. */
 popover.based-menu-popover modelbutton:focus:not(:hover):not(:active),
 popover.based-menu-popover modelbutton:selected:not(:hover):not(:active) {
     background-color: transparent;
 }
 
-popover.based-menu-popover modelbutton:focus-visible,
-popover.based-menu-popover button:not(.tab-switcher-button):not(.orphan-preset-row):focus-visible {
-    outline: 2px solid alpha(@accent_color, 0.7);
+popover.based-menu-popover modelbutton:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
     outline-offset: -2px;
 }
 
-popover.based-menu-popover button:not(.tab-switcher-button):not(.orphan-preset-row) {
+button:not(.tab-switcher-button):focus-visible {
+    outline-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
+}
+
+button,
+row,
+entry,
+searchentry,
+spinbutton,
+switch,
+checkbutton,
+scale > trough > slider,
+expander-widget > box > title {
     transition: none;
 }
 
@@ -294,11 +305,10 @@ button.pill.script-warning-pill {
 list.boxed-list > row.script-path-row {
     outline: 2px solid transparent;
     outline-offset: -2px;
-    transition: outline-color 200ms ease-out;
 }
 
 list.boxed-list > row.script-path-row:focus-visible {
-    outline-color: alpha(@accent_color, 0.7);
+    outline-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
 }
 
 list.boxed-list > row.script-path-row.script-path-duplicate {

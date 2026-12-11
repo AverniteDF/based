@@ -229,15 +229,20 @@ shared helpers in `src/ui/mod.rs`):
     button click) or keyboard (`Menu`, `Shift+F10`, shortcut, or keyboard-armed
     action), focus moves immediately to the initial target item (or the first
     enabled item) with `window.set_focus_visible(true)` so the blue focus
-    outline is visible right away. `install_popover_menu_navigation` also adds
-    the `based-menu-popover` CSS class so every `GtkModelButton` and
-    `button` item shares the same focus outline (custom toggle rows also
-    match the native menu rows' 32px minimum height and horizontal
-    padding in `based.css`; the tab-overflow jump list's
-    `button.tab-switcher-button` rows keep their document-accent ring,
-    and the Orphaned presets rows inside the Run Script dialog keep that
-    dialog's dimmer Adwaita button ring),
-    and `popup_menu_popover` strips
+    outline is visible right away. Every outlined control shares one
+    faint, snappy focus outline in `based.css` (Adwaita's 50% accent
+    colour, no transition; plain buttons keep Adwaita's per-variant
+    outline offsets, while `GtkModelButton`s — which Adwaita leaves
+    outline-less — get the full shorthand inside `based-menu-popover`
+    popovers, the class `install_popover_menu_navigation` adds; custom
+    toggle rows also match the native menu rows' 32px minimum height
+    and horizontal padding, and the tab-overflow jump list's
+    `button.tab-switcher-button` rows keep their document-accent colour
+    while snapping like everything else; rows (entry rows included),
+    entries, switches, check buttons, and scale sliders snap too,
+    red error and green duplicate rings included, while popover
+    open/close transitions are untouched for now), and
+    `popup_menu_popover` strips
     GTK's built-in hover-grabs-focus motion controllers from `GtkModelButton`s
     so mouse hover and keyboard focus co-exist independently. Focusable items
     with context menus also open them on the keyboard context-menu key
