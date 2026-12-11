@@ -18,6 +18,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   show caption headers (**Unsynced baselines**, **Run Script**, and
   **Orphaned presets**) with standalone-menu padding, since their icon-only
   anchors do not name their contents while open.
+- Changed the status-bar **EOL Conversion** popover to show a caption header
+  (**EOL Conversion**), matching the **Run Script** popover.
 - Changed custom action popovers in **Run Script** (script actions, presets,
   install lists, and the writable-folder picker) and the Explorer item menus
   to use standalone-menu padding and spacing instead of the much fatter

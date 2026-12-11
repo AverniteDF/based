@@ -252,14 +252,19 @@ shared helpers in `src/ui/mod.rs`):
     header (`crate::ui::popover_header_label`) plus a separator when its
     anchor does not name the contents while it is open — standalone
     shortcut menus opened detached at the caret (Insert, Format, Trim
-    Whitespace, Change Case, Wrap Lines), and icon-only anchors whose
+    Whitespace, Change Case, Wrap Lines), icon-only anchors whose
     tooltip is suppressed while open (Unsynced baselines, pinned Run
-    Script presets, orphaned presets). Popovers anchored to a visible text
-    label, and menus whose items self-describe (context/copy menus, tiny
-    value menus), have no header. Headed custom popovers and custom
-    action-list popovers (Run Script script actions, presets and install
-    lists, writable-folder picker, Explorer item menus) zero the generic
-    popover contents padding
+    Script presets, orphaned presets), and the status-bar line-ending
+    field whose abbreviated label and suppressed tooltip do not name the
+    contents (**EOL Conversion**). Popovers anchored to a visible text
+    label that fully names its contents, and menus whose items self-describe
+    (context/copy menus, tiny value menus), have no header. Headed
+    `GtkPopoverMenu`s are built with `crate::ui::headed_popover_menu`
+    (items wrapped below a custom header section by
+    `crate::ui::wrap_menu_with_header`) so GTK renders the native separator.
+    Headed custom popovers and custom action-list popovers (Run Script
+    script actions, presets and install lists, writable-folder picker,
+    Explorer item menus) zero the generic popover contents padding
     (`based-trim-popover`) and keep their own 6px content margins with 2px
     row spacing, matching standalone-menu padding instead of stacking
     generic-popover padding underneath.

@@ -6675,6 +6675,9 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
             .unwrap()
             .is_focus()
     );
+    // The mode popover has no header: it is a plain single-item menu.
+    assert!(find_widget_with_class(popover.upcast_ref(), "based-popover-header").is_none());
+    assert_eq!(crate::ui::enabled_popover_menu_items(popover).len(), 1);
     assert!(window.window.gets_focus_visible());
     // Toggling Read Only (including via Space) dismisses the single-item popover
     // and restores the tooltip.
@@ -6713,6 +6716,15 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(eol_popover.has_css_class("based-menu-popover"));
     let crlf_item = context_menu_model_button(eol_popover.upcast_ref(), "Windows (CRLF)").unwrap();
     let lf_item = context_menu_model_button(eol_popover.upcast_ref(), "Unix (LF)").unwrap();
+    let eol_header = find_widget_with_class(eol_popover.upcast_ref(), "based-popover-header")
+        .expect("EOL popover header")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(eol_header.text(), "EOL CONVERSION");
+    assert!(!eol_header.is_focusable());
+    assert_eq!(eol_header.halign(), gtk::Align::Start);
+    assert_eq!(eol_header.ellipsize(), gtk::pango::EllipsizeMode::None);
+    assert_eq!(crate::ui::enabled_popover_menu_items(&eol_popover).len(), 2);
     assert!(crlf_item.is_focus());
     assert!(window.window.gets_focus_visible());
     let eol_keys = named_key_controller(eol_popover.upcast_ref(), "based-status-menu-keys");

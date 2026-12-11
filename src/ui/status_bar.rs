@@ -601,7 +601,12 @@ impl StatusBar {
     /// Make the line-ending field clickable: a primary click pops up `model`
     /// (whose actions are resolved through the window the bar lives in).
     pub fn set_ending_menu(&self, model: &gio::Menu) {
-        let popover = Self::attach_menu(&self.ending, model, "Convert line endings");
+        let popover = Self::attach_menu(
+            &self.ending,
+            model,
+            "Convert line endings",
+            Some("EOL Conversion"),
+        );
         assert!(self.ending_menu.set(popover).is_ok());
     }
 
@@ -621,7 +626,7 @@ impl StatusBar {
     /// Make the INS/OVR/RO field clickable (no-op on a pane bar).
     pub fn set_mode_menu(&self, model: &gio::Menu) {
         if let Some(label) = &self.mode {
-            let popover = Self::attach_menu(label, model, "Editing mode");
+            let popover = Self::attach_menu(label, model, "Editing mode", None);
             let timer = Rc::new(WarningTimer::default());
             let timer_for_close = timer.clone();
             popover.connect_closed(move |popover| {
@@ -695,8 +700,16 @@ impl StatusBar {
         &self.mode_menu.get().unwrap().popover
     }
 
-    fn attach_menu(label: &gtk::Label, model: &gio::Menu, tooltip: &str) -> gtk::PopoverMenu {
-        let popover = gtk::PopoverMenu::from_model(Some(model));
+    fn attach_menu(
+        label: &gtk::Label,
+        model: &gio::Menu,
+        tooltip: &str,
+        header: Option<&str>,
+    ) -> gtk::PopoverMenu {
+        let popover = match header {
+            Some(title) => crate::ui::headed_popover_menu(model, title),
+            None => gtk::PopoverMenu::from_model(Some(model)),
+        };
         popover.set_parent(label);
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::End);

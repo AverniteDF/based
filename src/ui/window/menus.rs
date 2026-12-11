@@ -345,7 +345,7 @@ pub(super) fn build_tab_menu(
 
 pub(super) const MAIN_WORD_WRAP_ID: &str = "main-word-wrap";
 pub(super) const MAIN_FOLDER_SIDEBAR_ID: &str = "main-folder-sidebar";
-pub(super) const STANDALONE_HEADER_ID: &str = "standalone-header";
+pub(super) const STANDALONE_HEADER_ID: &str = crate::ui::POPOVER_MENU_HEADER_ID;
 pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 pub(super) const WRAP_MAX_WIDTH_ID: &str = "wrap-max-width";
@@ -720,18 +720,10 @@ pub(super) fn build_mode_menu() -> gio::Menu {
     menu
 }
 
-/// Wrap a standalone shortcut-opened menu's items in a second section below a
-/// custom caption header section so `GtkPopoverMenu` renders a native full-width
-/// menu separator between the header and the items.
+/// Wrap a standalone shortcut-opened menu's items below a custom caption
+/// header section (see `crate::ui::wrap_menu_with_header`).
 pub(super) fn build_standalone_menu(items: &gio::Menu) -> gio::Menu {
-    let menu = gio::Menu::new();
-    let header = gio::Menu::new();
-    let item = gio::MenuItem::new(None, None);
-    item.set_attribute_value("custom", Some(&STANDALONE_HEADER_ID.to_variant()));
-    header.append_item(&item);
-    menu.append_section(None, &header);
-    menu.append_section(None, items);
-    menu
+    crate::ui::wrap_menu_with_header(items)
 }
 
 /// Build the left-aligned, non-interactive all-caps caption header label for a

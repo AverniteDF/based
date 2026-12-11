@@ -568,6 +568,38 @@ pub(crate) fn popover_header_label(title: &str) -> gtk::Label {
     label
 }
 
+/// The custom-child id for a headed `GtkPopoverMenu`'s header label. The
+/// wrapped menu model (`wrap_menu_with_header`) and the popover's
+/// `add_child` call must use the same id.
+pub(crate) const POPOVER_MENU_HEADER_ID: &str = "popover-menu-header";
+
+/// Wrap a menu's items in a second section below a custom caption header
+/// section so `GtkPopoverMenu` renders a native full-width menu separator
+/// between the header and the items.
+pub(crate) fn wrap_menu_with_header(items: &gtk::gio::Menu) -> gtk::gio::Menu {
+    use gtk::glib::variant::ToVariant;
+    let menu = gtk::gio::Menu::new();
+    let header = gtk::gio::Menu::new();
+    let item = gtk::gio::MenuItem::new(None, None);
+    item.set_attribute_value("custom", Some(&POPOVER_MENU_HEADER_ID.to_variant()));
+    header.append_item(&item);
+    menu.append_section(None, &header);
+    menu.append_section(None, items);
+    menu
+}
+
+/// Build a `GtkPopoverMenu` for `items` with a non-focusable all-caps
+/// caption header (`popover_header_label`) above a native separator,
+/// matching headed list popovers such as the standalone shortcut menus and
+/// the status-bar **EOL Conversion** menu. The header is
+/// skipped by popover keyboard navigation, which only collects buttons and
+/// model buttons.
+pub(crate) fn headed_popover_menu(items: &gtk::gio::Menu, header_title: &str) -> gtk::PopoverMenu {
+    let popover = gtk::PopoverMenu::from_model(Some(&wrap_menu_with_header(items)));
+    popover.add_child(&popover_header_label(header_title), POPOVER_MENU_HEADER_ID);
+    popover
+}
+
 /// Guard a popover's content container against a synthetic initial `:hover`
 /// (`PRELIGHT`) delivered when a popup maps while the pointer is still
 /// stationary on its trigger button. Once real pointer motion occurs inside

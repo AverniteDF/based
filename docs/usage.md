@@ -542,8 +542,9 @@ notes for details and workarounds.
   yellow `▲` appears to the left of the whitespace indicator with the
   tooltip **Compare with baseline**; clicking it enters Diff Mode.
   Clicking the line-ending field
-  opens the Windows (CRLF) / Unix (LF) conversion choices, clicking the mode
-  field (`INS`, `OVR` or `RO`) opens **Read Only**. Locking and unlocking do
+  opens an **EOL Conversion** popover with the Windows (CRLF) / Unix (LF)
+  conversion choices, clicking the mode field (`INS`, `OVR` or `RO`) opens
+  **Read Only**. Locking and unlocking do
   not change the text. A blocked edit
   in the read-only editor opens the same popover and outlines the **Read Only**
   entry in yellow without moving keyboard focus. It closes after about two
