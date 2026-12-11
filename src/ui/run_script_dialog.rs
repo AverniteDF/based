@@ -676,6 +676,10 @@ echo ok
         .downcast::<gtk::Popover>()
         .unwrap();
     assert!(menu.has_css_class("based-menu-popover"));
+    assert!(menu.has_css_class("based-trim-popover"));
+    let menu_content = menu.child().unwrap().downcast::<gtk::Box>().unwrap();
+    assert_eq!(menu_content.margin_top(), 6);
+    assert_eq!(menu_content.spacing(), 2);
     let open_in_tab = menu
         .child()
         .unwrap()
@@ -1023,7 +1027,7 @@ echo ok
     assert!(!orphan_header.is_focusable());
     assert_eq!(orphan_header.halign(), gtk::Align::Start);
     assert_eq!(orphan_header.ellipsize(), gtk::pango::EllipsizeMode::None);
-    assert!(state.orphan_popover.has_css_class("based-headered-popover"));
+    assert!(state.orphan_popover.has_css_class("based-trim-popover"));
     // Header label, then separator, then the preset list.
     let orphan_list = orphan_header
         .next_sibling()
@@ -1461,6 +1465,7 @@ impl DialogState {
             .visible(false)
             .build();
         let install_bundled_popover = gtk::Popover::new();
+        install_bundled_popover.add_css_class("based-trim-popover");
         install_bundled_button.set_popover(Some(&install_bundled_popover));
         let title_label = gtk::Label::new(Some("Run Script"));
         title_label.add_css_class("title");
@@ -1516,7 +1521,7 @@ impl DialogState {
         orphan_button.set_cursor_from_name(Some("pointer"));
         orphan_button.set_tooltip_text(Some("Orphaned presets"));
         let orphan_popover = gtk::Popover::new();
-        orphan_popover.add_css_class("based-headered-popover");
+        orphan_popover.add_css_class("based-trim-popover");
         orphan_popover.set_parent(&orphan_button);
         crate::ui::suppress_tooltip_while_popover_open(&orphan_button, &orphan_popover);
         {
@@ -2523,6 +2528,7 @@ impl DialogState {
             let presets_btn = gtk::MenuButton::builder().label("Presets").build();
             presets_btn.set_valign(gtk::Align::Center);
             let popover = gtk::Popover::new();
+            popover.add_css_class("based-trim-popover");
             presets_btn.set_popover(Some(&popover));
             let weak = Rc::downgrade(self);
             let pop_weak = popover.downgrade();
@@ -2821,11 +2827,11 @@ impl DialogState {
             return;
         }
 
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        content.set_margin_top(8);
-        content.set_margin_bottom(8);
-        content.set_margin_start(8);
-        content.set_margin_end(8);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
 
         for bundled in &missing {
             let button = gtk::Button::new();
@@ -3265,11 +3271,12 @@ impl DialogState {
 
     fn script_actions_popover(self: &Rc<Self>, path: &Path) -> gtk::Popover {
         let popover = gtk::Popover::new();
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.set_margin_top(8);
-        content.set_margin_bottom(8);
-        content.set_margin_start(8);
-        content.set_margin_end(8);
+        popover.add_css_class("based-trim-popover");
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
 
         let add_action = |text, action: fn(&Rc<Self>, &Path)| {
             let choice = gtk::Button::new();
@@ -5884,10 +5891,10 @@ impl DialogState {
 
     fn populate_presets_popover(self: &Rc<Self>, popover: &gtk::Popover) {
         let container = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        container.set_margin_top(8);
-        container.set_margin_bottom(8);
-        container.set_margin_start(8);
-        container.set_margin_end(8);
+        container.set_margin_top(6);
+        container.set_margin_bottom(6);
+        container.set_margin_start(6);
+        container.set_margin_end(6);
 
         // Saved presets for the currently selected script.
         let snapshot = self.snapshot_current_script_params(true);

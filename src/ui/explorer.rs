@@ -252,6 +252,7 @@ impl ExplorerPanel {
 
         let item_popover = gtk::Popover::new();
         item_popover.add_css_class("explorer-item-popover");
+        item_popover.add_css_class("based-trim-popover");
         item_popover.set_parent(&scroller);
         let item_popover_action_chosen = Rc::new(Cell::new(false));
         {
@@ -328,7 +329,7 @@ impl ExplorerPanel {
 
         let diffs_popover = gtk::Popover::new();
         diffs_popover.add_css_class("explorer-diffs-popover");
-        diffs_popover.add_css_class("based-headered-popover");
+        diffs_popover.add_css_class("based-trim-popover");
         diffs_popover.set_position(gtk::PositionType::Top);
         diffs_popover.set_parent(&diffs_button);
         crate::ui::suppress_tooltip_while_popover_open(&diffs_button, &diffs_popover);

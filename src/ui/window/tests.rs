@@ -5670,7 +5670,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         window
             .explorer
             .diffs_popover
-            .has_css_class("based-headered-popover")
+            .has_css_class("based-trim-popover")
     );
     assert!(diffs_items[0].is_focus());
     assert!(window.window.gets_focus_visible());

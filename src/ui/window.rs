@@ -2028,7 +2028,7 @@ impl AppWindow {
 
         button.set_tooltip_text(None);
         let popover = gtk::Popover::new();
-        popover.add_css_class("based-headered-popover");
+        popover.add_css_class("based-trim-popover");
         popover.set_parent(button);
         popover.set_autohide(true);
 

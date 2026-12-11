@@ -256,9 +256,12 @@ shared helpers in `src/ui/mod.rs`):
     tooltip is suppressed while open (Unsynced baselines, pinned Run
     Script presets, orphaned presets). Popovers anchored to a visible text
     label, and menus whose items self-describe (context/copy menus, tiny
-    value menus), have no header. Headed custom popovers zero the generic
-    popover contents padding (`based-headered-popover`) and keep their own
-    6px content margins, matching standalone-menu padding.
+    value menus), have no header. Headed custom popovers and custom
+    action-list popovers (Run Script script actions, presets and install
+    lists, Explorer item menus) zero the generic popover contents padding
+    (`based-trim-popover`) and keep their own 6px content margins with 2px
+    row spacing, matching standalone-menu padding instead of stacking
+    generic-popover padding underneath.
 
 ## Tests
 
