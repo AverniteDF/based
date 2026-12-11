@@ -5655,6 +5655,23 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     );
     let diffs_items = crate::ui::enabled_popover_menu_items(&window.explorer.diffs_popover);
     assert_eq!(diffs_items.len(), 2);
+    let diffs_header = find_widget_with_class(
+        &window.explorer.diffs_popover.child().unwrap(),
+        "based-popover-header",
+    )
+    .expect("diffs popover header")
+    .downcast::<gtk::Label>()
+    .unwrap();
+    assert_eq!(diffs_header.text(), "UNSYNCED BASELINES");
+    assert!(!diffs_header.is_focusable());
+    assert_eq!(diffs_header.halign(), gtk::Align::Start);
+    assert_eq!(diffs_header.ellipsize(), gtk::pango::EllipsizeMode::None);
+    assert!(
+        window
+            .explorer
+            .diffs_popover
+            .has_css_class("based-headered-popover")
+    );
     assert!(diffs_items[0].is_focus());
     assert!(window.window.gets_focus_visible());
     let diffs_keys = named_key_controller(

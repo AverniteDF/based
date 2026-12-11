@@ -737,11 +737,7 @@ pub(super) fn build_standalone_menu(items: &gio::Menu) -> gio::Menu {
 /// Build the left-aligned, non-interactive all-caps caption header label for a
 /// standalone shortcut menu.
 pub(super) fn build_standalone_header(title: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(&title.to_uppercase()));
-    label.set_xalign(0.0);
-    label.set_halign(gtk::Align::Fill);
-    label.set_hexpand(true);
-    label.set_focusable(false);
+    let label = crate::ui::popover_header_label(title);
     label.add_css_class("based-standalone-menu-header");
     label
 }

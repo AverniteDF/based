@@ -127,12 +127,25 @@ popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill
     opacity: 0.8;
 }
 
-popover.based-standalone-menu label.based-standalone-menu-header {
+popover label.based-popover-header {
     font-size: 0.78em;
     font-weight: 600;
     letter-spacing: 0.05em;
     padding: 4px 12px 0 12px;
     color: alpha(@popover_fg_color, 0.6);
+}
+
+/* Headed custom popovers keep their own 6px content margins as the only edge
+   padding, matching standalone menus, instead of stacking the generic
+   popover contents padding underneath. */
+popover.based-headered-popover > contents {
+    padding: 0;
+}
+
+/* Diff-item rows use 6px horizontal padding instead of the usual button
+   padding, so align the header text with theirs rather than the usual 12px. */
+popover.explorer-diffs-popover label.based-popover-header {
+    padding-left: 6px;
 }
 
 .status-bar .baseline-diff {

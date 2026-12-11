@@ -328,6 +328,7 @@ impl ExplorerPanel {
 
         let diffs_popover = gtk::Popover::new();
         diffs_popover.add_css_class("explorer-diffs-popover");
+        diffs_popover.add_css_class("based-headered-popover");
         diffs_popover.set_position(gtk::PositionType::Top);
         diffs_popover.set_parent(&diffs_button);
         crate::ui::suppress_tooltip_while_popover_open(&diffs_button, &diffs_popover);
@@ -838,6 +839,8 @@ impl ExplorerPanel {
         list.set_margin_bottom(6);
         list.set_margin_start(6);
         list.set_margin_end(6);
+        list.append(&crate::ui::popover_header_label("Unsynced baselines"));
+        list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         // Suppress spurious first-map hover (`PRELIGHT`) from compositor
         // crossing events while the pointer is still stationary on the button

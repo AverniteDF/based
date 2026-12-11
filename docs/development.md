@@ -248,6 +248,17 @@ shared helpers in `src/ui/mod.rs`):
     folder/search/trash popovers, and Run Script's presets/writable-folder
     popovers) start with focus in their text entry with
     `set_focus_visible(true)`.
+  - **List headers:** A list popover shows a non-focusable all-caps caption
+    header (`crate::ui::popover_header_label`) plus a separator when its
+    anchor does not name the contents while it is open — standalone
+    shortcut menus opened detached at the caret (Insert, Format, Trim
+    Whitespace, Change Case, Wrap Lines), and icon-only anchors whose
+    tooltip is suppressed while open (Unsynced baselines, pinned Run
+    Script presets, orphaned presets). Popovers anchored to a visible text
+    label, and menus whose items self-describe (context/copy menus, tiny
+    value menus), have no header. Headed custom popovers zero the generic
+    popover contents padding (`based-headered-popover`) and keep their own
+    6px content margins, matching standalone-menu padding.
 
 ## Tests
 

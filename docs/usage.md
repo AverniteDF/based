@@ -92,7 +92,7 @@ checkout.
   baselines are synced, or an amber `▲ × N` counting all files under the folder,
   including hidden files, whose live content differs from their baseline;
    the count refreshes in the background; clicking it refreshes the list and
-   opens a popover of those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
+   opens an **Unsynced baselines** popover of those files so you can open them directly) and right-aligned **Search**, **Hidden Files** eye, and **Trash**
   buttons. Clicking **Search** opens a popover with clickable
   horizontal path breadcrumbs at the top, a sortable table (**Name**,
   **Location**, **Size**, **Modified**, always grouping folders before files)
@@ -1297,7 +1297,7 @@ full path to the clipboard (showing a **Copied full path** toast).
 When one or more saved presets belong to script files that no longer exist on
 disk, a status bar appears at the bottom of the left sidebar showing a yellow
 sad-face icon and `× <n>` (with tooltip **Orphaned presets**). Clicking it
-opens a popover listing the orphaned preset names (duplicate names show their
+opens an **Orphaned presets** popover listing the orphaned preset names (duplicate names show their
 associated script filename as a tooltip); choosing one closes the popover and
 shows a read-only summary of its saved values in the right-hand pane alongside
 a pencil button (to rename it), a chain-link button (to link the preset to an
@@ -1316,7 +1316,7 @@ When at least one preset is pinned, a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),
 swapping to an animated spinner while one or more pinned scripts are running.
 Right-clicking it opens the **Run Script** dialog, just like `F9`. Left-clicking
-it opens a popover listing all pinned script-preset pairs with a live
+it opens a **Run Script** popover listing all pinned script-preset pairs with a live
 **Filter** input at the bottom (press **Enter** to launch the first match or
 **Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
 preset immediately; while running, reopening the popover shows green

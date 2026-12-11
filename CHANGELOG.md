@@ -14,6 +14,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Baselines highlight is stronger so it reads clearly on the card background.
 - Changed similarity badges in **Manage App… → Baselines** to show in green at
   80% similarity or higher.
+- Changed the Explorer diffs, pinned-scripts, and orphaned-presets popovers to
+  show caption headers (**Unsynced baselines**, **Run Script**, and
+  **Orphaned presets**) with standalone-menu padding, since their icon-only
+  anchors do not name their contents while open.
 
 ## [1.4.0] - 2026-12-10
 

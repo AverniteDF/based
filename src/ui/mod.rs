@@ -548,6 +548,26 @@ fn guard_buttons_against_initial_prelight(
     }
 }
 
+/// Build a left-aligned, non-interactive all-caps caption header label for a
+/// list popover whose anchor does not name its contents while it is open
+/// (for example an icon-only button whose tooltip is suppressed), matching
+/// the standalone shortcut menus' headers. Callers append a separator below
+/// it. The label is not focusable and is skipped by popover keyboard
+/// navigation, which only collects buttons and model buttons. The label is
+/// never ellipsized, so its minimum width is its full text width and the
+/// popover always sizes wide enough to show the header in full, however
+/// short the rows below it are.
+pub(crate) fn popover_header_label(title: &str) -> gtk::Label {
+    use gtk::prelude::*;
+    let label = gtk::Label::new(Some(&title.to_uppercase()));
+    label.set_xalign(0.0);
+    label.set_justify(gtk::Justification::Left);
+    label.set_halign(gtk::Align::Start);
+    label.set_focusable(false);
+    label.add_css_class("based-popover-header");
+    label
+}
+
 /// Guard a popover's content container against a synthetic initial `:hover`
 /// (`PRELIGHT`) delivered when a popup maps while the pointer is still
 /// stationary on its trigger button. Once real pointer motion occurs inside

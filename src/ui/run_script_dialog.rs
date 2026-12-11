@@ -1012,7 +1012,24 @@ echo ok
         assert!(state.commit_preset_state(s));
     }
     state.open_orphan_popover();
-    let orphan_list = state.orphan_popover.child().unwrap().first_child().unwrap();
+    let orphan_content = state.orphan_popover.child().unwrap();
+    let orphan_header = orphan_content
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(orphan_header.text(), "ORPHANED PRESETS");
+    assert!(orphan_header.has_css_class("based-popover-header"));
+    assert!(!orphan_header.is_focusable());
+    assert_eq!(orphan_header.halign(), gtk::Align::Start);
+    assert_eq!(orphan_header.ellipsize(), gtk::pango::EllipsizeMode::None);
+    assert!(state.orphan_popover.has_css_class("based-headered-popover"));
+    // Header label, then separator, then the preset list.
+    let orphan_list = orphan_header
+        .next_sibling()
+        .unwrap()
+        .next_sibling()
+        .unwrap();
     let dup1 = orphan_list
         .first_child()
         .unwrap()
@@ -1499,6 +1516,7 @@ impl DialogState {
         orphan_button.set_cursor_from_name(Some("pointer"));
         orphan_button.set_tooltip_text(Some("Orphaned presets"));
         let orphan_popover = gtk::Popover::new();
+        orphan_popover.add_css_class("based-headered-popover");
         orphan_popover.set_parent(&orphan_button);
         crate::ui::suppress_tooltip_while_popover_open(&orphan_button, &orphan_popover);
         {
@@ -2019,6 +2037,8 @@ impl DialogState {
             list_box.append(&btn);
         }
 
+        content.append(&crate::ui::popover_header_label("Orphaned presets"));
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         if orphans.len() > 6 {
             let scroller = gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
