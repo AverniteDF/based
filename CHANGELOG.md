@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Added **Alt+R** to toggle **Read Only**. The status-bar mode popover's
+  **Read Only** item is now a custom toggle row showing the **Alt+R** hint
+  and a checkmark after the label while read-only is on, matching **Word
+  Wrap** in the main menu.
+- Added a **MODE** header to the status-bar mode popover and a **Markdown
+  Preview** toggle row below **Read Only** (header and row omitted from
+  the read-only warning form). Clicking the **Markdown Preview** label in
+  preview's status bar now exits Markdown Preview.
+
 ### Changed
 
 - Changed clickable paths in **Manage App… → Baselines** and **Run Script** to
@@ -27,6 +38,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Changed error and empty-state messages that said “snapshot” or “snapshot
   store” to say “baseline” or “baseline store”, matching the rest of the
   user interface.
+- Changed the **Markdown Preview** shortcut from **Alt+V** to **Alt+P**,
+  removed **Markdown Preview** from the tab header context menu (it remains
+  in the status-bar **MODE** popover, with preview's status-bar label
+  exiting preview), and made the preview toggle work for any tab, not only
+  `.md`/`.markdown` files. Shortened the mode field's tooltip from
+  **Editing mode** to **Mode**.
 
 ## [1.4.0] - 2026-12-10
 

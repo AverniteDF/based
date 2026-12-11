@@ -114,6 +114,18 @@ impl MarkdownPage {
 
         let status_right = gtk::Label::new(Some("Markdown Preview"));
         status_right.add_css_class("dim-label");
+        // Clicking the status-bar label exits Markdown Preview (toggling
+        // `win.markdown-preview` off), like the editor status bar's
+        // clickable fields. No tooltip: the pointer cursor marks it.
+        status_right.set_cursor_from_name(Some("pointer"));
+        let exit_click = gtk::GestureClick::new();
+        exit_click.set_button(gdk::BUTTON_PRIMARY);
+        exit_click.connect_released(move |gesture, _, _, _| {
+            if let Some(widget) = gesture.widget() {
+                let _ = widget.activate_action("win.markdown-preview", None);
+            }
+        });
+        status_right.add_controller(exit_click);
 
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         status_bar.add_css_class("status-bar");

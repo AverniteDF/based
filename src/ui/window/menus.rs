@@ -29,28 +29,7 @@ pub(super) fn build_menu_toggle_row(
     accel_text: &str,
     active: bool,
 ) -> (gtk::Button, gtk::Image) {
-    let label = gtk::Label::new(Some(label_text));
-    label.set_xalign(0.0);
-
-    let check = gtk::Image::from_icon_name("object-select-symbolic");
-    check.set_opacity(if active { 1.0 } else { 0.0 });
-
-    let accel = gtk::Label::new(Some(accel_text));
-    accel.add_css_class("dim-label");
-    accel.set_hexpand(true);
-    accel.set_halign(gtk::Align::End);
-    accel.set_margin_start(16);
-
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    content.append(&label);
-    content.append(&check);
-    content.append(&accel);
-
-    let button = gtk::Button::new();
-    button.set_child(Some(&content));
-    button.add_css_class("flat");
-    button.add_css_class("based-tab-menu-check-row");
-    (button, check)
+    crate::ui::build_menu_toggle_row(label_text, accel_text, active)
 }
 
 impl AppWindow {
@@ -300,18 +279,10 @@ pub(super) fn build_title_menu() -> gio::Menu {
 /// Context menu for a tab header in the tab bar.
 pub(super) fn build_tab_menu(
     has_path: bool,
-    show_markdown: bool,
     close_label: Option<&str>,
     show_switcher: bool,
 ) -> gio::Menu {
     let menu = gio::Menu::new();
-    if show_markdown {
-        let md = gio::Menu::new();
-        let item = gio::MenuItem::new(None, None);
-        item.set_attribute_value("custom", Some(&TAB_MARKDOWN_ID.to_variant()));
-        md.append_item(&item);
-        menu.append_section(None, &md);
-    }
     if has_path {
         let copy = gio::Menu::new();
         copy.append(Some("Copy file name"), Some("win.copy-tab-file-name"));
@@ -345,8 +316,9 @@ pub(super) fn build_tab_menu(
 
 pub(super) const MAIN_WORD_WRAP_ID: &str = "main-word-wrap";
 pub(super) const MAIN_FOLDER_SIDEBAR_ID: &str = "main-folder-sidebar";
+pub(super) const MODE_READ_ONLY_ID: &str = crate::ui::MODE_READ_ONLY_ID;
+pub(super) const MODE_MARKDOWN_ID: &str = crate::ui::MODE_MARKDOWN_ID;
 pub(super) const STANDALONE_HEADER_ID: &str = crate::ui::POPOVER_MENU_HEADER_ID;
-pub(super) const TAB_MARKDOWN_ID: &str = "tab-markdown";
 pub(super) const TAB_SWITCHER_ID: &str = "tab-switcher";
 pub(super) const WRAP_MAX_WIDTH_ID: &str = "wrap-max-width";
 
@@ -713,10 +685,18 @@ pub(super) fn build_eol_menu() -> gio::Menu {
     menu
 }
 
-/// Document controls in the status-bar mode popover.
+/// Document controls in the status-bar mode popover: custom **Read Only**
+/// and **Markdown Preview** toggle rows (trailing checkmarks with
+/// `Alt+R` / `Alt+P` hints), added by the status bar as custom children.
+/// The status bar shows or hides each row to match the tab's state.
 pub(super) fn build_mode_menu() -> gio::Menu {
     let menu = gio::Menu::new();
-    menu.append(Some("Read Only"), Some("win.read-only"));
+    let read_only = gio::MenuItem::new(None, None);
+    read_only.set_attribute_value("custom", Some(&MODE_READ_ONLY_ID.to_variant()));
+    menu.append_item(&read_only);
+    let markdown = gio::MenuItem::new(None, None);
+    markdown.set_attribute_value("custom", Some(&MODE_MARKDOWN_ID.to_variant()));
+    menu.append_item(&markdown);
     menu
 }
 
@@ -969,7 +949,8 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.indent-double", &["<Control>bracketright"]);
     app.set_accels_for_action("win.indent-halve", &["<Control>bracketleft"]);
     app.set_accels_for_action("win.word-wrap", &["<Alt>z", "<Alt>w"]);
-    app.set_accels_for_action("win.markdown-preview", &["<Alt>v", "<Ctrl><Shift>m"]);
+    app.set_accels_for_action("win.read-only", &["<Alt>r"]);
+    app.set_accels_for_action("win.markdown-preview", &["<Alt>p", "<Ctrl><Shift>m"]);
     app.set_accels_for_action("win.fullscreen", &["F11"]);
     app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
     app.set_accels_for_action("win.next-tab", &["<Ctrl>Page_Down", "<Ctrl>Tab"]);
@@ -1333,11 +1314,24 @@ mod tests {
         assert_eq!(action(&section, 0).as_deref(), Some("win.manage-app"));
         assert!(section.item_link(0, gio::MENU_LINK_SUBMENU).is_none());
         let mode = build_mode_menu();
-        assert_eq!(mode.n_items(), 1);
+        assert_eq!(mode.n_items(), 2);
         assert_eq!(
-            action(mode.upcast_ref::<gio::MenuModel>(), 0).as_deref(),
-            Some("win.read-only")
+            mode.item_attribute_value(0, "custom", None)
+                .and_then(|value| value.get::<String>())
+                .as_deref(),
+            Some(MODE_READ_ONLY_ID)
         );
+        assert_eq!(
+            mode.item_attribute_value(1, "custom", None)
+                .and_then(|value| value.get::<String>())
+                .as_deref(),
+            Some(MODE_MARKDOWN_ID)
+        );
+        assert!(
+            action(mode.upcast_ref::<gio::MenuModel>(), 0).is_none(),
+            "the mode rows are custom toggle rows, not plain action items"
+        );
+        assert!(action(mode.upcast_ref::<gio::MenuModel>(), 1).is_none());
         let tools = menu.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(action(&tools, 1).as_deref(), Some("win.find-in-files"));
         assert_eq!(

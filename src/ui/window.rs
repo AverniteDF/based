@@ -143,7 +143,6 @@ pub struct AppWindow {
     tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
-    tab_markdown_row: RefCell<Option<gtk::Button>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     sorting_tabs: Cell<bool>,
@@ -348,7 +347,7 @@ impl AppWindow {
         tab_area.set_hexpand(true);
         tab_area.set_vexpand(true);
         let tab_popover =
-            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, false, None, false)));
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
         tab_popover.set_parent(&tab_area);
         crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
         {
@@ -452,7 +451,6 @@ impl AppWindow {
             tab_history_overlay,
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
-            tab_markdown_row: RefCell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
             sorting_tabs: Cell::new(false),
@@ -1464,10 +1462,9 @@ impl AppWindow {
         pointer_corner: bool,
     ) -> bool {
         let has_path = tab.doc.borrow().path().is_some();
-        let show_markdown = self.is_active_tab(tab) && tab.is_markdown() && !tab.diff_active();
         let close_label = self.close_other_saved_tabs_label(tab.id);
         let show_switcher = self.tab_bar.is_overflowing();
-        if !has_path && !show_markdown && close_label.is_none() && !show_switcher {
+        if !has_path && close_label.is_none() && !show_switcher {
             return false;
         }
         let prev_id = self.tab_popover_tab_id.get();
@@ -1485,23 +1482,14 @@ impl AppWindow {
         }
         self.clear_alt_held_ui();
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
-        if let Some(old_md) = self.tab_markdown_row.take() {
-            self.tab_popover.remove_child(&old_md);
-        }
         if let Some(old_switcher) = self.tab_switcher.take() {
             self.tab_popover.remove_child(&old_switcher);
         }
         self.tab_popover.set_menu_model(Some(&menus::build_tab_menu(
             has_path,
-            show_markdown,
             close_label,
             show_switcher,
         )));
-        if show_markdown {
-            let row = self.build_tab_markdown_row(tab);
-            self.tab_popover.add_child(&row, menus::TAB_MARKDOWN_ID);
-            self.tab_markdown_row.replace(Some(row));
-        }
         if show_switcher {
             let switcher = self.build_tab_switcher();
             self.tab_popover
@@ -1780,9 +1768,6 @@ impl AppWindow {
     fn update_title_for(&self, tab: &DocumentTab) {
         tab.update_tab_page();
         self.sort_tabs_if_enabled();
-        if tab.markdown_active() && !tab.is_markdown() {
-            self.leave_markdown_preview_for(tab);
-        }
         if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
             self.set_tab_widget_tooltip_enabled(tab, false);
         }

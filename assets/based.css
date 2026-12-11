@@ -98,7 +98,7 @@ button.based-script-cancelling label.warning:disabled {
 }
 
 /* Outline the only item (Read Only), without moving keyboard focus to it. */
-popover.based-read-only-warning modelbutton {
+popover.based-read-only-warning button.based-tab-menu-check-row {
     outline: 2px solid #f5c211;
     outline-offset: -2px;
 }

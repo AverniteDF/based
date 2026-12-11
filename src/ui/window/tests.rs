@@ -145,8 +145,12 @@ fn gtk_window_smoke() {
         ["<Alt>z", "<Alt>w"]
     );
     assert_eq!(
+        app.accels_for_action("win.read-only").as_slice(),
+        ["<Alt>r"]
+    );
+    assert_eq!(
         app.accels_for_action("win.markdown-preview").as_slice(),
-        ["<Alt>v", "<Shift><Control>m"]
+        ["<Alt>p", "<Shift><Control>m"]
     );
     assert_eq!(
         app.accels_for_action("win.goto-line").as_slice(),
@@ -1004,16 +1008,124 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &SnapshotStore
     md_page.close_search();
     assert!(!md_page.is_search_open());
 
-    // Toggle back to raw source and then back to Markdown Preview.
+    // Toggle back to raw source. The editor's MODE popover then shows the
+    // **Read Only** row (checked: reference tabs are read-only) above the
+    // **Markdown Preview** row, whose trailing checkmark is off and whose
+    // hint advertises `Alt+P`.
     preview_action.change_state(&false.to_variant());
     assert!(!window.active_tab().markdown_active());
+    let ref_tab = window.active_tab();
+    let mode_popover = ref_tab.status.mode_popover();
+    let mode_label = mode_popover.parent().unwrap();
+    let mode_click = (0..mode_label.observe_controllers().n_items())
+        .filter_map(|i| mode_label.observe_controllers().item(i))
+        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .unwrap();
+    mode_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    wait_for(|| mode_popover.is_visible());
+    let mode_header = find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header")
+        .expect("mode popover header")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(mode_header.text(), "MODE");
+    let mode_items = crate::ui::enabled_popover_menu_items(mode_popover);
+    assert_eq!(mode_items.len(), 2);
+    let (read_only_item, markdown_item) = (mode_items[0].clone(), mode_items[1].clone());
+    assert!(read_only_item.get_visible());
+    assert!(markdown_item.get_visible());
+    let markdown_title = markdown_item
+        .first_child()
+        .expect("toggle row content")
+        .first_child()
+        .expect("Markdown Preview label")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(markdown_title.text(), "Markdown Preview");
+    let markdown_check = markdown_title
+        .next_sibling()
+        .expect("Markdown Preview checkmark")
+        .downcast::<gtk::Image>()
+        .unwrap();
+    assert_eq!(markdown_check.opacity(), 0.0);
+    let markdown_accel = markdown_check
+        .next_sibling()
+        .expect("Alt+P hint")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(markdown_accel.text(), "Alt+P");
+
+    // Clicking the Markdown Preview row enters preview and closes the
+    // popover; the popover's contents then omit **Read Only**.
+    markdown_item
+        .clone()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    assert!(window.active_tab().markdown_active());
+    assert!(!mode_popover.is_visible());
+    assert!(!read_only_item.get_visible());
+    assert!(markdown_item.get_visible());
+
+    // Clicking the preview page's status-bar label exits preview directly.
+    let mut search_stack = vec![md_page.root.clone().upcast::<gtk::Widget>()];
+    let mut preview_status_label = None;
+    while let Some(widget) = search_stack.pop() {
+        if let Ok(label) = widget.clone().downcast::<gtk::Label>()
+            && label.text() == "Markdown Preview"
+        {
+            preview_status_label = Some(label);
+            break;
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            search_stack.push(next);
+        }
+    }
+    let preview_status_label = preview_status_label.expect("preview status label");
+    assert!(preview_status_label.tooltip_text().is_none());
+    let status_click = (0..preview_status_label.observe_controllers().n_items())
+        .filter_map(|i| preview_status_label.observe_controllers().item(i))
+        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .unwrap();
+    status_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    assert!(!window.active_tab().markdown_active());
+
+    // Back in the (read-only) editor, a blocked edit shows the warning
+    // form of the popover: no header, **Read Only** outlined, and no
+    // **Markdown Preview** row. Closing it restores the headed form.
+    window
+        .active_tab()
+        .editor_view
+        .emit_by_name::<()>("backspace", &[]);
+    wait_for(|| mode_popover.is_visible());
+    assert!(mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    assert!(find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header").is_none());
+    assert!(read_only_item.get_visible());
+    assert!(!markdown_item.get_visible());
+    assert_eq!(crate::ui::enabled_popover_menu_items(mode_popover).len(), 1);
+    mode_popover.popdown();
+    wait_for(|| !mode_popover.is_visible());
+    assert!(markdown_item.get_visible());
+    assert!(
+        find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header")
+            .expect("restored mode popover header")
+            .get_visible()
+    );
+
+    // Toggle back to Markdown Preview.
     preview_action.change_state(&true.to_variant());
     assert!(window.active_tab().markdown_active());
 
     window.window.lookup_action("new").unwrap().activate(None);
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_ne!(window.active_tab().id, ref_id);
-    assert!(!preview_action.is_enabled());
+    // The preview toggle is enabled on a tab with no Markdown filename.
+    assert!(preview_action.is_enabled());
+    preview_action.change_state(&true.to_variant());
+    assert!(window.active_tab().markdown_active());
+    preview_action.change_state(&false.to_variant());
+    assert!(!window.active_tab().markdown_active());
 
     window.open_reference_tab(
         "scripts.md",
@@ -4241,7 +4353,7 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
     assert!(
         find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
-            .is_some()
+            .is_none()
     );
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
@@ -4257,7 +4369,7 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &SnapshotStore) 
     assert_eq!(window.tab_popover_tab_id.get(), Some(tab_a.id));
     assert!(
         find_widget_with_class(window.tab_popover.upcast_ref(), "based-tab-menu-check-row")
-            .is_some()
+            .is_none()
     );
     assert!(!window.tab_popover.has_arrow());
     assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
@@ -6621,8 +6733,11 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(press(Key::a, Mod::empty()));
     wait_for(|| popover.is_mapped());
     assert!(popover.has_css_class(READ_ONLY_WARNING_CLASS));
+    // The warning form omits the MODE header.
+    assert!(find_widget_with_class(popover.upcast_ref(), "based-popover-header").is_none());
     let entry = find_widget_with_class(popover.upcast_ref(), "flat").unwrap();
-    assert_eq!(entry.css_name(), "modelbutton");
+    assert_eq!(entry.css_name(), "button");
+    assert!(entry.has_css_class("based-tab-menu-check-row"));
     assert!(!popover.is_autohide());
     assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
     assert_eq!(window.current_text(), "plain text\n");
@@ -6653,10 +6768,10 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert_eq!(buffer.selection_bounds(), selection);
 
     // Explicitly opening RO during the warning restores the normal menu and
-    // suppresses the "Editing mode" tooltip while the popover is visible.
+    // suppresses the "Mode" tooltip while the popover is visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
     let label = popover.parent().unwrap();
-    assert_eq!(label.tooltip_text().as_deref(), Some("Editing mode"));
+    assert_eq!(label.tooltip_text().as_deref(), Some("Mode"));
     assert!(!label.has_tooltip());
     let controllers = label.observe_controllers();
     let click = (0..controllers.n_items())
@@ -6670,24 +6785,59 @@ fn read_only_warning_scenario(app: &adw::Application, store: &SnapshotStore) {
     assert!(popover.is_autohide());
     assert!(!popover.has_css_class(READ_ONLY_WARNING_CLASS));
     assert!(popover.has_css_class("based-menu-popover"));
-    assert!(
-        context_menu_model_button(popover.upcast_ref(), "Read Only")
-            .unwrap()
-            .is_focus()
+    // The single item is a custom toggle row: **Read Only** label, then its
+    // checkmark (visible while read-only), then the `Alt+R` hint, like
+    // **Word Wrap** in the main menu.
+    let mode_row = find_widget_with_class(popover.upcast_ref(), "based-tab-menu-check-row")
+        .expect("Read Only toggle row");
+    assert!(mode_row.is_focus());
+    let row_title = mode_row
+        .first_child()
+        .expect("toggle row content")
+        .first_child()
+        .expect("Read Only label")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(row_title.text(), "Read Only");
+    let row_check = row_title
+        .next_sibling()
+        .expect("Read Only checkmark")
+        .downcast::<gtk::Image>()
+        .unwrap();
+    assert_eq!(
+        row_check.icon_name().as_deref(),
+        Some("object-select-symbolic")
     );
-    // The mode popover has no header: it is a plain single-item menu.
-    assert!(find_widget_with_class(popover.upcast_ref(), "based-popover-header").is_none());
-    assert_eq!(crate::ui::enabled_popover_menu_items(popover).len(), 1);
+    assert_eq!(row_check.opacity(), 1.0);
+    let row_accel = row_check
+        .next_sibling()
+        .expect("Alt+R hint")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(row_accel.text(), "Alt+R");
+    // The mode popover is headed, and restoring the normal menu brings
+    // back the **Markdown Preview** row alongside **Read Only**.
+    let mode_header = find_widget_with_class(popover.upcast_ref(), "based-popover-header")
+        .expect("mode popover header")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(mode_header.text(), "MODE");
+    assert!(mode_header.get_visible());
+    assert_eq!(crate::ui::enabled_popover_menu_items(popover).len(), 2);
     assert!(window.window.gets_focus_visible());
-    // Toggling Read Only (including via Space) dismisses the single-item popover
+    // Clicking the toggle row toggles Read Only, dismisses the popover,
     // and restores the tooltip.
-    window
-        .window
-        .lookup_action("read-only")
-        .unwrap()
-        .change_state(&false.to_variant());
+    mode_row.downcast::<gtk::Button>().unwrap().emit_clicked();
     assert!(!popover.is_visible());
     assert!(label.has_tooltip());
+    assert!(!tab.flags.read_only.get());
+    // Activating the action with no parameter (the `Alt+R` accel path)
+    // toggles the stateful action back on.
+    assert!(
+        gtk::prelude::WidgetExt::activate_action(&window.window, "win.read-only", None).is_ok()
+    );
+    assert!(tab.flags.read_only.get());
+    window.set_read_only(false);
     assert!(!tab.flags.read_only.get());
 
     // Clicking the status-bar EOL label opens its popover with focus, Up/Down

@@ -5,9 +5,9 @@ per-tab baseline comparison (**Diff Mode**), read-only **Markdown Preview**,
 autosaved **Scratchpads**, an optional **Folder Sidebar**, and a local script
 runner.
 
-> **Tip:** Press `Ctrl+F` to search this guide, `Alt+V` (or `Ctrl+Shift+M`, or
-> right-click the tab header) to toggle between Markdown Preview and raw source,
-> or `Ctrl+W` to close this tab.
+> **Tip:** Press `Ctrl+F` to search this guide, `Alt+P` (or `Ctrl+Shift+M`, or
+> the status bar's **MODE** popover) to toggle between Markdown Preview and
+> raw source, or `Ctrl+W` to close this tab.
 
 ---
 
@@ -27,11 +27,12 @@ runner.
   your recent tab visits. Hold `Alt` to reveal the Back/Forward buttons in the
   top-right corner of the editor, then click them or type `<` / `>`.
 
-### Markdown Preview (`Alt+V`)
+### Markdown Preview (`Alt+P`)
 
-- Any `.md` or `.markdown` tab can be toggled between plain-text editing and
-  read-only **Markdown Preview** with `Alt+V` (or `Ctrl+Shift+M`) or from the
-  tab header context menu.
+- Any tab can be toggled between plain-text editing and read-only
+  **Markdown Preview** with `Alt+P` (or `Ctrl+Shift+M`) or from
+  the editor status bar's **MODE** popover. Clicking the **Markdown
+  Preview** label in preview's status bar exits preview.
 - Preview renders headings, emphasis, lists, task lists, blockquotes, inline
   and fenced code, horizontal rules, GFM tables, and clickable links (opening
   web links in your browser and relative file links in a tab).
@@ -141,8 +142,9 @@ runner.
 | `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
 | `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
 | `Ctrl+B` | Toggle Folder Sidebar |
-| `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |
+| `Alt+R` | Toggle Read Only |
 | `F11` | Toggle Fullscreen |
 
 ### Search

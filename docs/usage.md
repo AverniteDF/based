@@ -544,10 +544,13 @@ notes for details and workarounds.
   Clicking the line-ending field
   opens an **EOL Conversion** popover with the Windows (CRLF) / Unix (LF)
   conversion choices, clicking the mode field (`INS`, `OVR` or `RO`) opens
-  **Read Only**. Locking and unlocking do
-  not change the text. A blocked edit
-  in the read-only editor opens the same popover and outlines the **Read Only**
-  entry in yellow without moving keyboard focus. It closes after about two
+  the **MODE** popover: **Read Only** (toggled with **Alt+R**) and
+  **Markdown Preview** below it (toggled with **Alt+P**; unavailable in
+  Diff Mode). Each item shows a checkmark after its label while its
+  mode is on. Locking and unlocking do not change the text. A blocked edit
+  in the read-only editor opens the same popover without the header or
+  **Markdown Preview** row and outlines the **Read Only** entry in yellow
+  without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking the mode field
   opens the normal popover.
   After the cursor
@@ -575,8 +578,8 @@ notes for details and workarounds.
   enabled, **Enter** copies the preceding line's indentation, including literal
   tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
-- **Markdown Preview** (**Alt+V**, **Ctrl+Shift+M**, or the tab header context
-  menu, which shows the `Alt+V` shortcut) toggles any `.md` or `.markdown` tab
+- **Markdown Preview** (**Alt+P**, **Ctrl+Shift+M**, or the status bar's
+  **MODE** popover item, which shows the `Alt+P` shortcut) toggles any tab
   between plain-text editing and a native, read-only monospace presentation
   view. Preview renders headings, emphasis, strikethrough, inline and fenced
   code, lists, task lists, blockquotes, horizontal rules, GFM tables, and
@@ -585,12 +588,13 @@ notes for details and workarounds.
   selection, **Copy Selected Text**, and a read-only **Copy** / **Select All**
   context menu (right-click, **Menu**, or **Shift+F10**) work in preview; editing actions,
   Replace, Go to Line, and Word Wrap are disabled while preview is active.
-  Markdown Preview is unavailable while Diff Mode is active (and omitted from
-  the tab header context menu).
+  Clicking the **Markdown Preview** label at the right of preview's status
+  bar exits preview. Markdown Preview is unavailable while Diff Mode is
+  active.
 - **User Guide** (**F1** or main menu) opens a built-in, read-only
   `User Guide.md` tab in Markdown Preview with a Getting Started overview and
-  keyboard shortcut tables (toggle with **Alt+V**, **Ctrl+Shift+M**, or the tab
-  header context menu to view its raw Markdown). Pressing **F1** again while it is open
+  keyboard shortcut tables (toggle with **Alt+P** or **Ctrl+Shift+M** to
+  view its raw Markdown). Pressing **F1** again while it is open
   focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
   in Markdown Preview by default.
 - **About Based** (menu) shows the **Based** title and **Text Editor**

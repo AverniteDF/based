@@ -1,4 +1,4 @@
-//! Per-tab read-only Markdown Preview mode wiring (`Alt+V` / `Ctrl+Shift+M`).
+//! Per-tab read-only Markdown Preview mode wiring (`Alt+P` / `Ctrl+Shift+M`).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -36,8 +36,9 @@ impl AppWindow {
             self.set_action_enabled("markdown-preview", false);
             return;
         };
-        let eligible = tab.is_markdown() && !tab.diff_active();
+        let eligible = !tab.diff_active();
         let active = eligible && tab.markdown_active();
+        tab.sync_mode_menu();
         if let Some(action) = self.lookup_simple_action("markdown-preview") {
             action.set_enabled(eligible);
             if action.state().and_then(|v| v.get::<bool>()) != Some(active) {
@@ -46,30 +47,8 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn build_tab_markdown_row(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> gtk::Button {
-        let (button, _) =
-            super::menus::build_menu_toggle_row("Markdown Preview", "Alt+V", tab.markdown_active());
-
-        let weak = Rc::downgrade(self);
-        let tab_id = tab.id;
-        button.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            this.tab_popover.popdown();
-            if let Some(tab) = this.tab_by_id(tab_id) {
-                if tab.markdown_active() {
-                    this.leave_markdown_preview_for(&tab);
-                } else {
-                    this.enter_markdown_preview_for(&tab);
-                }
-            }
-        });
-        button
-    }
-
     pub(super) fn enter_markdown_preview_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        if !tab.is_markdown() || tab.diff_active() {
+        if tab.diff_active() {
             return;
         }
         tab.search_bar.set_search_mode(false);

@@ -106,7 +106,7 @@ impl AppWindow {
                 if let Some(tab) = tab {
                     self.set_word_wrap_for(&tab, view.word_wrap);
                     self.set_read_only_for(&tab, view.read_only);
-                    if view.markdown_preview && tab.is_markdown() {
+                    if view.markdown_preview {
                         self.enter_markdown_preview_for(&tab);
                     }
                     let page = tab.page();

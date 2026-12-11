@@ -411,6 +411,14 @@ impl DocumentTab {
             && crate::core::markdown::is_markdown_name(&self.display_name())
     }
 
+    /// Sync this tab's status-bar mode popover rows to its Markdown
+    /// Preview eligibility and state.
+    pub(super) fn sync_mode_menu(&self) {
+        let eligible = !self.diff_active();
+        let active = eligible && self.markdown_active();
+        self.status.set_markdown_preview(active, eligible);
+    }
+
     pub(super) fn buffer_text(&self) -> glib::GString {
         let start = self.editor_buffer.start_iter();
         let end = self.editor_buffer.end_iter();

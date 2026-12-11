@@ -595,9 +595,66 @@ pub(crate) fn wrap_menu_with_header(items: &gtk::gio::Menu) -> gtk::gio::Menu {
 /// skipped by popover keyboard navigation, which only collects buttons and
 /// model buttons.
 pub(crate) fn headed_popover_menu(items: &gtk::gio::Menu, header_title: &str) -> gtk::PopoverMenu {
+    headed_popover_menu_with_header(items, header_title).0
+}
+
+/// Like `headed_popover_menu`, but also returns the header label so
+/// callers that rebuild the popover model (for example to drop the
+/// header for a transient warning form) can re-add the same widget.
+pub(crate) fn headed_popover_menu_with_header(
+    items: &gtk::gio::Menu,
+    header_title: &str,
+) -> (gtk::PopoverMenu, gtk::Label) {
     let popover = gtk::PopoverMenu::from_model(Some(&wrap_menu_with_header(items)));
-    popover.add_child(&popover_header_label(header_title), POPOVER_MENU_HEADER_ID);
-    popover
+    let header = popover_header_label(header_title);
+    popover.add_child(&header, POPOVER_MENU_HEADER_ID);
+    (popover, header)
+}
+
+/// The custom-child id for the status-bar mode popover's **Read Only**
+/// toggle row. The mode menu model (`build_mode_menu`) and the popover's
+/// `add_child` call in the status bar must use the same id.
+pub(crate) const MODE_READ_ONLY_ID: &str = "mode-read-only";
+
+/// The custom-child id for the status-bar mode popover's **Markdown
+/// Preview** toggle row. The mode menu model (`build_mode_menu`) and the
+/// popover's `add_child` call in the status bar must use the same id.
+pub(crate) const MODE_MARKDOWN_ID: &str = "mode-markdown-preview";
+
+/// Build a flat menu toggle row: the label, a checkmark after it (shown by
+/// opacity while `active`), and a dim accelerator hint right-aligned after
+/// the checkmark, as in the main menu's **Word Wrap** row. Callers add the
+/// row to a `GtkPopoverMenu` as a custom child under the id named by the
+/// model's custom item, and sync the returned check image's opacity with
+/// the toggle's state.
+pub(crate) fn build_menu_toggle_row(
+    label_text: &str,
+    accel_text: &str,
+    active: bool,
+) -> (gtk::Button, gtk::Image) {
+    use gtk::prelude::*;
+    let label = gtk::Label::new(Some(label_text));
+    label.set_xalign(0.0);
+
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.set_opacity(if active { 1.0 } else { 0.0 });
+
+    let accel = gtk::Label::new(Some(accel_text));
+    accel.add_css_class("dim-label");
+    accel.set_hexpand(true);
+    accel.set_halign(gtk::Align::End);
+    accel.set_margin_start(16);
+
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&label);
+    content.append(&check);
+    content.append(&accel);
+
+    let button = gtk::Button::new();
+    button.set_child(Some(&content));
+    button.add_css_class("flat");
+    button.add_css_class("based-tab-menu-check-row");
+    (button, check)
 }
 
 /// Guard a popover's content container against a synthetic initial `:hover`

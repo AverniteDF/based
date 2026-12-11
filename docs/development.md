@@ -96,7 +96,7 @@ src/
       diff_actions.rs   Diff Mode wiring: applies session results to the
                         snapshot store and the UI, Diff Mode keys, Create
                         Baseline and Confirm
-      markdown_actions.rs per-tab Markdown Preview mode wiring (`Ctrl+Shift+M`)
+      markdown_actions.rs per-tab Markdown Preview mode wiring (`Alt+P`)
                         and link handling
       menus.rs          menu models (including the Open menu), shared menu
                         actions, accelerators and Quit

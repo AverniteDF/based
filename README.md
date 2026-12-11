@@ -152,7 +152,8 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+G` / `Ctrl+L` | Go to Line |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve indentation |
 | `Alt+Z` / `Alt+W` | Toggle word wrap |
-| `Alt+V` / `Ctrl+Shift+M` | Toggle Markdown Preview (`.md` / `.markdown` tabs) |
+| `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
+| `Alt+R` | Toggle Read Only |
 | `F1` | Open built-in User Guide |
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |

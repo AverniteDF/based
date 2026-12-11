@@ -251,6 +251,7 @@ impl AppWindow {
                 self.render_diff_for(tab);
                 diff.reset_scroll();
                 tab.update_tab_page();
+                tab.sync_mode_menu();
                 if self.is_active_tab(tab) {
                     self.update_diff_button();
                 }
@@ -492,6 +493,7 @@ impl AppWindow {
         *tab.diff_state.borrow_mut() = None;
         tab.stack.set_visible_child_name("editor");
         tab.update_tab_page();
+        tab.sync_mode_menu();
         if self.is_active_tab(tab) {
             self.update_diff_button();
             tab.editor_view.grab_focus();
