@@ -4539,6 +4539,17 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &SnapshotSt
         .clone()
         .expect("open location row");
     assert_eq!(row.browse.label().as_deref(), Some("Browse…"));
+    // The row carries no edge margins on top of the menu box's standard
+    // 6px padding, so the field lines up with the recent-file rows.
+    assert_eq!(
+        (
+            row.root.margin_top(),
+            row.root.margin_bottom(),
+            row.root.margin_start(),
+            row.root.margin_end()
+        ),
+        (0, 0, 0, 0)
+    );
     assert!(row.entry.text().is_empty());
     wait_for(|| {
         gtk::prelude::GtkWindowExt::focus(&window.window).is_some_and(|focus| {
@@ -5646,6 +5657,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         ),
     ] {
         assert!(button.has_tooltip());
+        assert!(popover.has_css_class("based-trim-popover"));
         popover.popup();
         assert!(popover.is_visible());
         assert!(!button.has_tooltip());
@@ -5665,6 +5677,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     // Clicking the folder name button opens the breadcrumb + subdirs + footer
     // popover; clicking a child subdir navigates into it, and clicking the
     // parent breadcrumb navigates back up.
+    assert!(
+        window
+            .explorer
+            .folder_popover
+            .has_css_class("based-trim-popover")
+    );
     window.explorer.folder_popover.set_autohide(false);
     window.explorer.folder_button.emit_clicked();
     assert!(window.explorer.folder_popover.is_visible());
@@ -7254,6 +7272,7 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &SnapshotStore) {
     let original = window.active_tab();
     let indicator = original.status.trailing_label().unwrap();
     let menu = original.status.whitespace_popover();
+    assert!(menu.has_css_class("based-trim-popover"));
     window.window.present();
     wait_for(|| indicator.is_mapped());
     window.set_editor_text("é \tgo\n");

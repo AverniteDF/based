@@ -171,6 +171,7 @@ impl ExplorerPanel {
 
         let folder_popover = gtk::Popover::new();
         folder_popover.add_css_class("explorer-folder-popover");
+        folder_popover.add_css_class("based-trim-popover");
         folder_popover.set_parent(&folder_button);
         folder_button.set_has_tooltip(true);
         {
@@ -358,6 +359,7 @@ impl ExplorerPanel {
 
         let search_popover = gtk::Popover::new();
         search_popover.add_css_class("explorer-search-popover");
+        search_popover.add_css_class("based-trim-popover");
         search_popover.set_position(gtk::PositionType::Top);
         search_popover.set_parent(&search_button);
         crate::ui::suppress_tooltip_while_popover_open(&search_button, &search_popover);
@@ -391,6 +393,7 @@ impl ExplorerPanel {
 
         let trash_popover = gtk::Popover::new();
         trash_popover.add_css_class("explorer-trash-popover");
+        trash_popover.add_css_class("based-trim-popover");
         trash_popover.set_position(gtk::PositionType::Top);
         trash_popover.set_parent(&trash_button);
         crate::ui::suppress_tooltip_while_popover_open(&trash_button, &trash_popover);

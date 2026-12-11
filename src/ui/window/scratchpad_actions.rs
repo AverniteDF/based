@@ -43,8 +43,6 @@ impl AppWindow {
     pub(super) fn build_scratchpad_row(self: &Rc<Self>) -> gtk::Box {
         let this = self;
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        row.set_margin_start(6);
-        row.set_margin_end(6);
         row.set_homogeneous(true);
         for pad in Scratchpad::ALL {
             let button = swatch_button(pad);

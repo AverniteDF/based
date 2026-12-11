@@ -20,6 +20,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed the Folder Sidebar folder popover and the status-bar whitespace
+  popover to use standalone-menu padding instead of the generic popover
+  padding.
+- Changed custom rows in menu popovers (the **Open File** menu's path
+  field and **Scratchpads** row, and the tab-overflow jump list) to drop
+  their extra edge margins so they line up with the other menu rows.
+- Changed the Folder Sidebar **Search** and **Trash** popovers to use
+  standalone-menu padding instead of the generic popover padding, matching
+  the Run Script popovers.
 - Changed clickable paths in **Manage App… → Baselines** and **Run Script** to
   highlight on hover with the default arrow cursor, matching other buttons; the
   Baselines highlight is stronger so it reads clearly on the card background.

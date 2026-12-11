@@ -167,11 +167,16 @@ impl WhitespaceIndicator {
         label.set_tooltip_text(Some("No whitespace issues"));
 
         let popover = gtk::Popover::new();
+        popover.add_css_class("based-trim-popover");
         popover.set_parent(&label);
         popover.set_autohide(false);
         popover.set_can_focus(false);
         crate::ui::suppress_tooltip_while_popover_open(&label, &popover);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        list.set_margin_top(6);
+        list.set_margin_bottom(6);
+        list.set_margin_start(6);
+        list.set_margin_end(6);
         popover.set_child(Some(&list));
         let glyph_width = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let rows = WhitespaceFind::PRIORITY.map(|find| {

@@ -32,8 +32,6 @@ impl AppWindow {
         documents.sort_by(|a, b| a.0.cmp(&b.0));
 
         let section = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        section.set_margin_start(4);
-        section.set_margin_end(4);
         if !documents.is_empty() {
             let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
             let home = glib::home_dir();

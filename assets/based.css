@@ -135,10 +135,11 @@ popover label.based-popover-header {
     color: alpha(@popover_fg_color, 0.6);
 }
 
-/* Trim custom action popovers (headed lists and menu-like action lists)
-   keep their own 6px content margins as the only edge padding, matching
-   standalone menus, instead of stacking the generic popover contents
-   padding underneath. */
+/* Trimmed popovers (headed lists, menu-like action lists, the status-bar
+   whitespace popover, and the Folder Sidebar folder, diffs, item, Search,
+   and Trash popovers) keep their own content margins as the only edge
+   padding, matching standalone menus, instead of stacking the generic
+   popover contents padding underneath. */
 popover.based-trim-popover > contents {
     padding: 0;
 }

@@ -400,10 +400,6 @@ impl OpenLocationRow {
 
 pub(super) fn build_open_location_row() -> OpenLocationRow {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    root.set_margin_top(4);
-    root.set_margin_bottom(4);
-    root.set_margin_start(6);
-    root.set_margin_end(6);
 
     let entry = gtk::Entry::new();
     entry.set_placeholder_text(Some("Enter a path"));

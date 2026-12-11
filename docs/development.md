@@ -262,12 +262,17 @@ shared helpers in `src/ui/mod.rs`):
     `GtkPopoverMenu`s are built with `crate::ui::headed_popover_menu`
     (items wrapped below a custom header section by
     `crate::ui::wrap_menu_with_header`) so GTK renders the native separator.
-    Headed custom popovers and custom action-list popovers (Run Script
+    Headed custom popovers, custom action-list popovers (Run Script
     script actions, presets and install lists, writable-folder picker,
-    Explorer item menus) zero the generic popover contents padding
-    (`based-trim-popover`) and keep their own 6px content margins with 2px
-    row spacing, matching standalone-menu padding instead of stacking
-    generic-popover padding underneath.
+    status-bar whitespace finds, Explorer item menus), and Folder Sidebar
+    table popovers (Folder, Unsynced baselines, Search, Trash) zero the
+    generic popover contents padding (`based-trim-popover`) and keep
+    their own content margins with 2px row spacing, matching
+    standalone-menu padding instead of stacking generic-popover padding
+    underneath. `GtkPopoverMenu`s already carry that padding (zero
+    contents padding plus the menu box's 6px), so their custom rows
+    (Open location and Scratchpads, the tab switcher) carry no extra
+    edge margins on top of it.
 
 ## Tests
 
