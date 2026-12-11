@@ -5825,6 +5825,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     .unwrap();
     assert_eq!(diffs_header.text(), "UNSYNCED BASELINES");
     assert_eq!(diffs_header.margin_bottom(), 2);
+    assert_header_separator_gaps(
+        diffs_header.upcast_ref(),
+        &diffs_header.next_sibling().expect("diffs separator"),
+        &diffs_items[0],
+        window.explorer.diffs_popover.upcast_ref(),
+    );
     assert!(!diffs_header.is_focusable());
     assert_eq!(diffs_header.halign(), gtk::Align::Start);
     assert_eq!(diffs_header.ellipsize(), gtk::pango::EllipsizeMode::None);
@@ -9826,6 +9832,28 @@ fn inspection_caret_resize_scenario(app: &adw::Application, dir: &Path, store: &
     assert_eq!(Some(expected(offset)), Some(wide));
 
     window.window.destroy();
+}
+
+fn alloc_top_bottom(widget: &gtk::Widget, ancestor: &gtk::Widget) -> (f32, f32) {
+    let rect = widget.compute_bounds(ancestor).expect("allocation bounds");
+    (rect.y(), rect.y() + rect.height())
+}
+
+/// Custom headed popovers standardize on 6px above and below their
+/// separator (see docs/development.md); assert both gaps in the real
+/// anchoring context. Menu popovers' native separators are drawn
+/// internally with no widget to measure.
+fn assert_header_separator_gaps(
+    header: &gtk::Widget,
+    separator: &gtk::Widget,
+    first_row: &gtk::Widget,
+    popover: &gtk::Widget,
+) {
+    let (_, header_bottom) = alloc_top_bottom(header, popover);
+    let (sep_top, sep_bottom) = alloc_top_bottom(separator, popover);
+    let (first_top, _) = alloc_top_bottom(first_row, popover);
+    assert_eq!(sep_top - header_bottom, 6.0);
+    assert_eq!(first_top - sep_bottom, 6.0);
 }
 
 fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {

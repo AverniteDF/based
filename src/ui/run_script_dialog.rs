@@ -1045,6 +1045,19 @@ echo ok
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
+    // Header-to-separator and separator-to-first-row gaps standardize at 6px.
+    gtk::test_widget_wait_for_draw(&state.orphan_popover);
+    let orphan_separator = orphan_header.next_sibling().unwrap();
+    let orphan_popover_widget: &gtk::Widget = state.orphan_popover.upcast_ref();
+    let top_bottom = |widget: &gtk::Widget| {
+        let rect = widget.compute_bounds(orphan_popover_widget).unwrap();
+        (rect.y(), rect.y() + rect.height())
+    };
+    let (_, orphan_header_bottom) = top_bottom(orphan_header.upcast_ref());
+    let (orphan_sep_top, orphan_sep_bottom) = top_bottom(&orphan_separator);
+    let (dup1_top, _) = top_bottom(dup1.upcast_ref());
+    assert_eq!(orphan_sep_top - orphan_header_bottom, 6.0);
+    assert_eq!(dup1_top - orphan_sep_bottom, 6.0);
     let dup2 = dup1
         .next_sibling()
         .unwrap()

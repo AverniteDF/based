@@ -61,6 +61,12 @@ searchentry.based-search-no-match:focus-within {
     font-size: 0.95em;
 }
 
+/* NOTE: this also matches separators inside popovers anchored in the
+   status bar (their CSS ancestor chain includes `.status-bar`), and
+   several popovers' spacing relies on these 2px margins (the diffs,
+   pinned-scripts, and orphaned-presets header gaps, and Search/Trash
+   section separators). Scope this to direct children only with
+   re-measurement of those popovers. */
 .status-bar separator {
     margin: 2px 0;
 }

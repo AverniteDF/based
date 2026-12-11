@@ -232,7 +232,6 @@ impl DocumentTab {
         let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
             &menus::build_insert_menu(),
         )));
-        editor_insert_menu.add_css_class("based-standalone-menu");
         editor_insert_menu.add_child(
             &menus::build_standalone_header("Insert"),
             menus::STANDALONE_HEADER_ID,
@@ -249,7 +248,6 @@ impl DocumentTab {
         let editor_format_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
             &menus::build_format_menu(false),
         )));
-        editor_format_menu.add_css_class("based-standalone-menu");
         editor_format_menu.add_child(
             &menus::build_standalone_header("Format"),
             menus::STANDALONE_HEADER_ID,
@@ -269,7 +267,6 @@ impl DocumentTab {
         let editor_trim_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
             &menus::build_trim_whitespace_menu(),
         )));
-        editor_trim_menu.add_css_class("based-standalone-menu");
         editor_trim_menu.add_child(
             &menus::build_standalone_header("Trim Whitespace"),
             menus::STANDALONE_HEADER_ID,
@@ -282,7 +279,6 @@ impl DocumentTab {
         let editor_change_case_menu = gtk::PopoverMenu::from_model(Some(
             &menus::build_standalone_menu(&menus::build_change_case_menu()),
         ));
-        editor_change_case_menu.add_css_class("based-standalone-menu");
         editor_change_case_menu.add_child(
             &menus::build_standalone_header("Change Case"),
             menus::STANDALONE_HEADER_ID,
@@ -298,7 +294,6 @@ impl DocumentTab {
         let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
             &menus::build_wrap_lines_menu(),
         )));
-        editor_wrap_menu.add_css_class("based-standalone-menu");
         editor_wrap_menu.add_child(
             &menus::build_standalone_header("Wrap Lines"),
             menus::STANDALONE_HEADER_ID,

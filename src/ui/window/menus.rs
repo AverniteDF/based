@@ -705,9 +705,7 @@ pub(super) fn build_standalone_menu(items: &gio::Menu) -> gio::Menu {
 /// Build the left-aligned, non-interactive all-caps caption header label for a
 /// standalone shortcut menu.
 pub(super) fn build_standalone_header(title: &str) -> gtk::Label {
-    let label = crate::ui::popover_header_label(title);
-    label.add_css_class("based-standalone-menu-header");
-    label
+    crate::ui::popover_header_label(title)
 }
 
 /// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row
