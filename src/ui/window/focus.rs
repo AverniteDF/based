@@ -122,8 +122,10 @@ impl AppWindow {
         // Covers opening and closing of save prompts, Manage App, About,
         // Run Script, Find in Files, File Chooser and other Adwaita dialogs:
         // opening immediately reveals the focus outline on the dialog's
-        // initial focus widget, and closing restores content focus after the
-        // dialog's own close handlers have run.
+        // initial focus widget, and closing restores the previous work-area
+        // focus (sidebar tree, Find bar, or Diff pane when the dialog was
+        // opened from there, otherwise the active tab) after the dialog's
+        // own close handlers have run.
         let weak = Rc::downgrade(this);
         this.window.connect_visible_dialog_notify(move |window| {
             if let Some(dialog) = window.visible_dialog() {
@@ -147,7 +149,7 @@ impl AppWindow {
             let weak = weak.clone();
             glib::idle_add_local_once(move || {
                 if let Some(this) = weak.upgrade() {
-                    this.restore_content_focus();
+                    this.restore_previous_focus_ignoring(None);
                 }
             });
         });

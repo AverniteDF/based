@@ -76,8 +76,7 @@ impl AppWindow {
             this.save_as_then_for(&tab, None);
         });
         add_action(window, this, "rename", |this| {
-            let tab = this.active_tab();
-            this.show_rename_for(&tab);
+            this.rename_for_focus();
         });
         add_action(window, this, "reload", |this| {
             let tab = this.active_tab();
@@ -935,6 +934,23 @@ impl AppWindow {
         let prev = self.closing_tab_force.replace(true);
         self.tab_view.close_page(tab.page());
         self.closing_tab_force.set(prev);
+    }
+
+    /// Rename or Move for the current keyboard focus: the Folder Sidebar's
+    /// selected row when focus is in its tree, otherwise the active tab.
+    /// The F2 accelerator reaches this action before the tree's own key
+    /// handler; when the action is disabled (Diff Mode or a scratchpad
+    /// active tab), the tree handler still receives F2 directly, so
+    /// sidebar rename keeps working there too.
+    pub(super) fn rename_for_focus(self: &Rc<Self>) {
+        if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window)
+            && self.explorer.is_tree_widget(&focus)
+        {
+            self.explorer.rename_selected();
+            return;
+        }
+        let tab = self.active_tab();
+        self.show_rename_for(&tab);
     }
 
     /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.

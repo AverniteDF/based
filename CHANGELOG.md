@@ -61,6 +61,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `.md`/`.markdown` files. Shortened the mode field's tooltip from
   **Editing mode** to **Mode**.
 
+### Fixed
+
+- Fixed **F2** in the Folder Sidebar opening the active tab's rename
+  dialog instead of renaming the selected sidebar item, and fixed dialogs
+  opened from the sidebar (such as rename) moving keyboard focus to the
+  active tab on close instead of returning it to the sidebar row.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added

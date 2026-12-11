@@ -5667,6 +5667,35 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
         assert!(!popover.is_visible());
         assert!(button.has_tooltip());
     }
+
+    // F2 (win.rename) with keyboard focus in the sidebar tree renames the
+    // selected sidebar item, not the active tab (here untitled, so the tab
+    // path would open Save As instead), and closing the dialog returns
+    // focus to the tree.
+    window.explorer.select_path_for_test(&f_top);
+    window.explorer.focus_tree();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    });
+    window
+        .window
+        .lookup_action("rename")
+        .unwrap()
+        .activate(None);
+    wait_for(|| window.window.visible_dialog().is_some());
+    let rename_dialog = window.window.visible_dialog().unwrap();
+    let rename_entry = widgets(rename_dialog.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+        .expect("rename dialog entry");
+    assert_eq!(rename_entry.text().as_str(), "top.md");
+    rename_dialog.close();
+    wait_for(|| {
+        window.window.visible_dialog().is_none()
+            && gtk::prelude::GtkWindowExt::focus(&window.window)
+                .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    });
     assert_eq!(
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
