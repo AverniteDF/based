@@ -1,0 +1,6 @@
+script = prompt-packer.py
+name = Create a Based Script!
+item.paths = @DOCS_DIR@/scripts.md
+body_field = prompt
+---
+(Enter description of a Based script you'd like an LLM to create)

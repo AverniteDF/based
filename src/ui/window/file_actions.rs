@@ -1,0 +1,1295 @@
+//! File handling of the main window: new tab, open in tab (with duplicate-tab
+//! focusing and same-tab reload), save with an external-change overwrite guard,
+//! save as (with baseline carry-over), rename or move,
+//! external-change handling, save-then-continue flow and sequential tab/window
+//! close confirmation.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::core::LARGE_FILE_WARNING_BYTES;
+use crate::core::baseline_store::LinkMode;
+use crate::core::document::{DiskChange, Document};
+use crate::core::fsutil;
+use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck, PendingAction};
+use crate::ui::dialogs::{self, Response};
+use crate::ui::toast::ToastKind;
+
+use super::diff_actions::AfterDiscardReview;
+use super::scratchpad_actions::SAVE_COPY_LABEL;
+use super::tab::DocumentTab;
+use super::{AppWindow, add_action, add_string_action, connect_button};
+
+/// Label for the save action in the unsaved-changes prompt. An untitled
+/// document can only be saved through the file chooser, which is Save As.
+pub(super) fn save_action_label(has_path: bool) -> &'static str {
+    if has_path { "Save" } else { "Save As" }
+}
+
+impl AppWindow {
+    /// Save As, Rename or Move, and Reload are unavailable while the active tab
+    /// is in Diff Mode. Reload also requires a non-scratchpad file-backed tab.
+    /// New File and Open File remain enabled because they open tabs.
+    pub(super) fn update_file_actions(&self) {
+        let tab = self.try_active_tab();
+        let enabled = !tab.as_ref().is_some_and(|tab| tab.diff_active());
+        let is_scratchpad = tab
+            .as_ref()
+            .is_some_and(|tab| tab.scratchpad.get().is_some());
+        let has_path = tab
+            .as_ref()
+            .is_some_and(|tab| tab.doc.borrow().path().is_some());
+        self.set_action_enabled("save-as", enabled);
+        self.set_action_enabled("rename", enabled && !is_scratchpad);
+        self.set_action_enabled("reload", enabled && has_path && !is_scratchpad);
+        self.update_open_tooltip();
+        self.update_tab_history_ui();
+    }
+
+    /// The Open button keeps its shortcut tooltip while its menu is not showing.
+    pub(super) fn update_open_tooltip(&self) {
+        let tooltip = (!self.open_popover.is_visible()).then_some("Open File (Ctrl+O)");
+        self.open_button.set_tooltip_text(tooltip);
+    }
+
+    /// Connect the file-related actions and window signals. Called once from
+    /// `connect_signals`; every handler holds the window weakly.
+    pub(super) fn connect_file_actions(this: &Rc<Self>) {
+        let window = &this.window;
+        add_action(window, this, "new", |this| {
+            this.new_tab_and_select();
+        });
+        add_action(window, this, "open", |this| this.request_open_dialog());
+        add_string_action(window, this, "open-recent", |this, path| {
+            this.open_path_in_tab(&PathBuf::from(path), true);
+        });
+        add_action(window, this, "save", |this| {
+            let tab = this.active_tab();
+            this.save_then_for(&tab, None);
+        });
+        add_action(window, this, "save-as", |this| {
+            let tab = this.active_tab();
+            this.save_as_then_for(&tab, None);
+        });
+        add_action(window, this, "rename", |this| {
+            this.rename_for_focus();
+        });
+        add_action(window, this, "reload", |this| {
+            let tab = this.active_tab();
+            if tab.doc.borrow().path().is_some() && tab.scratchpad.get().is_none() {
+                this.request_reload_for(&tab);
+            }
+        });
+
+        connect_button(&this.new_button, this, |this| {
+            this.new_tab_and_select();
+        });
+
+        {
+            let weak = Rc::downgrade(this);
+            this.window.connect_close_request(move |_| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if this.allow_close.get() {
+                    return glib::Propagation::Proceed;
+                }
+                if this.request_close_window_inner() {
+                    glib::Propagation::Proceed
+                } else {
+                    glib::Propagation::Stop
+                }
+            });
+        }
+
+        {
+            let weak = Rc::downgrade(this);
+            this.window.connect_is_active_notify(move |window| {
+                if !window.is_active() {
+                    return;
+                }
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                this.update_diff_button();
+                if !this.closing_window.get()
+                    && let Some(tab) = this.try_active_tab()
+                    && !tab.flags.external_dialog_open.get()
+                {
+                    this.check_external_for(&tab, ExternalCheck::Focus);
+                }
+            });
+        }
+    }
+
+    /// Put the saved text into the editor verbatim.
+    fn show_document_text_for(&self, tab: &DocumentTab) {
+        self.clear_edit_for(tab);
+        // Setting the buffer emits signals that can borrow the document.
+        let text = tab.doc.borrow().text().to_owned();
+        tab.set_editor_text(&text);
+        tab.flags.dirty.set(false);
+    }
+
+    fn load_document_into(&self, tab: &DocumentTab, document: Document) {
+        *tab.doc.borrow_mut() = document;
+        *tab.untitled_name.borrow_mut() = None;
+        self.show_document_text_for(tab);
+        self.set_read_only_for(tab, false);
+        tab.reset_cursor_to_top();
+        tab.stack.set_visible_child_name("editor");
+        *tab.diff_state.borrow_mut() = None;
+        if let Some(md) = tab.markdown_page() {
+            md.reset();
+        }
+        tab.search_bar.set_search_mode(false);
+        self.update_title_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+            self.sync_markdown_action();
+            tab.editor_view.grab_focus();
+        }
+    }
+
+    /// Restore a file quietly.
+    pub(super) fn restore_file_tab(self: &Rc<Self>, path: &Path) -> Option<Rc<DocumentTab>> {
+        let document = Document::open(path).ok()?;
+        let canonical = document.path()?;
+        if self.is_scratchpad_storage(canonical) {
+            return None;
+        }
+        if let Some(tab) = self.tab_for_canonical_path(canonical) {
+            return Some(tab);
+        }
+        let tab = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
+            _ => self.create_tab_with_key(|id| super::tab::TabSortKey::for_path(canonical, id)),
+        };
+        self.load_document_into(&tab, document);
+        Some(tab)
+    }
+
+    /// Open `path` in a tab: focus its existing tab if already open (reloading
+    /// if `reload_if_active` and it is already the active tab), otherwise reuse
+    /// an untouched empty untitled active tab or spawn a new tab.
+    pub(super) fn open_path_in_tab(self: &Rc<Self>, path: &Path, reload_if_active: bool) {
+        self.open_path_in_tab_then(path, reload_if_active, |_, _| {});
+    }
+
+    /// Open `path` in a tab and invoke `on_loaded` once the buffer is ready.
+    pub(super) fn open_path_in_tab_then(
+        self: &Rc<Self>,
+        path: &Path,
+        reload_if_active: bool,
+        on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
+    ) {
+        if let Some(existing) = self.tab_for_open_path(path) {
+            if let Some(canon) = existing.canonical_path() {
+                self.recent.record(&canon);
+            }
+            if reload_if_active && self.is_active_tab(&existing) {
+                self.request_reload_for(&existing);
+            } else {
+                self.tab_view.set_selected_page(existing.page());
+                if existing.doc.borrow().path().is_some() {
+                    on_loaded(self, &existing);
+                }
+            }
+            return;
+        }
+
+        let document = match Document::open(path) {
+            Ok(document) => document,
+            Err(err) => {
+                self.show_error("Could not open file", &err.open_message());
+                return;
+            }
+        };
+        if document
+            .path()
+            .is_some_and(|path| self.is_scratchpad_storage(path))
+        {
+            self.show_error(
+                "Could not open file",
+                "Open scratchpads from the Open File menu.",
+            );
+            return;
+        }
+
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
+            _ => {
+                let tab = match document.path() {
+                    Some(canonical) => self
+                        .create_tab_with_key(|id| super::tab::TabSortKey::for_path(canonical, id)),
+                    None => self.create_tab(),
+                };
+                (tab, true)
+            }
+        };
+        let large = document.text().len() as u64 > LARGE_FILE_WARNING_BYTES;
+        if let Some(canonical) = document.path() {
+            self.recent.record(canonical);
+        }
+        self.load_document_into(&tab, document);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
+        if large {
+            self.toast(
+                ToastKind::Warning,
+                "Large file: diffing runs in-process and may be slow",
+            );
+        }
+        on_loaded(self, &tab);
+    }
+
+    pub(super) fn request_open_dialog(self: &Rc<Self>) {
+        self.show_open_dialog_with(None, None);
+    }
+
+    /// Open a path typed into the Open menu's path field. Relative paths
+    /// resolve from the active tab's folder, falling back to the open Folder
+    /// Sidebar root, then home.
+    pub(super) fn request_open_location(self: &Rc<Self>, text: &str) {
+        let current = self.try_active_tab().and_then(|t| t.canonical_path());
+        let sidebar_root = self.explorer.root_folder();
+        let Some(path) = resolve_open_location(text, current.as_deref(), sidebar_root.as_deref())
+        else {
+            return;
+        };
+
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                self.reject_open_location();
+                return;
+            }
+        };
+        match location_kind(&metadata) {
+            LocationKind::Folder => {
+                self.open_popover.popdown();
+                self.show_open_dialog_with(Some(&path), None);
+                return;
+            }
+            LocationKind::Device => {
+                self.open_popover.popdown();
+                self.show_open_dialog_with(None, Some(&path));
+                return;
+            }
+            LocationKind::Other => {
+                self.reject_open_location();
+                return;
+            }
+            LocationKind::Regular => {}
+        }
+
+        if let Err(err) = Document::open(&path) {
+            match err {
+                fsutil::ReadError::TooLarge { .. }
+                | fsutil::ReadError::NotUtf8
+                | fsutil::ReadError::NulByte => {
+                    self.show_error("Could not open file", &err.open_message());
+                }
+                _ => self.reject_open_location(),
+            }
+            return;
+        }
+        self.open_popover.popdown();
+        self.open_path_in_tab(&path, true);
+    }
+
+    fn reject_open_location(&self) {
+        if let Some(row) = self.open_location_row.borrow().as_ref() {
+            row.flash_error();
+        }
+    }
+
+    /// The user re-opened the document already loaded in the active tab. Treat
+    /// that as an explicit reload from disk.
+    fn request_reload_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.diff_active() {
+            return;
+        }
+        if tab.flags.dirty.get() {
+            let this = self.clone();
+            let tab = tab.clone();
+            dialogs::ask(
+                &self.window,
+                "Reload from Disk?",
+                "The document has unsaved changes.",
+                &[
+                    Response::new("cancel", "Cancel"),
+                    Response::destructive("reload", "Reload from Disk"),
+                ],
+                "cancel",
+                "cancel",
+                move |response| {
+                    if response == "reload" {
+                        tab.flags.external_dialog_open.set(true);
+                        this.reload_from_disk_for(&tab, ExternalCheck::Focus);
+                    }
+                },
+            );
+            return;
+        }
+
+        let disk = tab.doc.borrow().read_disk_with_mtime();
+        match disk {
+            Ok((text, observed)) if text == tab.current_text() => {
+                tab.doc.borrow_mut().adopt_disk_mtime(observed);
+                self.toast(
+                    ToastKind::Info,
+                    "Document is identical with its file on disk",
+                );
+            }
+            _ => {
+                tab.flags.external_dialog_open.set(true);
+                self.reload_from_disk_for(tab, ExternalCheck::Focus);
+            }
+        }
+    }
+
+    fn show_open_dialog_with(self: &Rc<Self>, folder: Option<&Path>, file: Option<&Path>) {
+        let initial_folder = folder
+            .map(Path::to_path_buf)
+            .or_else(|| file.and_then(|f| f.parent().map(Path::to_path_buf)))
+            .or_else(|| {
+                self.try_active_tab()
+                    .and_then(|t| t.canonical_path())
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+            })
+            .or_else(|| self.explorer.root_folder());
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Open File")
+            .initial_folder(initial_folder)
+            .initial_file(file.map(Path::to_path_buf))
+            .context_folders(self.chooser_context_folders());
+        let this = self.clone();
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
+            Self::finish_open_dialog(&this, result)
+        });
+    }
+
+    pub(super) fn finish_open_dialog(this: &Rc<Self>, result: Option<PathBuf>) {
+        if let Some(path) = result {
+            this.open_path_in_tab(&path, true);
+        } else {
+            this.restore_content_focus();
+        }
+    }
+
+    pub(super) fn persist_for(
+        &self,
+        tab: &DocumentTab,
+        destination: Option<&fsutil::SaveTarget>,
+    ) -> Result<(), String> {
+        let text = tab.current_text();
+        let mut doc = tab.doc.borrow_mut();
+        let result = match destination {
+            Some(destination) => doc.save_to(destination, text),
+            None => doc.save_live(text),
+        };
+        match result {
+            Ok(()) => {
+                drop(doc);
+                tab.break_editor_group();
+                if destination.is_some()
+                    && let Some(saved) = tab.canonical_path()
+                {
+                    self.recent.record(&saved);
+                }
+                tab.flags.dirty.set(false);
+                self.clear_edit_for(tab);
+                self.update_title_for(tab);
+                if self.is_active_tab(tab) {
+                    self.update_diff_button();
+                }
+                self.refresh_explorer_diffs();
+                Ok(())
+            }
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    pub(super) fn save_then_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        then: Option<PendingAction>,
+    ) {
+        if tab.scratchpad.get().is_some() {
+            match (self.save_scratchpad(tab), then) {
+                (Ok(()), Some(action)) => self.run_pending_for(tab, action),
+                (Ok(()), None) => {}
+                (Err(err), Some(PendingAction::Close(target))) => {
+                    self.confirm_scratchpad_close_failure(tab, target, &err);
+                }
+                (Err(err), _) => self.show_error("Could not save scratchpad", &err),
+            }
+            return;
+        }
+        if tab.doc.borrow().path().is_none() {
+            self.save_as_then_for(tab, then);
+            return;
+        }
+
+        let change = tab.doc.borrow_mut().disk_change();
+        match change {
+            DiskChange::Unchanged => self.save_now_for(tab, then),
+            DiskChange::Modified(time) => self.confirm_overwrite_save_for(tab, time, then),
+            DiskChange::Unavailable(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error(
+                    "Could not save",
+                    &format!("The current file is unavailable: {err}\n\nUse Save As to save to a different path."),
+                );
+            }
+        }
+    }
+
+    fn save_now_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, then: Option<PendingAction>) {
+        match self.persist_for(tab, None) {
+            Ok(()) => {
+                if tab.diff_active() {
+                    self.update_diff_timestamps_for(tab);
+                }
+                if let Some(action) = then {
+                    self.run_pending_for(tab, action);
+                }
+            }
+            Err(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error("Could not save", &err);
+            }
+        }
+    }
+
+    fn confirm_overwrite_save_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        observed: SystemTime,
+        then: Option<PendingAction>,
+    ) {
+        if tab.flags.external_dialog_open.replace(true) {
+            self.cancel_pending_close(then.as_ref());
+            return;
+        }
+        let dialog = dialogs::build(
+            "File changed on disk",
+            "The file changed on disk since it was opened or last saved. Saving now \
+             will replace the version on disk.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("overwrite", "Overwrite"),
+            ],
+            "cancel",
+            "cancel",
+        );
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::choose(&dialog, &self.window, move |response| {
+            tab.flags.external_dialog_open.set(false);
+            if response == "overwrite" {
+                let current = tab.doc.borrow_mut().disk_change();
+                if matches!(current, DiskChange::Modified(time) if time == observed)
+                    || matches!(current, DiskChange::Unchanged)
+                {
+                    this.save_now_for(&tab, then);
+                } else {
+                    glib::idle_add_local_once(move || this.save_then_for(&tab, then));
+                }
+            } else {
+                this.cancel_pending_close(then.as_ref());
+            }
+        });
+    }
+
+    pub(super) fn save_as_then_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        then: Option<PendingAction>,
+    ) {
+        if tab.diff_active() {
+            return;
+        }
+
+        let scratchpad = tab.scratchpad.get();
+        let initial_name = tab
+            .doc
+            .borrow()
+            .path()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .map(ToOwned::to_owned)
+            .or_else(|| scratchpad.map(|pad| format!("{}.txt", pad.name())))
+            .or_else(|| tab.untitled_name.borrow().clone())
+            .unwrap_or_else(|| "untitled.md".to_string());
+
+        let initial_folder = tab
+            .doc
+            .borrow()
+            .path()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .or_else(|| self.explorer.root_folder());
+        let title = if scratchpad.is_some() {
+            SAVE_COPY_LABEL
+        } else {
+            "Save As"
+        };
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::save_file(title, true)
+            .initial_folder(initial_folder)
+            .initial_name(Some(initial_name))
+            .context_folders(self.chooser_context_folders());
+
+        let this = self.clone();
+        let tab = tab.clone();
+        crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
+            let Some(destination) = result else {
+                this.cancel_pending_close(then.as_ref());
+                tab.editor_view.grab_focus();
+                return;
+            };
+            this.save_as_destination_for(&tab, &destination, then);
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn save_as_path_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        path: &Path,
+        then: Option<PendingAction>,
+    ) {
+        let destination = fsutil::SaveTarget::observe(path).unwrap();
+        self.save_as_destination_for(tab, &destination, then);
+    }
+
+    fn save_as_destination_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        destination: &fsutil::SaveTarget,
+        then: Option<PendingAction>,
+    ) {
+        if tab.diff_active() {
+            return;
+        }
+
+        if let Err(err) = destination.verify() {
+            self.cancel_pending_close(then.as_ref());
+            self.show_error("Could not save", &err.to_string());
+            return;
+        }
+        let canonical = destination.path();
+        if self.is_scratchpad_storage(canonical) {
+            self.cancel_pending_close(then.as_ref());
+            self.show_error(
+                "Could not save",
+                "Choose a location outside Based’s scratchpad storage.",
+            );
+            return;
+        }
+        if let Some(owner) = self.tab_for_canonical_path(canonical)
+            && !Rc::ptr_eq(&owner, tab)
+        {
+            self.cancel_pending_close(then.as_ref());
+            self.show_error(
+                "Could not save",
+                "That file is already open in another tab.",
+            );
+            return;
+        }
+
+        if tab.scratchpad.get().is_some() {
+            match Document::new().save_to(destination, tab.current_text()) {
+                Ok(()) => {
+                    self.refresh_explorer_if_affected(None, Some(canonical));
+                    self.refresh_explorer_diffs();
+                    self.toast(ToastKind::Success, "Saved a copy");
+                }
+                Err(err) => self.show_error("Could not save a copy", &err.to_string()),
+            }
+            return;
+        }
+
+        let previous = tab.canonical_path();
+        if previous.as_deref() == Some(canonical) {
+            self.save_then_for(tab, then);
+            return;
+        }
+        match self.persist_for(tab, Some(destination)) {
+            Ok(()) => {
+                *tab.untitled_name.borrow_mut() = None;
+                self.refresh_explorer_if_affected(
+                    previous.as_deref(),
+                    tab.canonical_path().as_deref(),
+                );
+                self.finish_save_as_for(tab, previous, then);
+            }
+            Err(err) => {
+                self.cancel_pending_close(then.as_ref());
+                self.show_error("Could not save", &err);
+            }
+        }
+    }
+
+    fn finish_save_as_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        previous: Option<PathBuf>,
+        then: Option<PendingAction>,
+    ) {
+        let current = tab.canonical_path();
+        let offer = match (previous, current) {
+            (Some(previous), Some(current))
+                if previous != current
+                    && self.store.has_for_canonical(&previous)
+                    && !self.store.has_for_canonical(&current) =>
+            {
+                Some(previous)
+            }
+            _ => None,
+        };
+
+        let Some(previous) = offer else {
+            if let Some(action) = then {
+                self.run_pending_for(tab, action);
+            }
+            return;
+        };
+
+        let name = previous
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::ask(
+            &self.window,
+            "Copy the baseline too?",
+            &format!(
+                "{name} has a baseline. Copy it to the new file so Review Changes compares \
+                 against the same save point? The original keeps its baseline."
+            ),
+            &[
+                Response::new("no", "No Baseline"),
+                Response::suggested("copy", "Copy Baseline"),
+            ],
+            "copy",
+            "no",
+            move |response| {
+                if response == "copy" {
+                    this.copy_baseline_from_for(&tab, &previous);
+                }
+                if let Some(action) = then {
+                    this.run_pending_for(&tab, action);
+                }
+            },
+        );
+    }
+
+    pub(super) fn copy_baseline_from_for(&self, tab: &DocumentTab, previous: &Path) {
+        let Some(target) = tab.canonical_path() else {
+            return;
+        };
+        let source = self.store.baseline_path_for_canonical(previous);
+        match self.store.link(&source, &target, LinkMode::Copy) {
+            Ok(()) => self.toast(ToastKind::Success, "Baseline copied to the new file"),
+            Err(err) => self.show_error("Could not copy baseline", &err.to_string()),
+        }
+        tab.invalidate_baseline_cache();
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
+        self.refresh_explorer_diffs();
+    }
+
+    /// Carry out an action that was waiting for `tab` to be saved (or discarded).
+    fn run_pending_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, action: PendingAction) {
+        match action {
+            PendingAction::CreateBaseline => self.write_baseline_for(tab),
+            PendingAction::ConfirmBaseline => self.confirm_diff_for(tab),
+            PendingAction::Close(target) => self.advance_close_for(
+                tab,
+                target,
+                CloseStep::after_draft_resolved(tab.has_accepted_diff()),
+            ),
+        }
+    }
+
+    fn cancel_pending_close(&self, action: Option<&PendingAction>) {
+        if let Some(PendingAction::Close(target)) = action {
+            self.cancel_close_for(*target);
+        }
+    }
+
+    fn confirm_scratchpad_close_failure(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        target: CloseTarget,
+        error: &str,
+    ) {
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::ask(
+            &self.window,
+            "Could not save scratchpad",
+            &format!(
+                "{error}\n\nCancel to keep the scratchpad open, or discard its unsaved edits."
+            ),
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("discard", "Discard Unsaved Changes"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "discard" {
+                    this.run_pending_for(&tab, PendingAction::Close(target));
+                } else {
+                    this.cancel_close_for(target);
+                }
+            },
+        );
+    }
+
+    /// Run `action` once `tab` is saved. A clean tab runs it at once; a dirty
+    /// tab shows the appropriate save prompt.
+    pub(super) fn require_saved_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, action: PendingAction) {
+        if !tab.flags.dirty.get() {
+            self.run_pending_for(tab, action);
+            return;
+        }
+        if tab.scratchpad.get().is_some() {
+            self.save_then_for(tab, Some(action));
+            return;
+        }
+
+        let this = self.clone();
+        let target_tab = tab.clone();
+        let save_label = save_action_label(tab.doc.borrow().path().is_some());
+        match action.baseline_label() {
+            Some(label) => dialogs::ask(
+                &self.window,
+                "Save the document first?",
+                &format!(
+                    "{label} updates the saved baseline, so the live document must be saved \
+                     first. If you cancel, nothing changes and the baseline stays as it is."
+                ),
+                &[
+                    Response::new("cancel", "Cancel"),
+                    Response::suggested("save", save_label),
+                ],
+                "save",
+                "cancel",
+                move |response| {
+                    if response == "save" {
+                        this.save_then_for(&target_tab, Some(action));
+                    }
+                },
+            ),
+            None => dialogs::ask(
+                &self.window,
+                "Save changes?",
+                "The document has unsaved changes.",
+                &[
+                    Response::new("cancel", "Cancel"),
+                    Response::destructive("discard", "Discard Changes"),
+                    Response::suggested("save", save_label),
+                ],
+                "save",
+                "cancel",
+                move |response| match response {
+                    "save" => this.save_then_for(&target_tab, Some(action)),
+                    "discard" if action.can_discard() => this.run_pending_for(&target_tab, action),
+                    _ => this.cancel_pending_close(Some(&action)),
+                },
+            ),
+        }
+    }
+
+    /// Request closing the active tab via `adw::TabView`.
+    pub(super) fn request_close_active_tab(&self) {
+        if let Some(page) = self.tab_view.selected_page() {
+            self.tab_view.close_page(&page);
+        }
+    }
+
+    /// Start or continue sequential window close across all tabs.
+    pub(super) fn request_close_window(self: &Rc<Self>) {
+        if self.request_close_window_inner() {
+            self.window.close();
+        }
+    }
+
+    /// Returns true if the window can close immediately with no prompts.
+    fn request_close_window_inner(self: &Rc<Self>) -> bool {
+        if self.window.visible_dialog().is_some() || self.closing_window.replace(true) {
+            return false;
+        }
+        self.capture_quitting_session();
+        self.continue_window_close_inner()
+    }
+
+    pub(super) fn continue_window_close(self: &Rc<Self>) {
+        if !self.closing_window.get() {
+            return;
+        }
+        if self.continue_window_close_inner() {
+            self.window.close();
+        }
+    }
+
+    fn continue_window_close_inner(self: &Rc<Self>) -> bool {
+        for tab in self.ordered_tabs() {
+            match self.close_step_for(&tab) {
+                CloseStep::Finish => {}
+                CloseStep::FlushScratchpad => {
+                    if let Err(err) = self.save_scratchpad(&tab) {
+                        self.select_tab_for_close(&tab);
+                        self.confirm_scratchpad_close_failure(&tab, CloseTarget::Window, &err);
+                        return false;
+                    }
+                }
+                step => {
+                    self.select_tab_for_close(&tab);
+                    self.advance_close_for(&tab, CloseTarget::Window, step);
+                    return false;
+                }
+            }
+        }
+        self.save_quitting_session();
+        self.allow_close.set(true);
+        true
+    }
+
+    pub(super) fn select_tab_for_close(&self, tab: &DocumentTab) {
+        let previous = self.selecting_tab_for_close.replace(true);
+        self.tab_view.set_selected_page(tab.page());
+        self.selecting_tab_for_close.set(previous);
+    }
+
+    pub(super) fn close_step_for(&self, tab: &DocumentTab) -> CloseStep {
+        CloseStep::for_tab(
+            tab.flags.dirty.get(),
+            tab.scratchpad.get().is_some(),
+            tab.has_accepted_diff(),
+        )
+    }
+
+    pub(super) fn advance_close_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        target: CloseTarget,
+        step: CloseStep,
+    ) {
+        match step {
+            CloseStep::AskToSave => self.require_saved_for(tab, PendingAction::Close(target)),
+            CloseStep::FlushScratchpad => {
+                self.save_then_for(tab, Some(PendingAction::Close(target)))
+            }
+            CloseStep::AskToDiscardReview => {
+                self.confirm_discard_review_for(tab, AfterDiscardReview::Close(target));
+            }
+            CloseStep::Finish => self.finish_close_for(tab, target),
+        }
+    }
+
+    pub(super) fn finish_close_for(self: &Rc<Self>, tab: &DocumentTab, target: CloseTarget) {
+        match target {
+            CloseTarget::Tab(id) => self.finish_close_tab(id, true),
+            CloseTarget::Window => {
+                // Already resolved tabs stay closed if a later prompt cancels quit.
+                self.close_tab_immediately(tab);
+                self.continue_window_close();
+            }
+        }
+    }
+
+    pub(super) fn cancel_close_for(&self, target: CloseTarget) {
+        match target {
+            CloseTarget::Tab(id) => self.finish_close_tab(id, false),
+            CloseTarget::Window => {
+                self.quitting_session.borrow_mut().take();
+                self.closing_window.set(false);
+            }
+        }
+    }
+
+    pub(super) fn finish_close_tab(&self, id: u64, confirm: bool) {
+        if let Some(tab) = self.tab_by_id(id) {
+            if confirm && self.is_sole_tab() {
+                self.reset_tab_to_untitled_in_place(&tab);
+                self.tab_view.close_page_finish(tab.page(), false);
+            } else {
+                self.tab_view.close_page_finish(tab.page(), confirm);
+            }
+        }
+    }
+
+    pub(super) fn close_tab_immediately(&self, tab: &DocumentTab) {
+        let prev = self.closing_tab_force.replace(true);
+        self.tab_view.close_page(tab.page());
+        self.closing_tab_force.set(prev);
+    }
+
+    /// Rename or Move for the current keyboard focus: the Folder Sidebar's
+    /// selected row when focus is in its tree, otherwise the active tab.
+    /// The F2 accelerator reaches this action before the tree's own key
+    /// handler; when the action is disabled (Diff Mode or a scratchpad
+    /// active tab), the tree handler still receives F2 directly, so
+    /// sidebar rename keeps working there too.
+    pub(super) fn rename_for_focus(self: &Rc<Self>) {
+        if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window)
+            && self.explorer.is_tree_widget(&focus)
+        {
+            self.explorer.rename_selected();
+            return;
+        }
+        let tab = self.active_tab();
+        self.show_rename_for(&tab);
+    }
+
+    /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
+    pub(super) fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.diff_active() || tab.scratchpad.get().is_some() {
+            return;
+        }
+        let Some(path) = tab.canonical_path() else {
+            self.save_as_then_for(tab, None);
+            return;
+        };
+        let current = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+
+        let entry = gtk::Entry::new();
+        entry.set_text(&current);
+        entry.set_activates_default(true);
+        entry.set_hexpand(true);
+
+        let browse = gtk::Button::with_label("...");
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            let entry = entry.clone();
+            browse.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.browse_rename_target_for(&tab, &entry);
+                }
+            });
+        }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.append(&entry);
+        row.append(&browse);
+
+        let dialog = dialogs::build(
+            "Rename or Move File",
+            "Enter a new name and/or path.",
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::suggested("rename", "Rename"),
+            ],
+            "rename",
+            "cancel",
+        );
+        dialog.set_extra_child(Some(&row));
+        dialog.set_focus(Some(&entry));
+
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::choose(&dialog, &self.window, move |response| {
+            if response == "rename" {
+                this.rename_file_for(&tab, &entry.text());
+            }
+        });
+    }
+
+    fn browse_rename_target_for(&self, tab: &DocumentTab, entry: &gtk::Entry) {
+        let Some(current) = tab.canonical_path() else {
+            return;
+        };
+        let request =
+            crate::ui::file_chooser_dialog::ChooserRequest::save_file("Choose New Location", false)
+                .accept_label("Select")
+                .initial_folder(current.parent().map(Path::to_path_buf))
+                .initial_name(
+                    current
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(ToOwned::to_owned),
+                )
+                .context_folders(self.chooser_context_folders());
+
+        let entry = entry.clone();
+        crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
+            if let Some(path) = result {
+                entry.set_text(&path.display().to_string());
+                entry.set_position(-1);
+                entry.grab_focus();
+            }
+        });
+    }
+
+    pub(super) fn rename_file_for(&self, tab: &DocumentTab, input: &str) {
+        if let Some(path) = tab.canonical_path() {
+            self.rename_explorer_file(&path, input);
+        }
+    }
+
+    pub(super) fn check_external_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
+        if tab.flags.external_dialog_open.get() {
+            return;
+        }
+
+        let change = tab.doc.borrow_mut().disk_change();
+        match change {
+            DiskChange::Modified(_) => {}
+            DiskChange::Unchanged => {
+                self.run_after_check_for(tab, after);
+                return;
+            }
+            DiskChange::Unavailable(_) => {
+                self.toast(ToastKind::Warning, "The current file is unavailable");
+                self.run_after_check_for(tab, after);
+                return;
+            }
+        }
+
+        let dirty = tab.flags.dirty.get();
+        let mut body = if dirty {
+            "The file changed on disk since it was opened, and this tab has unsaved edits. \
+             Reloading discards those edits. Keeping them does not touch the disk until you save."
+        } else {
+            "The file changed on disk since it was opened. Reload it now, or keep the version in memory."
+        }.to_string();
+        if tab.diff_active() {
+            body.push_str(" Reloading leaves Diff Mode and discards any unconfirmed review changes. The saved baseline will not be changed.");
+        }
+
+        tab.flags.external_dialog_open.set(true);
+        let dialog = dialogs::build(
+            "File changed on disk",
+            &body,
+            &[
+                Response::new("keep", "Keep Current Text"),
+                Response::destructive("reload", "Reload from Disk"),
+            ],
+            if dirty { "keep" } else { "reload" },
+            "close",
+        );
+        dialog.set_can_close(false);
+        let weak_dialog = dialog.downgrade();
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::choose(&dialog, &self.window, move |response| {
+            if matches!(response, "keep" | "reload")
+                && let Some(dialog) = weak_dialog.upgrade()
+            {
+                dialog.force_close();
+            }
+            match response {
+                "reload" => this.reload_from_disk_for(&tab, after),
+                "keep" => {
+                    tab.flags.external_dialog_open.set(false);
+                    this.run_after_check_for(&tab, after);
+                }
+                _ => tab.flags.external_dialog_open.set(false),
+            }
+        });
+    }
+
+    fn run_after_check_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
+        match after {
+            ExternalCheck::Focus => {}
+            ExternalCheck::EnterDiff => self.start_diff_session_for(tab),
+        }
+    }
+
+    fn reload_from_disk_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, after: ExternalCheck) {
+        tab.flags.external_dialog_open.set(false);
+        let reloaded = tab.doc.borrow_mut().reload();
+        if let Err(err) = reloaded {
+            self.show_error("Could not reload file", &err.to_string());
+            return;
+        }
+        if tab.diff_active() {
+            *tab.diff_state.borrow_mut() = None;
+            tab.stack.set_visible_child_name("editor");
+        }
+        self.show_document_text_for(tab);
+        tab.reset_cursor_to_top();
+        if tab.doc.borrow().text().len() as u64 > LARGE_FILE_WARNING_BYTES {
+            self.toast(
+                ToastKind::Warning,
+                "Large file: diffing runs in-process and may be slow",
+            );
+        }
+        self.update_title_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
+        self.run_after_check_for(tab, after);
+        if self.is_active_tab(tab) && !tab.diff_active() {
+            tab.editor_view.grab_focus();
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LocationKind {
+    Folder,
+    Device,
+    Other,
+    Regular,
+}
+
+fn location_kind(metadata: &std::fs::Metadata) -> LocationKind {
+    if metadata.is_dir() {
+        LocationKind::Folder
+    } else if is_device(metadata) {
+        LocationKind::Device
+    } else if metadata.is_file() {
+        LocationKind::Regular
+    } else {
+        LocationKind::Other
+    }
+}
+
+#[cfg(unix)]
+fn is_device(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let kind = metadata.file_type();
+    kind.is_block_device() || kind.is_char_device()
+}
+
+#[cfg(not(unix))]
+fn is_device(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Resolve a path typed into the Open menu. Surrounding quotes and whitespace
+/// are ignored; `~` and `~/...` expand to the home folder, and relative paths
+/// resolve from the current document's folder, falling back to the open Folder
+/// Sidebar root, then home.
+fn resolve_open_location(
+    text: &str,
+    current: Option<&Path>,
+    sidebar_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let text = text.trim();
+    let text = text
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            text.strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(text);
+    if text.is_empty() {
+        return None;
+    }
+
+    let home = glib::home_dir();
+    let path = if text == "~" {
+        home.clone()
+    } else if let Some(rest) = text.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(text)
+    };
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        let base = current
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| sidebar_root.map(Path::to_path_buf))
+            .unwrap_or(home);
+        Some(base.join(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LocationKind, location_kind, resolve_open_location};
+    use gtk::glib;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn open_location_paths_resolve_from_the_document_folder() {
+        let current = Path::new("/home/you/notes/todo.md");
+        let sidebar = Path::new("/home/you/project");
+        assert_eq!(
+            resolve_open_location(" other.md ", Some(current), Some(sidebar)),
+            Some(PathBuf::from("/home/you/notes/other.md"))
+        );
+        assert_eq!(
+            resolve_open_location("src/main.rs", None, Some(sidebar)),
+            Some(PathBuf::from("/home/you/project/src/main.rs"))
+        );
+        assert_eq!(
+            resolve_open_location("\"/tmp/x.md\"", Some(current), None),
+            Some(PathBuf::from("/tmp/x.md"))
+        );
+        assert_eq!(
+            resolve_open_location("'/tmp/y.md'", Some(current), None),
+            Some(PathBuf::from("/tmp/y.md"))
+        );
+        let home = glib::home_dir();
+        assert_eq!(
+            resolve_open_location("~/notes/z.md", Some(current), None),
+            Some(home.join("notes/z.md"))
+        );
+        assert_eq!(
+            resolve_open_location("~", Some(current), None),
+            Some(home.clone())
+        );
+        assert_eq!(
+            resolve_open_location("a.md", None, None),
+            Some(home.join("a.md"))
+        );
+    }
+
+    #[test]
+    fn blank_open_locations_are_ignored() {
+        for text in ["", "   ", "\"\"", "''"] {
+            assert_eq!(resolve_open_location(text, None, None), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn typed_paths_are_classified_before_opening() {
+        let dir = std::env::temp_dir().join(format!("based-open-kind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file.txt");
+        std::fs::write(&file, "text\n").unwrap();
+        assert_eq!(
+            location_kind(&std::fs::metadata(&file).unwrap()),
+            LocationKind::Regular
+        );
+        assert_eq!(
+            location_kind(&std::fs::metadata(&dir).unwrap()),
+            LocationKind::Folder
+        );
+        #[cfg(unix)]
+        {
+            if let Ok(device) = std::fs::metadata("/dev/null") {
+                assert_eq!(location_kind(&device), LocationKind::Device);
+            }
+            let socket = dir.join("socket");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            assert_eq!(
+                location_kind(&std::fs::metadata(&socket).unwrap()),
+                LocationKind::Other
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

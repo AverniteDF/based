@@ -1,0 +1,789 @@
+//! Per-tab document state and widgets.
+//!
+//! Each open document lives in a `DocumentTab` owned by the single `AppWindow`.
+//! Its `gtk::Stack` starts with only the `"editor"` page; the `"diff"` page
+//! (`DiffPage`) is instantiated lazily the first time that tab enters Diff Mode.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use sourceview5::prelude::*;
+
+use crate::core::baseline_store::BaselineStore;
+use crate::core::behavior::Behavior;
+use crate::core::document::Document;
+use crate::core::edit_history::HistoryPool;
+use crate::core::indent::IndentStyle;
+use crate::core::scratchpads::Scratchpad;
+use crate::core::session::DiffSession;
+use crate::core::textstats;
+use crate::ui::diff_page::DiffPage;
+use crate::ui::gutter_selection;
+use crate::ui::line_numbers::LineNumberRenderer;
+use crate::ui::markdown_page::MarkdownPage;
+use crate::ui::status_bar::{EditMode, StatusBar};
+use crate::ui::theme;
+
+use super::{flags, history, menus, search, status};
+
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_tab_id() -> u64 {
+    NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Baseline text of the tab's document, cached so buffer changes can compare
+/// against it without reading the baseline file. `key` is the baseline path
+/// and its modification time; `None` means there is no readable baseline.
+/// `unreadable` is true when a baseline file exists on disk but failed to read,
+/// so the Review button stays enabled and clicking it surfaces the read error.
+#[derive(Default)]
+pub(super) struct BaselineCache {
+    pub(super) key: Option<(PathBuf, Option<SystemTime>)>,
+    pub(super) text: String,
+    pub(super) unreadable: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TabSortKey {
+    Scratchpad(Scratchpad),
+    Named {
+        folded_name: String,
+        folded_path: String,
+        name: String,
+        path: String,
+        id: u64,
+    },
+    Untitled(u64),
+}
+
+impl TabSortKey {
+    pub(super) fn for_path(path: &Path, id: u64) -> Self {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".to_string());
+        let path_str = path.to_string_lossy().into_owned();
+        Self::Named {
+            folded_name: glib::casefold(&name).into(),
+            folded_path: glib::casefold(&path_str).into(),
+            name,
+            path: path_str,
+            id,
+        }
+    }
+
+    pub(super) fn for_name(name: &str, id: u64) -> Self {
+        Self::Named {
+            folded_name: glib::casefold(name).into(),
+            folded_path: String::new(),
+            name: name.to_owned(),
+            path: String::new(),
+            id,
+        }
+    }
+}
+
+pub(super) struct DocumentTab {
+    pub(super) id: u64,
+    page: OnceCell<adw::TabPage>,
+    pub(super) stack: gtk::Stack,
+    pub(super) editor_page: gtk::Box,
+    pub(super) editor_view: sourceview5::View,
+    pub(super) editor_buffer: sourceview5::Buffer,
+    pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
+    /// Custom right-click context menu parented to `editor_page`.
+    pub(super) editor_context_menu: gtk::PopoverMenu,
+    pub(super) wrap_width_row: menus::WrapWidthRow,
+    /// Standalone Insert menu parented to `editor_page` (`Alt+I`).
+    pub(super) editor_insert_menu: gtk::PopoverMenu,
+    /// Standalone Format menu parented to `editor_page` (`Alt+F`).
+    pub(super) editor_format_menu: gtk::PopoverMenu,
+    pub(super) format_wrap_width_row: menus::WrapWidthRow,
+    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del` / `Alt+Backspace`).
+    pub(super) editor_trim_menu: gtk::PopoverMenu,
+    /// Standalone Change Case menu parented to `editor_page` (`Alt+C`).
+    pub(super) editor_change_case_menu: gtk::PopoverMenu,
+    /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
+    pub(super) editor_wrap_menu: gtk::PopoverMenu,
+    pub(super) wrap_menu_width_row: menus::WrapWidthRow,
+    editor_context_actions: gio::SimpleActionGroup,
+    context_menu_multiline: Cell<bool>,
+    format_menu_multiline: Cell<bool>,
+    pub(super) status: StatusBar,
+    pub(super) status_state: status::StatusState,
+    pub(super) search_bar: gtk::SearchBar,
+    pub(super) search_entry: gtk::SearchEntry,
+    pub(super) search_controls: search::SearchControls,
+    pub(super) word_wrap: Cell<bool>,
+    pub(super) doc: RefCell<Document>,
+    pub(super) scratchpad: Cell<Option<Scratchpad>>,
+    pub(super) scratchpad_save_timer: RefCell<Option<glib::SourceId>>,
+    pub(super) scratchpad_save_failed: Cell<bool>,
+    /// Optional display/suggested name for an untitled document (e.g., timestamped
+    /// script output). Cleared when a real file is loaded or saved.
+    pub(super) untitled_name: RefCell<Option<String>>,
+    /// Cached baseline text of this tab's document.
+    pub(super) baseline: RefCell<BaselineCache>,
+    /// Whether the editor text currently differs from that baseline.
+    pub(super) baseline_differs: Cell<bool>,
+    /// Dirty, read-only, external-change and loading flags.
+    pub(super) flags: flags::DocumentFlags,
+    pub(super) history: history::EditorHistory,
+    /// Lazily instantiated Diff Mode view for this tab.
+    pub(super) diff: RefCell<Option<Rc<DiffPage>>>,
+    pub(super) diff_state: RefCell<Option<DiffSession>>,
+    /// Lazily instantiated read-only Markdown Preview view for this tab.
+    pub(super) markdown: RefCell<Option<Rc<MarkdownPage>>>,
+    pub(super) last_copy_view: glib::WeakRef<sourceview5::View>,
+}
+
+impl DocumentTab {
+    pub(super) fn new(pool: Rc<RefCell<HistoryPool>>, behavior: Behavior) -> Rc<Self> {
+        let editor_buffer = make_editor_buffer();
+        let editor_view = history::editor_view(&editor_buffer);
+        theme::apply_content_view(&editor_view);
+        editor_view.set_monospace(true);
+        let editor_line_numbers =
+            LineNumberRenderer::install_for_editor(&editor_view, &editor_buffer);
+        gutter_selection::install_line_selection(&editor_view);
+        editor_view.set_highlight_current_line(theme::appearance().highlight_current_line());
+        editor_view.set_auto_indent(behavior.auto_indentation);
+        // The Tab key is handled by `press_tab_for`.
+        editor_view.set_insert_spaces_instead_of_tabs(
+            behavior.indentation_character == IndentStyle::Spaces,
+        );
+        editor_view.set_indent_on_tab(false);
+        editor_view.set_tab_width(behavior.tab_width);
+        editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
+        theme::apply_editor_margins(&editor_view);
+        {
+            let weak_view = editor_view.downgrade();
+            theme::on_appearance(move || {
+                let Some(view) = weak_view.upgrade() else {
+                    return false;
+                };
+                theme::apply_editor_margins(&view);
+                view.set_highlight_current_line(theme::appearance().highlight_current_line());
+                true
+            });
+        }
+
+        let editor_scroller = gtk::ScrolledWindow::new();
+        editor_scroller.set_child(Some(&editor_view));
+        editor_scroller.set_hexpand(true);
+        editor_scroller.set_vexpand(true);
+        editor_scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+
+        let status = StatusBar::editor();
+        status.set_ending_menu(&menus::build_eol_menu());
+        status.set_mode_menu(&menus::build_mode_menu());
+        status.set_baseline_diff_action("win.enter-diff");
+
+        let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);
+
+        let editor_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        editor_page.append(&search_bar);
+        editor_page.append(&editor_scroller);
+        editor_page.append(&status.root);
+        editor_page.set_hexpand(true);
+        editor_page.set_vexpand(true);
+
+        let editor_context_actions = gio::SimpleActionGroup::new();
+        for (name, target) in [
+            ("undo", "text.undo"),
+            ("redo", "text.redo"),
+            ("cut", "clipboard.cut"),
+            ("copy", "clipboard.copy"),
+            ("paste", "clipboard.paste"),
+            ("delete", "selection.delete"),
+            ("select-all", "selection.select-all"),
+            ("insert-emoji", "misc.insert-emoji"),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let view = editor_view.downgrade();
+            action.connect_activate(move |_, _| {
+                if let Some(view) = view.upgrade() {
+                    let _ = view.activate_action(target, None);
+                }
+            });
+            editor_context_actions.add_action(&action);
+        }
+
+        let editor_context_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
+        let wrap_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
+        editor_context_menu.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        menus::decorate_context_submenu_headers(&editor_context_menu);
+        editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
+        editor_context_menu.set_has_arrow(false);
+        editor_context_menu.set_halign(gtk::Align::Start);
+        editor_context_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_context_menu,
+            Some("based-editor-menu-keys"),
+        );
+
+        let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_insert_menu(),
+        )));
+        editor_insert_menu.add_child(
+            &menus::build_standalone_header("Insert"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        editor_insert_menu.insert_action_group("ctx", Some(&editor_context_actions));
+        editor_insert_menu.set_has_arrow(false);
+        editor_insert_menu.set_halign(gtk::Align::Start);
+        editor_insert_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_insert_menu,
+            Some("based-insert-menu-keys"),
+        );
+
+        let editor_format_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_format_menu(false),
+        )));
+        editor_format_menu.add_child(
+            &menus::build_standalone_header("Format"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        let format_wrap_width_row =
+            menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
+        editor_format_menu.add_child(&format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        menus::decorate_context_submenu_headers(&editor_format_menu);
+        editor_format_menu.set_has_arrow(false);
+        editor_format_menu.set_halign(gtk::Align::Start);
+        editor_format_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_format_menu,
+            Some("based-format-menu-keys"),
+        );
+
+        let editor_trim_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_trim_whitespace_menu(),
+        )));
+        editor_trim_menu.add_child(
+            &menus::build_standalone_header("Trim Whitespace"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        editor_trim_menu.set_has_arrow(false);
+        editor_trim_menu.set_halign(gtk::Align::Start);
+        editor_trim_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(&editor_trim_menu, Some("based-trim-menu-keys"));
+
+        let editor_change_case_menu = gtk::PopoverMenu::from_model(Some(
+            &menus::build_standalone_menu(&menus::build_change_case_menu()),
+        ));
+        editor_change_case_menu.add_child(
+            &menus::build_standalone_header("Change Case"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        editor_change_case_menu.set_has_arrow(false);
+        editor_change_case_menu.set_halign(gtk::Align::Start);
+        editor_change_case_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_change_case_menu,
+            Some("based-change-case-menu-keys"),
+        );
+
+        let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_wrap_lines_menu(),
+        )));
+        editor_wrap_menu.add_child(
+            &menus::build_standalone_header("Wrap Lines"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        let wrap_menu_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
+        editor_wrap_menu.add_child(&wrap_menu_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+        editor_wrap_menu.set_has_arrow(false);
+        editor_wrap_menu.set_halign(gtk::Align::Start);
+        editor_wrap_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
+
+        {
+            let popovers = [
+                editor_context_menu.clone(),
+                editor_insert_menu.clone(),
+                editor_format_menu.clone(),
+                editor_trim_menu.clone(),
+                editor_change_case_menu.clone(),
+                editor_wrap_menu.clone(),
+            ];
+            editor_page.connect_destroy(move |_| {
+                for popover in &popovers {
+                    if popover.parent().is_some() {
+                        popover.unparent();
+                    }
+                }
+            });
+        }
+
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        stack.add_named(&editor_page, Some("editor"));
+        stack.set_visible_child_name("editor");
+        stack.set_hexpand(true);
+        stack.set_vexpand(true);
+
+        let last_copy_view = glib::WeakRef::new();
+        last_copy_view.set(Some(&editor_view));
+
+        Rc::new(Self {
+            id: next_tab_id(),
+            page: OnceCell::new(),
+            stack,
+            editor_page,
+            editor_view,
+            editor_buffer,
+            _editor_line_numbers: editor_line_numbers,
+            editor_context_menu,
+            wrap_width_row,
+            editor_insert_menu,
+            editor_format_menu,
+            format_wrap_width_row,
+            editor_trim_menu,
+            editor_change_case_menu,
+            editor_wrap_menu,
+            wrap_menu_width_row,
+            editor_context_actions,
+            context_menu_multiline: Cell::new(false),
+            format_menu_multiline: Cell::new(false),
+            status,
+            status_state: status::StatusState::default(),
+            search_bar,
+            search_entry,
+            search_controls,
+            word_wrap: Cell::new(true),
+            doc: RefCell::new(Document::new()),
+            untitled_name: RefCell::new(None),
+            scratchpad: Cell::new(None),
+            scratchpad_save_timer: RefCell::new(None),
+            scratchpad_save_failed: Cell::new(false),
+            baseline: RefCell::new(BaselineCache::default()),
+            baseline_differs: Cell::new(false),
+            flags: flags::DocumentFlags::default(),
+            history: history::EditorHistory::new(pool),
+            diff: RefCell::new(None),
+            diff_state: RefCell::new(None),
+            markdown: RefCell::new(None),
+            last_copy_view,
+        })
+    }
+
+    pub(super) fn set_page(&self, page: adw::TabPage) {
+        let _ = self.page.set(page);
+    }
+
+    pub(super) fn page(&self) -> &adw::TabPage {
+        self.page
+            .get()
+            .expect("DocumentTab::set_page called on tab creation")
+    }
+
+    pub(super) fn diff_active(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("diff")
+    }
+
+    pub(super) fn diff_page(&self) -> Option<Rc<DiffPage>> {
+        self.diff.borrow().clone()
+    }
+
+    pub(super) fn markdown_active(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("markdown")
+    }
+
+    pub(super) fn markdown_page(&self) -> Option<Rc<MarkdownPage>> {
+        self.markdown.borrow().clone()
+    }
+
+    pub(super) fn is_markdown(&self) -> bool {
+        self.scratchpad.get().is_none()
+            && crate::core::markdown::is_markdown_name(&self.display_name())
+    }
+
+    /// Sync this tab's status-bar mode popover rows to its Markdown
+    /// Preview eligibility and state.
+    pub(super) fn sync_mode_menu(&self) {
+        let eligible = !self.diff_active();
+        let active = eligible && self.markdown_active();
+        self.status.set_markdown_preview(active, eligible);
+    }
+
+    pub(super) fn buffer_text(&self) -> glib::GString {
+        let start = self.editor_buffer.start_iter();
+        let end = self.editor_buffer.end_iter();
+        self.editor_buffer.text(&start, &end, true)
+    }
+
+    pub(super) fn current_text(&self) -> String {
+        self.buffer_text().as_str().to_owned()
+    }
+
+    pub(super) fn canonical_path(&self) -> Option<PathBuf> {
+        self.doc.borrow().path().map(Path::to_path_buf)
+    }
+
+    /// True when this tab holds an untouched, empty, untitled document outside
+    /// Diff Mode and can be reused directly for an opened file or script output.
+    pub(super) fn is_empty_untitled(&self) -> bool {
+        self.scratchpad.get().is_none()
+            && self.doc.borrow().path().is_none()
+            && self.untitled_name.borrow().is_none()
+            && self.editor_buffer.char_count() == 0
+            && !self.flags.dirty.get()
+            && !self.flags.read_only.get()
+            && !self.diff_active()
+            && !self.markdown_active()
+    }
+
+    pub(super) fn display_name(&self) -> String {
+        if let Some(pad) = self.scratchpad.get() {
+            return pad.name().to_string();
+        }
+        self.doc
+            .borrow()
+            .path()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| self.untitled_name.borrow().clone())
+            .unwrap_or_else(|| "Untitled".to_string())
+    }
+
+    /// Sort key for alphabetical tab ordering: scratchpads first in fixed color
+    /// order, then named tabs (case-insensitive by display name, tie-broken by
+    /// path), then plain untitled tabs in creation order.
+    pub(super) fn sort_key(&self) -> TabSortKey {
+        if let Some(pad) = self.scratchpad.get() {
+            return TabSortKey::Scratchpad(pad);
+        }
+        if let Some(path) = self.doc.borrow().path() {
+            return TabSortKey::for_path(path, self.id);
+        }
+        if let Some(name) = self.untitled_name.borrow().as_deref() {
+            return TabSortKey::for_name(name, self.id);
+        }
+        TabSortKey::Untitled(self.id)
+    }
+
+    /// Sync the `adw::TabPage` title (including change indicators) and tooltip.
+    pub(super) fn update_tab_page(&self) {
+        let Some(page) = self.page.get() else {
+            return;
+        };
+        if self.scratchpad.get().is_some() {
+            page.set_title("");
+            page.set_tooltip("");
+            return;
+        }
+        let name = self.display_name();
+        let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
+            (true, true) => "▲ ●  ",
+            (true, false) => "▲  ",
+            (false, true) => "●  ",
+            (false, false) => "",
+        };
+        let read_only = if self.flags.read_only.get() {
+            " (Read-Only)"
+        } else {
+            ""
+        };
+        page.set_title(&format!("{prefix}{name}{read_only}"));
+        let tooltip = self
+            .doc
+            .borrow()
+            .path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        page.set_tooltip(&tooltip);
+    }
+
+    /// Update `baseline_differs` and sync the document status bar's yellow ▲
+    /// indicator. Returns whether the state changed.
+    pub(super) fn set_baseline_differs(&self, differs: bool) -> bool {
+        let changed = self.baseline_differs.replace(differs) != differs;
+        self.status.set_baseline_diff(differs);
+        changed
+    }
+
+    /// Recompute `baseline_differs` for this tab and sync its status bar
+    /// indicator.
+    pub(super) fn refresh_baseline_differs(&self, store: &BaselineStore) -> bool {
+        self.refresh_baseline_cache(store);
+        let has_baseline = self.baseline_exists(store);
+        let differs = has_baseline
+            && self.status_state.measure(
+                || self.buffer_text(),
+                |text, _| self.baseline_differs_from(text),
+            );
+        self.set_baseline_differs(differs);
+        differs
+    }
+
+    pub(super) fn edit_mode(&self) -> EditMode {
+        if self.flags.read_only.get() {
+            EditMode::ReadOnly
+        } else if self.editor_view.overwrites() {
+            EditMode::Overwrite
+        } else {
+            EditMode::Insert
+        }
+    }
+
+    /// Character offsets (start <= end) of a non-empty selection.
+    pub(super) fn selection_offsets(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.editor_buffer.selection_bounds()?;
+        Some((start.offset().max(0) as usize, end.offset().max(0) as usize))
+    }
+
+    pub(super) fn is_inspecting(&self) -> bool {
+        self.diff_state
+            .borrow()
+            .as_ref()
+            .is_some_and(DiffSession::is_inspecting)
+    }
+
+    pub(super) fn has_accepted_diff(&self) -> bool {
+        self.diff_state
+            .borrow()
+            .as_ref()
+            .is_some_and(DiffSession::baseline_changed)
+    }
+
+    pub(super) fn is_clean_saved_tab(&self) -> bool {
+        !self.flags.dirty.get() && self.doc.borrow().path().is_some()
+    }
+
+    pub(super) fn can_close_as_saved_tab(&self) -> bool {
+        self.is_clean_saved_tab() && !self.has_accepted_diff()
+    }
+
+    /// Forget the cached baseline so the next update reads the baseline again.
+    pub(super) fn invalidate_baseline_cache(&self) {
+        let mut cache = self.baseline.borrow_mut();
+        cache.key = None;
+        cache.text.clear();
+        cache.unreadable = false;
+    }
+
+    /// Reload the cached baseline when this tab's baseline path or modification
+    /// time changed.
+    pub(super) fn refresh_baseline_cache(&self, store: &BaselineStore) {
+        let path = self.doc.borrow().path().map(Path::to_path_buf);
+        let key = path.as_ref().and_then(|path| {
+            let baseline = store.baseline_path_for_canonical(path);
+            let metadata = std::fs::metadata(&baseline).ok()?;
+            metadata
+                .is_file()
+                .then(|| (baseline, metadata.modified().ok()))
+        });
+
+        let mut cache = self.baseline.borrow_mut();
+        if cache.key == key && !cache.unreadable {
+            return;
+        }
+        let loaded = path.as_ref().map(|path| store.read_for_canonical(path));
+        match loaded {
+            Some(Ok(Some(text))) => {
+                cache.key = key;
+                cache.text = text;
+                cache.unreadable = false;
+            }
+            Some(Err(_)) => {
+                cache.key = None;
+                cache.text.clear();
+                cache.unreadable = true;
+            }
+            Some(Ok(None)) | None => {
+                cache.key = None;
+                cache.text.clear();
+                cache.unreadable = false;
+            }
+        }
+    }
+
+    /// True when a readable baseline is cached and `text` differs from it, or
+    /// when an existing baseline could not be read.
+    pub(super) fn baseline_differs_from(&self, text: &str) -> bool {
+        let cache = self.baseline.borrow();
+        cache.unreadable || (cache.key.is_some() && cache.text != text)
+    }
+
+    pub(super) fn baseline_exists(&self, store: &BaselineStore) -> bool {
+        self.doc
+            .borrow()
+            .path()
+            .is_some_and(|path| store.has_for_canonical(path))
+    }
+
+    /// Replace the whole buffer without marking the document dirty.
+    pub(super) fn set_editor_text(&self, text: &str) {
+        self.history.clear(self.id);
+        self.flags.with_programmatic_load(|| {
+            self.editor_buffer.set_text(text);
+        });
+        self.sync_editor_history_actions();
+    }
+
+    /// Place the cursor and scroll position at the start of the buffer.
+    pub(super) fn reset_cursor_to_top(&self) {
+        let mut start = self.editor_buffer.start_iter();
+        self.editor_buffer.place_cursor(&start);
+        self.editor_view
+            .scroll_to_iter(&mut start, 0.0, true, 0.0, 0.0);
+    }
+
+    /// Whether the current editor selection touches more than one line.
+    pub(super) fn has_multiline_selection(&self) -> bool {
+        let Some((start, end)) = self.selection_offsets() else {
+            return false;
+        };
+        let text = self.current_text();
+        textstats::selection_stats(&text, start, end)
+            .is_some_and(|selection| selection.line_range().start() != selection.line_range().end())
+    }
+
+    /// Sync the enabled state of the editor context menu's `ctx.*` actions and
+    /// update the **Edit Indentation** submenu for the current selection.
+    pub(super) fn sync_context_menu_actions(&self) {
+        let multiline = self.has_multiline_selection();
+        if self.context_menu_multiline.replace(multiline) != multiline {
+            self.editor_context_menu
+                .remove_child(&self.wrap_width_row.root);
+            self.editor_context_menu
+                .set_menu_model(Some(&menus::build_context_menu(multiline)));
+            self.editor_context_menu
+                .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&self.editor_context_menu);
+        }
+        let editable =
+            self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
+        let has_selection = self.editor_buffer.has_selection();
+        let all_selected = self
+            .editor_buffer
+            .selection_bounds()
+            .is_some_and(|(start, end)| start.is_start() && end.is_end());
+        let can_select_all = self.editor_buffer.char_count() > 0 && !all_selected;
+        let (can_undo, can_redo) = self.editor_history_availability();
+        let can_paste = editable
+            && self
+                .editor_view
+                .clipboard()
+                .formats()
+                .contains_type(glib::Type::STRING);
+
+        for (name, enabled) in [
+            ("undo", editable && can_undo),
+            ("redo", editable && can_redo),
+            ("cut", editable && has_selection),
+            ("copy", has_selection),
+            ("paste", can_paste),
+            ("delete", editable && has_selection),
+            ("select-all", can_select_all),
+            ("insert-emoji", editable),
+        ] {
+            if let Some(action) = self
+                .editor_context_actions
+                .lookup_action(name)
+                .and_then(|action| action.downcast::<gio::SimpleAction>().ok())
+            {
+                action.set_enabled(enabled);
+            }
+        }
+    }
+
+    /// Update the standalone Format menu's **Edit Indentation** submenu for
+    /// the current selection.
+    pub(super) fn sync_format_menu(&self) {
+        let multiline = self.has_multiline_selection();
+        if self.format_menu_multiline.replace(multiline) != multiline {
+            self.editor_format_menu
+                .remove_child(&self.format_wrap_width_row.root);
+            self.editor_format_menu
+                .set_menu_model(Some(&menus::build_standalone_menu(
+                    &menus::build_format_menu(multiline),
+                )));
+            self.editor_format_menu.add_child(
+                &menus::build_standalone_header("Format"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            self.editor_format_menu
+                .add_child(&self.format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&self.editor_format_menu);
+        }
+    }
+
+    fn editor_menu_anchor_rect(&self, at: Option<(f64, f64)>) -> gtk::gdk::Rectangle {
+        let (vx, vy) = if let Some((x, y)) = at {
+            (x as f32, y as f32)
+        } else {
+            let iter = self
+                .editor_buffer
+                .iter_at_mark(&self.editor_buffer.get_insert());
+            let loc = self.editor_view.iter_location(&iter);
+            let (wx, wy) = self.editor_view.buffer_to_window_coords(
+                gtk::TextWindowType::Widget,
+                loc.x(),
+                loc.y() + loc.height(),
+            );
+            (wx as f32, wy as f32)
+        };
+        let point = self
+            .editor_view
+            .compute_point(&self.editor_page, &gtk::graphene::Point::new(vx, vy));
+        let (px, py) = point.map_or((vx as i32, vy as i32), |p| (p.x() as i32, p.y() as i32));
+        gtk::gdk::Rectangle::new(px, py, 1, 1)
+    }
+
+    /// Open the custom editor context menu at `editor_view` pointer coordinates
+    /// `at`, or at the current caret location when triggered from the keyboard.
+    pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
+        self.sync_context_menu_actions();
+        let rect = self.editor_menu_anchor_rect(at);
+        self.editor_context_menu.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.editor_context_menu, None);
+    }
+
+    /// Open the standalone Insert menu (`Alt+I`) at the current caret location.
+    pub(super) fn popup_insert_menu(&self) {
+        self.sync_context_menu_actions();
+        let rect = self.editor_menu_anchor_rect(None);
+        self.editor_insert_menu.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.editor_insert_menu, None);
+    }
+
+    /// Open the standalone Format menu (`Alt+F`) at the current caret location.
+    pub(super) fn popup_format_menu(&self) {
+        self.sync_format_menu();
+        let rect = self.editor_menu_anchor_rect(None);
+        self.editor_format_menu.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.editor_format_menu, None);
+    }
+
+    /// Open a standalone submenu popover (`Trim Whitespace`, `Change Case`, or
+    /// `Wrap Lines`) at the current caret location.
+    pub(super) fn popup_editor_submenu(&self, popover: &gtk::PopoverMenu) {
+        let rect = self.editor_menu_anchor_rect(None);
+        popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(popover, None);
+    }
+}
+
+impl Drop for DocumentTab {
+    fn drop(&mut self) {
+        self.history.clear(self.id);
+    }
+}
+
+fn make_editor_buffer() -> sourceview5::Buffer {
+    // Based renders every document as plain text: no language is attached.
+    let buffer = sourceview5::Buffer::new(None);
+    buffer.set_enable_undo(false);
+    buffer.set_highlight_syntax(false);
+    theme::apply_scheme(&buffer);
+    buffer
+}

@@ -1,0 +1,2825 @@
+//! The main application window (single-window, tabbed document model).
+//!
+//! `AppWindow` is a singleton owned by the `WINDOW` thread-local registry. It
+//! hosts an `adw::TabBar` + `adw::TabView` of `DocumentTab` instances, each of
+//! which owns its own editor buffer, search bar, status bar, document state and
+//! lazily instantiated `DiffPage`.
+
+/// Wrap a unit-returning signal handler without keeping its window alive.
+macro_rules! weak_handler {
+    ($this:ident, |$($arg:pat_param),+| $body:block) => {{
+        let weak = Rc::downgrade($this);
+        move |$($arg),+| {
+            let Some($this) = weak.upgrade() else {
+                return;
+            };
+            $body
+        }
+    }};
+}
+
+mod behavior;
+mod clipboard;
+mod diff_actions;
+mod editing;
+mod explorer_actions;
+mod file_actions;
+mod flags;
+mod flash;
+mod focus;
+mod history;
+mod markdown_actions;
+mod menus;
+mod scratchpad_actions;
+pub(crate) use self::scratchpad_actions::swatch_icon;
+mod search;
+mod status;
+mod tab;
+mod tab_history;
+mod tab_switcher;
+#[cfg(test)]
+mod tests;
+mod theme_keys;
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
+
+use adw::prelude::*;
+use gtk::glib::variant::ToVariant;
+use gtk::{gio, glib};
+
+use crate::core::LARGE_FILE_WARNING_BYTES;
+use crate::core::baseline_store::BaselineStore;
+use crate::core::behavior::Behavior;
+use crate::core::find_in_files::MatchQuery;
+use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck};
+use crate::core::recent::RecentDocuments;
+use crate::core::scripts::{self, ScriptDocument, ScriptOutput};
+use crate::core::textstats::detect_line_ending;
+use crate::core::trash::TrashStore;
+use crate::ui::app_dialog::baselines_tab::{CurrentDocument, LinkTarget};
+use crate::ui::dialogs::{self, Response};
+use crate::ui::explorer::ExplorerPanel;
+use crate::ui::find_in_files_dialog::{self, SearchJump};
+use crate::ui::theme;
+use crate::ui::toast::{self, ToastKind};
+
+use self::tab::{DocumentTab, TabSortKey};
+
+const REVIEW_LABEL: &str = "Review Changes (F5)";
+const CREATE_LABEL: &str = "Create Baseline";
+const SAVE_AS_LABEL: &str = "Save As";
+const NO_CHANGES_LABEL: &str = "No Changes";
+
+fn title_marker(dirty: bool, is_scratchpad: bool) -> Option<char> {
+    match (dirty, is_scratchpad) {
+        (true, _) => Some('●'),
+        (false, true) => Some('○'),
+        (false, false) => None,
+    }
+}
+
+/// Compose the window title with an optional save marker and read-only suffix.
+fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
+    let dot = marker.map_or_else(String::new, |dot| format!("{dot}  "));
+    let read_only = if read_only { " (Read-Only)" } else { "" };
+    format!("{dot}{name}{read_only}")
+}
+
+/// Markup for the header title. The save marker is scaled down, and the name
+/// is escaped because the label is populated with markup.
+fn title_markup(name: &str, marker: Option<char>, read_only: bool) -> String {
+    let dot = marker.map_or_else(String::new, |dot| {
+        format!("<span size=\"80%\" rise=\"1.5pt\">{dot}</span>  ")
+    });
+    let read_only = if read_only { " (Read-Only)" } else { "" };
+    let escaped = glib::markup_escape_text(name);
+    format!("{dot}{}{read_only}", escaped.as_str())
+}
+
+/// The header button is suggested (blue) only for Save As on an untitled
+/// document.
+fn save_as_suggested(has_path: bool) -> bool {
+    !has_path
+}
+
+/// Review Changes is actionable while a baseline exists and the live text
+/// differs from it. It is disabled when the two match and while its own view
+/// is showing.
+fn review_enabled(has_path: bool, has_baseline: bool, differs: bool, diff_active: bool) -> bool {
+    !has_path || !has_baseline || (differs && !diff_active)
+}
+
+thread_local! {
+    /// The strong owner of the singleton application window.
+    static WINDOW: RefCell<Option<Rc<AppWindow>>> = const { RefCell::new(None) };
+}
+
+/// Wire window ownership and accelerators once at application startup.
+pub(super) fn initialize(app: &adw::Application) {
+    app.connect_window_removed(|_, removed_window| {
+        let removed = WINDOW.with_borrow_mut(|slot| {
+            let matches = slot
+                .as_ref()
+                .is_some_and(|w| w.window.upcast_ref::<gtk::Window>() == removed_window);
+            if matches { slot.take() } else { None }
+        });
+        // Drop outside the borrow in case widget teardown re-enters GTK.
+        drop(removed);
+    });
+    menus::install_accels(app);
+}
+
+pub struct AppWindow {
+    window: adw::ApplicationWindow,
+    toast_overlay: adw::ToastOverlay,
+    explorer: Rc<ExplorerPanel>,
+    paned: gtk::Paned,
+    tab_area: gtk::Box,
+    tab_bar: adw::TabBar,
+    tab_view: adw::TabView,
+    tab_history_overlay: tab_history::TabHistoryOverlay,
+    tab_popover: gtk::PopoverMenu,
+    tab_popover_tab_id: Cell<Option<u64>>,
+    tab_switcher: RefCell<Option<gtk::Box>>,
+    tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    sorting_tabs: Cell<bool>,
+    tab_history: RefCell<crate::core::tab_history::TabHistory>,
+    navigating_tab_history: Cell<bool>,
+    edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
+    active_tab_id: Cell<u64>,
+    new_button: gtk::Button,
+    open_button: gtk::Button,
+    open_popover: gtk::PopoverMenu,
+    open_recent_rows: RefCell<Vec<menus::RecentRow>>,
+    open_location_row: RefCell<Option<menus::OpenLocationRow>>,
+    open_scratchpad_row: OnceCell<gtk::Box>,
+    file_menu: gio::Menu,
+    diff_button: gtk::Button,
+    copy_button: gtk::Button,
+    title_box: gtk::Box,
+    title_label: gtk::Label,
+    subtitle_label: gtk::Label,
+    title_popover: gtk::PopoverMenu,
+    flash: flash::FlashState,
+    copy_flash: flash::FlashState,
+    focus_action_chosen: Rc<Cell<bool>>,
+    last_focus: glib::WeakRef<gtk::Widget>,
+    alt_keys: Cell<(bool, bool)>,
+    allow_close: Cell<bool>,
+    closing_window: Cell<bool>,
+    closing_tab_force: Cell<bool>,
+    selecting_tab_for_close: Cell<bool>,
+    persist_settings: bool,
+    manage_app_page: Cell<crate::ui::app_dialog::Page>,
+    wrap_max_width: Cell<u32>,
+    behavior: Cell<Behavior>,
+    behavior_dir: Option<PathBuf>,
+    quitting_session: RefCell<Option<behavior::QuittingSession>>,
+    store: BaselineStore,
+    scratchpad_root: PathBuf,
+    trash_store: TrashStore,
+    recent: RecentDocuments,
+    running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
+    pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
+    #[cfg(test)]
+    last_toast: RefCell<Option<adw::Toast>>,
+}
+
+struct PinnedScriptRun {
+    cancel: crate::core::scripts::CancelHandle,
+    cancelling_since: Option<Instant>,
+}
+
+struct PinnedRowWidgets {
+    row_btn: gtk::Button,
+    status: gtk::Stack,
+}
+
+fn pinned_script_status(script_name: &str) -> gtk::Stack {
+    let status = gtk::Stack::new();
+    status.set_hhomogeneous(false);
+
+    let idle = gtk::Label::new(Some(script_name));
+    idle.set_xalign(0.0);
+    idle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    idle.set_max_width_chars(36);
+    idle.add_css_class("caption");
+    idle.add_css_class("dim-label");
+    status.add_named(&idle, Some("idle"));
+
+    let running = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let running_label = gtk::Label::new(Some("Running…"));
+    running_label.add_css_class("caption");
+    running_label.add_css_class("dim-label");
+    let cancel_icon = gtk::Image::from_icon_name("action-unavailable-symbolic");
+    cancel_icon.add_css_class("caption");
+    cancel_icon.add_css_class("error");
+    cancel_icon.add_css_class("based-running-cancel-icon");
+    running.append(&running_label);
+    running.append(&cancel_icon);
+    status.add_named(&running, Some("running"));
+
+    let cancelling = gtk::Label::new(Some("Cancelling…"));
+    cancelling.set_xalign(0.0);
+    cancelling.add_css_class("caption");
+    cancelling.add_css_class("warning");
+    status.add_named(&cancelling, Some("cancelling"));
+    status
+}
+
+impl AppWindow {
+    #[cfg(test)]
+    fn with_store(app: &adw::Application, store: BaselineStore) -> Rc<Self> {
+        let data_root = store.root().parent().unwrap_or_else(|| store.root());
+        let trash_root = data_root.join("trash");
+        let scratchpad_root = data_root.join("scratchpads");
+        Self::with_parts(
+            app,
+            store,
+            TrashStore::at(trash_root),
+            false,
+            RecentDocuments::disabled(),
+            scratchpad_root,
+            None,
+        )
+    }
+
+    fn with_parts(
+        app: &adw::Application,
+        store: BaselineStore,
+        trash_store: TrashStore,
+        persist_settings: bool,
+        recent: RecentDocuments,
+        scratchpad_root: PathBuf,
+        behavior_dir: Option<PathBuf>,
+    ) -> Rc<Self> {
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .default_width(1120)
+            .default_height(780)
+            .title("Untitled")
+            .build();
+
+        let header = adw::HeaderBar::new();
+        header.set_show_end_title_buttons(true);
+        let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        title_box.set_valign(gtk::Align::Center);
+        let title_label = gtk::Label::new(None);
+        title_label.add_css_class("title");
+        title_label.set_single_line_mode(true);
+        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let subtitle_label = gtk::Label::new(None);
+        subtitle_label.add_css_class("subtitle");
+        subtitle_label.set_single_line_mode(true);
+        subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        subtitle_label.set_visible(false);
+        title_box.append(&title_label);
+        title_box.append(&subtitle_label);
+        header.set_title_widget(Some(&title_box));
+        let title_popover = gtk::PopoverMenu::from_model(Some(&menus::build_title_menu()));
+        title_popover.set_parent(&title_box);
+        crate::ui::install_popover_menu_navigation(&title_popover, Some("based-title-menu-keys"));
+        {
+            let popover = title_popover.clone();
+            title_box.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
+        let new_button = gtk::Button::from_icon_name("document-new-symbolic");
+        new_button.set_tooltip_text(Some("New File (Ctrl+N)"));
+        new_button.add_css_class("flat");
+        header.pack_start(&new_button);
+
+        let open_button = gtk::Button::from_icon_name("document-open-symbolic");
+        open_button.set_tooltip_text(Some("Open File (Ctrl+O)"));
+        open_button.add_css_class("flat");
+        let open_popover = gtk::PopoverMenu::from_model(None::<&gio::Menu>);
+        open_popover.set_parent(&open_button);
+        {
+            let popover = open_popover.clone();
+            open_button.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+        header.pack_start(&open_button);
+
+        let copy_button = gtk::Button::from_icon_name(clipboard::COPY_ICON);
+        copy_button.set_tooltip_text(Some("Copy Selected Text (Ctrl+C)"));
+        copy_button.add_css_class("flat");
+        copy_button.set_focus_on_click(false);
+        header.pack_start(&copy_button);
+
+        let diff_button = gtk::Button::with_label(REVIEW_LABEL);
+        header.pack_end(&diff_button);
+
+        let (main_menu, file_menu) = menus::build_main_menu_button();
+        header.pack_end(&main_menu);
+
+        let tab_view = adw::TabView::new();
+        tab_view.remove_shortcuts(
+            adw::TabViewShortcuts::CONTROL_HOME
+                | adw::TabViewShortcuts::CONTROL_END
+                | adw::TabViewShortcuts::CONTROL_SHIFT_HOME
+                | adw::TabViewShortcuts::CONTROL_SHIFT_END,
+        );
+        tab_view.set_hexpand(true);
+        tab_view.set_vexpand(true);
+
+        let tab_bar = adw::TabBar::new();
+        tab_bar.set_view(Some(&tab_view));
+        tab_bar.set_autohide(false);
+        let tab_history_overlay = tab_history::TabHistoryOverlay::new(&tab_view);
+        let tab_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        tab_area.append(&tab_bar);
+        tab_area.append(&tab_history_overlay.overlay);
+        tab_area.set_hexpand(true);
+        tab_area.set_vexpand(true);
+        let tab_popover =
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
+        tab_popover.set_parent(&tab_area);
+        crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
+        {
+            let popover = tab_popover.clone();
+            tab_area.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
+
+        let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
+        let recent_folders = if persist_settings {
+            RecentDocuments::default_folders()
+        } else {
+            RecentDocuments::disabled()
+        };
+        let explorer = {
+            let open_owner = explorer_owner.clone();
+            let folder_owner = explorer_owner.clone();
+            let diffs_owner = explorer_owner.clone();
+            let baselines = store.clone();
+            let action_owner = explorer_owner.clone();
+            let popover_owner = explorer_owner.clone();
+            ExplorerPanel::new(
+                trash_store.clone(),
+                recent_folders,
+                move |path| {
+                    if let Some(this) = open_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.open_from_explorer(path);
+                    }
+                },
+                move |path| {
+                    if let Some(this) = folder_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.set_explorer_folder(path);
+                    }
+                },
+                move |dir| {
+                    let texts = diffs_owner
+                        .borrow()
+                        .as_ref()
+                        .and_then(Weak::upgrade)
+                        .map(|this| this.open_tab_texts_under(dir))
+                        .unwrap_or_default();
+                    (baselines.clone(), texts)
+                },
+                move |action| {
+                    if let Some(this) = action_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        this.handle_explorer_action(action);
+                    }
+                },
+                move |popover| {
+                    if let Some(this) = popover_owner.borrow().as_ref().and_then(Weak::upgrade) {
+                        Self::connect_popover_focus(
+                            &this,
+                            popover,
+                            this.focus_action_chosen.clone(),
+                        );
+                    }
+                },
+            )
+        };
+
+        let bar_height_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+        bar_height_group.add_widget(&tab_bar);
+        bar_height_group.add_widget(&explorer.top_bar);
+
+        let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        paned.set_start_child(Some(&explorer.root));
+        paned.set_end_child(Some(&tab_area));
+        paned.set_resize_start_child(false);
+        paned.set_shrink_start_child(false);
+        paned.set_resize_end_child(true);
+        paned.set_shrink_end_child(false);
+        paned.set_position(240);
+        paned.set_hexpand(true);
+        paned.set_vexpand(true);
+
+        let toast_overlay = adw::ToastOverlay::new();
+        toast_overlay.set_child(Some(&paned));
+        toast_overlay.set_hexpand(true);
+        toast_overlay.set_vexpand(true);
+
+        let toolbar_view = adw::ToolbarView::new();
+        toolbar_view.add_top_bar(&header);
+        toolbar_view.set_content(Some(&toast_overlay));
+        window.set_content(Some(&toolbar_view));
+
+        let behavior = behavior_dir
+            .as_ref()
+            .map(|dir| Behavior::load(&dir.join("behavior")))
+            .unwrap_or_default();
+        let this = Rc::new(Self {
+            window: window.clone(),
+            toast_overlay,
+            explorer,
+            paned,
+            tab_area: tab_area.clone(),
+            tab_bar,
+            tab_view,
+            tab_history_overlay,
+            tab_popover: tab_popover.clone(),
+            tab_popover_tab_id: Cell::new(None),
+            tab_switcher: RefCell::new(None),
+            tabs: RefCell::new(Vec::new()),
+            sorting_tabs: Cell::new(false),
+            tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
+            navigating_tab_history: Cell::new(false),
+            edit_history: Rc::default(),
+            active_tab_id: Cell::new(0),
+            new_button: new_button.clone(),
+            open_button: open_button.clone(),
+            open_popover: open_popover.clone(),
+            open_recent_rows: RefCell::new(Vec::new()),
+            open_location_row: RefCell::new(None),
+            open_scratchpad_row: OnceCell::new(),
+            file_menu,
+            diff_button: diff_button.clone(),
+            copy_button: copy_button.clone(),
+            title_box: title_box.clone(),
+            title_label: title_label.clone(),
+            subtitle_label: subtitle_label.clone(),
+            title_popover: title_popover.clone(),
+            flash: flash::FlashState::default(),
+            copy_flash: flash::FlashState::default(),
+            focus_action_chosen: Rc::new(Cell::new(false)),
+            last_focus: glib::WeakRef::new(),
+            alt_keys: Cell::new((false, false)),
+            allow_close: Cell::new(false),
+            closing_window: Cell::new(false),
+            closing_tab_force: Cell::new(false),
+            selecting_tab_for_close: Cell::new(false),
+            persist_settings,
+            manage_app_page: Cell::new(crate::ui::app_dialog::Page::default()),
+            wrap_max_width: Cell::new(crate::core::wrap::DEFAULT_MAX_WIDTH),
+            behavior: Cell::new(behavior),
+            behavior_dir,
+            quitting_session: RefCell::new(None),
+            scratchpad_root,
+            store,
+            trash_store,
+            recent,
+            running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
+            pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
+            #[cfg(test)]
+            last_toast: RefCell::new(None),
+        });
+
+        *explorer_owner.borrow_mut() = Some(Rc::downgrade(&this));
+
+        Self::connect_signals(&this, &diff_button);
+        Self::connect_markdown_actions(&this);
+        Self::connect_explorer_actions(&this);
+        Self::connect_main_menu_toggles(&this, &main_menu);
+        Self::connect_copy_button(&this, &copy_button);
+        Self::connect_open_menu(&this);
+        Self::connect_title_menu(&this);
+        this.sync_tab_reorder_shortcuts();
+        Self::connect_tab_menu(&this);
+        Self::connect_tab_drag_block(&this);
+        Self::connect_tab_area_file_drop(&this, &tab_area);
+        let mut popovers = Vec::new();
+        if let Some(popover) = main_menu.popover() {
+            popovers.push(popover);
+        }
+        popovers.push(this.explorer.folder_popover.clone());
+        popovers.push(this.explorer.diffs_popover.clone());
+        popovers.push(this.explorer.search_popover.clone());
+        popovers.push(this.explorer.trash_popover.clone());
+        popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
+        popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
+        popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
+        Self::connect_transient_focus(&this, popovers);
+
+        let initial = this.create_tab();
+        this.tab_view.set_selected_page(initial.page());
+        this.record_tab_visit(initial.id);
+        this.sync_active_tab_chrome();
+
+        WINDOW.with_borrow_mut(|slot| *slot = Some(this.clone()));
+        this
+    }
+
+    /// Create a new empty untitled tab, wire its per-tab signals, and append it
+    /// to `tab_view`.
+    fn create_tab(self: &Rc<Self>) -> Rc<DocumentTab> {
+        self.create_tab_with_key(TabSortKey::Untitled)
+    }
+
+    /// Create a new tab inserted directly at its sorted slot (when alphabetical
+    /// tab sorting is enabled) so it appears in place without sliding across
+    /// the tab bar.
+    fn create_tab_with_key(
+        self: &Rc<Self>,
+        make_key: impl FnOnce(u64) -> TabSortKey,
+    ) -> Rc<DocumentTab> {
+        let tab = DocumentTab::new(self.edit_history.clone(), self.behavior.get());
+        let position = if self.behavior.get().sort_tabs_alphabetically {
+            let key = make_key(tab.id);
+            let ordered = self.ordered_tabs();
+            ordered
+                .iter()
+                .position(|existing| key < existing.sort_key())
+                .map_or(ordered.len() as i32, |idx| idx as i32)
+        } else {
+            self.tab_view.n_pages()
+        };
+        let page = self.tab_view.insert(&tab.stack, position);
+        tab.set_page(page);
+        self.tabs.borrow_mut().push(tab.clone());
+
+        self.connect_tab_signals(&tab);
+        tab.update_tab_page();
+        self.update_status_for(&tab);
+        self.refresh_pinned_scripts_for(&tab);
+        tab
+    }
+
+    /// Create a new untitled tab, select it, and focus its editor.
+    fn new_tab_and_select(self: &Rc<Self>) -> Rc<DocumentTab> {
+        let tab = self.create_tab();
+        self.tab_view.set_selected_page(tab.page());
+        tab.editor_view.grab_focus();
+        tab
+    }
+
+    fn connect_tab_signals(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_changed(move |_| {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return;
+                };
+                tab.status_state.invalidate_text();
+                this.schedule_status_update_for(&tab);
+                if tab.flags.is_loading() {
+                    return;
+                }
+                this.record_user_edit_for(&tab);
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_cursor_position_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer.connect_has_selection_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_view.connect_overwrite_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+
+        if let Some(scripts_btn) = tab.status.scripts_button() {
+            let weak = Rc::downgrade(self);
+            scripts_btn.connect_clicked(move |btn| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_pinned_scripts_popover(btn);
+                }
+            });
+            let right_click = gtk::GestureClick::new();
+            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            right_click.connect_pressed(|gesture, _, _, _| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(button) = gesture.widget() {
+                    let _ = button.activate_action("win.run-script", None);
+                }
+            });
+            scripts_btn.add_controller(right_click);
+        }
+
+        Self::connect_tab_editing(self, tab);
+        history::connect(tab);
+        Self::connect_tab_search(self, tab);
+        Self::connect_tab_copy_signals(self, tab);
+        Self::watch_editor_context_menu(self, tab);
+        for popover in tab.status.popovers() {
+            Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
+        }
+    }
+
+    fn connect_signals(this: &Rc<Self>, diff_button: &gtk::Button) {
+        {
+            let weak = Rc::downgrade(this);
+            this.tab_view.connect_selected_page_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.on_selected_page_changed();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            this.tab_view.connect_page_reordered(move |_, _, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.sort_tabs_if_enabled();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            this.tab_view.connect_close_page(move |tab_view, page| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if this.closing_tab_force.get() {
+                    if let Some(tab) = this.tab_for_page(page)
+                        && this.is_sole_tab()
+                    {
+                        this.reset_tab_to_untitled_in_place(&tab);
+                        tab_view.close_page_finish(page, false);
+                    } else {
+                        tab_view.close_page_finish(page, true);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                let Some(tab) = this.tab_for_page(page) else {
+                    tab_view.close_page_finish(page, true);
+                    return glib::Propagation::Stop;
+                };
+                let step = this.close_step_for(&tab);
+                if step != CloseStep::Finish {
+                    this.select_tab_for_close(&tab);
+                }
+                this.advance_close_for(&tab, CloseTarget::Tab(tab.id), step);
+                glib::Propagation::Stop
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            this.tab_view
+                .connect_page_detached(move |tab_view, page, _| {
+                    let Some(this) = weak.upgrade() else {
+                        return;
+                    };
+                    let removed = {
+                        let mut tabs = this.tabs.borrow_mut();
+                        tabs.iter()
+                            .position(|tab| tab.page() == page)
+                            .map(|index| tabs.remove(index))
+                    };
+                    if let Some(tab) = &removed {
+                        tab.cancel_scratchpad_save();
+                        tab.history.clear(tab.id);
+                        this.remove_tab_from_history(tab.id);
+                        this.remember_detached_tab(tab);
+                    }
+                    if let Some(removed_tab) = &removed
+                        && this.tab_popover_tab_id.get() == Some(removed_tab.id)
+                    {
+                        this.tab_popover_tab_id.set(None);
+                        if this.tab_popover.is_visible() {
+                            this.tab_popover.popdown();
+                        }
+                    }
+                    // Drop outside the borrow so StatusState timers and GTK widgets
+                    // clean up cleanly.
+                    drop(removed);
+
+                    if tab_view.n_pages() == 0
+                        && !this.closing_window.get()
+                        && !this.allow_close.get()
+                    {
+                        let fresh = this.create_tab();
+                        tab_view.set_selected_page(fresh.page());
+                        this.on_selected_page_changed();
+                        fresh.editor_view.grab_focus();
+                    } else {
+                        this.update_tab_history_ui();
+                    }
+                });
+        }
+
+        Self::connect_search(this);
+        Self::connect_menu_actions(this);
+        Self::connect_tab_history(this);
+        Self::connect_editing(this);
+        Self::connect_file_actions(this);
+        Self::connect_diff_actions(this, diff_button);
+        Self::connect_status_activity(this);
+        Self::connect_alt_indicator(this);
+        Self::connect_theme_keys(this);
+    }
+
+    fn on_selected_page_changed(self: &Rc<Self>) {
+        let prev_id = self.active_tab_id.get();
+        if let Some(prev) = self.tab_by_id(prev_id) {
+            prev.status_state.cancel_timer();
+            prev.status.set_alt_held(false);
+            prev.status.dismiss_whitespace_popover();
+        }
+
+        let Some(tab) = self.try_active_tab() else {
+            self.active_tab_id.set(0);
+            self.update_tab_history_ui();
+            return;
+        };
+        self.active_tab_id.set(tab.id);
+        self.record_tab_visit(tab.id);
+        self.sync_active_tab_chrome();
+
+        if self.window.is_active() {
+            self.resume_last_edit_for(&tab);
+            if !self.selecting_tab_for_close.get()
+                && !self.closing_window.get()
+                && tab.doc.borrow().path().is_some()
+                && !tab.flags.external_dialog_open.get()
+            {
+                self.check_external_for(&tab, ExternalCheck::Focus);
+            }
+        }
+        self.restore_content_focus();
+    }
+
+    fn sync_active_tab_chrome(&self) {
+        let Some(tab) = self.try_active_tab() else {
+            return;
+        };
+        self.flash.cancel();
+        self.update_title_for(&tab);
+        menus::update_save_as_label(&self.file_menu, tab.scratchpad.get().is_some());
+        self.update_diff_button();
+        self.sync_markdown_action();
+        self.update_file_actions();
+        self.sync_editing_actions_for(&tab);
+        self.update_search_actions();
+        self.update_tab_history_ui();
+        self.update_status_for(&tab);
+    }
+
+    fn is_sole_tab(&self) -> bool {
+        self.tab_view.n_pages() == 1 && !self.closing_window.get() && !self.allow_close.get()
+    }
+
+    /// Clear the sole remaining tab in place to a clean untitled document
+    /// instead of destroying and recreating its widgets when the user closes it
+    /// (avoiding tab-bar transition flicker).
+    fn reset_tab_to_untitled_in_place(&self, tab: &DocumentTab) {
+        if tab.is_empty_untitled() {
+            return;
+        }
+        if self.tab_popover_tab_id.get() == Some(tab.id) {
+            self.tab_popover_tab_id.set(None);
+            if self.tab_popover.is_visible() {
+                self.tab_popover.popdown();
+            }
+        }
+        tab.diff_state.borrow_mut().take();
+        if let Some(diff_page) = tab.diff.borrow_mut().take() {
+            tab.stack.set_visible_child_name("editor");
+            tab.stack.remove(&diff_page.root);
+        }
+        if let Some(md_page) = tab.markdown.borrow_mut().take() {
+            tab.stack.set_visible_child_name("editor");
+            tab.stack.remove(&md_page.root);
+        }
+        tab.search_bar.set_search_mode(false);
+        tab.search_entry.set_text("");
+        let was_scratchpad = tab.scratchpad.take().is_some();
+        if was_scratchpad {
+            tab.cancel_scratchpad_save();
+            tab.scratchpad_save_failed.set(false);
+            tab.page().set_icon(None::<&gio::Icon>);
+        }
+        *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        tab.untitled_name.borrow_mut().take();
+        tab.set_editor_text("");
+        tab.reset_cursor_to_top();
+        tab.flags.dirty.set(false);
+        tab.flags.read_only.set(false);
+        tab.flags.external_dialog_open.set(false);
+        tab.editor_view.set_editable(true);
+        tab.editor_view.set_overwrite(false);
+        tab.word_wrap.set(true);
+        tab.editor_view.set_wrap_mode(gtk::WrapMode::WordChar);
+        tab.last_copy_view.set(Some(&tab.editor_view));
+        tab.status_state.clear_edit();
+        tab.status_state.invalidate_text();
+        tab.status.set_last_edit(None);
+        tab.invalidate_baseline_cache();
+        tab.set_baseline_differs(false);
+        tab.update_tab_page();
+        self.reset_tab_history_to_active();
+        self.sync_active_tab_chrome();
+        if was_scratchpad {
+            self.set_tab_widget_tooltip_enabled(tab, true);
+        }
+        tab.editor_view.grab_focus();
+    }
+
+    pub(super) fn select_relative_tab(&self, delta: i32) {
+        let count = self.tab_view.n_pages();
+        if count <= 1 {
+            return;
+        }
+        let Some(current) = self.tab_view.selected_page() else {
+            return;
+        };
+        let pos = self.tab_view.page_position(&current);
+        let next = (pos + delta).rem_euclid(count);
+        let page = self.tab_view.nth_page(next);
+        self.tab_view.set_selected_page(&page);
+    }
+
+    fn try_active_tab(&self) -> Option<Rc<DocumentTab>> {
+        if let Some(page) = self.tab_view.selected_page()
+            && let Some(tab) = self.tab_for_page(&page)
+        {
+            return Some(tab);
+        }
+        self.tabs.borrow().first().cloned()
+    }
+
+    fn active_tab(&self) -> Rc<DocumentTab> {
+        self.try_active_tab()
+            .expect("AppWindow always has at least one active tab")
+    }
+
+    fn is_active_tab(&self, tab: &DocumentTab) -> bool {
+        self.try_active_tab()
+            .is_some_and(|active| active.id == tab.id)
+    }
+
+    fn tab_by_id(&self, id: u64) -> Option<Rc<DocumentTab>> {
+        self.tabs.borrow().iter().find(|tab| tab.id == id).cloned()
+    }
+
+    fn tab_for_page(&self, page: &adw::TabPage) -> Option<Rc<DocumentTab>> {
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|tab| tab.page() == page)
+            .cloned()
+    }
+
+    /// Return all open tabs in their current visual order inside `TabView`.
+    fn ordered_tabs(&self) -> Vec<Rc<DocumentTab>> {
+        let count = self.tab_view.n_pages();
+        let mut out = Vec::with_capacity(count.max(0) as usize);
+        for index in 0..count {
+            let page = self.tab_view.nth_page(index);
+            if let Some(tab) = self.tab_for_page(&page) {
+                out.push(tab);
+            }
+        }
+        out
+    }
+
+    pub(super) fn sync_tab_reorder_shortcuts(&self) {
+        let shortcuts = adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_UP
+            | adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_DOWN;
+        if self.behavior.get().sort_tabs_alphabetically {
+            self.tab_view.remove_shortcuts(shortcuts);
+        } else {
+            self.tab_view.add_shortcuts(shortcuts);
+        }
+    }
+
+    pub(super) fn sort_tabs_if_enabled(&self) {
+        if !self.behavior.get().sort_tabs_alphabetically || self.sorting_tabs.get() {
+            return;
+        }
+        if self.tab_view.n_pages() <= 1 {
+            return;
+        }
+        let mut desired = self.ordered_tabs();
+        desired.sort_by_key(|tab| tab.sort_key());
+        self.sorting_tabs.set(true);
+        for (index, tab) in desired.iter().enumerate() {
+            let target = index as i32;
+            if self.tab_view.page_position(tab.page()) != target {
+                self.tab_view.reorder_page(tab.page(), target);
+            }
+        }
+        self.sorting_tabs.set(false);
+    }
+
+    fn tab_for_canonical_path(&self, canonical: &Path) -> Option<Rc<DocumentTab>> {
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|tab| tab.doc.borrow().path() == Some(canonical))
+            .cloned()
+    }
+
+    fn tab_for_open_path(&self, path: &Path) -> Option<Rc<DocumentTab>> {
+        let canonical = path.canonicalize().ok()?;
+        self.tab_for_canonical_path(&canonical)
+    }
+
+    fn open_tab_texts_under(&self, folder: &Path) -> std::collections::HashMap<PathBuf, String> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter_map(|tab| {
+                let path = tab.canonical_path()?;
+                path.starts_with(folder).then(|| (path, tab.current_text()))
+            })
+            .collect()
+    }
+
+    pub(super) fn default_folder(&self) -> PathBuf {
+        if let Some(root) = self.explorer.root_folder() {
+            return root;
+        }
+        let current = self.try_active_tab().and_then(|t| t.canonical_path());
+        find_in_files_dialog::default_folder_for(current.as_deref())
+    }
+
+    fn connect_explorer_actions(this: &Rc<Self>) {
+        let toggle = gio::SimpleAction::new_stateful("toggle-explorer", None, &false.to_variant());
+        let weak = Rc::downgrade(this);
+        toggle.connect_change_state(move |_, state| {
+            let (Some(this), Some(visible)) = (weak.upgrade(), state.and_then(|s| s.get::<bool>()))
+            else {
+                return;
+            };
+            if visible {
+                if this.explorer.has_folder() {
+                    this.set_explorer_visible(true);
+                } else if !this.explorer.existing_recent_folders().is_empty() {
+                    this.open_recent_folders_dialog();
+                } else {
+                    // Never expand the panel without a folder; prompt to pick one.
+                    this.open_folder_dialog();
+                }
+            } else {
+                this.set_explorer_visible(false);
+            }
+        });
+        this.window.add_action(&toggle);
+
+        add_action(&this.window, this, "open-folder", |this| {
+            this.open_folder_dialog();
+        });
+        add_action(&this.window, this, "close-explorer", |this| {
+            this.set_explorer_visible(false);
+        });
+
+        let show_hidden =
+            gio::SimpleAction::new_stateful("explorer-show-hidden", None, &false.to_variant());
+        let weak = Rc::downgrade(this);
+        show_hidden.connect_change_state(move |action, state| {
+            let (Some(this), Some(show)) = (weak.upgrade(), state.and_then(|s| s.get::<bool>()))
+            else {
+                return;
+            };
+            action.set_state(&show.to_variant());
+            this.explorer.set_show_hidden(show);
+        });
+        this.window.add_action(&show_hidden);
+    }
+
+    pub(super) fn set_explorer_visible(&self, visible: bool) {
+        if visible && !self.explorer.has_folder() {
+            return;
+        }
+        if !visible {
+            self.explorer.folder_popover.popdown();
+            self.explorer.diffs_popover.popdown();
+            self.explorer.item_popover.popdown();
+            self.explorer.trash_popover.popdown();
+        }
+        self.explorer.root.set_visible(visible);
+        self.explorer.set_auto_refresh(visible);
+        self.update_tab_folder_action();
+        if let Some(action) = self.lookup_simple_action("toggle-explorer") {
+            action.set_state(&visible.to_variant());
+        }
+        if visible {
+            self.explorer.refresh_diffs();
+            let active_path = self.try_active_tab().and_then(|t| t.canonical_path());
+            self.explorer.set_active_file(active_path.as_deref());
+        } else {
+            self.restore_content_focus();
+        }
+    }
+
+    pub(super) fn refresh_explorer_diffs(&self) {
+        if self.explorer.root.is_visible() {
+            self.explorer.refresh_diffs();
+        }
+    }
+
+    pub(super) fn open_recent_folders_dialog(self: &Rc<Self>) -> adw::Dialog {
+        let base_dir = self
+            .try_active_tab()
+            .and_then(|t| t.canonical_path())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(glib::home_dir);
+        let weak = Rc::downgrade(self);
+        let dialog = self
+            .explorer
+            .open_recent_folders_dialog(&self.window, base_dir, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.open_folder_dialog();
+                }
+            });
+        let weak = Rc::downgrade(self);
+        dialog.connect_closed(move |_| {
+            if let Some(this) = weak.upgrade()
+                && !this.explorer.root.is_visible()
+            {
+                this.restore_content_focus();
+            }
+        });
+        dialog
+    }
+
+    pub(super) fn chooser_context_folders(&self) -> Vec<(String, PathBuf)> {
+        let mut folders = Vec::new();
+        if let Some(root) = self.explorer.root_folder() {
+            folders.push(("Sidebar Folder".to_string(), root));
+        }
+        if let Some(doc_dir) = self
+            .try_active_tab()
+            .and_then(|t| t.canonical_path())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            folders.push(("Current Document".to_string(), doc_dir));
+        }
+        folders
+    }
+
+    fn open_folder_dialog(self: &Rc<Self>) {
+        let initial_folder = self.explorer.root_folder().or_else(|| {
+            self.try_active_tab()
+                .and_then(|t| t.canonical_path())
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+        });
+        let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Open Folder")
+            .initial_folder(initial_folder)
+            .context_folders(self.chooser_context_folders());
+        let this = self.clone();
+        crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
+            if let Some(path) = result {
+                this.set_explorer_folder(&path);
+            } else {
+                this.restore_content_focus();
+            }
+        });
+    }
+
+    pub(super) fn set_explorer_folder(&self, dir: &Path) {
+        match self.explorer.set_folder(dir) {
+            Ok(()) => self.set_explorer_visible(true),
+            Err(err) => self.show_error("Could not open folder", &err),
+        }
+    }
+
+    fn open_from_explorer(self: &Rc<Self>, path: &Path) {
+        self.open_path_in_tab_then(path, false, |this, _| {
+            this.explorer.focus_tree();
+        });
+    }
+
+    pub(super) fn refresh_explorer_if_affected(
+        &self,
+        old_path: Option<&Path>,
+        new_path: Option<&Path>,
+    ) {
+        let affected = old_path.is_some_and(|p| self.explorer.contains_path(p))
+            || new_path.is_some_and(|p| self.explorer.contains_path(p));
+        if affected {
+            self.explorer.refresh();
+        }
+    }
+
+    fn connect_open_menu(this: &Rc<Self>) {
+        let weak = Rc::downgrade(this);
+        this.open_popover.connect_visible_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_open_tooltip();
+            }
+        });
+
+        let row = menus::build_open_location_row();
+        {
+            let weak = Rc::downgrade(this);
+            row.entry.connect_activate(move |entry| {
+                if let Some(this) = weak.upgrade() {
+                    this.request_open_location(entry.text().as_str());
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            row.browse.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_popover.popdown();
+                    this.request_open_dialog();
+                }
+            });
+        }
+        *this.open_location_row.borrow_mut() = Some(row);
+
+        let weak = Rc::downgrade(this);
+        this.open_button.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.open_popover.is_visible() {
+                this.open_popover.popdown();
+                return;
+            }
+            let entries = this.recent.pruned_entries();
+            this.fill_open_menu(&entries);
+            if let Some(row) = this.open_location_row.borrow().as_ref() {
+                row.entry.set_text("");
+                row.clear_error();
+            }
+            this.open_popover.popup();
+        });
+    }
+
+    /// Right-clicking the document title opens the copy menu for saved files.
+    fn connect_title_menu(this: &Rc<Self>) {
+        let weak = Rc::downgrade(this);
+        this.title_popover.connect_visible_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_title_tooltip();
+            }
+        });
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(3);
+        gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        gesture.connect_pressed(move |gesture, _, x, y| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.active_tab().doc.borrow().path().is_none() {
+                return;
+            }
+            if this.title_popover.is_visible() {
+                this.title_popover.popdown();
+                return;
+            }
+            let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+            this.title_popover.set_pointing_to(Some(&rect));
+            crate::ui::popup_menu_popover(&this.title_popover, None);
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        this.title_box.add_controller(gesture);
+    }
+
+    /// Right-clicking a tab header (outside its close button),
+    /// Alt+right-clicking in the active tab's editor/preview/diff view, or
+    /// pressing Alt+Menu while a document view has keyboard focus opens the tab
+    /// header context menu and suppresses the tab's tooltip while open.
+    fn connect_tab_menu(this: &Rc<Self>) {
+        let weak = Rc::downgrade(this);
+        this.tab_popover.connect_visible_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.sync_tab_popover_tooltip();
+            }
+        });
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(3);
+        gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        gesture.connect_pressed(move |gesture, _, x, y| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.open_tab_menu_at(x, y) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        this.tab_bar.add_controller(gesture);
+
+        let alt_click = gtk::GestureClick::new();
+        alt_click.set_name(Some("based-tab-menu-alt-click"));
+        alt_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+        alt_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        alt_click.connect_pressed(move |gesture, _, x, y| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.window.visible_dialog().is_some() {
+                return;
+            }
+            let mods = gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
+            if mods != gtk::gdk::ModifierType::ALT_MASK {
+                return;
+            }
+            if !view_point_in_content(&this.tab_view, x, y) {
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            this.open_active_tab_menu_at_view_point(x, y);
+        });
+        this.tab_view.add_controller(alt_click);
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-tab-menu-shortcut"));
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let mods = state & gtk::accelerator_get_default_mod_mask();
+            if key != gtk::gdk::Key::Menu || mods != gtk::gdk::ModifierType::ALT_MASK {
+                return glib::Propagation::Proceed;
+            }
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if this.window.visible_dialog().is_some() {
+                return glib::Propagation::Proceed;
+            }
+            if this.focused_content_view().is_none() {
+                return glib::Propagation::Proceed;
+            }
+            this.open_active_tab_menu_at_caret();
+            glib::Propagation::Stop
+        });
+        this.tab_view.add_controller(keys);
+    }
+
+    /// Block pointer drag-reordering on the tab bar while alphabetical sorting
+    /// is enabled, without interfering with tab clicks or close/scroll buttons.
+    fn connect_tab_drag_block(this: &Rc<Self>) {
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let active_on_tab = Rc::new(Cell::new(false));
+        {
+            let weak = Rc::downgrade(this);
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_begin(move |_, x, y| {
+                let on_tab = weak.upgrade().is_some_and(|this| {
+                    this.behavior.get().sort_tabs_alphabetically
+                        && tab_page_at(&this.tab_bar, x, y).is_some()
+                });
+                active_on_tab.set(on_tab);
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+                if !active_on_tab.get() {
+                    return;
+                }
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                if !this.behavior.get().sort_tabs_alphabetically {
+                    active_on_tab.set(false);
+                    return;
+                }
+                if this.tab_bar.drag_check_threshold(
+                    0,
+                    0,
+                    offset_x.round() as i32,
+                    offset_y.round() as i32,
+                ) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+        }
+        {
+            let active_on_tab = active_on_tab.clone();
+            drag.connect_drag_end(move |_, _, _| {
+                active_on_tab.set(false);
+            });
+        }
+        this.tab_bar.add_controller(drag);
+    }
+
+    /// Dropping a file from an external file manager onto the tab bar or editor
+    /// area opens it in a tab. Folders are rejected; text drags pass through to
+    /// the editor untouched.
+    fn connect_tab_area_file_drop(this: &Rc<Self>, tab_area: &gtk::Box) {
+        let drop_target = gtk::DropTarget::new(
+            gio::File::static_type(),
+            gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE,
+        );
+        drop_target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drop_target.connect_motion(|_, _, _| gtk::gdk::DragAction::COPY);
+        {
+            let weak = Rc::downgrade(this);
+            drop_target.connect_drop(move |_, value, _, _| {
+                let Some(this) = weak.upgrade() else {
+                    return false;
+                };
+                let Ok(file) = value.get::<gio::File>() else {
+                    return false;
+                };
+                let Some(path) = file.path() else {
+                    return false;
+                };
+                if path.is_dir() {
+                    return false;
+                }
+                this.open_path_in_tab(&path, false);
+                true
+            });
+        }
+        tab_area.add_controller(drop_target);
+    }
+
+    fn open_tab_menu_at(self: &Rc<Self>, x: f64, y: f64) -> bool {
+        let Some(page) = tab_page_at(&self.tab_bar, x, y) else {
+            return false;
+        };
+        let Some(tab) = self.tab_for_page(&page) else {
+            return false;
+        };
+        self.open_tab_menu_for(&tab, x, y)
+    }
+
+    fn open_tab_menu_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, x: f64, y: f64) -> bool {
+        let (ax, ay) = self
+            .tab_bar
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
+    }
+
+    pub(super) fn open_active_tab_menu_at_view_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
+        if !view_point_in_content(&self.tab_view, x, y) {
+            return false;
+        }
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        let (ax, ay) = self
+            .tab_view
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+    }
+
+    fn focused_content_view(&self) -> Option<sourceview5::View> {
+        let mut current = gtk::prelude::GtkWindowExt::focus(&self.window);
+        while let Some(widget) = current {
+            if let Ok(view) = widget.clone().downcast::<sourceview5::View>() {
+                return view.is_ancestor(&self.tab_view).then_some(view);
+            }
+            if widget == self.tab_view {
+                break;
+            }
+            current = widget.parent();
+        }
+        None
+    }
+
+    pub(super) fn open_active_tab_menu_at_caret(self: &Rc<Self>) -> bool {
+        let Some(view) = self.focused_content_view() else {
+            return false;
+        };
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        let buffer = view.buffer();
+        let iter = buffer.iter_at_mark(&buffer.get_insert());
+        let loc = view.iter_location(&iter);
+        let (wx, wy) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            loc.x(),
+            loc.y() + loc.height(),
+        );
+        let visible = view.visible_rect();
+        let (min_x, min_y) =
+            view.buffer_to_window_coords(gtk::TextWindowType::Widget, visible.x(), visible.y());
+        let (max_x, max_y) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            visible.x() + visible.width(),
+            visible.y() + visible.height(),
+        );
+        let cx = wx.clamp(min_x, max_x.max(min_x));
+        let cy = wy.clamp(min_y, max_y.max(min_y));
+        let (ax, ay) = view
+            .compute_point(
+                &self.tab_area,
+                &gtk::graphene::Point::new(cx as f32, cy as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((cx, cy));
+        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+    }
+
+    fn open_tab_menu_for_rect(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        rect: gtk::gdk::Rectangle,
+        pointer_corner: bool,
+    ) -> bool {
+        let has_path = tab.doc.borrow().path().is_some();
+        let close_label = self.close_other_saved_tabs_label(tab.id);
+        let show_switcher = self.tab_bar.is_overflowing();
+        if !has_path && close_label.is_none() && !show_switcher {
+            return false;
+        }
+        let prev_id = self.tab_popover_tab_id.get();
+        if self.tab_popover.is_visible() {
+            self.tab_popover.popdown();
+            if prev_id == Some(tab.id) {
+                return true;
+            }
+        }
+        if let Some(prev_id) = prev_id
+            && prev_id != tab.id
+            && let Some(prev) = self.tab_by_id(prev_id)
+        {
+            self.set_tab_widget_tooltip_enabled(&prev, true);
+        }
+        self.clear_alt_held_ui();
+        self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
+        if let Some(old_switcher) = self.tab_switcher.take() {
+            self.tab_popover.remove_child(&old_switcher);
+        }
+        self.tab_popover.set_menu_model(Some(&menus::build_tab_menu(
+            has_path,
+            close_label,
+            show_switcher,
+        )));
+        if show_switcher {
+            let switcher = self.build_tab_switcher();
+            self.tab_popover
+                .add_child(&switcher, menus::TAB_SWITCHER_ID);
+            self.tab_switcher.replace(Some(switcher));
+        }
+        self.tab_popover_tab_id.set(Some(tab.id));
+        self.update_tab_folder_action();
+        self.tab_popover.set_has_arrow(!pointer_corner);
+        self.tab_popover.set_halign(if pointer_corner {
+            gtk::Align::Start
+        } else {
+            gtk::Align::Fill
+        });
+        self.tab_popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&self.tab_popover, None);
+        true
+    }
+
+    fn close_other_saved_tabs_label(&self, keep_id: u64) -> Option<&'static str> {
+        let mut can_close = false;
+        let mut skips_pending_review = false;
+        for tab in self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.id != keep_id && tab.is_clean_saved_tab())
+        {
+            if tab.has_accepted_diff() {
+                skips_pending_review = true;
+            } else {
+                can_close = true;
+            }
+            if can_close && skips_pending_review {
+                return Some("Close other saved tabs without unconfirmed changes");
+            }
+        }
+        can_close.then_some("Close other saved tabs")
+    }
+
+    fn tab_menu_folder(&self) -> Option<PathBuf> {
+        let tab = self.tab_by_id(self.tab_popover_tab_id.get()?)?;
+        let path = tab.canonical_path()?;
+        path.parent().map(Path::to_path_buf)
+    }
+
+    fn update_tab_folder_action(&self) {
+        let enabled = self.tab_menu_folder().is_some_and(|folder| {
+            !self.explorer.root.is_visible()
+                || self.explorer.root_folder().as_deref() != Some(folder.as_path())
+        });
+        self.set_action_enabled("open-tab-folder-in-sidebar", enabled);
+    }
+
+    pub(super) fn open_tab_folder_in_sidebar(&self) {
+        let Some(folder) = self.tab_menu_folder() else {
+            return;
+        };
+        if self.explorer.root_folder().as_deref() == Some(folder.as_path()) {
+            self.set_explorer_visible(true);
+        } else {
+            self.set_explorer_folder(&folder);
+        }
+    }
+
+    pub(super) fn close_other_saved_tabs(&self) {
+        let Some(keep_id) = self
+            .tab_popover_tab_id
+            .get()
+            .or_else(|| self.try_active_tab().map(|t| t.id))
+        else {
+            return;
+        };
+        let active_id = self.try_active_tab().map(|t| t.id);
+        let to_close: Vec<Rc<DocumentTab>> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.id != keep_id && tab.can_close_as_saved_tab())
+            .cloned()
+            .collect();
+        let active_will_close = active_id.is_some_and(|id| to_close.iter().any(|t| t.id == id));
+        for tab in to_close {
+            self.close_tab_immediately(&tab);
+        }
+        if active_will_close && let Some(keep_tab) = self.tab_by_id(keep_id) {
+            self.tab_view.set_selected_page(keep_tab.page());
+        }
+    }
+
+    fn sync_tab_popover_tooltip(&self) {
+        let enabled = !self.tab_popover.is_visible();
+        if let Some(id) = self.tab_popover_tab_id.get()
+            && let Some(tab) = self.tab_by_id(id)
+        {
+            self.set_tab_widget_tooltip_enabled(&tab, enabled);
+        }
+    }
+
+    /// Toggle `has-tooltip` on the `AdwTab` widget directly instead of clearing
+    /// `AdwTabPage::tooltip`, because `AdwTab` falls back to showing the tab
+    /// title as a tooltip whenever `AdwTabPage::tooltip` is empty.
+    fn set_tab_widget_tooltip_enabled(&self, tab: &DocumentTab, enabled: bool) {
+        let root = self.tab_bar.clone().upcast::<gtk::Widget>();
+        if let Some(widget) = find_tab_widget(&root, tab.page()) {
+            widget.set_has_tooltip(enabled && tab.scratchpad.get().is_none());
+        }
+    }
+
+    fn fill_open_menu(self: &Rc<Self>, entries: &[PathBuf]) {
+        let scratchpads = self
+            .open_scratchpad_row
+            .get_or_init(|| self.build_scratchpad_row());
+        if scratchpads.parent().is_some() {
+            self.open_popover.remove_child(scratchpads);
+        }
+        let old_rows = std::mem::take(&mut *self.open_recent_rows.borrow_mut());
+        for row in old_rows {
+            if row.root.parent().is_some() {
+                row.root.unparent();
+            }
+        }
+        if let Some(row) = self.open_location_row.borrow().as_ref()
+            && row.root.parent().is_some()
+        {
+            row.root.unparent();
+        }
+        self.open_popover
+            .set_menu_model(Some(&menus::build_open_menu(entries)));
+
+        if let Some(row) = self.open_location_row.borrow().as_ref() {
+            let _ = self
+                .open_popover
+                .add_child(&row.root, menus::OPEN_LOCATION_ID);
+        }
+
+        let mut rows = Vec::with_capacity(entries.len());
+        for (index, path) in entries.iter().enumerate() {
+            let row = menus::build_recent_row(path);
+            let _ = self
+                .open_popover
+                .add_child(&row.root, &menus::recent_row_id(index));
+
+            let weak = Rc::downgrade(self);
+            let open_path = path.clone();
+            row.open.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.open_popover.popdown();
+                    this.open_path_in_tab(&open_path, true);
+                }
+            });
+
+            {
+                let weak = Rc::downgrade(self);
+                crate::ui::attach_right_click_copy_full_path(&row.open, path.clone(), move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.flash_copy_button();
+                        this.toast(ToastKind::Success, "Copied full path");
+                    }
+                });
+            }
+
+            let weak = Rc::downgrade(self);
+            let delete_path = path.clone();
+            row.trash.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.remove_recent_entry(&delete_path, index);
+                }
+            });
+            rows.push(row);
+        }
+        *self.open_recent_rows.borrow_mut() = rows;
+        let _ = self
+            .open_popover
+            .add_child(scratchpads, menus::SCRATCHPADS_ID);
+    }
+
+    fn remove_recent_entry(self: &Rc<Self>, path: &Path, index: usize) {
+        self.recent.remove(path);
+        if !self.open_popover.is_visible() {
+            return;
+        }
+        let entries = self.recent.pruned_entries();
+        self.fill_open_menu(&entries);
+        let rows = self.open_recent_rows.borrow();
+        let focus = index.min(rows.len().saturating_sub(1));
+        if let Some(row) = rows.get(focus).cloned() {
+            glib::idle_add_local_once(move || {
+                row.open.grab_focus();
+            });
+        } else if let Some(location) = self.open_location_row.borrow().clone() {
+            glib::idle_add_local_once(move || {
+                let _ = location.entry.child_focus(gtk::DirectionType::TabForward);
+            });
+        }
+    }
+
+    /// Refresh the header button for the active tab.
+    pub(super) fn update_diff_button(&self) {
+        let Some(tab) = self.try_active_tab() else {
+            return;
+        };
+        let differs = tab.refresh_baseline_differs(&self.store);
+
+        let has_path = tab.doc.borrow().path().is_some();
+        let has_baseline = tab.baseline_exists(&self.store);
+
+        let diff_active = tab.diff_active();
+        let is_scratchpad = tab.scratchpad.get().is_some();
+        let suggested = !is_scratchpad && save_as_suggested(has_path);
+        self.diff_button.set_sensitive(review_enabled(
+            has_path,
+            has_baseline,
+            differs,
+            diff_active,
+        ));
+
+        if suggested {
+            self.diff_button.remove_css_class("flat");
+            self.diff_button.add_css_class("suggested-action");
+        } else {
+            self.diff_button.add_css_class("flat");
+            self.diff_button.remove_css_class("suggested-action");
+        }
+
+        let (label, tooltip) = if is_scratchpad {
+            (scratchpad_actions::SAVE_COPY_LABEL, None)
+        } else if !has_path {
+            (SAVE_AS_LABEL, None)
+        } else if has_baseline {
+            let tooltip = (!diff_active).then_some("Compare with baseline");
+            (REVIEW_LABEL, tooltip)
+        } else {
+            (
+                CREATE_LABEL,
+                Some("Save current text as a baseline for later comparison"),
+            )
+        };
+
+        self.diff_button.set_tooltip_text(tooltip);
+
+        if !self.flash.is_active() {
+            self.diff_button.set_label(label);
+        }
+
+        self.update_file_actions();
+    }
+
+    fn record_user_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        self.note_edit_for(tab);
+        tab.flags.dirty.set(self.dirty_after_edit_for(tab));
+        self.update_title_for(tab);
+        self.enable_review_on_edit_for(tab);
+        if tab.scratchpad.get().is_some() {
+            self.schedule_scratchpad_save(tab);
+        }
+    }
+
+    fn enable_review_on_edit_for(&self, tab: &DocumentTab) {
+        if !tab.diff_active() && tab.baseline.borrow().key.is_some() {
+            tab.set_baseline_differs(true);
+            if self.is_active_tab(tab) {
+                self.diff_button.set_sensitive(true);
+            }
+        }
+    }
+
+    pub(super) fn invalidate_all_baseline_caches(&self) {
+        for tab in self.tabs.borrow().iter() {
+            tab.invalidate_baseline_cache();
+            tab.refresh_baseline_differs(&self.store);
+        }
+        self.refresh_explorer_diffs();
+    }
+
+    fn update_title_for(&self, tab: &DocumentTab) {
+        tab.update_tab_page();
+        self.sort_tabs_if_enabled();
+        if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
+            self.set_tab_widget_tooltip_enabled(tab, false);
+        }
+        if !self.is_active_tab(tab) {
+            return;
+        }
+        self.sync_markdown_action();
+        self.update_file_actions();
+        let path = tab.doc.borrow().path().map(Path::to_path_buf);
+        let name = tab.display_name();
+        let is_scratchpad = tab.scratchpad.get().is_some();
+        let is_dirty = tab.flags.dirty.get();
+        let is_ro = tab.flags.read_only.get();
+        if is_dirty {
+            self.window.add_css_class(theme::DIRTY_CLASS);
+        } else {
+            self.window.remove_css_class(theme::DIRTY_CLASS);
+        }
+        let marker = title_marker(is_dirty, is_scratchpad);
+        self.title_label
+            .set_markup(&title_markup(&name, marker, is_ro));
+        if let Some(parent) = path.as_deref().and_then(Path::parent) {
+            let dir = menus::display_directory(parent, &glib::home_dir());
+            self.subtitle_label.set_text(&dir);
+            self.subtitle_label.set_visible(true);
+        } else {
+            self.subtitle_label.set_text("");
+            self.subtitle_label.set_visible(false);
+        }
+        self.update_title_tooltip();
+        self.window
+            .set_title(Some(&title_text(&name, marker, is_ro)));
+        self.explorer.set_active_file(path.as_deref());
+
+        let has_path = path.is_some();
+        for name in ["copy-file-name", "copy-full-path"] {
+            self.set_action_enabled(name, has_path);
+        }
+    }
+
+    pub(super) fn lookup_simple_action(&self, name: &str) -> Option<gio::SimpleAction> {
+        self.window
+            .lookup_action(name)
+            .and_then(|action| action.downcast::<gio::SimpleAction>().ok())
+    }
+
+    pub(super) fn set_action_enabled(&self, name: &str, enabled: bool) {
+        if let Some(action) = self.lookup_simple_action(name) {
+            action.set_enabled(enabled);
+        }
+    }
+
+    fn update_title_tooltip(&self) {
+        let tooltip = if self.title_popover.is_visible() {
+            None
+        } else {
+            self.try_active_tab().and_then(|tab| {
+                tab.doc
+                    .borrow()
+                    .path()
+                    .map(|path| path.display().to_string())
+            })
+        };
+        self.title_label.set_tooltip_text(tooltip.as_deref());
+        self.subtitle_label.set_tooltip_text(tooltip.as_deref());
+    }
+
+    fn dirty_after_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) -> bool {
+        if tab.doc.borrow().path().is_none() && tab.scratchpad.get().is_none() {
+            return tab.editor_buffer.char_count() > 0;
+        }
+        self.schedule_dirty_check_for(tab);
+        true
+    }
+
+    fn schedule_dirty_check_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.flags.dirty_check_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        glib::idle_add_local_once(move || {
+            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                return;
+            };
+            tab.flags.dirty_check_pending.set(false);
+            this.settle_dirty_for(&tab);
+        });
+    }
+
+    fn settle_dirty_for(&self, tab: &DocumentTab) {
+        let (dirty, differs) = {
+            let doc = tab.doc.borrow();
+            if doc.path().is_none() && tab.scratchpad.get().is_none() {
+                return;
+            }
+            tab.status_state.measure(
+                || tab.buffer_text(),
+                |text, _| {
+                    (
+                        tab.editor_buffer.char_count() as usize != doc.saved_chars()
+                            || doc.differs_from(text),
+                        tab.baseline_differs_from(text),
+                    )
+                },
+            )
+        };
+        if tab.flags.dirty.replace(dirty) != dirty {
+            self.update_title_for(tab);
+        }
+        if tab.set_baseline_differs(differs) && self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
+    }
+
+    pub(super) fn open_run_script_dialog(
+        self: &Rc<Self>,
+        initial_preset: Option<(PathBuf, String)>,
+    ) {
+        let current_file = self.active_tab().doc.borrow().path().map(Path::to_path_buf);
+        let sidebar_root = self.explorer.root_folder();
+        let weak_docs = Rc::downgrade(self);
+        let weak_script = Rc::downgrade(self);
+        let weak_out = Rc::downgrade(self);
+        let weak_pins = Rc::downgrade(self);
+        crate::ui::run_script_dialog::present_with_preset(
+            &self.window,
+            current_file,
+            sidebar_root,
+            initial_preset,
+            move || {
+                if let Some(this) = weak_docs.upgrade() {
+                    this.open_reference_tab("scripts.md", include_str!("../../docs/scripts.md"));
+                }
+            },
+            move |path| {
+                if let Some(this) = weak_script.upgrade() {
+                    this.open_path_in_tab(path, false);
+                }
+            },
+            move |document, output| {
+                if let Some(this) = weak_out.upgrade() {
+                    match document {
+                        Some(document) => this.open_script_output_tab(document, output),
+                        None => this.complete_no_document_script(output),
+                    }
+                }
+            },
+            move || {
+                if let Some(this) = weak_pins.upgrade() {
+                    this.refresh_pinned_scripts();
+                }
+            },
+        );
+    }
+
+    fn pinned_script_presets(&self) -> Vec<(PathBuf, String)> {
+        if !self.persist_settings {
+            return Vec::new();
+        }
+        crate::core::script_state::ScriptStateStore::default()
+            .load()
+            .pinned_presets()
+            .into_iter()
+            .filter(|(path, _)| path.is_file())
+            .collect()
+    }
+
+    fn refresh_pinned_scripts(&self) {
+        let running = !self.running_pinned_scripts.borrow().is_empty();
+        let visible = running || !self.pinned_script_presets().is_empty();
+        for tab in self.tabs.borrow().iter() {
+            tab.status.set_pinned_scripts_visible(visible);
+            tab.status.set_pinned_scripts_running(running);
+        }
+    }
+
+    fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
+        let running = !self.running_pinned_scripts.borrow().is_empty();
+        let visible = running || !self.pinned_script_presets().is_empty();
+        tab.status.set_pinned_scripts_visible(visible);
+        tab.status.set_pinned_scripts_running(running);
+    }
+
+    fn sync_pinned_row(&self, key: &(PathBuf, String)) {
+        let rows = self.pinned_popover_rows.borrow();
+        let Some(row) = rows.get(key) else {
+            return;
+        };
+        let runs = self.running_pinned_scripts.borrow();
+        let state = match runs.get(key) {
+            Some(run) if run.cancelling_since.is_some() => "cancelling",
+            Some(_) => "running",
+            None => "idle",
+        };
+        row.status.set_visible_child_name(state);
+        let cancelling = state == "cancelling";
+        if cancelling {
+            row.row_btn.add_css_class("based-script-cancelling");
+        } else {
+            row.row_btn.remove_css_class("based-script-cancelling");
+        }
+        row.row_btn.set_sensitive(!cancelling);
+    }
+
+    fn finish_pinned_script(self: &Rc<Self>, key: &(PathBuf, String), preview: bool) {
+        // The worker has already finished. Only hold the visual state for
+        // inspection when explicitly previewing it.
+        if preview
+            && let Some(since) = self
+                .running_pinned_scripts
+                .borrow()
+                .get(key)
+                .and_then(|run| run.cancelling_since)
+        {
+            let remaining = Duration::from_secs(2).saturating_sub(since.elapsed());
+            if !remaining.is_zero() {
+                let weak = Rc::downgrade(self);
+                let key = key.clone();
+                glib::timeout_add_local_once(remaining, move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.finish_pinned_script(&key, false);
+                    }
+                });
+                return;
+            }
+        }
+        self.running_pinned_scripts.borrow_mut().remove(key);
+        self.sync_pinned_row(key);
+        self.refresh_pinned_scripts();
+    }
+
+    fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
+        let mut entries = self.pinned_script_presets();
+        for running_key in self.running_pinned_scripts.borrow().keys() {
+            if !entries.contains(running_key) {
+                entries.push(running_key.clone());
+            }
+        }
+        if entries.is_empty() {
+            self.refresh_pinned_scripts();
+            return;
+        }
+
+        self.pinned_popover_rows.borrow_mut().clear();
+
+        button.set_tooltip_text(None);
+        let popover = gtk::Popover::new();
+        popover.add_css_class("based-trim-popover");
+        popover.add_css_class("based-pinned-popover");
+        popover.set_parent(button);
+        popover.set_autohide(true);
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        content.set_margin_start(6);
+        content.set_margin_end(6);
+        let pinned_header = crate::ui::popover_header_label("Run Script");
+        pinned_header.set_margin_bottom(2);
+        content.append(&pinned_header);
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let mut filterable_rows: Vec<(gtk::Button, String, String)> =
+            Vec::with_capacity(entries.len());
+
+        for (script_path, preset_name) in entries {
+            let key = (script_path.clone(), preset_name.clone());
+            let script_name = crate::core::scripts::inspect_script(&script_path).display_name();
+
+            let row_btn = gtk::Button::new();
+            row_btn.add_css_class("flat");
+            row_btn.set_hexpand(true);
+            row_btn.set_halign(gtk::Align::Fill);
+
+            let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let preset_label = gtk::Label::new(Some(&preset_name));
+            preset_label.set_xalign(0.0);
+            preset_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            preset_label.set_max_width_chars(36);
+            let attrs = gtk::pango::AttrList::new();
+            attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+            preset_label.set_attributes(Some(&attrs));
+            labels.append(&preset_label);
+
+            let status = pinned_script_status(&script_name);
+            labels.append(&status);
+
+            row_btn.set_child(Some(&labels));
+
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                row_btn.connect_clicked(move |_| {
+                    let Some(this) = weak.upgrade() else {
+                        return;
+                    };
+                    let key = (path.clone(), preset.clone());
+                    let cancelled = {
+                        let mut runs = this.running_pinned_scripts.borrow_mut();
+                        if let Some(run) = runs.get_mut(&key) {
+                            if run.cancelling_since.is_none() {
+                                run.cancelling_since = Some(Instant::now());
+                                run.cancel.cancel();
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if cancelled {
+                        this.sync_pinned_row(&key);
+                        return;
+                    }
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
+                    let sidebar_root = this.explorer.root_folder();
+                    let weak_toast = Rc::downgrade(&this);
+                    let weak_start = Rc::downgrade(&this);
+                    let weak_finish = Rc::downgrade(&this);
+                    let weak_out = Rc::downgrade(&this);
+                    let key_start = key.clone();
+                    let key_finish = key;
+                    crate::ui::run_script_dialog::run_pinned_preset(
+                        &this.window,
+                        path.clone(),
+                        preset.clone(),
+                        current_file,
+                        sidebar_root,
+                        move |kind, msg| {
+                            if let Some(this) = weak_toast.upgrade() {
+                                this.toast(kind, msg);
+                            }
+                        },
+                        move |cancel| {
+                            if let Some(this) = weak_start.upgrade() {
+                                this.running_pinned_scripts.borrow_mut().insert(
+                                    key_start.clone(),
+                                    PinnedScriptRun {
+                                        cancel,
+                                        cancelling_since: None,
+                                    },
+                                );
+                                this.sync_pinned_row(&key_start);
+                                this.refresh_pinned_scripts();
+                            }
+                        },
+                        move || {
+                            if let Some(this) = weak_finish.upgrade() {
+                                let preview = std::env::var_os("BASED_PREVIEW_SCRIPT_CANCELLING")
+                                    .is_some_and(|value| value == "1");
+                                this.finish_pinned_script(&key_finish, preview);
+                            }
+                        },
+                        move |document, output| {
+                            if let Some(this) = weak_out.upgrade() {
+                                match document {
+                                    Some(document) => this.open_script_output_tab(document, output),
+                                    None => this.complete_no_document_script(output),
+                                }
+                            }
+                        },
+                    );
+                });
+            }
+
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let path = script_path.clone();
+                let preset = preset_name.clone();
+                let right_click = gtk::GestureClick::new();
+                right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+                right_click.connect_released(move |gesture, _, _, _| {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
+                    }
+                });
+                row_btn.add_controller(right_click);
+            }
+
+            filterable_rows.push((
+                row_btn.clone(),
+                preset_name.to_lowercase(),
+                script_name.to_lowercase(),
+            ));
+
+            self.pinned_popover_rows.borrow_mut().insert(
+                key.clone(),
+                PinnedRowWidgets {
+                    row_btn: row_btn.clone(),
+                    status,
+                },
+            );
+            self.sync_pinned_row(&key);
+
+            content.append(&row_btn);
+        }
+
+        let empty_label = gtk::Label::new(Some("No matching scripts"));
+        empty_label.add_css_class("dim-label");
+        empty_label.add_css_class("caption");
+        empty_label.set_margin_top(6);
+        empty_label.set_margin_bottom(6);
+        empty_label.set_visible(false);
+        content.append(&empty_label);
+
+        let filter_entry = gtk::Entry::new();
+        filter_entry.set_placeholder_text(Some("Filter"));
+        filter_entry.set_margin_top(4);
+        content.append(&filter_entry);
+
+        let filterable_rows = Rc::new(filterable_rows);
+        let min_width_floor = Rc::new(Cell::new(0));
+        {
+            let rows = filterable_rows.clone();
+            let empty = empty_label.clone();
+            let content = content.clone();
+            let min_width_floor = min_width_floor.clone();
+            filter_entry.connect_changed(move |entry| {
+                crate::ui::ratchet_min_width(&content, &min_width_floor);
+                let query = entry.text().trim().to_lowercase();
+                let mut any_visible = false;
+                for (btn, preset_lower, script_lower) in rows.iter() {
+                    let visible = query.is_empty()
+                        || preset_lower.contains(&query)
+                        || script_lower.contains(&query);
+                    btn.set_visible(visible);
+                    if visible {
+                        any_visible = true;
+                    }
+                }
+                empty.set_visible(!any_visible);
+            });
+        }
+        {
+            let rows = filterable_rows;
+            filter_entry.connect_activate(move |_| {
+                if let Some((btn, _, _)) = rows.iter().find(|(btn, _, _)| btn.is_visible()) {
+                    btn.emit_clicked();
+                }
+            });
+        }
+        {
+            let entry_weak = filter_entry.downgrade();
+            let pop_weak = popover.downgrade();
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    if let Some(entry) = entry_weak.upgrade()
+                        && !entry.text().is_empty()
+                    {
+                        entry.set_text("");
+                        return glib::Propagation::Stop;
+                    }
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                        return glib::Propagation::Stop;
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            filter_entry.add_controller(keys);
+        }
+
+        crate::ui::clear_initial_popover_prelight(&content);
+        popover.set_child(Some(&content));
+        Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
+        let btn_weak = button.downgrade();
+        let weak = Rc::downgrade(self);
+        popover.connect_closed(move |pop| {
+            let running = if let Some(this) = weak.upgrade() {
+                this.pinned_popover_rows.borrow_mut().clear();
+                !this.running_pinned_scripts.borrow().is_empty()
+            } else {
+                false
+            };
+            if let Some(btn) = btn_weak.upgrade() {
+                btn.set_tooltip_text(Some(if running {
+                    "Script running"
+                } else {
+                    "Run script"
+                }));
+            }
+            let pop_weak = pop.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.unparent();
+                }
+            });
+        });
+        popover.popup();
+        let entry_weak = filter_entry.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(entry) = entry_weak.upgrade() {
+                crate::ui::focus_popover_menu_item(&entry);
+            }
+        });
+    }
+
+    fn toast(&self, kind: ToastKind, message: &str) {
+        let toast = toast::new(kind, message);
+        toast.set_timeout(4);
+        #[cfg(test)]
+        self.last_toast.replace(Some(toast.clone()));
+        self.toast_overlay.add_toast(toast);
+    }
+
+    fn show_error(&self, heading: &str, body: &str) {
+        dialogs::ask(
+            &self.window,
+            heading,
+            body,
+            &[Response::new("close", "Close")],
+            "close",
+            "close",
+            |_| {},
+        );
+    }
+
+    fn current_document(&self) -> Option<CurrentDocument> {
+        let tab = self.try_active_tab()?;
+        if let Some(pad) = tab.scratchpad.get() {
+            return Some(CurrentDocument::Scratchpad(pad));
+        }
+        if let Some(path) = tab.canonical_path() {
+            return Some(CurrentDocument::File(LinkTarget {
+                path,
+                text: tab.current_text(),
+                dirty: tab.flags.dirty.get(),
+                diff_active: tab.diff_active() || tab.has_accepted_diff(),
+            }));
+        }
+        Some(CurrentDocument::Untitled(tab.display_name()))
+    }
+
+    fn load_script_output_into(
+        &self,
+        tab: &DocumentTab,
+        document: ScriptDocument,
+        output: ScriptOutput,
+    ) {
+        let large = document.text.len() as u64 > LARGE_FILE_WARNING_BYTES;
+        tab.doc
+            .borrow_mut()
+            .set_line_ending(detect_line_ending(&document.text));
+        *tab.untitled_name.borrow_mut() = Some(document.title);
+        self.clear_edit_for(tab);
+        tab.set_editor_text(&document.text);
+        // Stderr documents are diagnostics, not authored output: open them
+        // read-only and clean so closing never prompts over text the user
+        // could not edit. Save As still keeps a copy, and Read Only can be
+        // toggled off from the status bar to edit.
+        tab.flags
+            .dirty
+            .set(!document.from_stderr && !document.text.is_empty());
+        self.set_read_only_for(tab, document.from_stderr);
+        tab.reset_cursor_to_top();
+        tab.search_bar.set_search_mode(false);
+        self.update_title_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_diff_button();
+        }
+        self.update_status_for(tab);
+        tab.editor_view.grab_focus();
+        if document.from_stderr {
+            // The document is the stderr itself; a generic toast explains why
+            // it opened without repeating its first line.
+            self.toast(ToastKind::Info, "The script wrote to standard error");
+        } else if large {
+            self.toast(
+                ToastKind::Warning,
+                "Large output (>1 MiB): Diff Mode may be slow",
+            );
+        } else if let Some(summary) = scripts::stderr_toast_summary(&output.stderr) {
+            self.toast(ToastKind::Info, &summary);
+        }
+    }
+
+    pub(super) fn short_editor_selection(&self) -> Option<String> {
+        let tab = self.try_active_tab()?;
+        if tab.diff_active() {
+            return None;
+        }
+        let (start, end) = tab.editor_buffer.selection_bounds()?;
+        let text = tab.editor_buffer.text(&start, &end, false);
+        let s = text.as_str();
+        if s.is_empty() || s.contains(['\n', '\r', '\u{2029}']) || s.chars().count() > 256 {
+            return None;
+        }
+        Some(s.to_string())
+    }
+
+    fn current_match_range(
+        tab: &DocumentTab,
+        line: usize,
+        column: usize,
+        query: &MatchQuery,
+    ) -> Option<(gtk::TextIter, gtk::TextIter)> {
+        let line_idx = i32::try_from(line.checked_sub(1)?).ok()?;
+        let buffer = &tab.editor_buffer;
+        if line_idx >= buffer.line_count() {
+            return None;
+        }
+        let start = buffer.iter_at_line(line_idx)?;
+        let mut end = start;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let line_text = buffer.text(&start, &end, false);
+        let end_column = query.match_end_at(&line_text, column)?;
+        Some((
+            buffer.iter_at_line_offset(line_idx, column as i32)?,
+            buffer.iter_at_line_offset(line_idx, end_column as i32)?,
+        ))
+    }
+
+    fn finish_search_jump_for(&self, tab: &DocumentTab, jump: SearchJump) -> bool {
+        let Some((start, end)) =
+            Self::current_match_range(tab, jump.line, jump.column, &jump.query)
+        else {
+            (jump.on_stale)();
+            self.toast(ToastKind::Warning, "Aborted stale search");
+            return false;
+        };
+        tab.editor_buffer.select_range(&end, &start);
+        let mark = tab.editor_buffer.get_insert();
+        tab.editor_view.scroll_to_mark(&mark, 0.2, true, 0.0, 0.35);
+        let view = tab.editor_view.downgrade();
+        let buffer = tab.editor_buffer.downgrade();
+        glib::idle_add_local_once(move || {
+            if let (Some(view), Some(buffer)) = (view.upgrade(), buffer.upgrade()) {
+                let mark = buffer.get_insert();
+                view.scroll_to_mark(&mark, 0.2, true, 0.0, 0.35);
+            }
+        });
+        true
+    }
+
+    /// Open a Find in Files match: focus the existing tab or open a new tab,
+    /// then jump to the match when the target editor is available.
+    pub(super) fn open_search_match(self: &Rc<Self>, path: &Path, jump: SearchJump) -> bool {
+        if let Ok(canonical) = path.canonicalize()
+            && let Some(target) = self.tab_for_canonical_path(&canonical)
+        {
+            self.tab_view.set_selected_page(target.page());
+            self.window.present();
+            if target.doc.borrow().path() != Some(canonical.as_path()) {
+                return false;
+            }
+            if target.diff_active() {
+                self.toast(
+                    ToastKind::Info,
+                    "Leave Diff Mode to jump to the search match",
+                );
+                return false;
+            }
+            let jumped = self.finish_search_jump_for(&target, jump);
+            if jumped {
+                target.editor_view.grab_focus();
+            }
+            return jumped;
+        }
+        self.open_path_in_tab_then(path, false, move |this, tab| {
+            this.finish_search_jump_for(tab, jump);
+        });
+        false
+    }
+
+    /// Open a clean read-only tab displaying built-in reference documentation,
+    /// focusing the existing tab if the same reference document is already open.
+    pub(super) fn open_reference_tab(self: &Rc<Self>, title: &str, text: &str) {
+        let existing = self.tabs.borrow().iter().find_map(|tab| {
+            let matches = tab.doc.borrow().path().is_none()
+                && tab.untitled_name.borrow().as_deref() == Some(title)
+                && tab.flags.read_only.get()
+                && !tab.flags.dirty.get();
+            matches.then(|| tab.clone())
+        });
+        if let Some(tab) = existing {
+            self.tab_view.set_selected_page(tab.page());
+            self.window.present();
+            if tab.markdown_active()
+                && let Some(md) = tab.markdown_page()
+            {
+                md.view.grab_focus();
+            } else {
+                tab.editor_view.grab_focus();
+            }
+            return;
+        }
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
+            _ => (
+                self.create_tab_with_key(|id| TabSortKey::for_name(title, id)),
+                true,
+            ),
+        };
+        tab.doc
+            .borrow_mut()
+            .set_line_ending(detect_line_ending(text));
+        *tab.untitled_name.borrow_mut() = Some(title.to_string());
+        self.clear_edit_for(&tab);
+        tab.set_editor_text(text);
+        tab.flags.dirty.set(false);
+        self.set_read_only_for(&tab, true);
+        tab.reset_cursor_to_top();
+        self.update_title_for(&tab);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
+        self.update_diff_button();
+        self.update_status_for(&tab);
+        self.window.present();
+        if tab.is_markdown() {
+            self.enter_markdown_preview_for(&tab);
+        } else {
+            self.sync_markdown_action();
+            self.update_file_actions();
+            tab.editor_view.grab_focus();
+        }
+    }
+
+    /// Finish a script that opens no document (`output = none`, or
+    /// `none-unless-stderr` with no stderr content): only a stderr summary
+    /// is toasted, as for document output.
+    pub(super) fn complete_no_document_script(&self, output: ScriptOutput) {
+        if let Some(summary) = scripts::stderr_toast_summary(&output.stderr) {
+            self.toast(ToastKind::Info, &summary);
+        }
+    }
+
+    /// Show a script's resolved document (stdout, or stderr for
+    /// `none-unless-stderr` scripts): reuse the active tab if it is empty
+    /// and untitled, otherwise open a new tab.
+    pub(super) fn open_script_output_tab(
+        self: &Rc<Self>,
+        document: ScriptDocument,
+        output: ScriptOutput,
+    ) {
+        let (tab, is_new) = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => (tab, false),
+            _ => (
+                self.create_tab_with_key(|id| TabSortKey::for_name(&document.title, id)),
+                true,
+            ),
+        };
+        self.load_script_output_into(&tab, document, output);
+        if is_new {
+            self.tab_view.set_selected_page(tab.page());
+        }
+        self.window.present();
+    }
+    #[cfg(test)]
+    fn open_path(self: &Rc<Self>, path: &Path) {
+        self.open_path_in_tab(path, true);
+    }
+
+    #[cfg(test)]
+    fn persist(&self, path: Option<&Path>) -> Result<(), String> {
+        let destination = path
+            .map(crate::core::fsutil::SaveTarget::observe)
+            .transpose()
+            .map_err(|err| err.to_string())?;
+        self.persist_for(&self.active_tab(), destination.as_ref())
+    }
+
+    #[cfg(test)]
+    fn save_then(self: &Rc<Self>, then: Option<crate::core::pending::PendingAction>) {
+        let tab = self.active_tab();
+        self.save_then_for(&tab, then);
+    }
+
+    #[cfg(test)]
+    fn save_as_path(
+        self: &Rc<Self>,
+        path: &Path,
+        then: Option<crate::core::pending::PendingAction>,
+    ) {
+        let tab = self.active_tab();
+        self.save_as_path_for(&tab, path, then);
+    }
+
+    #[cfg(test)]
+    fn rename_file(&self, input: &str) {
+        self.rename_file_for(&self.active_tab(), input);
+    }
+
+    #[cfg(test)]
+    fn create_baseline(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        self.create_baseline_for(&tab);
+    }
+
+    #[cfg(test)]
+    fn accept_focused(&self) {
+        self.accept_focused_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn undo_accept(&self) {
+        self.undo_accept_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn exit_diff(self: &Rc<Self>) {
+        let tab = self.active_tab();
+        self.exit_diff_for(&tab);
+    }
+
+    #[cfg(test)]
+    fn focus_relative(&self, dir: i32) {
+        self.focus_relative_for(&self.active_tab(), dir);
+    }
+
+    #[cfg(test)]
+    fn update_status(&self) {
+        self.update_status_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn diff_active(&self) -> bool {
+        self.active_tab().diff_active()
+    }
+
+    #[cfg(test)]
+    fn current_text(&self) -> String {
+        self.active_tab().current_text()
+    }
+
+    #[cfg(test)]
+    fn set_read_only(&self, read_only: bool) {
+        self.set_read_only_for(&self.active_tab(), read_only);
+    }
+
+    #[cfg(test)]
+    fn check_external(self: &Rc<Self>, after: ExternalCheck) {
+        let tab = self.active_tab();
+        self.check_external_for(&tab, after);
+    }
+
+    #[cfg(test)]
+    fn has_accepted_diff(&self) -> bool {
+        self.active_tab().has_accepted_diff()
+    }
+
+    #[cfg(test)]
+    fn selection_offsets(&self) -> Option<(usize, usize)> {
+        self.active_tab().selection_offsets()
+    }
+
+    #[cfg(test)]
+    fn edit_mode(&self) -> crate::ui::status_bar::EditMode {
+        self.active_tab().edit_mode()
+    }
+
+    #[cfg(test)]
+    fn copy_baseline_from(&self, previous: &Path) {
+        self.copy_baseline_from_for(&self.active_tab(), previous);
+    }
+
+    #[cfg(test)]
+    fn update_last_edit(&self) {
+        self.update_last_edit_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn settle_dirty(&self) {
+        self.settle_dirty_for(&self.active_tab());
+    }
+
+    #[cfg(test)]
+    fn set_editor_text(&self, text: &str) {
+        self.active_tab().set_editor_text(text);
+    }
+
+    #[cfg(test)]
+    fn ensure_diff_for_test(self: &Rc<Self>) -> Rc<crate::ui::diff_page::DiffPage> {
+        let tab = self.active_tab();
+        self.ensure_diff_page(&tab)
+    }
+
+    #[cfg(test)]
+    fn diff(&self) -> Rc<crate::ui::diff_page::DiffPage> {
+        self.active_tab()
+            .diff_page()
+            .expect("DiffPage is lazily created on Diff Mode entry")
+    }
+}
+
+/// Find the internal `AdwTab` widget in `tab_bar` corresponding to `page`.
+fn find_tab_widget(root: &gtk::Widget, page: &adw::TabPage) -> Option<gtk::Widget> {
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        if widget.css_name() == "tab"
+            && widget.find_property("page").is_some()
+            && widget.property::<Option<adw::TabPage>>("page").as_ref() == Some(page)
+        {
+            return Some(widget);
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+    None
+}
+
+/// Return `true` when `(x, y)` inside `tab_view` lies over a document content
+/// view (editor, Markdown Preview, or Diff Mode pane) rather than a search bar,
+/// status bar, or Diff Mode toolbar/header.
+fn view_point_in_content(tab_view: &adw::TabView, x: f64, y: f64) -> bool {
+    let mut current = tab_view.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = current {
+        if widget.is::<sourceview5::View>() {
+            return true;
+        }
+        if widget == *tab_view {
+            break;
+        }
+        current = widget.parent();
+    }
+    false
+}
+
+/// Resolve the `adw::TabPage` at `(x, y)` inside `tab_bar`, returning `None`
+/// when the pointer is over a button (such as a tab's close button or scroll
+/// button) or outside any tab header.
+fn tab_page_at(tab_bar: &adw::TabBar, x: f64, y: f64) -> Option<adw::TabPage> {
+    let mut current = tab_bar.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = current {
+        if widget.is::<gtk::Button>() {
+            return None;
+        }
+        if widget.css_name() == "tab" {
+            if widget.find_property("page").is_some() {
+                return widget.property::<Option<adw::TabPage>>("page");
+            }
+            return None;
+        }
+        if widget == *tab_bar {
+            break;
+        }
+        current = widget.parent();
+    }
+    None
+}
+
+fn connect_button<F>(button: &gtk::Button, this: &Rc<AppWindow>, action: F)
+where
+    F: Fn(&Rc<AppWindow>) + 'static,
+{
+    button.connect_clicked(weak_handler!(this, |_| {
+        action(&this);
+    }));
+}
+
+fn add_action<F>(window: &adw::ApplicationWindow, this: &Rc<AppWindow>, name: &str, handler: F)
+where
+    F: Fn(&Rc<AppWindow>) + 'static,
+{
+    let action = gio::SimpleAction::new(name, None);
+    action.connect_activate(weak_handler!(this, |_, _| {
+        handler(&this);
+    }));
+    window.add_action(&action);
+}
+
+fn add_string_action<F>(
+    window: &adw::ApplicationWindow,
+    this: &Rc<AppWindow>,
+    name: &str,
+    handler: F,
+) where
+    F: Fn(&Rc<AppWindow>, &str) + 'static,
+{
+    let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+    let weak = Rc::downgrade(this);
+    action.connect_activate(move |_, parameter| {
+        let Some(this) = weak.upgrade() else {
+            return;
+        };
+        let Some(value) = parameter.and_then(|parameter| parameter.str()) else {
+            return;
+        };
+        handler(&this, value);
+    });
+    window.add_action(&action);
+}
+
+/// Return the singleton window, creating it if it does not exist yet.
+fn ensure_window(app: &adw::Application, explicit_folder: bool) -> Rc<AppWindow> {
+    if let Some(existing) = WINDOW.with_borrow(Clone::clone) {
+        return existing;
+    }
+    let data_dir = crate::core::fsutil::data_home().join("based");
+    let window = AppWindow::with_parts(
+        app,
+        BaselineStore::default(),
+        TrashStore::default(),
+        true,
+        RecentDocuments::default(),
+        data_dir.join("scratchpads"),
+        Some(data_dir),
+    );
+    window.restore_session(explicit_folder);
+    window
+}
+
+/// Present the existing window, or create it with one empty untitled tab.
+pub fn activate_window(app: &adw::Application) {
+    let window = ensure_window(app, false);
+    window.window.present();
+    window.restore_content_focus();
+}
+
+/// Ensure the single window exists, open each command-line path (directories
+/// in the Explorer panel, files in tabs), and then present the window so it
+/// does not briefly appear empty first.
+pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
+    let window = ensure_window(app, paths.iter().any(|path| path.is_dir()));
+    for path in paths {
+        if path.is_dir() {
+            window.set_explorer_folder(path);
+        } else {
+            window.open_path_in_tab(path, false);
+        }
+    }
+    window.window.present();
+    window.restore_content_focus();
+}
+
+/// Capture the live in-memory text of every dirty file-backed tab in the
+/// singleton window, keyed by canonical path, so Find in Files searches unsaved
+/// edits instead of stale on-disk content.
+pub(super) fn dirty_open_buffers() -> std::collections::HashMap<PathBuf, String> {
+    let mut map = std::collections::HashMap::new();
+    WINDOW.with_borrow(|slot| {
+        if let Some(window) = slot {
+            for tab in window.tabs.borrow().iter() {
+                if tab.flags.dirty.get()
+                    && let Some(path) = tab.doc.borrow().path()
+                {
+                    map.insert(path.to_path_buf(), tab.current_text());
+                }
+            }
+        }
+    });
+    map
+}

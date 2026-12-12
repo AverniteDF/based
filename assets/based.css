@@ -1,0 +1,697 @@
+/* based application stylesheet, installed by theme::install_css.
+   Words in double braces are placeholders filled in by theme::stylesheet. */
+
+textview.{{content_class}},
+.{{preview_font_class}} {
+    font-family: {{font_family}};
+    font-size: {{font_size}}pt;
+}
+
+textview.{{content_class}} border gutter {
+    {{gutter_fallback}}
+}
+
+/* A path typed into the Open menu that cannot be read. */
+entry.based-open-location-error:focus-within {
+    outline-color: #e01b24;
+}
+
+/* A Run Script dir/file field marked invalid on focus-out: unlike the
+   transient error flash above, this ring also shows while unfocused. */
+entry.based-invalid-path {
+    outline: 2px solid #e01b24;
+    outline-offset: -2px;
+}
+
+.search-match-count {
+    font-size: 0.9em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Add to the theme's indicator spacing without changing unlabeled checks. */
+checkbutton.based-labeled-check:dir(ltr) > label {
+    margin-left: 4px;
+}
+
+checkbutton.based-labeled-check:dir(rtl) > label {
+    margin-right: 4px;
+}
+
+searchentry.based-search-no-match:focus-within {
+    outline-color: #e01b24;
+}
+
+/* The custom diff renderer supplies its own opaque markup colours. An opaque
+   inherited colour stops the gutter's translucent fallback colour from dimming
+   those colours a second time. */
+.based-diff-line-number {
+    color: #ffffff;
+}
+
+.diff-toolbar {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+}
+
+.diff-toolbar button {
+    min-height: 28px;
+}
+
+.status-bar {
+    padding: 3px 10px;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+}
+
+.status-bar label {
+    font-size: 0.95em;
+}
+
+/* NOTE: this also matches separators inside popovers anchored in the
+   status bar (their CSS ancestor chain includes `.status-bar`), and
+   several popovers' spacing relies on these 2px margins (the diffs,
+   pinned-scripts, and orphaned-presets header gaps, and Search/Trash
+   section separators). Scope this to direct children only with
+   re-measurement of those popovers. */
+.status-bar separator {
+    margin: 2px 0;
+}
+
+.status-bar button.status-bar-button {
+    min-height: 0;
+    min-width: 0;
+    padding: 0 4px;
+}
+
+.status-bar button.status-bar-button image {
+    -gtk-icon-size: 14px;
+}
+
+/* Keep the warning readable without making the cancelling row actionable. */
+button.based-script-cancelling:disabled,
+button.based-script-cancelling label.warning:disabled {
+    filter: none;
+}
+
+.status-bar button.diffs-clean-button:hover,
+.status-bar button.diffs-clean-button:active,
+.status-bar button.orphan-presets-button:hover,
+.status-bar button.orphan-presets-button:active {
+    background: transparent;
+}
+
+.status-bar .diffs-delta.diffs-clean {
+    color: #2ec27e;
+}
+
+.status-bar .diffs-delta.diffs-dirty,
+.status-bar .orphan-preset-icon {
+    color: #f5c211;
+}
+
+/* Outline the only item (Read Only), without moving keyboard focus to it. */
+popover.based-read-only-warning button.based-tab-menu-check-row {
+    outline: 2px solid #f5c211;
+    outline-offset: -2px;
+}
+
+/* One keyboard-focus outline everywhere: faint (Adwaita's 50% accent
+   button colour) and snappy (no fade). Plain buttons keep Adwaita's
+   per-variant outline width/offset (suggested-action, OSD, pills), so
+   only their colour is pinned here; model buttons, which Adwaita
+   leaves outline-less, need the full shorthand. The tab-overflow jump
+   list keeps its document-accent colour (button.tab-switcher-button)
+   but snaps like everything else. Buttons, rows (entry rows
+   included), entries, switches, check buttons, and scale sliders all
+   snap — red error and green duplicate rings included. Popover
+   open/close transitions are untouched for now. */
+popover.based-menu-popover modelbutton:focus:not(:hover):not(:active),
+popover.based-menu-popover modelbutton:selected:not(:hover):not(:active) {
+    background-color: transparent;
+}
+
+popover.based-menu-popover modelbutton:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
+    outline-offset: -2px;
+}
+
+button:not(.tab-switcher-button):focus-visible {
+    outline-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
+}
+
+button,
+row,
+entry,
+searchentry,
+spinbutton,
+switch,
+checkbutton,
+scale > trough > slider,
+expander-widget > box > title {
+    transition: none;
+}
+
+popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill {
+    font-size: 0.78em;
+    font-weight: normal;
+    padding: 1px 6px;
+    margin-left: 12px;
+    margin-right: 0;
+    border-radius: 999px;
+    border: 1px solid alpha(currentColor, 0.3);
+    background-color: alpha(currentColor, 0.07);
+    opacity: 0.8;
+}
+
+popover label.based-popover-header {
+    font-size: 0.78em;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 4px 12px 0 12px;
+    color: alpha(@popover_fg_color, 0.6);
+}
+
+/* The status-bar headed menus (EOL Conversion, MODE) are anchored inside
+   `.status-bar`, whose own separator rule (2px margins, application
+   priority) would otherwise shrink the native menu separator's standard
+   6px margins. Pin them back to the standalone menus' spacing. */
+popover.menu.based-status-headed-popover separator {
+    margin-top: 6px;
+    margin-bottom: 6px;
+}
+
+/* The Unsynced baselines popover is anchored in a status bar too, so
+   its separator already gets the bar's 2px top margin (the header gap
+   totals 6px with the header's 4px bottom margin and zero box
+   spacing); pin its bottom margin at the standard 6px for the gap
+   below. The pinned Run Script popover instead uses 2px box spacing,
+   so its bottom margin is widened only to 4px to total the same 6px. */
+popover.explorer-diffs-popover separator {
+    margin-bottom: 6px;
+}
+
+popover.based-pinned-popover separator {
+    margin-bottom: 4px;
+}
+
+/* The tab switcher's separator is internal to its 4px-spaced section box,
+   not a menu section separator, so it drops the menu separator margins
+   to just 2px above and below the line, on top of the box spacing. */
+popover.menu separator.based-tab-switcher-separator {
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+/* Trimmed popovers (headed lists, menu-like action lists, the status-bar
+   whitespace popover, and the Folder Sidebar folder, diffs, item, Search,
+   and Trash popovers) keep their own content margins as the only edge
+   padding, matching standalone menus, instead of stacking the generic
+   popover contents padding underneath. */
+popover.based-trim-popover > contents {
+    padding: 0;
+}
+
+/* Unsynced baselines rows match native menu rows (32px minimum height
+   and 12px horizontal padding, scoped override further below) so this
+   popover lines up with the other status-bar menus; the shared
+   .explorer-diff-item rule stays compact for the breadcrumb, subdir,
+   and other-folder buttons that also use it. The header keeps the
+   usual 12px inset, aligning its text with the rows'. */
+
+.status-bar .baseline-diff {
+    font-size: 0.85em;
+    padding: 0 1px;
+    color: #f5c211;
+}
+
+.status-bar .trailing-dot {
+    font-size: 0.8em;
+    padding: 0 1px;
+}
+
+.status-bar .trailing-dot.trailing-clean {
+    color: #2ec27e;
+}
+
+.status-bar .trailing-dot.trailing-dirty,
+.whitespace-find-glyph.trailing-dirty,
+.script-uninstalled {
+    color: #f5c211;
+}
+
+.status-bar .trailing-dot.trailing-blank,
+.whitespace-find-glyph.trailing-blank,
+.script-not-executable,
+.script-missing-dependency {
+    color: #e01b24;
+}
+
+.whitespace-find-row label,
+.orphan-preset-row label {
+    font-weight: normal;
+}
+
+.script-missing-dependency {
+    min-width: 5px;
+    min-height: 5px;
+    border: 2px solid currentColor;
+    border-radius: 999px;
+}
+
+.diff-pane-divider {
+    border-left: 1px solid alpha(currentColor, 0.2);
+}
+
+tabbar tab:selected,
+tabbar tabbox.single-tab tab:selected,
+button.tab-switcher-current {
+    background: {{dirty_header_bg}};
+}
+
+button.tab-switcher-document.tab-switcher-current {
+    background: alpha({{dirty_header_bg}}, 0.6);
+}
+
+button.tab-switcher-button:focus-visible {
+    outline: 2px solid {{accent}};
+    outline-offset: -2px;
+}
+
+.version-pill {
+    padding: 2px 10px;
+    min-height: 0;
+}
+
+.script-header {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+    padding: 8px 18px;
+}
+
+.script-footer {
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.03);
+    padding: 8px 12px;
+}
+
+/* The pinned-script popover's running-row cancel icon, sized to the caption
+   text beside it (the image also carries `caption`, fixing its em size). */
+image.based-running-cancel-icon {
+    -gtk-icon-size: 1.2em;
+}
+
+/* Sandbox setup the current form would be rejected for: the selector on
+   Read-Only with a filled writable folder, or the writable-folder button
+   when the destination lies outside the allowed folder. Yellow while
+   unfocused; the blue keyboard-focus outline above recolours it whenever
+   the control has keyboard focus. */
+dropdown.based-sandbox-needs-write > button,
+button.based-sandbox-needs-write {
+    outline: 2px solid #f5c211;
+    outline-offset: -2px;
+}
+
+.script-text-frame {
+    border: 1px solid alpha(currentColor, 0.18);
+    border-radius: 6px;
+}
+
+.script-slider-value {
+    font-variant-numeric: tabular-nums;
+}
+
+button.pill.script-warning-pill {
+    padding: 3px 10px;
+    min-height: 0;
+    font-family: monospace;
+    font-weight: normal;
+}
+
+.script-warning-row > flowboxchild {
+    padding: 0;
+}
+
+list.boxed-list > row.script-path-row {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+}
+
+list.boxed-list > row.script-path-row:focus-visible {
+    outline-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
+}
+
+list.boxed-list > row.script-path-row.script-path-duplicate {
+    outline-color: #2ec27e;
+}
+
+.script-path-include-icon {
+    color: #2ec27e;
+}
+
+.script-path-exclude-icon {
+    color: #e01b24;
+}
+
+.script-path-mode-include image {
+    color: #2ec27e;
+}
+
+.script-path-mode-exclude image {
+    color: #e01b24;
+}
+
+image.script-path-status-icon {
+    min-width: 34px;
+}
+
+label.script-path-excluded-label {
+    opacity: 0.78;
+}
+
+label.script-path-tag-pill {
+    font-size: 0.75em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    background-color: transparent;
+    opacity: 0.72;
+}
+
+label.script-path-tag-pill.script-path-tag-unmatched {
+    color: #f5c211;
+    opacity: 1;
+}
+
+list.boxed-list > row.find-result-row:hover {
+    background-color: alpha(currentColor, 0.05);
+}
+
+.explorer-panel {
+    border-right: 1px solid alpha(currentColor, 0.12);
+}
+
+.explorer-top-bar {
+    background-color: var(--headerbar-bg-color);
+    color: var(--headerbar-fg-color);
+    box-shadow: inset 0 -1px color-mix(in srgb, var(--headerbar-border-color) var(--border-opacity), transparent);
+    padding: 0 6px;
+}
+
+.explorer-top-bar:backdrop {
+    background-color: var(--headerbar-backdrop-color);
+    transition: background-color 200ms ease-out;
+}
+
+.explorer-top-bar button {
+    min-height: 28px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.explorer-tree-scroller,
+listview.navigation-sidebar.explorer-tree {
+    background-color: {{explorer_bg}};
+    color: {{document_fg}};
+}
+
+.explorer-breadcrumb-button,
+.explorer-subdir-button,
+.explorer-other-folder-button,
+.explorer-diff-item {
+    font-weight: normal;
+    min-height: 24px;
+    min-width: 0;
+    padding: 2px 6px;
+}
+
+popover.explorer-diffs-popover button.explorer-diff-item {
+    min-height: 32px;
+    padding: 0 12px;
+}
+
+.explorer-other-folder-button.explorer-sync-button {
+    font-weight: bold;
+}
+
+/* Every Browse… button carries the standard button weight, even where the
+   compact folder-button sizing above would otherwise flatten it to normal. */
+button.based-browse-button,
+button.based-browse-button label {
+    font-weight: bold;
+}
+
+.explorer-breadcrumb-current {
+    font-weight: bold;
+    padding: 2px 6px;
+}
+
+.explorer-breadcrumb-sep {
+    padding: 0 1px;
+}
+
+/* Adwaita's navigation-sidebar rows carry a 2px bottom margin, which
+   leaves a dead strip between tree rows where hover does not paint.
+   Drop it so rows sit directly against each other. */
+listview.navigation-sidebar.explorer-tree > row {
+    margin-bottom: 0;
+}
+
+listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
+    outline: 1px solid {{accent}};
+    outline-offset: -1px;
+}
+
+listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:focus-within {
+    outline: 2px solid {{accent}};
+    outline-offset: -2px;
+}
+
+.explorer-cut-row {
+    opacity: 0.45;
+}
+
+.explorer-trashed-row {
+    opacity: 0.5;
+}
+
+.explorer-active-file label {
+    font-weight: bold;
+}
+
+.explorer-trash-header {
+    font-weight: bold;
+    min-height: 22px;
+    min-width: 0;
+    padding: 2px 6px;
+}
+
+.explorer-trash-date {
+    font-variant-numeric: tabular-nums;
+}
+
+button.based-copy-path-button {
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    font-weight: normal;
+}
+
+/* The stock flat-button hover (about 8% foreground alpha) washes out on the
+   raised card background these path buttons sit on, so Baselines paths get a
+   stronger foreground-derived highlight. Run Script keeps the stock hover. */
+button.based-card-path-button:hover {
+    background-color: alpha(currentColor, 0.13);
+}
+
+button.based-card-path-button:active {
+    background-color: alpha(currentColor, 0.19);
+}
+
+.about-app-name {
+    font-size: 2.25em;
+    font-weight: 800;
+}
+
+.based-tab-history-revealer,
+.based-tab-history-nav,
+.based-tab-history-revealer:hover,
+.based-tab-history-nav:hover {
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+
+.based-tab-history-nav button {
+    background-color: color-mix(in srgb, var(--window-bg-color) 92%, currentColor);
+    background-image: none;
+    border: 1px solid alpha(currentColor, 0.18);
+    box-shadow: none;
+    outline: none;
+    min-height: 26px;
+    min-width: 28px;
+    padding: 2px 6px;
+}
+
+.based-tab-history-nav button:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--window-bg-color) 84%, currentColor);
+}
+
+.based-tab-history-nav button:active:not(:disabled) {
+    background-color: color-mix(in srgb, var(--window-bg-color) 76%, currentColor);
+}
+
+.based-tab-history-nav button:disabled {
+    opacity: 1;
+    filter: none;
+}
+
+.based-tab-history-nav button:disabled image {
+    filter: none;
+    opacity: 0.35;
+}
+
+textview.based-markdown-view,
+.based-md-table-cell {
+    font-family: {{font_family}};
+    font-size: {{font_size}}pt;
+}
+
+/* Same minimum height and horizontal padding as native
+   `popover.menu modelbutton` rows, so custom toggle rows line up with
+   neighbouring menu items. */
+button.based-tab-menu-check-row {
+    font-weight: normal;
+    min-height: 32px;
+    padding: 0 12px;
+}
+
+button.based-tab-menu-check-row label {
+    font-weight: normal;
+}
+
+.based-wrap-width-row {
+    min-height: 28px;
+    padding: 2px 6px 2px 12px;
+    border-radius: 6px;
+}
+
+.based-wrap-width-row:hover {
+    background-color: alpha(currentColor, 0.10);
+}
+
+.based-wrap-width-row.based-wrap-width-pressed {
+    background-color: alpha(currentColor, 0.16);
+}
+
+button.based-wrap-width-value {
+    min-height: 24px;
+    padding: 0 8px;
+    font-weight: normal;
+}
+
+.based-md-rule {
+    background-color: alpha(currentColor, 0.18);
+    min-height: {{md_line_px}}px;
+}
+
+.based-md-table-wrap {
+    border: {{md_line_px}}px solid alpha(currentColor, 0.18);
+    border-radius: {{md_table_radius_px}}px;
+}
+
+.based-md-table-cell {
+    padding: 0.45em 0.9em;
+    border-right: {{md_line_px}}px solid alpha(currentColor, 0.10);
+    border-bottom: {{md_line_px}}px solid alpha(currentColor, 0.10);
+}
+
+.based-md-table-header {
+    font-weight: bold;
+    background-color: alpha(currentColor, 0.08);
+    border-bottom: {{md_line_px}}px solid alpha(currentColor, 0.20);
+}
+
+.based-md-table-cell.based-md-table-last-col {
+    border-right: none;
+}
+
+.based-md-table-cell.based-md-table-last-row {
+    border-bottom: none;
+}
+
+.based-md-table-row-alt {
+    background-color: alpha(currentColor, 0.03);
+}
+
+.file-chooser-nav-bar {
+    padding: 6px 10px;
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.02);
+}
+
+.file-chooser-breadcrumbs button {
+    min-height: 26px;
+    min-width: 0;
+    padding: 2px 6px;
+}
+
+.file-chooser-filter-bar {
+    padding: 6px 10px;
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+
+.file-chooser-sidebar {
+    background: alpha(currentColor, 0.02);
+}
+
+.file-chooser-section-label {
+    font-size: 0.78em;
+    font-weight: 700;
+    opacity: 0.6;
+    padding: 10px 10px 2px 10px;
+}
+
+.file-chooser-col-header {
+    padding: 2px 10px;
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.02);
+}
+
+.file-chooser-col-header button {
+    font-size: 0.85em;
+    font-weight: 600;
+    min-height: 26px;
+    min-width: 0;
+    padding: 2px 4px;
+}
+
+.file-chooser-row {
+    padding: 4px 10px;
+}
+
+.file-chooser-row-dim {
+    opacity: 0.45;
+}
+
+.file-chooser-meta {
+    font-size: 0.88em;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.72;
+}
+
+.file-chooser-bottom-bar {
+    padding: 8px 12px;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: alpha(currentColor, 0.02);
+}
+
+button.baseline-create-button {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 6px;
+    font-weight: 700;
+}

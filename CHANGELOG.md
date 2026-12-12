@@ -1,0 +1,49 @@
+# Changelog
+
+All notable user-visible changes to **Based** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-12
+
+### Added
+
+- Single-window, tabbed editor for UTF-8 plaintext and Markdown, with
+  empty-untitled-tab reuse, canonical-path deduplication, literal-tab
+  handling, undo/redo, word wrap, configurable fonts and Markdown Preview.
+- Per-tab **Diff Mode** (`F5`): create a baseline for a saved file, then
+  compare the live text against it side by side, inspect whole hunks or
+  individual word-level changes, and accept changes hunk by hunk before
+  confirming them into the baseline. Baselines live privately under
+  `$XDG_DATA_HOME/based/baselines/`; the live file is always the source
+  of truth, so a broken baseline link loses only the comparison.
+- Baseline upkeep: baselines follow **Rename or Move**, can be copied on
+  **Save As**, and orphaned baselines left behind by moved or deleted
+  files can be reviewed, re-linked or deleted from
+  **Manage App… → Baselines**.
+- Optional collapsible **Folder Sidebar** (`Ctrl+B`) with lazy-loading
+  directories, per-folder baseline indicators, create/rename/copy/trash
+  actions and multi-selection.
+- **Find and Replace** (`Ctrl+F` / `Ctrl+H`) with match-case and
+  whole-word toggles, and **Find in Files** (`Ctrl+Shift+F`) over a
+  folder, including unsaved edits in open tabs, with jump-to-match.
+- **Run Script…** (`F9`) for local scripts whose parameters are declared
+  in a `--- based-script ---` header, with named presets, pinned
+  scripts, output captured in a read-only tab, and optional bubblewrap
+  filesystem-write restrictions behind an explicit confirmation.
+- Five persistent **Scratchpads**, a recent-documents menu, optional
+  session restoration, and indentation, tab-display, wrap and autosave
+  settings under **Manage App… → Behavior**.
+- **Appearance** settings with bundled light/dark themes and user theme
+  bundles, plus content and interface font selection.
+- Atomic saves and private baseline writes, a 16 MiB limit applied
+  consistently to opening, reloading, saving and baselines, and
+  protection against external changes to open files.
+- Built-in User Guide (`F1`), an application icon and desktop entry
+  installed by `install.sh`, and a full test suite run in CI.
+
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0
