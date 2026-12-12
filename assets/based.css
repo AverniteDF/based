@@ -189,10 +189,10 @@ popover.based-pinned-popover separator {
 
 /* The tab switcher's separator is internal to its 4px-spaced section box,
    not a menu section separator, so it drops the menu separator margins
-   and leaving only the box spacing around it. */
+   to just 2px above and below the line, on top of the box spacing. */
 popover.menu separator.based-tab-switcher-separator {
-    margin-top: 0;
-    margin-bottom: 0;
+    margin-top: 2px;
+    margin-bottom: 2px;
 }
 
 /* Trimmed popovers (headed lists, menu-like action lists, the status-bar

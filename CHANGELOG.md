@@ -20,6 +20,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed the tab-overflow jump list's separator to have 2px of padding
+  above and below it, separating the swatches from the tab filenames
+  a little more.
 - Changed the **Unsynced baselines** popover's rows to match the other
   status-bar menus: native height with standard text inset, and no
   gaps between rows.
