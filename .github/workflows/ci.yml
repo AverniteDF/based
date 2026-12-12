@@ -14,7 +14,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install GTK and test dependencies
         run: |
           apt-get install -y --no-install-recommends \
@@ -41,7 +41,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install GTK dependencies
         run: |
           apt-get install -y --no-install-recommends \
