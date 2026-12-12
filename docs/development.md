@@ -278,7 +278,9 @@ shared helpers in `src/ui/mod.rs`):
     status-bar whitespace finds, Explorer item menus), and Folder Sidebar
     table popovers (Folder, Unsynced baselines, Search, Trash) zero the
     generic popover contents padding (`based-trim-popover`) and keep
-    their own content margins with 2px row spacing, matching
+    their own content margins with 2px row spacing (the Unsynced
+    baselines list is the exception: no inter-row spacing and native
+    32px menu rows), matching
     standalone-menu padding instead of stacking generic-popover padding
     underneath. `GtkPopoverMenu`s already carry that padding (zero
     contents padding plus the menu box's 6px), so their custom rows
@@ -293,11 +295,13 @@ shared helpers in `src/ui/mod.rs`):
     `based-status-headed-popover`) via CSS pinning their separator
     margins at 6px — anchored inside `.status-bar` they would otherwise
     inherit that class's own 2px separator margins (application priority
-    beats the theme's menu separator rule) — Unsynced baselines and
-    pinned Run Script via their headers' 2px bottom margin, 2px box
-    spacing, the status bar's 2px separator top margin, and a pinned
-    4px separator bottom margin (classes `explorer-diffs-popover`,
-    `based-pinned-popover`), and Orphaned presets via its 4px box
+    beats the theme's menu separator rule) — Unsynced baselines via its
+    header's 4px bottom margin, zero box spacing, the status bar's 2px
+    separator top margin, and a pinned 6px separator bottom margin
+    (class `explorer-diffs-popover`), pinned Run Script via its
+    header's 2px bottom margin, 2px box spacing, the status bar's 2px
+    separator top margin, and a pinned 4px separator bottom margin
+    (class `based-pinned-popover`), and Orphaned presets via its 4px box
     spacing plus the status bar's separator margins.
 
 ## Tests

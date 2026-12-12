@@ -20,6 +20,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Changed the **Unsynced baselines** popover's rows to match the other
+  status-bar menus: native height with standard text inset, and no
+  gaps between rows.
 - Changed Folder Sidebar tree rows to sit directly against each other
   instead of leaving a 2px gap with no hover highlight between them.
 - Changed the custom toggle rows in menus (the status-bar **MODE**

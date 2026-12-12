@@ -838,13 +838,13 @@ impl ExplorerPanel {
             return;
         }
 
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.set_margin_top(6);
         list.set_margin_bottom(6);
         list.set_margin_start(6);
         list.set_margin_end(6);
         let diffs_header = crate::ui::popover_header_label("Unsynced baselines");
-        diffs_header.set_margin_bottom(2);
+        diffs_header.set_margin_bottom(4);
         list.append(&diffs_header);
         list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 

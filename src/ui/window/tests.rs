@@ -5816,6 +5816,9 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     );
     let diffs_items = crate::ui::enabled_popover_menu_items(&window.explorer.diffs_popover);
     assert_eq!(diffs_items.len(), 2);
+    assert!(window.explorer.diffs_popover.has_arrow());
+    wait_for(|| diffs_items[0].height() > 0);
+    assert_eq!(diffs_items[0].height(), 32);
     let diffs_header = find_widget_with_class(
         &window.explorer.diffs_popover.child().unwrap(),
         "based-popover-header",
@@ -5824,7 +5827,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &SnapshotS
     .downcast::<gtk::Label>()
     .unwrap();
     assert_eq!(diffs_header.text(), "UNSYNCED BASELINES");
-    assert_eq!(diffs_header.margin_bottom(), 2);
+    assert_eq!(diffs_header.margin_bottom(), 4);
     assert_header_separator_gaps(
         diffs_header.upcast_ref(),
         &diffs_header.next_sibling().expect("diffs separator"),

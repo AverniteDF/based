@@ -173,12 +173,16 @@ popover.menu.based-status-headed-popover separator {
     margin-bottom: 6px;
 }
 
-/* The Unsynced baselines and pinned Run Script popovers are anchored in
-   a status bar too, so their separators already get its 2px top margin
-   (their header gap totals 6px with the header's 2px bottom margin and
-   2px box spacing); widen the bottom margin so the gap below the
-   separator also totals the standard 6px. */
-popover.explorer-diffs-popover separator,
+/* The Unsynced baselines popover is anchored in a status bar too, so
+   its separator already gets the bar's 2px top margin (the header gap
+   totals 6px with the header's 4px bottom margin and zero box
+   spacing); pin its bottom margin at the standard 6px for the gap
+   below. The pinned Run Script popover instead uses 2px box spacing,
+   so its bottom margin is widened only to 4px to total the same 6px. */
+popover.explorer-diffs-popover separator {
+    margin-bottom: 6px;
+}
+
 popover.based-pinned-popover separator {
     margin-bottom: 4px;
 }
@@ -200,11 +204,12 @@ popover.based-trim-popover > contents {
     padding: 0;
 }
 
-/* Diff-item rows use 6px horizontal padding instead of the usual button
-   padding, so align the header text with theirs rather than the usual 12px. */
-popover.explorer-diffs-popover label.based-popover-header {
-    padding-left: 6px;
-}
+/* Unsynced baselines rows match native menu rows (32px minimum height
+   and 12px horizontal padding, scoped override further below) so this
+   popover lines up with the other status-bar menus; the shared
+   .explorer-diff-item rule stays compact for the breadcrumb, subdir,
+   and other-folder buttons that also use it. The header keeps the
+   usual 12px inset, aligning its text with the rows'. */
 
 .status-bar .baseline-diff {
     font-size: 0.85em;
@@ -393,6 +398,11 @@ listview.navigation-sidebar.explorer-tree {
     min-height: 24px;
     min-width: 0;
     padding: 2px 6px;
+}
+
+popover.explorer-diffs-popover button.explorer-diff-item {
+    min-height: 32px;
+    padding: 0 12px;
 }
 
 .explorer-other-folder-button.explorer-sync-button {
