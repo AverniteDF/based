@@ -10,12 +10,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Persistent shell commands in the unified **Run Command or Script** dialog
-  (**Run…**, `F9`) with a **Commands** | **Scripts** header switcher,
-  working-directory selection, bubblewrap sandbox and unsandboxed trust
-  controls, status-bar pinning, and live streaming into strictly read-only
-  process output tabs (with ANSI stripping, smart tail-following scroll,
-  16 MiB head-trimming, **Stop** / **Rerun** / **Clear** controls, tab reuse,
-  and stop confirmation on tab close or quit).
+  (**Run…**, `F9`) with a **Commands** | **Scripts** header switcher
+  (defaulting to **Commands**), working-directory selection, bubblewrap
+  sandbox and unsandboxed trust controls, status-bar pinning, and live
+  streaming into strictly read-only process output tabs (with ANSI stripping,
+  smart tail-following scroll, 16 MiB head-trimming, inline status-bar
+  **Clear** / **Rerun** / **Stop** controls, tab reuse, and stop confirmation
+  on tab close or quit).
 
 ### Changed
 

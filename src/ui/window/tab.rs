@@ -92,65 +92,6 @@ impl TabSortKey {
     }
 }
 
-/// Compact top bar shown only on live process-output tabs.
-pub(super) struct ProcessBar {
-    pub(super) root: gtk::Box,
-    pub(super) status_label: gtk::Label,
-    pub(super) stop_button: gtk::Button,
-    pub(super) rerun_button: gtk::Button,
-    pub(super) clear_button: gtk::Button,
-}
-
-impl ProcessBar {
-    fn new() -> Self {
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        root.add_css_class("based-process-bar");
-        root.set_margin_start(10);
-        root.set_margin_end(8);
-        root.set_margin_top(4);
-        root.set_margin_bottom(4);
-        root.set_visible(false);
-
-        let status_label = gtk::Label::new(None);
-        status_label.set_xalign(0.0);
-        status_label.set_hexpand(true);
-        status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        status_label.add_css_class("caption");
-
-        let stop_button = gtk::Button::with_label("Stop");
-        stop_button.add_css_class("destructive-action");
-        stop_button.add_css_class("flat");
-
-        let rerun_button = gtk::Button::with_label("Rerun");
-        rerun_button.add_css_class("flat");
-
-        let clear_button = gtk::Button::with_label("Clear");
-        clear_button.add_css_class("flat");
-
-        root.append(&status_label);
-        root.append(&clear_button);
-        root.append(&rerun_button);
-        root.append(&stop_button);
-
-        Self {
-            root,
-            status_label,
-            stop_button,
-            rerun_button,
-            clear_button,
-        }
-    }
-
-    pub(super) fn sync(&self, visible: bool, status: &str, running: bool) {
-        self.root.set_visible(visible);
-        self.status_label.set_text(status);
-        self.stop_button.set_visible(running);
-        self.stop_button.set_sensitive(running);
-        self.rerun_button.set_visible(!running);
-        self.rerun_button.set_sensitive(!running);
-    }
-}
-
 /// Live or finished shell command attached to a strictly read-only output tab.
 pub(super) struct ProcessTabState {
     /// Saved command name (when launched from a saved command), used to reuse
@@ -186,7 +127,6 @@ pub(super) struct DocumentTab {
     pub(super) editor_scroller: gtk::ScrolledWindow,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
-    pub(super) process_bar: ProcessBar,
     pub(super) process: RefCell<Option<ProcessTabState>>,
     pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
     /// Custom right-click context menu parented to `editor_page`.
@@ -278,10 +218,8 @@ impl DocumentTab {
         status.set_baseline_diff_action("win.enter-diff");
 
         let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);
-        let process_bar = ProcessBar::new();
 
         let editor_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        editor_page.append(&process_bar.root);
         editor_page.append(&search_bar);
         editor_page.append(&editor_scroller);
         editor_page.append(&status.root);
@@ -435,7 +373,6 @@ impl DocumentTab {
             editor_scroller,
             editor_view,
             editor_buffer,
-            process_bar,
             process: RefCell::new(None),
             _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
@@ -536,7 +473,7 @@ impl DocumentTab {
             proc.stop_and_cleanup();
         }
         self.flags.locked_read_only.set(false);
-        self.process_bar.sync(false, "", false);
+        self.status.set_process_controls(false, "", false);
         self.status.set_locked_read_only(false);
     }
 

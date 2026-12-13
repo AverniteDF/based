@@ -1211,9 +1211,9 @@ for you.
 
 Press **F9** or choose **Run…** in the main menu to open the **Run Command or
 Script** dialog. Use the **Commands** | **Scripts** switcher in the header bar
-to switch between persistent shell commands and parameterized scripts (Based
-remembers the last active page). **Run…** remains available while Diff Mode is
-open.
+to switch between persistent shell commands and parameterized scripts (starts
+on **Commands** by default and remembers the last active page). **Run…**
+remains available while Diff Mode is open.
 
 **Open Terminal** (`Ctrl+T`) is just below **Run…** in the main menu.
 It opens the terminal in the Folder Sidebar's current folder, or, if no
@@ -1240,8 +1240,9 @@ popover:
   ANSI escape sequences stripped, invalid UTF-8 / NUL bytes sanitized, smart
   tail-following auto-scroll (pausing when you scroll up), and automatic
   head-trimming to stay within Based's 16 MiB document limit.
-- A compact bar above the output shows the process state (`Running…`,
-  `Exited (0)`, `Stopped`, etc.) with **Clear**, **Rerun**, and **Stop**
+- In the status bar (replacing the whitespace indicator), the process state
+  (`Running…`, `Exited (0)`, `Stopped`, or `Ready` after clearing a stopped
+  output tab) appears alongside inline **Clear**, **Rerun**, and **Stop**
   controls.
 - **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
   (`Alt+Z`, off by default for command output tabs), and **Save As**

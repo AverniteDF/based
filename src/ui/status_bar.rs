@@ -342,6 +342,56 @@ impl EditMode {
     }
 }
 
+/// Compact inline process controls shown in place of the whitespace indicator
+/// on strictly read-only command output tabs.
+pub(crate) struct ProcessStatusControls {
+    root: gtk::Box,
+    status_label: gtk::Label,
+    pub(crate) clear_button: gtk::Button,
+    pub(crate) rerun_button: gtk::Button,
+    pub(crate) stop_button: gtk::Button,
+}
+
+impl ProcessStatusControls {
+    fn new() -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        root.set_valign(gtk::Align::Center);
+        root.set_visible(false);
+
+        let status_label = field("");
+        let clear_button = Self::action_button("Clear", false);
+        let rerun_button = Self::action_button("Rerun", false);
+        let stop_button = Self::action_button("Stop", true);
+
+        root.append(&status_label);
+        root.append(&clear_button);
+        root.append(&rerun_button);
+        root.append(&stop_button);
+
+        Self {
+            root,
+            status_label,
+            clear_button,
+            rerun_button,
+            stop_button,
+        }
+    }
+
+    fn action_button(label: &str, destructive: bool) -> gtk::Button {
+        let btn = gtk::Button::with_label(label);
+        btn.add_css_class("flat");
+        btn.add_css_class("status-bar-button");
+        btn.add_css_class("caption");
+        if destructive {
+            btn.add_css_class("destructive-action");
+        }
+        btn.set_focus_on_click(false);
+        btn.set_valign(gtk::Align::Center);
+        btn.set_cursor_from_name(Some("pointer"));
+        btn
+    }
+}
+
 pub struct StatusBar {
     pub root: gtk::Box,
     stats: gtk::Label,
@@ -363,6 +413,8 @@ pub struct StatusBar {
     baseline_diff: Option<gtk::Label>,
     baseline_diff_spacer: Option<gtk::Label>,
     whitespace: Option<WhitespaceIndicator>,
+    /// Editor bar only: replaces the whitespace indicator on process output tabs.
+    process_controls: Option<ProcessStatusControls>,
     alt_held: Cell<bool>,
     ending: gtk::Label,
     ending_menu: OnceCell<gtk::PopoverMenu>,
@@ -410,51 +462,61 @@ impl StatusBar {
         spacer.set_hexpand(true);
         root.append(&spacer);
 
-        let (scripts_button, scripts_separator, baseline_diff, baseline_diff_spacer, whitespace) =
-            if editor {
-                let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let (
+            scripts_button,
+            scripts_separator,
+            baseline_diff,
+            baseline_diff_spacer,
+            whitespace,
+            process_controls,
+        ) = if editor {
+            let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
-                let diff = field("▲");
-                diff.add_css_class("baseline-diff");
-                diff.set_tooltip_text(Some("Compare with baseline"));
-                diff.set_cursor_from_name(Some("pointer"));
-                diff.set_visible(false);
-                indicators.append(&diff);
+            let diff = field("▲");
+            diff.add_css_class("baseline-diff");
+            diff.set_tooltip_text(Some("Compare with baseline"));
+            diff.set_cursor_from_name(Some("pointer"));
+            diff.set_visible(false);
+            indicators.append(&diff);
 
-                let diff_spacer = field(" ");
-                diff_spacer.set_visible(false);
-                indicators.append(&diff_spacer);
+            let diff_spacer = field(" ");
+            diff_spacer.set_visible(false);
+            indicators.append(&diff_spacer);
 
-                let whitespace = WhitespaceIndicator::new();
-                indicators.append(&whitespace.label);
+            let whitespace = WhitespaceIndicator::new();
+            indicators.append(&whitespace.label);
 
-                root.append(&indicators);
-                root.append(&separator());
+            let process_controls = ProcessStatusControls::new();
+            indicators.append(&process_controls.root);
 
-                let scripts_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
-                scripts_btn.add_css_class("flat");
-                scripts_btn.add_css_class("status-bar-button");
-                scripts_btn.set_focus_on_click(false);
-                scripts_btn.set_valign(gtk::Align::Center);
-                scripts_btn.set_cursor_from_name(Some("pointer"));
-                scripts_btn.set_tooltip_text(Some("Run command or script"));
-                scripts_btn.set_visible(false);
-                root.append(&scripts_btn);
+            root.append(&indicators);
+            root.append(&separator());
 
-                let scripts_sep = separator();
-                scripts_sep.set_visible(false);
-                root.append(&scripts_sep);
+            let scripts_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
+            scripts_btn.add_css_class("flat");
+            scripts_btn.add_css_class("status-bar-button");
+            scripts_btn.set_focus_on_click(false);
+            scripts_btn.set_valign(gtk::Align::Center);
+            scripts_btn.set_cursor_from_name(Some("pointer"));
+            scripts_btn.set_tooltip_text(Some("Run command or script"));
+            scripts_btn.set_visible(false);
+            root.append(&scripts_btn);
 
-                (
-                    Some(scripts_btn),
-                    Some(scripts_sep),
-                    Some(diff),
-                    Some(diff_spacer),
-                    Some(whitespace),
-                )
-            } else {
-                (None, None, None, None, None)
-            };
+            let scripts_sep = separator();
+            scripts_sep.set_visible(false);
+            root.append(&scripts_sep);
+
+            (
+                Some(scripts_btn),
+                Some(scripts_sep),
+                Some(diff),
+                Some(diff_spacer),
+                Some(whitespace),
+                Some(process_controls),
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
 
         let ending = field("");
         root.append(&ending);
@@ -482,6 +544,7 @@ impl StatusBar {
             baseline_diff,
             baseline_diff_spacer,
             whitespace,
+            process_controls,
             alt_held: Cell::new(false),
             ending,
             ending_menu: OnceCell::new(),
@@ -592,6 +655,36 @@ impl StatusBar {
     /// Return the pinned-scripts button on an editor status bar, if present.
     pub fn scripts_button(&self) -> Option<&gtk::Button> {
         self.scripts_button.as_ref()
+    }
+
+    /// Return the inline process controls on an editor status bar, if present.
+    pub(crate) fn process_controls(&self) -> Option<&ProcessStatusControls> {
+        self.process_controls.as_ref()
+    }
+
+    /// Show or hide the inline process controls in place of the whitespace
+    /// indicator.
+    pub(crate) fn set_process_controls(&self, visible: bool, status: &str, running: bool) {
+        if let Some(controls) = &self.process_controls {
+            controls.root.set_visible(visible);
+            controls.status_label.set_text(status);
+            controls.stop_button.set_visible(running);
+            controls.stop_button.set_sensitive(running);
+            controls.rerun_button.set_visible(!running);
+            controls.rerun_button.set_sensitive(!running);
+        }
+        if let Some(ws) = &self.whitespace {
+            if visible && ws.popover.get_visible() {
+                ws.popover.popdown();
+            }
+            ws.label.set_visible(!visible);
+        }
+    }
+
+    pub(crate) fn set_process_stop_sensitive(&self, sensitive: bool) {
+        if let Some(controls) = &self.process_controls {
+            controls.stop_button.set_sensitive(sensitive);
+        }
     }
 
     /// Show or hide the yellow baseline-diff triangle to the left of the

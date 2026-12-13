@@ -20,12 +20,15 @@ use super::AppWindow;
 use super::tab::{DocumentTab, ProcessTabState, TabSortKey};
 
 impl AppWindow {
-    /// Wire the Stop, Rerun, and Clear buttons on `tab`'s process bar.
+    /// Wire the Stop, Rerun, and Clear buttons in `tab`'s status bar.
     pub(super) fn connect_process_bar_signals(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(controls) = tab.status.process_controls() else {
+            return;
+        };
         {
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
-            tab.process_bar.stop_button.connect_clicked(move |_| {
+            controls.stop_button.connect_clicked(move |_| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
                     this.stop_process_in_tab(&tab);
                 }
@@ -34,7 +37,7 @@ impl AppWindow {
         {
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
-            tab.process_bar.rerun_button.connect_clicked(move |_| {
+            controls.rerun_button.connect_clicked(move |_| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
                     this.rerun_process_in_tab(&tab);
                 }
@@ -43,9 +46,23 @@ impl AppWindow {
         {
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
-            tab.process_bar.clear_button.connect_clicked(move |_| {
+            controls.clear_button.connect_clicked(move |_| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
                     tab.set_editor_text("");
+                    let set_ready = {
+                        let mut proc = tab.process.borrow_mut();
+                        if let Some(proc) = proc.as_mut()
+                            && !proc.running
+                        {
+                            proc.status_text = "Ready".to_string();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if set_ready {
+                        tab.status.set_process_controls(true, "Ready", false);
+                    }
                     this.update_status_for(&tab);
                 }
             });
@@ -104,8 +121,9 @@ impl AppWindow {
                 cancel.cancel();
             }
             proc.status_text = "Stopping…".to_string();
-            tab.process_bar.sync(true, &proc.status_text, true);
-            tab.process_bar.stop_button.set_sensitive(false);
+            tab.status
+                .set_process_controls(true, &proc.status_text, true);
+            tab.status.set_process_stop_sensitive(false);
         }
         self.refresh_pinned_scripts();
     }
@@ -330,7 +348,8 @@ impl AppWindow {
                 cancel: None,
                 poll_source: None,
             });
-            tab.process_bar.sync(true, "Failed to start", false);
+            tab.status
+                .set_process_controls(true, "Failed to start", false);
             self.sync_process_tab_chrome(tab);
             return;
         }
@@ -382,7 +401,7 @@ impl AppWindow {
                     proc.poll_source = None;
                     proc.status_text = status_text.clone();
                 }
-                tab.process_bar.sync(true, &status_text, false);
+                tab.status.set_process_controls(true, &status_text, false);
                 this.sync_process_tab_chrome(&tab);
                 this.refresh_pinned_scripts();
                 return glib::ControlFlow::Break;
@@ -401,7 +420,7 @@ impl AppWindow {
             cancel: Some(cancel),
             poll_source: Some(poll_source),
         });
-        tab.process_bar.sync(true, "Running…", true);
+        tab.status.set_process_controls(true, "Running…", true);
         self.sync_process_tab_chrome(tab);
         self.refresh_pinned_scripts();
         tab.editor_view.grab_focus();

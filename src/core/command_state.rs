@@ -27,8 +27,8 @@ pub const MAX_COMMAND_NAME_CHARS: usize = 64;
 /// Which tab of the Run Command or Script dialog was last active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RunDialogPage {
-    Commands,
     #[default]
+    Commands,
     Scripts,
 }
 
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn round_trip_multiline_and_trust() {
         let mut state = CommandState {
-            last_page: RunDialogPage::Commands,
+            last_page: RunDialogPage::Scripts,
             selected_command: Some("Dev Server".into()),
             writable_dir: Some(PathBuf::from("/tmp/work")),
             ..Default::default()
