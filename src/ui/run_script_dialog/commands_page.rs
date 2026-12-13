@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::core::command_state::{
-    CommandConfig, CommandState, CommandStateStore, validate_command_name,
+    CommandConfig, CommandOutput, CommandState, CommandStateStore, validate_command_name,
 };
 use crate::core::scripts::{self, SandboxDefault};
 use crate::ui::display_path;
@@ -21,6 +21,9 @@ use crate::ui::toast::{self, ToastKind};
 const SANDBOX_RO: u32 = 0;
 const SANDBOX_WRITABLE: u32 = 1;
 const SANDBOX_NONE: u32 = 2;
+
+const OUTPUT_DOCUMENT_TAB: u32 = 0;
+const OUTPUT_NONE: u32 = 1;
 
 pub(crate) struct CommandCallbacks {
     pub(crate) is_running: Rc<dyn Fn(&str) -> bool>,
@@ -45,6 +48,7 @@ struct CommandsPageState {
     workdir_entry: gtk::Entry,
     workdir_browse: gtk::Button,
     workdir_clear: gtk::Button,
+    output_dropdown: gtk::DropDown,
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
     save_button: gtk::Button,
@@ -105,12 +109,44 @@ impl CommandsPage {
         form_box.set_margin_end(18);
         form_box.set_hexpand(true);
 
+        let name_col = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        name_col.set_hexpand(true);
         let name_label = field_label("Name");
         let name_entry = gtk::Entry::new();
         name_entry.set_placeholder_text(Some("e.g. Dev Server"));
         name_entry.set_hexpand(true);
-        form_box.append(&name_label);
-        form_box.append(&name_entry);
+        name_col.append(&name_label);
+        name_col.append(&name_entry);
+
+        let output_col = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let output_label = field_label("Output");
+        let output_dropdown = gtk::DropDown::from_strings(&["Document Tab", "None"]);
+        let output_factory = gtk::SignalListItemFactory::new();
+        output_factory.connect_setup(|_, obj| {
+            if let Some(item) = obj.downcast_ref::<gtk::ListItem>() {
+                let label = gtk::Label::new(None);
+                label.set_xalign(0.0);
+                label.set_width_chars(12);
+                item.set_child(Some(&label));
+            }
+        });
+        output_factory.connect_bind(|_, obj| {
+            if let Some(item) = obj.downcast_ref::<gtk::ListItem>()
+                && let Some(string_obj) = item.item().and_downcast::<gtk::StringObject>()
+                && let Some(label) = item.child().and_downcast::<gtk::Label>()
+            {
+                label.set_text(&string_obj.string());
+            }
+        });
+        output_dropdown.set_factory(Some(&output_factory));
+        crate::ui::disable_scroll_wheel(&output_dropdown);
+        output_col.append(&output_label);
+        output_col.append(&output_dropdown);
+
+        let top_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top_row.append(&name_col);
+        top_row.append(&output_col);
+        form_box.append(&top_row);
 
         let cmd_label = field_label("Command");
         let command_buffer = gtk::TextBuffer::new(None);
@@ -145,15 +181,6 @@ impl CommandsPage {
         workdir_row.append(&workdir_browse);
         form_box.append(&workdir_label);
         form_box.append(&workdir_row);
-
-        let hint = gtk::Label::new(Some(
-            "Runs via sh -c. Merged stdout and stderr stream live into a read-only output tab.",
-        ));
-        hint.set_xalign(0.0);
-        hint.set_wrap(true);
-        hint.add_css_class("caption");
-        hint.add_css_class("dim-label");
-        form_box.append(&hint);
 
         let form_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -226,6 +253,7 @@ impl CommandsPage {
             workdir_entry,
             workdir_browse,
             workdir_clear,
+            output_dropdown,
             sandbox_dropdown,
             writable_dir_button,
             save_button,
@@ -295,6 +323,14 @@ impl CommandsPageState {
                     if let Some(win) = this.name_entry.root().and_downcast::<gtk::Window>() {
                         win.set_focus_visible(true);
                     }
+                }
+            });
+        }
+        {
+            let this = Rc::downgrade(self);
+            self.output_dropdown.connect_selected_notify(move |_| {
+                if let Some(this) = this.upgrade() {
+                    this.sync_buttons();
                 }
             });
         }
@@ -589,6 +625,7 @@ impl CommandsPageState {
         self.command_buffer.set_text("");
         self.workdir_entry.set_text("");
         self.workdir_clear.set_visible(false);
+        self.set_output_dropdown(CommandOutput::DocumentTab);
         let fallback_writable = self.saved.borrow().writable_dir.clone();
         *self.draft_writable_dir.borrow_mut() = fallback_writable;
         self.set_sandbox_dropdown(if self.bwrap_ok {
@@ -621,6 +658,7 @@ impl CommandsPageState {
             .unwrap_or_default();
         self.workdir_entry.set_text(&workdir);
         self.workdir_clear.set_visible(!workdir.is_empty());
+        self.set_output_dropdown(cfg.output);
         let fallback_writable = self.saved.borrow().writable_dir.clone();
         *self.draft_writable_dir.borrow_mut() = cfg.writable_dir.or(fallback_writable);
         self.set_sandbox_dropdown(if self.bwrap_ok {
@@ -631,6 +669,21 @@ impl CommandsPageState {
         self.disarm_delete();
         self.sync_sandbox_controls();
         self.sync_buttons();
+    }
+
+    fn set_output_dropdown(&self, output: CommandOutput) {
+        let idx = match output {
+            CommandOutput::DocumentTab => OUTPUT_DOCUMENT_TAB,
+            CommandOutput::None => OUTPUT_NONE,
+        };
+        self.output_dropdown.set_selected(idx);
+    }
+
+    fn current_output(&self) -> CommandOutput {
+        match self.output_dropdown.selected() {
+            OUTPUT_NONE => CommandOutput::None,
+            _ => CommandOutput::DocumentTab,
+        }
     }
 
     fn set_sandbox_dropdown(&self, mode: SandboxDefault) {
@@ -699,6 +752,7 @@ impl CommandsPageState {
             working_dir: self.form_working_dir(),
             sandbox,
             writable_dir,
+            output: self.current_output(),
             trusted: false,
             trusted_hash: None,
         };
@@ -730,6 +784,7 @@ impl CommandsPageState {
             && existing.working_dir == draft.working_dir
             && existing.sandbox == draft.sandbox
             && existing.writable_dir == draft.writable_dir
+            && existing.output == draft.output
     }
 
     fn sync_buttons(&self) {

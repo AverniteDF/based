@@ -1414,6 +1414,41 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 
+    // A "No output" command runs in the background without opening a tab.
+    // Zero exit completes silently (no toast); non-zero exit shows an error toast.
+    let tabs_before_bg = window.tab_view.n_pages();
+    window.last_toast.replace(None);
+    window.launch_background_command(
+        Some("bg-ok".to_string()),
+        "bg-ok".to_string(),
+        "true".to_string(),
+        None,
+        crate::core::scripts::SandboxMode::None,
+    );
+    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
+    wait_for(|| !window.any_command_running());
+    assert!(window.last_toast.borrow().is_none());
+
+    window.launch_background_command(
+        Some("bg-fail".to_string()),
+        "bg-fail".to_string(),
+        "exit 7".to_string(),
+        None,
+        crate::core::scripts::SandboxMode::None,
+    );
+    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
+    wait_for(|| !window.any_command_running());
+    let fail_toast = window
+        .last_toast
+        .borrow()
+        .as_ref()
+        .and_then(|toast| toast.title())
+        .expect("error toast on non-zero no-output command");
+    assert!(
+        fail_toast.contains("exited with status 7"),
+        "unexpected toast: {fail_toast}"
+    );
+
     window.window.destroy();
 }
 

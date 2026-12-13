@@ -49,6 +49,31 @@ impl RunDialogPage {
     }
 }
 
+/// Where a command's output is sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandOutput {
+    #[default]
+    DocumentTab,
+    None,
+}
+
+impl CommandOutput {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DocumentTab => "document-tab",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "document-tab" => Some(Self::DocumentTab),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 /// A saved, reusable shell command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandConfig {
@@ -59,6 +84,8 @@ pub struct CommandConfig {
     pub working_dir: Option<PathBuf>,
     pub sandbox: SandboxDefault,
     pub writable_dir: Option<PathBuf>,
+    /// Where to send command output (`DocumentTab` or `None`).
+    pub output: CommandOutput,
     /// User pre-approved this exact command for unsandboxed runs; effective
     /// only while `trusted_hash` matches `trusted_command_hash(self)`.
     pub trusted: bool,
@@ -73,6 +100,7 @@ impl CommandConfig {
             working_dir: None,
             sandbox: SandboxDefault::ReadOnly,
             writable_dir: None,
+            output: CommandOutput::DocumentTab,
             trusted: false,
             trusted_hash: None,
         }
@@ -269,6 +297,9 @@ impl CommandState {
                     escape_value(&dir.to_string_lossy())
                 ));
             }
+            if cfg.output != CommandOutput::DocumentTab {
+                out.push_str(&format!("output = {}\n", cfg.output.as_str()));
+            }
             if cfg.trusted {
                 out.push_str("trusted = true\n");
             }
@@ -323,6 +354,11 @@ impl CommandState {
                     }
                     "writable_dir" if !val.is_empty() => {
                         cfg.writable_dir = Some(PathBuf::from(val));
+                    }
+                    "output" => {
+                        if let Some(output) = CommandOutput::parse(&val) {
+                            cfg.output = output;
+                        }
                     }
                     "trusted" => cfg.trusted = val == "true",
                     "trusted_hash" if !val.is_empty() => cfg.trusted_hash = Some(val),
@@ -475,6 +511,7 @@ mod tests {
         let mut cfg = CommandConfig::new("Dev Server", "echo \"hello\"\ncargo run --release");
         cfg.working_dir = Some(PathBuf::from("/home/user/proj"));
         cfg.sandbox = SandboxDefault::None;
+        cfg.output = CommandOutput::None;
         cfg.grant_trust();
         assert!(cfg.is_trusted_unsandboxed());
 
@@ -484,6 +521,7 @@ mod tests {
         let serialized = state.serialize();
         let parsed = CommandState::parse(&serialized);
         assert_eq!(parsed, state);
+        assert_eq!(parsed.commands["Dev Server"].output, CommandOutput::None);
         assert!(parsed.commands["Dev Server"].is_trusted_unsandboxed());
     }
 

@@ -1249,11 +1249,18 @@ The **Commands** page manages persistent shell commands saved in
 Click **New** in the header bar to draft a command, enter a **Name** and a
 shell **Command** (run via `sh -c`), optionally pick a **Working Directory**
 (defaulting to the active folder: Folder Sidebar root, active document folder,
-or home), choose a sandbox mode, and click **Save** (`Ctrl+S`) or **Run**
+or home), choose an **Output** destination (**Document Tab** or **None**),
+choose a sandbox mode, and click **Save** (`Ctrl+S`) or **Run**
 (`Ctrl+Enter`). Click the pin icon beside a saved command in the sidebar to
 pin or unpin it in the status bar.
 
-Running a command opens (or reuses and clears, for a saved command) a strictly
+When **Output** is set to **None**, the command runs in the background without
+opening a tab (the status-bar launcher shows the running spinner and lets you
+stop it, and quitting asks before stopping it). Normal exit (`0`) and manual
+stops complete silently; non-zero exits, signals, and launch errors show an
+error toast.
+
+With **Document Tab** (the default), running a command opens (or reuses and clears, for a saved command) a strictly
 read-only output tab that cannot be unlocked via **Alt+R** or the **MODE**
 popover:
 

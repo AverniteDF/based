@@ -889,6 +889,29 @@ impl AppWindow {
                 }
             }
         }
+        if let Some(name) = self.first_running_bg_command_name() {
+            let this = self.clone();
+            dialogs::ask(
+                &self.window,
+                "Stop running command?",
+                &format!("“{name}” is still running. Closing Based will stop the process."),
+                &[
+                    Response::new("cancel", "Cancel"),
+                    Response::destructive("stop", "Stop and Close"),
+                ],
+                "cancel",
+                "cancel",
+                move |response| {
+                    if response == "stop" {
+                        this.stop_all_background_commands();
+                        this.continue_window_close();
+                    } else {
+                        this.cancel_close_for(CloseTarget::Window);
+                    }
+                },
+            );
+            return false;
+        }
         self.save_quitting_session();
         self.allow_close.set(true);
         true

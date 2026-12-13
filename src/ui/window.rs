@@ -186,6 +186,8 @@ pub struct AppWindow {
     recent: RecentDocuments,
     running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
+    running_bg_commands: RefCell<Vec<command_actions::BackgroundCommandRun>>,
+    next_bg_command_id: Cell<u64>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
 }
@@ -507,6 +509,8 @@ impl AppWindow {
             recent,
             running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
+            running_bg_commands: RefCell::new(Vec::new()),
+            next_bg_command_id: Cell::new(1),
             #[cfg(test)]
             last_toast: RefCell::new(None),
         });

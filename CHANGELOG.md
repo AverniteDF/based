@@ -17,7 +17,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   dimmed trailing `--- Exited (N) ---` / `--- Stopped ---` status line, ANSI
   stripping, smart tail-following scroll, 16 MiB head-trimming, inline
   status-bar **Clear** / **Rerun** / **Stop** controls grouped with the
-  status-bar launcher, tab reuse, and stop confirmation on tab close or quit).
+  status-bar launcher, tab reuse, and stop confirmation on tab close or quit),
+  plus a per-command **Output** selector (**Document Tab** or **None** for
+  background runs with error-only toasts).
 
 ### Changed
 

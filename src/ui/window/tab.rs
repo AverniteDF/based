@@ -629,7 +629,7 @@ impl DocumentTab {
             return;
         }
         if let Some(proc) = self.process.borrow().as_ref() {
-            let prefix = if proc.running { "▶ " } else { "" };
+            let prefix = if proc.running { "▶  " } else { "" };
             page.set_title(&format!("{prefix}{}", proc.display_name));
             page.set_tooltip(&proc.command);
             return;
