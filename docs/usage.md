@@ -503,8 +503,8 @@ notes for details and workarounds.
     lines and each paragraph's leading indentation intact.
 - **EOL Conversion** (click the status-bar line-ending field) converts every line ending in the document to
   Windows (CRLF) or Unix (LF), including mixed endings. It is one undo step and
-  leaves the document with unsaved changes. It is unavailable in Diff Mode and
-  for read-only documents.
+  leaves the document with unsaved changes. It is unavailable in Diff Mode, and
+  the status-bar field is dimmed and disabled for read-only documents.
 - A status bar under the editing area shows
   `bytes: <n>  chars: <n>  lines: <n> | Ln: <line>  Col: <col>  Pos: <byte pos>`
   on the left, and the line-ending style (Unix (LF), Windows (CRLF) or Mixed),

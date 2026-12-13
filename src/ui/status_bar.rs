@@ -780,9 +780,11 @@ impl StatusBar {
         }
     }
 
-    /// Show INS, OVR or RO (no-op on a pane bar).
+    /// Show INS, OVR or RO (no-op on a pane bar). Disables and dims the EOL
+    /// Conversion field while read-only.
     pub fn set_mode(&self, mode: EditMode) {
-        if mode != EditMode::ReadOnly {
+        let read_only = mode == EditMode::ReadOnly;
+        if !read_only {
             self.dismiss_read_only_warning();
         }
         if let Some(label) = &self.mode {
@@ -790,7 +792,15 @@ impl StatusBar {
         }
         if let Some(menu) = self.mode_menu.get() {
             menu.read_only_check
-                .set_opacity(if mode == EditMode::ReadOnly { 1.0 } else { 0.0 });
+                .set_opacity(if read_only { 1.0 } else { 0.0 });
+        }
+        if let Some(ending_popover) = self.ending_menu.get() {
+            if read_only && ending_popover.is_visible() {
+                ending_popover.popdown();
+            }
+            self.ending.set_sensitive(!read_only);
+            self.ending
+                .set_cursor_from_name((!read_only).then_some("pointer"));
         }
     }
 
@@ -910,7 +920,7 @@ impl StatusBar {
     }
 
     /// Lock or unlock Read Only in the status bar (process-output tabs cannot
-    /// be taken out of read-only mode or have their line endings converted).
+    /// be taken out of read-only mode).
     pub(super) fn set_locked_read_only(&self, locked: bool) {
         if let Some(menu) = self.mode_menu.get() {
             menu.locked_read_only.set(locked);
@@ -920,9 +930,6 @@ impl StatusBar {
             mode.set_sensitive(!locked);
             mode.set_cursor_from_name((!locked).then_some("pointer"));
         }
-        self.ending.set_sensitive(!locked);
-        self.ending
-            .set_cursor_from_name((!locked).then_some("pointer"));
     }
 
     /// Briefly show the mode menu without making it modal or claiming
