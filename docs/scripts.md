@@ -96,6 +96,7 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
 | `output` | `document` | `document` opens `stdout` as an editable document on success; `stream` streams `stdout` and `stderr` live into a strictly read-only process output tab; `none` discards `stdout` and opens nothing (for side-effect-only scripts); `none-unless-stderr` discards `stdout` but opens the captured `stderr` as a document on success when it has content |
+| `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`document`, `stream`, `none`, `none-unless-stderr`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
@@ -159,6 +160,7 @@ order.
 | `arg` | No | CLI flag to pass this field (for example `--prompt`, `-x`, `--verbose`, or `--format=`). Mutually exclusive with `positional = true` |
 | `positional` | No | `true` or `false` (default `false`). Appends value(s) as positional CLI arguments after all flags. Mutually exclusive with `arg` |
 | `writable` | No (`dir`) | `true` or `false` (default `false`). Marks a `dir` field as an output directory so Run Script verifies before launching that a non-empty value exists and stays inside the allowed writable folder |
+| `monospace` | No (`text`, `multiline`) | `true` or `false` (default `false`). Renders the input in a monospace font |
 | `excludes` | No (`paths`) | `true` or `false` (default `false`). Enables Include/Exclude mode on a `paths` field so users can also add excluded paths or glob patterns (also implied by `exclude_arg`) |
 | `exclude_arg` | No (`paths`) | CLI flag used to pass each excluded path or glob from a `paths` field (for example `--exclude` or `--exclude=`). Implies `excludes = true` |
 | `options` | For `choice` & `slider` without explicit option sections | Discrete choices separated by bare pipe characters (see example below), or by commas if no pipe is present. Duplicate entries are ignored |
@@ -493,13 +495,12 @@ See the ready-to-use scripts in `examples/scripts/`:
   demonstrating `sandbox = writable-dir` and `BASED_WRITABLE_DIR` with `paths`,
   `text`, `choice`, `bool`, `list`, and `dir` fields.
 - [`examples/scripts/run-command.sh`](../examples/scripts/run-command.sh) —
-  runs a shell command typed into its `command` field (`sh -c`, in the active
-  document's folder) without opening its `stdout`, demonstrating
-  `output = none-unless-stderr`: the **Emit warnings on stderr** checkbox
-  (checked by default) passes the command's standard error through so it
-  opens read-only when present, and unchecking it discards standard error.
-  Save each command worth reusing as a named preset (which also remembers
-  its sandbox mode and this checkbox); the script defaults to
-  `sandbox = none`, so the unsandboxed confirmation applies until a preset
-  chooses a sandbox or the user trusts that preset in the confirmation
-  prompt.
+  runs a shell command typed into its monospace `command` field (`sh -c`) with
+  an optional **Working Directory** (defaulting to the active folder) and an
+  **Output** selector wired via `output_field` (**Live Output Tab** → `stream`,
+  **Warnings Only (stderr)** → `none-unless-stderr`, or **None** → `none`,
+  defaulting to `stream`). Save each command worth reusing as a named preset
+  (which remembers its command, working directory, output mode, and sandbox
+  settings); the script defaults to `sandbox = none`, so the unsandboxed
+  confirmation applies until a preset chooses a sandbox or the user trusts that
+  preset in the confirmation prompt.

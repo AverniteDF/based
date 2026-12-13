@@ -41,7 +41,7 @@ pub(in crate::ui) fn run(
     let worker_cancel = cancel.clone();
     let worker_path = path.clone();
     let output_ext = metadata.output_ext.clone();
-    let output_mode = metadata.output;
+    let output_mode = context.output;
     let (sender, receiver) = mpsc::channel();
 
     // A user script can run indefinitely; keep it off the shared GIO thread pool.

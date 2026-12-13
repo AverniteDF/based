@@ -330,13 +330,14 @@ pub fn run_pinned_preset(
             on_toast(ToastKind::Warning, &message);
             return;
         }
+        let effective_output = meta.effective_output(&values);
         let context = InvocationContext {
             current_file,
             current_dir,
             sandbox,
-            output: meta.output,
+            output: effective_output,
         };
-        if meta.output == OutputMode::Stream {
+        if effective_output == OutputMode::Stream {
             let (args, env) = scripts::build_invocation(&meta, &values, &context);
             on_stream(StreamingScriptLaunch {
                 script_path,
@@ -3792,6 +3793,9 @@ impl DialogState {
                 } else if let Some(val) = saved_text.or(spec.default.as_deref()) {
                     entry.set_text(val);
                 }
+                if spec.monospace {
+                    entry.add_css_class("monospace");
+                }
                 if let Some(ref ph) = spec.placeholder {
                     entry.set_placeholder_text(Some(ph));
                 }
@@ -3805,6 +3809,9 @@ impl DialogState {
                     buffer.set_text(val);
                 }
                 let view = gtk::TextView::with_buffer(&buffer);
+                if spec.monospace {
+                    view.set_monospace(true);
+                }
                 view.set_wrap_mode(gtk::WrapMode::WordChar);
                 view.set_top_margin(6);
                 view.set_bottom_margin(6);
@@ -6902,13 +6909,14 @@ impl DialogState {
         self.capture_current_script_state();
         self.flush_state();
 
+        let effective_output = meta.effective_output(&form.values);
         let context = InvocationContext {
             current_file: self.current_file.clone(),
             current_dir: self.current_dir.clone(),
             sandbox,
-            output: meta.output,
+            output: effective_output,
         };
-        if meta.output == OutputMode::Stream {
+        if effective_output == OutputMode::Stream {
             let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
             let preset_name = self.clean_active_preset();
             let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());

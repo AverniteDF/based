@@ -1431,12 +1431,12 @@ The repository includes these example scripts under `examples/scripts/`:
   `.tar.xz`, or `.tar` archives of selected files and folders inside a chosen
   writable directory, with optional `strftime` / `{sec}` timestamping, glob
   exclusions, and the executed `tar` command recorded in the Markdown report.
-- `run-command.sh` — runs a shell command entered in its **Command** field
-  without opening its `stdout`; the command's standard error opens in a
-  read-only tab when present, controlled by the **Emit warnings on stderr**
-  checkbox (checked by default; uncheck it to discard standard error). Save
-  each command worth reusing as a preset (the preset also remembers its
-  sandbox mode and this checkbox).
+- `run-command.sh` — runs a shell command entered in its monospace **Command**
+  field, with an optional **Working Directory** (defaulting to the active
+  folder) and an **Output** selector (**Live Output Tab**, **Warnings Only
+  (stderr)**, or **None**, defaulting to **Live Output Tab**). Save each
+  command worth reusing as a preset (the preset remembers its command, working
+  directory, output mode, and sandbox settings).
 
 `./install.sh` copies any missing example scripts into
 `$XDG_DATA_HOME/based/scripts/` automatically (without overwriting existing
@@ -1484,8 +1484,9 @@ fields.
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
 `writable-dir` or `none`; default `read-only`), `output` (`document`, `stream`,
-`none` or `none-unless-stderr`; default `document`), `output_ext` (default
-`txt`), and `form_version` (default `1`).
+`none` or `none-unless-stderr`; default `document`), `output_field` (optional
+`choice` field ID whose value overrides `output` per run/preset), `output_ext`
+(default `txt`), and `form_version` (default `1`).
 
 Script authors can [group fields, define stable slider values, and add form
 rules](scripts.md#sections-labeled-options-and-validation). Rules update the
@@ -1532,7 +1533,8 @@ clears as soon as the path resolves or is emptied), and pressing **Enter** in
 the entry flashes the outline while it is invalid.
 - `label`, `default`, `placeholder`, `help`, `required` (`true`/`false`),
   `writable` (`true`/`false`, for `dir` fields checked against the allowed
-  writable folder before running), `excludes` (`true`/`false`, for `paths`
+  writable folder before running), `monospace` (`true`/`false`, for `text` and
+  `multiline` fields), `excludes` (`true`/`false`, for `paths`
   fields), `exclude_arg` (CLI flag for excluded `paths` entries, implying
   `excludes = true`).
 - `arg` (CLI flag such as `--prompt`, `-x`, `--verbose`, or `--key=`) or

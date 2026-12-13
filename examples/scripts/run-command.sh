@@ -1,29 +1,39 @@
 #!/bin/sh
 # --- based-script ---
 # name = Run Command
-# description = Run a shell command; its standard error opens read-only when present
+# description = Run a shell command with live streaming, stderr-only, or silent output
 # sandbox = none
-# output = none-unless-stderr
+# output = stream
+# output_field = output
 #
 # [field.command]
 # label = Command
 # type = multiline
+# monospace = true
 # required = true
-# placeholder = e.g. git commit -am "wip"
+# placeholder = e.g. git status
 #
-# [field.emit_stderr]
-# label = Emit warnings on stderr
-# type = bool
-# default = true
+# [field.working_dir]
+# label = Working Directory
+# type = dir
+# placeholder = Active folder (default)
+#
+# [field.output]
+# label = Output
+# type = choice
+# default = stream
+#
+# [field.output.option.stream]
+# label = Live Output Tab
+# [field.output.option.none-unless-stderr]
+# label = Warnings Only (stderr)
+# [field.output.option.none]
+# label = None
 # --- end-based-script ---
 
-# Save commands worth reusing as named presets (Presets menu); the preset
-# also remembers the sandbox mode and writable folder chosen for it.
-# The command runs non-interactively in the active document's folder.
-# With Emit warnings on stderr checked (the default), the command's stderr
-# reaches Based and opens read-only when it has content; unchecking the
-# box discards it instead.
-if [ "${BASED_INPUT_EMIT_STDERR:-1}" = "1" ]; then
-    exec sh -c "$BASED_INPUT_COMMAND"
+# Save commands worth reusing as named presets (Presets menu); each preset
+# remembers its command, working directory, output mode, and sandbox settings.
+if [ -n "${BASED_INPUT_WORKING_DIR:-}" ]; then
+    cd "$BASED_INPUT_WORKING_DIR" || exit 1
 fi
-exec sh -c "$BASED_INPUT_COMMAND" 2>/dev/null
+exec sh -c "$BASED_INPUT_COMMAND"

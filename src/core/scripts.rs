@@ -223,6 +223,16 @@ pub enum OutputMode {
 }
 
 impl OutputMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "document" => Some(Self::Document),
+            "stream" => Some(Self::Stream),
+            "none" => Some(Self::None),
+            "none-unless-stderr" => Some(Self::NoneUnlessStderr),
+            _ => None,
+        }
+    }
+
     pub fn as_env_str(&self) -> &'static str {
         match self {
             Self::Document => "document",
@@ -302,6 +312,7 @@ pub struct FieldSpec {
     pub arg: Option<String>,
     pub positional: bool,
     pub writable: bool,
+    pub monospace: bool,
     pub excludes: bool,
     pub exclude_arg: Option<String>,
     pub options: Vec<String>,
@@ -317,6 +328,7 @@ pub struct ScriptMetadata {
     pub description: String,
     pub sandbox: SandboxDefault,
     pub output: OutputMode,
+    pub output_field: Option<String>,
     pub output_ext: String,
     pub fields: Vec<FieldSpec>,
     pub sections: Vec<FormSection>,
@@ -325,6 +337,18 @@ pub struct ScriptMetadata {
 }
 
 impl ScriptMetadata {
+    /// Resolve the active output mode for a launch, honoring `output_field`
+    /// when declared and active in `values`, or falling back to `self.output`.
+    pub fn effective_output(&self, values: &[(String, FieldValue)]) -> OutputMode {
+        if let Some(ref field_id) = self.output_field
+            && let Some((_, FieldValue::Text(raw))) = values.iter().find(|(id, _)| id == field_id)
+            && let Some(mode) = OutputMode::parse(raw)
+        {
+            return mode;
+        }
+        self.output
+    }
+
     pub fn missing_dependencies(&self, script_path: &Path) -> Vec<String> {
         if self.dependencies.is_empty() {
             return Vec::new();
@@ -926,6 +950,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             description: String::new(),
             sandbox: SandboxDefault::ReadOnly,
             output: OutputMode::Document,
+            output_field: None,
             output_ext: "txt".to_string(),
             fields: Vec::new(),
             sections: Vec::new(),
@@ -1021,6 +1046,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "arg",
                 "positional",
                 "writable",
+                "monospace",
                 "excludes",
                 "exclude_arg",
                 "options",
@@ -1048,6 +1074,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
                 "description",
                 "sandbox",
                 "output",
+                "output_field",
                 "output_ext",
                 "form_version",
             ];
@@ -1091,16 +1118,17 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         }
     };
     let output = match header_keys.get("output").map(String::as_str) {
-        None | Some("document") => OutputMode::Document,
-        Some("stream") => OutputMode::Stream,
-        Some("none") => OutputMode::None,
-        Some("none-unless-stderr") => OutputMode::NoneUnlessStderr,
-        Some(other) => {
-            return Err(format!(
-                "invalid output value `{other}` (expected document, stream, none, or none-unless-stderr)"
-            ));
-        }
+        None => OutputMode::Document,
+        Some(raw) => OutputMode::parse(raw).ok_or_else(|| {
+            format!(
+                "invalid output value `{raw}` (expected document, stream, none, or none-unless-stderr)"
+            )
+        })?,
     };
+    let output_field = header_keys
+        .get("output_field")
+        .filter(|s| !s.is_empty())
+        .cloned();
     let output_ext = match header_keys.get("output_ext") {
         None => "txt".to_string(),
         Some(ext) => {
@@ -1139,6 +1167,12 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         if writable && field_type != FieldType::Dir {
             return Err(format!(
                 "line {section_line} ([field.{id}]): `writable = true` is only valid for `dir` fields"
+            ));
+        }
+        let monospace = parse_bool_opt(map.get("monospace"), "monospace", section_line, &id)?;
+        if monospace && !matches!(field_type, FieldType::Text | FieldType::Multiline) {
+            return Err(format!(
+                "line {section_line} ([field.{id}]): `monospace = true` is only valid for `text` and `multiline` fields"
             ));
         }
         let exclude_arg = map.get("exclude_arg").filter(|s| !s.is_empty()).cloned();
@@ -1245,6 +1279,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             arg,
             positional,
             writable,
+            monospace,
             excludes,
             exclude_arg,
             options,
@@ -1255,6 +1290,26 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         });
     }
 
+    if let Some(ref field_id) = output_field {
+        let Some(field) = fields.iter().find(|field| field.id == *field_id) else {
+            return Err(format!(
+                "unknown `output_field` `{field_id}` (no matching [field.{field_id}])"
+            ));
+        };
+        if field.field_type != FieldType::Choice {
+            return Err(format!(
+                "`output_field` `{field_id}` must be a `choice` field"
+            ));
+        }
+        for opt in &field.options {
+            if OutputMode::parse(opt).is_none() {
+                return Err(format!(
+                    "`output_field` `{field_id}` has invalid option `{opt}` (expected document, stream, none, or none-unless-stderr)"
+                ));
+            }
+        }
+    }
+
     let dependencies = extra.dependencies()?;
     let (sections, form) = extra.compile(&fields, conditions)?;
     Ok(ScriptMetadata {
@@ -1262,6 +1317,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         description,
         sandbox,
         output,
+        output_field,
         output_ext,
         fields,
         sections,
@@ -2649,5 +2705,45 @@ printf 'warn-line\n' >&2
         );
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_field_and_monospace_parse_validate_and_resolve() {
+        let bundled = bundled_script(OsStr::new("run-command.sh")).unwrap();
+        let source = std::str::from_utf8(bundled.bytes).unwrap();
+        let meta = parse_metadata(source, Path::new("run-command.sh")).unwrap();
+        assert_eq!(meta.output, OutputMode::Stream);
+        assert_eq!(meta.output_field.as_deref(), Some("output"));
+        assert!(meta.fields[0].monospace);
+        assert!(!meta.fields[1].monospace);
+
+        assert_eq!(
+            meta.effective_output(&[("output".into(), FieldValue::Text("none".into()))]),
+            OutputMode::None
+        );
+        assert_eq!(
+            meta.effective_output(&[(
+                "output".into(),
+                FieldValue::Text("none-unless-stderr".into()),
+            )]),
+            OutputMode::NoneUnlessStderr
+        );
+        // Falls back to header `output` when field is absent.
+        assert_eq!(meta.effective_output(&[]), OutputMode::Stream);
+
+        // Rejects unknown output_field, non-choice output_field, and invalid option values.
+        let bad_missing =
+            "# --- based-script ---\n# output_field = nope\n# --- end-based-script ---\n";
+        assert!(parse_metadata(bad_missing, Path::new("a.sh")).is_err());
+
+        let bad_type = "# --- based-script ---\n# output_field = mode\n# [field.mode]\n# type = text\n# --- end-based-script ---\n";
+        assert!(parse_metadata(bad_type, Path::new("a.sh")).is_err());
+
+        let bad_opt = "# --- based-script ---\n# output_field = mode\n# [field.mode]\n# type = choice\n# options = stream | bogus\n# --- end-based-script ---\n";
+        assert!(parse_metadata(bad_opt, Path::new("a.sh")).is_err());
+
+        // Rejects monospace on non-text/multiline fields.
+        let bad_mono = "# --- based-script ---\n# [field.n]\n# type = int\n# monospace = true\n# --- end-based-script ---\n";
+        assert!(parse_metadata(bad_mono, Path::new("a.sh")).is_err());
     }
 }

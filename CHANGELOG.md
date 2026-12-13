@@ -20,12 +20,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   status-bar launcher, tab reuse, and stop confirmation on tab close or quit),
   plus a per-command **Output** selector (**Document Tab** or **None** for
   background runs with error-only toasts).
-- Opt-in `output = stream` mode for **Run Script** metadata headers, streaming
-  a script's `stdout` and `stderr` live into the same strictly read-only
-  process output tab as **Run Command** (with **Clear** / **Rerun** / **Stop**
-  controls, tab reuse for named presets, and status-bar stop support), along
-  with graceful `SIGTERM` cancellation (500 ms before `SIGKILL`) for all
-  scripts.
+- Opt-in `output = stream` mode, `output_field` (per-run/per-preset output mode
+  selection via a `choice` field), and `monospace = true` (`text`/`multiline`
+  fields) for **Run Script** metadata headers, streaming a script's `stdout`
+  and `stderr` live into the same strictly read-only process output tab as
+  **Run Command** (with **Clear** / **Rerun** / **Stop** controls, tab reuse
+  for named presets, and status-bar stop support), along with graceful
+  `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts and an
+  updated bundled `run-command.sh` supporting live streaming, stderr-only, or
+  silent runs with a monospace command box and optional working directory.
 
 ### Changed
 
