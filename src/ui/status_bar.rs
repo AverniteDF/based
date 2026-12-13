@@ -49,8 +49,8 @@ struct ModeMenu {
     markdown_check: gtk::Image,
     /// Whether this tab is currently showing Markdown Preview.
     markdown_active: Cell<bool>,
-    /// Whether this tab may show Markdown Preview (any tab outside Diff
-    /// Mode).
+    /// Whether this tab may show Markdown Preview (see
+    /// `DocumentTab::markdown_eligible`).
     markdown_eligible: Cell<bool>,
     /// Whether Read Only is permanently locked (process-output and
     /// reference tabs).

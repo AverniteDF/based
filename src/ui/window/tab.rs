@@ -451,10 +451,20 @@ impl DocumentTab {
             && crate::core::markdown::is_markdown_name(&self.display_name())
     }
 
+    /// Whether Markdown Preview may be shown on this tab. A running
+    /// command is excluded: preview is a snapshot that would hide the
+    /// live editor (and its Stop/Rerun controls) while output streams.
+    /// Once the process finishes, its output is static text like any
+    /// other document — including commands whose primary output is
+    /// Markdown — so preview is available again.
+    pub(super) fn markdown_eligible(&self) -> bool {
+        !self.diff_active() && !self.is_process_running()
+    }
+
     /// Sync this tab's status-bar mode popover rows to its Markdown
     /// Preview eligibility and state.
     pub(super) fn sync_mode_menu(&self) {
-        let eligible = !self.diff_active() && !self.is_process_tab();
+        let eligible = self.markdown_eligible();
         let active = eligible && self.markdown_active();
         self.status.set_markdown_preview(active, eligible);
         self.status
@@ -470,6 +480,15 @@ impl DocumentTab {
             .borrow()
             .as_ref()
             .is_some_and(|proc| proc.running)
+    }
+
+    /// Working directory of the attached command, if any: the base for
+    /// relative links in a preview of its output.
+    pub(super) fn process_working_dir(&self) -> Option<PathBuf> {
+        self.process
+            .borrow()
+            .as_ref()
+            .and_then(|proc| proc.working_dir.clone())
     }
 
     pub(super) fn process_saved_name(&self) -> Option<String> {

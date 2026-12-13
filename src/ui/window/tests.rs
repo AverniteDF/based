@@ -1302,9 +1302,10 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // MODE field stays sensitive (an insensitive ancestor would dim the
     // popover subtree), and a blocked edit pops the warning form with the
     // **Read Only** row as an undimmed, unclickable label carrying no
-    // `Alt+R` hint.
+    // `Alt+R` hint. Markdown Preview is unavailable while it runs, then
+    // becomes available on the finished output like any other tab's.
     window.launch_streaming_command(
-        None,
+        Some("echo-test".to_string()),
         "echo-test".to_string(),
         "echo hi".to_string(),
         None,
@@ -1316,6 +1317,9 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_popover = process_tab.status.mode_popover();
     let process_mode_label = process_popover.parent().unwrap();
     assert!(process_mode_label.is_sensitive());
+    assert!(process_tab.is_process_running());
+    assert!(!process_tab.markdown_eligible());
+    assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
     wait_for(|| process_popover.is_visible());
     assert!(process_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
@@ -1331,22 +1335,56 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     process_popover.popdown();
     wait_for(|| !process_popover.is_visible());
 
-    // Clicking the MODE field opens the headed popover, whose only row is
-    // the same inert label; with no enabled items it takes no focus.
+    // Once the process finishes, Markdown Preview becomes available.
+    wait_for(|| !process_tab.is_process_running());
+    assert!(process_tab.markdown_eligible());
+    assert!(preview_action.is_enabled());
+
+    // Clicking the MODE field opens the headed popover, which omits the
+    // inert **Read Only** row and offers only **Markdown Preview**, the
+    // sole enabled item.
     let process_click = (0..process_mode_label.observe_controllers().n_items())
         .filter_map(|i| process_mode_label.observe_controllers().item(i))
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
     process_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     wait_for(|| process_popover.is_visible());
-    assert!(process_row.get_visible());
+    assert!(!process_row.get_visible());
     assert!(process_row.is_sensitive());
     assert!(!process_row.is_focusable());
-    assert_eq!(
-        crate::ui::enabled_popover_menu_items(process_popover).len(),
-        0
-    );
+    let process_items = crate::ui::enabled_popover_menu_items(process_popover);
+    assert_eq!(process_items.len(), 1);
+    let process_md_title = process_items[0]
+        .first_child()
+        .expect("toggle row content")
+        .first_child()
+        .expect("Markdown Preview label")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(process_md_title.text(), "Markdown Preview");
     process_popover.popdown();
+    wait_for(|| !process_popover.is_visible());
+
+    // The finished output previews like any document's, and rerunning
+    // the same saved command (which reuses this tab) leaves preview.
+    preview_action.change_state(&true.to_variant());
+    assert!(process_tab.markdown_active());
+    assert!(window.current_text().contains("hi"));
+    preview_action.change_state(&false.to_variant());
+    assert!(!process_tab.markdown_active());
+    preview_action.change_state(&true.to_variant());
+    assert!(process_tab.markdown_active());
+    window.launch_streaming_command(
+        Some("echo-test".to_string()),
+        "echo-test".to_string(),
+        "echo hi".to_string(),
+        None,
+        crate::core::scripts::SandboxMode::None,
+    );
+    assert!(!process_tab.markdown_active());
+    assert!(process_tab.is_process_running());
+    assert!(!process_tab.markdown_eligible());
+    wait_for(|| !process_tab.is_process_running());
 
     window.window.destroy();
 }

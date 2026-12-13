@@ -548,8 +548,9 @@ notes for details and workarounds.
   conversion choices, clicking the mode field (`INS`, `OVR` or `RO`) opens
   the **MODE** popover: **Read Only** (toggled with **Alt+R**) and
   **Markdown Preview** below it (toggled with **Alt+P**; unavailable in
-  Diff Mode). Each item shows a checkmark after its label while its
-  mode is on. Locking and unlocking do not change the text. A blocked edit
+  Diff Mode and while a command is running). Each item shows a checkmark
+  after its label while its mode is on. Locking and unlocking do not change
+  the text. A blocked edit
   in the read-only editor opens the same popover without the header or
   **Markdown Preview** row and outlines the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
@@ -597,7 +598,9 @@ notes for details and workarounds.
   Replace, Go to Line, and Word Wrap are disabled while preview is active.
   Clicking the **Markdown Preview** label at the right of preview's status
   bar exits preview. Markdown Preview is unavailable while Diff Mode is
-  active.
+  active or a command is running; on a command-output tab it previews the
+  finished output (relative links resolve against the command's working
+  directory).
 - **User Guide** (**F1** or main menu) opens a built-in
   `User Guide.md` tab in Markdown Preview with a Getting Started overview and
   keyboard shortcut tables (toggle with **Alt+P** or **Ctrl+Shift+M** to
@@ -1264,8 +1267,10 @@ popover:
 - **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
   (`Alt+Z`, off by default for command output tabs), and **Save As**
   (`Ctrl+Shift+S`, saving a copy without changing the tab) remain available;
-  editing, Save, Reload, Rename/Move, Diff Mode, and Markdown Preview are
-  disabled.
+  editing, Save, Reload, Rename/Move, and Diff Mode are disabled.
+  **Markdown Preview** (`Alt+P`) becomes available once the command has
+  finished — including for commands whose primary output is Markdown —
+  and rerunning a command leaves preview.
 - Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
   asks **Stop running command?** before terminating its process group.
 - Unsandboxed commands require confirmation (**Run without a sandbox?**), with

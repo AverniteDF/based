@@ -337,7 +337,12 @@ commits only on completed quit.
   line-ending field opens **Windows (CRLF)** and **Unix (LF)**. The mode field
   opens the headed **MODE** popover: **Read Only** (`win.read-only`, toggled
   with **Alt+R**) above **Markdown Preview** (`win.markdown-preview`,
-  toggled with **Alt+P**) on any tab outside Diff Mode. Both items
+  toggled with **Alt+P**) on any tab outside Diff Mode and not currently
+  running a command (`DocumentTab::markdown_eligible`; a running process
+  tab's preview would snapshot a live stream and hide its Stop/Rerun
+  controls, while finished command output previews like any document,
+  with relative links resolving against the command's working directory,
+  and (re)starting a command leaves preview). Both items
   are custom toggle rows with a checkmark after the label and an
   accelerator hint, like **Word Wrap** in the main menu; row visibility
   follows the tab's preview state, and the read-only warning form drops

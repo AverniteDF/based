@@ -36,7 +36,7 @@ impl AppWindow {
             self.set_action_enabled("markdown-preview", false);
             return;
         };
-        let eligible = !tab.diff_active() && !tab.is_process_tab();
+        let eligible = tab.markdown_eligible();
         let active = eligible && tab.markdown_active();
         tab.sync_mode_menu();
         if let Some(action) = self.lookup_simple_action("markdown-preview") {
@@ -48,7 +48,7 @@ impl AppWindow {
     }
 
     pub(super) fn enter_markdown_preview_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        if tab.diff_active() || tab.is_process_tab() {
+        if !tab.markdown_eligible() {
             return;
         }
         tab.search_bar.set_search_mode(false);
@@ -124,6 +124,7 @@ impl AppWindow {
             .path()
             .and_then(|p| p.parent())
             .map(Path::to_path_buf)
+            .or_else(|| self.active_tab().process_working_dir())
             .or_else(|| self.explorer.root_folder());
         let candidate = if Path::new(path_part).is_absolute() {
             Path::new(path_part).to_path_buf()

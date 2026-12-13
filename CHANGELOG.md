@@ -34,6 +34,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   still shows the read-only warning with its entry as an inert,
   hint-less label, and **Save As** still saves an ordinary editable copy.
   A `scripts.md` file opened from disk is unaffected.
+- **Markdown Preview** is now available on finished command-output tabs
+  (still unavailable while a command is running, and rerunning leaves
+  preview), so commands whose primary output is Markdown can be
+  previewed like any document.
 
 ## [1.0.0] - 2026-12-12
 

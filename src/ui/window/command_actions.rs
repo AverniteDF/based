@@ -280,6 +280,11 @@ impl AppWindow {
         working_dir: Option<PathBuf>,
         sandbox: SandboxMode,
     ) {
+        // Starting (or rerunning) streams into the editor: leave any
+        // Markdown Preview of the previous finished output first.
+        if tab.markdown_active() {
+            self.leave_markdown_preview_for(tab);
+        }
         // Stop any previous process on this tab and reset the buffer.
         let is_new_process_tab = tab.process.borrow().is_none();
         if let Some(mut old) = tab.process.borrow_mut().take() {
