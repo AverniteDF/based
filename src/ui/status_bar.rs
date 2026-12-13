@@ -342,11 +342,10 @@ impl EditMode {
     }
 }
 
-/// Compact inline process controls shown in place of the whitespace indicator
-/// on strictly read-only command output tabs.
+/// Compact inline process controls placed directly to the left of the
+/// **Run command or script** gear icon on strictly read-only command output tabs.
 pub(crate) struct ProcessStatusControls {
     root: gtk::Box,
-    status_label: gtk::Label,
     pub(crate) clear_button: gtk::Button,
     pub(crate) rerun_button: gtk::Button,
     pub(crate) stop_button: gtk::Button,
@@ -354,23 +353,21 @@ pub(crate) struct ProcessStatusControls {
 
 impl ProcessStatusControls {
     fn new() -> Self {
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         root.set_valign(gtk::Align::Center);
         root.set_visible(false);
 
-        let status_label = field("");
         let clear_button = Self::action_button("Clear", false);
         let rerun_button = Self::action_button("Rerun", false);
         let stop_button = Self::action_button("Stop", true);
 
-        root.append(&status_label);
         root.append(&clear_button);
+        root.append(&separator());
         root.append(&rerun_button);
         root.append(&stop_button);
 
         Self {
             root,
-            status_label,
             clear_button,
             rerun_button,
             stop_button,
@@ -408,13 +405,17 @@ pub struct StatusBar {
     /// popover. Swaps to an animated spinner while a pinned script is running.
     scripts_button: Option<gtk::Button>,
     scripts_separator: Option<gtk::Separator>,
-    /// Editor bar only: yellow ▲ shown only when the document has a baseline
-    /// that differs from its live content, clickable to enter Diff Mode.
+    /// Editor bar only: yellow ▲ and whitespace indicator group + its trailing
+    /// separator (hidden on process output tabs).
+    indicators_box: Option<gtk::Box>,
+    indicators_separator: Option<gtk::Separator>,
     baseline_diff: Option<gtk::Label>,
     baseline_diff_spacer: Option<gtk::Label>,
     whitespace: Option<WhitespaceIndicator>,
-    /// Editor bar only: replaces the whitespace indicator on process output tabs.
+    /// Editor bar only: inline Clear / Rerun / Stop buttons grouped with
+    /// `scripts_button` on process output tabs.
     process_controls: Option<ProcessStatusControls>,
+    process_scripts_separator: Option<gtk::Separator>,
     alt_held: Cell<bool>,
     ending: gtk::Label,
     ending_menu: OnceCell<gtk::PopoverMenu>,
@@ -465,10 +466,13 @@ impl StatusBar {
         let (
             scripts_button,
             scripts_separator,
+            indicators_box,
+            indicators_separator,
             baseline_diff,
             baseline_diff_spacer,
             whitespace,
             process_controls,
+            process_scripts_separator,
         ) = if editor {
             let indicators = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
@@ -486,11 +490,19 @@ impl StatusBar {
             let whitespace = WhitespaceIndicator::new();
             indicators.append(&whitespace.label);
 
-            let process_controls = ProcessStatusControls::new();
-            indicators.append(&process_controls.root);
-
+            let indicators_sep = separator();
             root.append(&indicators);
-            root.append(&separator());
+            root.append(&indicators_sep);
+
+            let run_group = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            run_group.set_valign(gtk::Align::Center);
+
+            let process_controls = ProcessStatusControls::new();
+            run_group.append(&process_controls.root);
+
+            let proc_scripts_sep = separator();
+            proc_scripts_sep.set_visible(false);
+            run_group.append(&proc_scripts_sep);
 
             let scripts_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
             scripts_btn.add_css_class("flat");
@@ -500,7 +512,9 @@ impl StatusBar {
             scripts_btn.set_cursor_from_name(Some("pointer"));
             scripts_btn.set_tooltip_text(Some("Run command or script"));
             scripts_btn.set_visible(false);
-            root.append(&scripts_btn);
+            run_group.append(&scripts_btn);
+
+            root.append(&run_group);
 
             let scripts_sep = separator();
             scripts_sep.set_visible(false);
@@ -509,13 +523,16 @@ impl StatusBar {
             (
                 Some(scripts_btn),
                 Some(scripts_sep),
+                Some(indicators),
+                Some(indicators_sep),
                 Some(diff),
                 Some(diff_spacer),
                 Some(whitespace),
                 Some(process_controls),
+                Some(proc_scripts_sep),
             )
         } else {
-            (None, None, None, None, None, None)
+            (None, None, None, None, None, None, None, None, None)
         };
 
         let ending = field("");
@@ -541,10 +558,13 @@ impl StatusBar {
             last_edit,
             scripts_button,
             scripts_separator,
+            indicators_box,
+            indicators_separator,
             baseline_diff,
             baseline_diff_spacer,
             whitespace,
             process_controls,
+            process_scripts_separator,
             alt_held: Cell::new(false),
             ending,
             ending_menu: OnceCell::new(),
@@ -620,8 +640,23 @@ impl StatusBar {
         if let Some(btn) = &self.scripts_button {
             btn.set_visible(visible);
         }
+        self.sync_run_group_separator();
+    }
+
+    fn sync_run_group_separator(&self) {
+        let scripts_visible = self
+            .scripts_button
+            .as_ref()
+            .is_some_and(|btn| btn.is_visible());
+        let process_visible = self
+            .process_controls
+            .as_ref()
+            .is_some_and(|c| c.root.is_visible());
+        if let Some(sep) = &self.process_scripts_separator {
+            sep.set_visible(scripts_visible && process_visible);
+        }
         if let Some(sep) = &self.scripts_separator {
-            sep.set_visible(visible);
+            sep.set_visible(scripts_visible || process_visible);
         }
     }
 
@@ -662,23 +697,30 @@ impl StatusBar {
         self.process_controls.as_ref()
     }
 
-    /// Show or hide the inline process controls in place of the whitespace
-    /// indicator.
-    pub(crate) fn set_process_controls(&self, visible: bool, status: &str, running: bool) {
+    /// Show or hide the inline process controls grouped to the left of the
+    /// **Run command or script** button, hiding the whitespace indicator on
+    /// process tabs.
+    pub(crate) fn set_process_controls(&self, visible: bool, running: bool) {
         if let Some(controls) = &self.process_controls {
             controls.root.set_visible(visible);
-            controls.status_label.set_text(status);
             controls.stop_button.set_visible(running);
             controls.stop_button.set_sensitive(running);
             controls.rerun_button.set_visible(!running);
             controls.rerun_button.set_sensitive(!running);
         }
-        if let Some(ws) = &self.whitespace {
-            if visible && ws.popover.get_visible() {
-                ws.popover.popdown();
-            }
-            ws.label.set_visible(!visible);
+        if let Some(ws) = &self.whitespace
+            && visible
+            && ws.popover.get_visible()
+        {
+            ws.popover.popdown();
         }
+        if let Some(box_) = &self.indicators_box {
+            box_.set_visible(!visible);
+        }
+        if let Some(sep) = &self.indicators_separator {
+            sep.set_visible(!visible);
+        }
+        self.sync_run_group_separator();
     }
 
     pub(crate) fn set_process_stop_sensitive(&self, sensitive: bool) {

@@ -3,7 +3,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::Stdio;
@@ -17,8 +17,9 @@ use super::scripts::{CancelHandle, SandboxMode};
 /// Events emitted by a running streaming command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StreamEvent {
-    /// Sanitized UTF-8 output (merged stdout and stderr, ANSI stripped, NUL-free).
-    Chunk(String),
+    /// Sanitized UTF-8 output (ANSI stripped, NUL-free), tagged with whether
+    /// it arrived on `stderr`.
+    Chunk { text: String, is_stderr: bool },
     /// The process terminated.
     Exited {
         code: Option<i32>,
@@ -240,21 +241,9 @@ pub fn run_streaming_command(
     // Encourage Python/other tools to flush line-by-line when stdout is a pipe.
     cmd.env("PYTHONUNBUFFERED", "1");
 
-    // Create a single pipe shared by stdout and stderr so both streams arrive
-    // in kernel-ordered chronological sequence.
-    let (mut reader, write_out, write_err) = match create_merged_pipe() {
-        Ok(fds) => fds,
-        Err(err) => {
-            on_event(StreamEvent::Error(format!(
-                "Could not create output pipe: {err}"
-            )));
-            return;
-        }
-    };
-
     cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::from(write_out));
-    cmd.stderr(Stdio::from(write_err));
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
     cmd.process_group(0);
 
     let mut child = match cmd.spawn() {
@@ -266,25 +255,30 @@ pub fn run_streaming_command(
             return;
         }
     };
-    // Drop our copy of the write ends (already moved into `cmd` and dropped on spawn).
-    drop(cmd);
 
     let pid = child.id() as libc::pid_t;
-    let read_fd = reader.as_raw_fd();
-    // SAFETY: `read_fd` is owned by `reader`.
-    if unsafe { libc::fcntl(read_fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
-        kill_group(pid);
-        let _ = child.wait();
-        on_event(StreamEvent::Error(format!(
-            "Could not configure output pipe: {}",
-            io::Error::last_os_error()
-        )));
-        return;
+    let mut stdout = child.stdout.take().expect("stdout piped");
+    let mut stderr = child.stderr.take().expect("stderr piped");
+    let stdout_fd = stdout.as_raw_fd();
+    let stderr_fd = stderr.as_raw_fd();
+    for fd in [stdout_fd, stderr_fd] {
+        // SAFETY: the descriptors are owned by the live pipe objects above.
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
+            kill_group(pid);
+            let _ = child.wait();
+            on_event(StreamEvent::Error(format!(
+                "Could not configure output pipe: {}",
+                io::Error::last_os_error()
+            )));
+            return;
+        }
     }
 
-    let mut sanitizer = StreamSanitizer::new();
+    let mut out_sanitizer = StreamSanitizer::new();
+    let mut err_sanitizer = StreamSanitizer::new();
     let mut buf = [0u8; 8192];
-    let mut pipe_closed = false;
+    let mut out_closed = false;
+    let mut err_closed = false;
     let mut stopped = false;
     let mut term_sent_at: Option<Instant> = None;
     let mut kill_sent = false;
@@ -305,65 +299,113 @@ pub fn run_streaming_command(
         }
 
         let mut got_bytes = false;
-        if !pipe_closed {
+        if !out_closed {
             loop {
-                match reader.read(&mut buf) {
+                match stdout.read(&mut buf) {
                     Ok(0) => {
-                        pipe_closed = true;
+                        out_closed = true;
                         break;
                     }
                     Ok(n) => {
                         got_bytes = true;
-                        let text = sanitizer.push(&buf[..n]);
+                        let text = out_sanitizer.push(&buf[..n]);
                         if !text.is_empty() {
-                            on_event(StreamEvent::Chunk(text));
+                            on_event(StreamEvent::Chunk {
+                                text,
+                                is_stderr: false,
+                            });
                         }
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => {
-                        pipe_closed = true;
+                        out_closed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !err_closed {
+            loop {
+                match stderr.read(&mut buf) {
+                    Ok(0) => {
+                        err_closed = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        got_bytes = true;
+                        let text = err_sanitizer.push(&buf[..n]);
+                        if !text.is_empty() {
+                            on_event(StreamEvent::Chunk {
+                                text,
+                                is_stderr: true,
+                            });
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        err_closed = true;
                         break;
                     }
                 }
             }
         }
 
+        let both_closed = out_closed && err_closed;
         let exited = child_exited(pid).unwrap_or(true);
         if exited {
-            if pipe_closed {
+            if both_closed {
                 break;
             }
             if drain_deadline.is_none() {
-                // Leader exited, but a descendant may still hold the pipe open.
+                // Leader exited, but a descendant may still hold a pipe open.
                 kill_group(pid);
                 drain_deadline = Some(Instant::now() + Duration::from_millis(250));
             }
         }
         if let Some(deadline) = drain_deadline
-            && (pipe_closed || Instant::now() >= deadline)
+            && (both_closed || Instant::now() >= deadline)
         {
             break;
         }
 
         if !got_bytes {
-            let mut pfd = libc::pollfd {
-                fd: if pipe_closed { -1 } else { read_fd },
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // SAFETY: `pfd` points to a valid pollfd tied to `reader`.
-            unsafe { libc::poll(&mut pfd, 1, 20) };
+            let mut fds = [
+                libc::pollfd {
+                    fd: if out_closed { -1 } else { stdout_fd },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: if err_closed { -1 } else { stderr_fd },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            // SAFETY: `fds` points to a valid two-element pollfd array tied to
+            // the live pipes.
+            unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 20) };
         }
     }
 
-    if !pipe_closed {
+    if !(out_closed && err_closed) {
         kill_group(pid);
     }
     let status = child.wait().ok();
-    let tail = sanitizer.flush();
-    if !tail.is_empty() {
-        on_event(StreamEvent::Chunk(tail));
+    let out_tail = out_sanitizer.flush();
+    if !out_tail.is_empty() {
+        on_event(StreamEvent::Chunk {
+            text: out_tail,
+            is_stderr: false,
+        });
+    }
+    let err_tail = err_sanitizer.flush();
+    if !err_tail.is_empty() {
+        on_event(StreamEvent::Chunk {
+            text: err_tail,
+            is_stderr: true,
+        });
     }
 
     on_event(StreamEvent::Exited {
@@ -371,19 +413,6 @@ pub fn run_streaming_command(
         signal: status.and_then(|s| s.signal()),
         stopped,
     });
-}
-
-fn create_merged_pipe() -> io::Result<(std::fs::File, OwnedFd, OwnedFd)> {
-    let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: `fds` is a writable 2-element array for `pipe2`.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `pipe2` succeeded and returned two fresh owned descriptors.
-    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
-    let write_out = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-    let write_err = write_out.try_clone()?;
-    Ok((read_end, write_out, write_err))
 }
 
 #[cfg(test)]
@@ -414,9 +443,10 @@ mod tests {
     }
 
     #[test]
-    fn streams_merged_stdout_and_stderr() {
+    fn streams_tagged_stdout_and_stderr() {
         let cancel = CancelHandle::new();
-        let mut chunks = String::new();
+        let mut out_text = String::new();
+        let mut err_text = String::new();
         let mut exited = None;
         run_streaming_command(
             "printf 'out1\\n'; printf 'err1\\n' >&2; printf 'out2\\n'",
@@ -424,7 +454,13 @@ mod tests {
             &SandboxMode::None,
             &cancel,
             |ev| match ev {
-                StreamEvent::Chunk(s) => chunks.push_str(&s),
+                StreamEvent::Chunk { text, is_stderr } => {
+                    if is_stderr {
+                        err_text.push_str(&text);
+                    } else {
+                        out_text.push_str(&text);
+                    }
+                }
                 StreamEvent::Exited {
                     code,
                     signal,
@@ -433,9 +469,9 @@ mod tests {
                 StreamEvent::Error(e) => panic!("unexpected error: {e}"),
             },
         );
-        assert!(chunks.contains("out1\n"));
-        assert!(chunks.contains("err1\n"));
-        assert!(chunks.contains("out2\n"));
+        assert!(out_text.contains("out1\n"));
+        assert!(out_text.contains("out2\n"));
+        assert!(err_text.contains("err1\n"));
         assert_eq!(exited, Some((Some(0), None, false)));
     }
 
@@ -455,7 +491,7 @@ mod tests {
                 &SandboxMode::None,
                 &worker_cancel,
                 |ev| match ev {
-                    StreamEvent::Chunk(s) => seen_worker.lock().unwrap().push_str(&s),
+                    StreamEvent::Chunk { text, .. } => seen_worker.lock().unwrap().push_str(&text),
                     StreamEvent::Exited { stopped, .. } => {
                         *exited_worker.lock().unwrap() = Some(stopped);
                     }

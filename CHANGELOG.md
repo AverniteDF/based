@@ -13,10 +13,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   (**Run…**, `F9`) with a **Commands** | **Scripts** header switcher
   (defaulting to **Commands**), working-directory selection, bubblewrap
   sandbox and unsandboxed trust controls, status-bar pinning, and live
-  streaming into strictly read-only process output tabs (with ANSI stripping,
-  smart tail-following scroll, 16 MiB head-trimming, inline status-bar
-  **Clear** / **Rerun** / **Stop** controls, tab reuse, and stop confirmation
-  on tab close or quit).
+  streaming into strictly read-only process output tabs (with bold `stderr`,
+  dimmed trailing `--- Exited (N) ---` / `--- Stopped ---` status line, ANSI
+  stripping, smart tail-following scroll, 16 MiB head-trimming, inline
+  status-bar **Clear** / **Rerun** / **Stop** controls grouped with the
+  status-bar launcher, tab reuse, and stop confirmation on tab close or quit).
 
 ### Changed
 

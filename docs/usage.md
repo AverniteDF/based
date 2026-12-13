@@ -1236,14 +1236,16 @@ Running a command opens (or reuses and clears, for a saved command) a strictly
 read-only output tab that cannot be unlocked via **Alt+R** or the **MODE**
 popover:
 
-- Merged `stdout` and `stderr` stream continuously as the process runs, with
-  ANSI escape sequences stripped, invalid UTF-8 / NUL bytes sanitized, smart
-  tail-following auto-scroll (pausing when you scroll up), and automatic
-  head-trimming to stay within Based's 16 MiB document limit.
-- In the status bar (replacing the whitespace indicator), the process state
-  (`Running…`, `Exited (0)`, `Stopped`, or `Ready` after clearing a stopped
-  output tab) appears alongside inline **Clear**, **Rerun**, and **Stop**
-  controls.
+- `stdout` and `stderr` stream continuously as the process runs (`stderr`
+  rendered in bold, display-only), with ANSI escape sequences stripped,
+  invalid UTF-8 / NUL bytes sanitized, smart tail-following auto-scroll
+  (pausing when you scroll up), and automatic head-trimming to stay within
+  Based's 16 MiB document limit. When the process finishes or is stopped, a
+  dimmed `--- Exited (0) ---` / `--- Stopped ---` line is appended at the end
+  of the output.
+- In the status bar (grouped directly to the left of the **Run command or
+  script** gear icon, with the whitespace indicator hidden), inline **Clear**
+  and **Rerun** / **Stop** controls manage the running or finished process.
 - **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
   (`Alt+Z`, off by default for command output tabs), and **Save As**
   (`Ctrl+Shift+S`, saving a copy without changing the tab) remain available;

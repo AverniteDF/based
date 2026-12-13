@@ -92,6 +92,17 @@ impl TabSortKey {
     }
 }
 
+/// Visual style for text appended to a process output tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProcessTextStyle {
+    Stdout,
+    Stderr,
+    Status,
+}
+
+const TAG_PROCESS_STDERR: &str = "based-process-stderr";
+const TAG_PROCESS_STATUS: &str = "based-process-status";
+
 /// Live or finished shell command attached to a strictly read-only output tab.
 pub(super) struct ProcessTabState {
     /// Saved command name (when launched from a saved command), used to reuse
@@ -102,7 +113,6 @@ pub(super) struct ProcessTabState {
     pub(super) working_dir: Option<PathBuf>,
     pub(super) sandbox: SandboxMode,
     pub(super) running: bool,
-    pub(super) status_text: String,
     pub(super) cancel: Option<CancelHandle>,
     pub(super) poll_source: Option<glib::SourceId>,
 }
@@ -180,6 +190,7 @@ impl DocumentTab {
         let editor_buffer = make_editor_buffer();
         let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
+        install_process_output_tags(&editor_buffer, &editor_view);
         editor_view.set_monospace(true);
         let editor_line_numbers =
             LineNumberRenderer::install_for_editor(&editor_view, &editor_buffer);
@@ -473,14 +484,15 @@ impl DocumentTab {
             proc.stop_and_cleanup();
         }
         self.flags.locked_read_only.set(false);
-        self.status.set_process_controls(false, "", false);
+        self.status.set_process_controls(false, false);
         self.status.set_locked_read_only(false);
     }
 
     /// Append live process output to the buffer inside `with_programmatic_load`,
-    /// enforcing the 16 MiB cap by trimming oldest lines and auto-scrolling only
-    /// when the viewport is already following the bottom.
-    pub(super) fn append_process_text(&self, chunk: &str) {
+    /// applying display-only tags for `stderr` (bold) and exit status (dimmed),
+    /// enforcing the 16 MiB cap by trimming oldest lines, and auto-scrolling
+    /// only when the viewport is already following the bottom.
+    pub(super) fn append_process_text(&self, chunk: &str, style: ProcessTextStyle) {
         if chunk.is_empty() {
             return;
         }
@@ -488,8 +500,21 @@ impl DocumentTab {
         let at_bottom = vadj.value() + vadj.page_size() >= vadj.upper() - 24.0;
 
         self.flags.with_programmatic_load(|| {
+            let start_offset = self.editor_buffer.char_count();
             let mut end = self.editor_buffer.end_iter();
             self.editor_buffer.insert(&mut end, chunk);
+
+            let tag_name = match style {
+                ProcessTextStyle::Stdout => None,
+                ProcessTextStyle::Stderr => Some(TAG_PROCESS_STDERR),
+                ProcessTextStyle::Status => Some(TAG_PROCESS_STATUS),
+            };
+            if let Some(tag_name) = tag_name {
+                let start_iter = self.editor_buffer.iter_at_offset(start_offset);
+                let end_iter = self.editor_buffer.end_iter();
+                self.editor_buffer
+                    .apply_tag_by_name(tag_name, &start_iter, &end_iter);
+            }
 
             let full = self.buffer_text();
             if let Some(cut_bytes) =
@@ -899,4 +924,34 @@ fn make_editor_buffer() -> sourceview5::Buffer {
     buffer.set_highlight_syntax(false);
     theme::apply_scheme(&buffer);
     buffer
+}
+
+fn install_process_output_tags(buffer: &sourceview5::Buffer, view: &sourceview5::View) {
+    let table = buffer.tag_table();
+
+    let stderr_tag = gtk::TextTag::new(Some(TAG_PROCESS_STDERR));
+    stderr_tag.set_weight(glib::translate::IntoGlib::into_glib(
+        gtk::pango::Weight::Bold,
+    ));
+    table.add(&stderr_tag);
+
+    let status_tag = gtk::TextTag::new(Some(TAG_PROCESS_STATUS));
+    apply_dimmed_status_color(&status_tag, view);
+    table.add(&status_tag);
+
+    let weak_tag = status_tag.downgrade();
+    let weak_view = view.downgrade();
+    theme::on_change(move || {
+        let (Some(tag), Some(view)) = (weak_tag.upgrade(), weak_view.upgrade()) else {
+            return false;
+        };
+        apply_dimmed_status_color(&tag, &view);
+        true
+    });
+}
+
+fn apply_dimmed_status_color(tag: &gtk::TextTag, view: &sourceview5::View) {
+    let mut color = view.color();
+    color.set_alpha(0.55);
+    tag.set_foreground_rgba(Some(&color));
 }

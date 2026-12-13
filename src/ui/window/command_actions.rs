@@ -17,7 +17,7 @@ use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
-use super::tab::{DocumentTab, ProcessTabState, TabSortKey};
+use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
 
 impl AppWindow {
     /// Wire the Stop, Rerun, and Clear buttons in `tab`'s status bar.
@@ -49,20 +49,6 @@ impl AppWindow {
             controls.clear_button.connect_clicked(move |_| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
                     tab.set_editor_text("");
-                    let set_ready = {
-                        let mut proc = tab.process.borrow_mut();
-                        if let Some(proc) = proc.as_mut()
-                            && !proc.running
-                        {
-                            proc.status_text = "Ready".to_string();
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if set_ready {
-                        tab.status.set_process_controls(true, "Ready", false);
-                    }
                     this.update_status_for(&tab);
                 }
             });
@@ -120,9 +106,6 @@ impl AppWindow {
             if let Some(cancel) = &proc.cancel {
                 cancel.cancel();
             }
-            proc.status_text = "Stopping…".to_string();
-            tab.status
-                .set_process_controls(true, &proc.status_text, true);
             tab.status.set_process_stop_sensitive(false);
         }
         self.refresh_pinned_scripts();
@@ -336,7 +319,11 @@ impl AppWindow {
             });
 
         if let Err(err) = spawn_result {
-            tab.append_process_text(&format!("Error: could not spawn worker thread: {err}\n"));
+            tab.append_process_text(
+                &format!("Error: could not spawn worker thread: {err}\n"),
+                ProcessTextStyle::Stderr,
+            );
+            append_status_line(tab, "Failed to start");
             *tab.process.borrow_mut() = Some(ProcessTabState {
                 saved_name,
                 display_name,
@@ -344,12 +331,10 @@ impl AppWindow {
                 working_dir,
                 sandbox,
                 running: false,
-                status_text: "Failed to start".to_string(),
                 cancel: None,
                 poll_source: None,
             });
-            tab.status
-                .set_process_controls(true, "Failed to start", false);
+            tab.status.set_process_controls(true, false);
             self.sync_process_tab_chrome(tab);
             return;
         }
@@ -360,12 +345,34 @@ impl AppWindow {
             let (Some(this), Some(tab)) = (weak_win.upgrade(), weak_tab.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            let mut batch = String::new();
+            let mut segments: Vec<(ProcessTextStyle, String)> = Vec::new();
             let mut finished_status: Option<String> = None;
+
+            let push_seg = |segments: &mut Vec<(ProcessTextStyle, String)>,
+                            style: ProcessTextStyle,
+                            text: String| {
+                if text.is_empty() {
+                    return;
+                }
+                if let Some((last_style, last_text)) = segments.last_mut()
+                    && *last_style == style
+                {
+                    last_text.push_str(&text);
+                } else {
+                    segments.push((style, text));
+                }
+            };
 
             loop {
                 match receiver.try_recv() {
-                    Ok(StreamEvent::Chunk(chunk)) => batch.push_str(&chunk),
+                    Ok(StreamEvent::Chunk { text, is_stderr }) => {
+                        let style = if is_stderr {
+                            ProcessTextStyle::Stderr
+                        } else {
+                            ProcessTextStyle::Stdout
+                        };
+                        push_seg(&mut segments, style, text);
+                    }
                     Ok(StreamEvent::Exited {
                         code,
                         signal,
@@ -375,10 +382,11 @@ impl AppWindow {
                         break;
                     }
                     Ok(StreamEvent::Error(msg)) => {
-                        if !batch.is_empty() && !batch.ends_with('\n') {
-                            batch.push('\n');
-                        }
-                        batch.push_str(&format!("Error: {msg}\n"));
+                        push_seg(
+                            &mut segments,
+                            ProcessTextStyle::Stderr,
+                            format!("Error: {msg}\n"),
+                        );
                         finished_status = Some("Failed".to_string());
                         break;
                     }
@@ -390,18 +398,18 @@ impl AppWindow {
                 }
             }
 
-            if !batch.is_empty() {
-                tab.append_process_text(&batch);
+            for (style, text) in segments {
+                tab.append_process_text(&text, style);
             }
 
             if let Some(status_text) = finished_status {
+                append_status_line(&tab, &status_text);
                 if let Some(proc) = tab.process.borrow_mut().as_mut() {
                     proc.running = false;
                     proc.cancel = None;
                     proc.poll_source = None;
-                    proc.status_text = status_text.clone();
                 }
-                tab.status.set_process_controls(true, &status_text, false);
+                tab.status.set_process_controls(true, false);
                 this.sync_process_tab_chrome(&tab);
                 this.refresh_pinned_scripts();
                 return glib::ControlFlow::Break;
@@ -416,11 +424,10 @@ impl AppWindow {
             working_dir,
             sandbox,
             running: true,
-            status_text: "Running…".to_string(),
             cancel: Some(cancel),
             poll_source: Some(poll_source),
         });
-        tab.status.set_process_controls(true, "Running…", true);
+        tab.status.set_process_controls(true, true);
         self.sync_process_tab_chrome(tab);
         self.refresh_pinned_scripts();
         tab.editor_view.grab_focus();
@@ -437,6 +444,20 @@ impl AppWindow {
             self.update_search_actions();
         }
     }
+}
+
+/// Append a dimmed `--- <status> ---` line at the end of a process output tab.
+fn append_status_line(tab: &DocumentTab, status: &str) {
+    let text = tab.buffer_text();
+    let prefix = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    tab.append_process_text(
+        &format!("{prefix}--- {status} ---\n"),
+        ProcessTextStyle::Status,
+    );
 }
 
 /// Ask before an unsandboxed command run.
