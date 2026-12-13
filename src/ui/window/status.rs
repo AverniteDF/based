@@ -188,63 +188,6 @@ impl AppWindow {
             }
         });
         this.window.add_controller(outside);
-
-        // Swallow pointer clicks outside the non-modal read-only warning
-        // at the raw event level so dismissing the warning never activates
-        // the clicked control underneath, while leaving keyboard events
-        // free to reach the editor.
-        let warning_outside = gtk::EventControllerLegacy::new();
-        warning_outside.set_name(Some("based-read-only-warning-outside-click"));
-        warning_outside.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(this);
-        let swallowed_button = Rc::new(Cell::new(None::<u32>));
-        warning_outside.connect_event(move |controller, event| {
-            match event.event_type() {
-                gdk::EventType::ButtonPress => {
-                    swallowed_button.set(None);
-                    let Some(this) = weak.upgrade() else {
-                        return glib::Propagation::Proceed;
-                    };
-                    let Some(tab) = this.try_active_tab() else {
-                        return glib::Propagation::Proceed;
-                    };
-                    let Some(window) = controller.widget() else {
-                        return glib::Propagation::Proceed;
-                    };
-                    let Some((sx, sy)) = event.position() else {
-                        return glib::Propagation::Proceed;
-                    };
-                    let (tx, ty) = window
-                        .native()
-                        .map_or((0.0, 0.0), |native| native.surface_transform());
-                    let surface = event.surface();
-                    if tab.status.dismiss_read_only_warning_at(
-                        &window,
-                        surface.as_ref(),
-                        sx - tx,
-                        sy - ty,
-                    ) {
-                        swallowed_button.set(
-                            event
-                                .downcast_ref::<gdk::ButtonEvent>()
-                                .map(|button| button.button()),
-                        );
-                        return glib::Propagation::Stop;
-                    }
-                }
-                gdk::EventType::ButtonRelease => {
-                    if let Some(button) = event.downcast_ref::<gdk::ButtonEvent>()
-                        && swallowed_button.get() == Some(button.button())
-                    {
-                        swallowed_button.set(None);
-                        return glib::Propagation::Stop;
-                    }
-                }
-                _ => {}
-            }
-            glib::Propagation::Proceed
-        });
-        this.window.add_controller(warning_outside);
     }
 
     pub(super) fn clear_alt_held_ui(&self) {
@@ -252,6 +195,7 @@ impl AppWindow {
         if let Some(tab) = self.try_active_tab() {
             tab.status.set_alt_held(false);
             tab.status.dismiss_whitespace_popover();
+            tab.status.dismiss_read_only_warning();
         }
         self.update_tab_history_overlay_visibility();
     }

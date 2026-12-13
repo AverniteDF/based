@@ -1236,7 +1236,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // inert label: undimmed (locked CSS class), unclickable, and without
     // its `Alt+R` hint. The text is unchanged and the tab stays clean.
     // The normal headed **MODE** popover stays untouched.
-    let warning_popover = ref_tab.status.read_only_warning_popover();
+    let warning_popover = ref_tab.status.read_only_warning_popover().unwrap();
     window
         .active_tab()
         .editor_view
@@ -1252,6 +1252,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(warning_row.is_sensitive());
     assert!(!warning_row.is_focusable());
     assert!(warning_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let warning_check = warning_row
+        .first_child()
+        .expect("warning row content")
+        .first_child()
+        .expect("warning row label")
+        .next_sibling()
+        .expect("warning row checkmark");
+    assert!(!warning_check.get_visible());
     let warning_hint = find_widget_with_class(&warning_row, "dim-label").expect("Read Only hint");
     assert!(!warning_hint.get_visible());
     // The inert row swallows clicks: no popdown, no unlock.
@@ -1316,7 +1324,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(window.active_tab().flags.locked_read_only.get());
     let process_tab = window.active_tab();
     let process_popover = process_tab.status.mode_popover();
-    let process_warning = process_tab.status.read_only_warning_popover();
+    let process_warning = process_tab.status.read_only_warning_popover().unwrap();
     let process_mode_label = process_popover.parent().unwrap();
     assert!(!process_mode_label.is_sensitive());
     assert!(process_tab.is_process_running());
@@ -1336,6 +1344,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(process_warning_row.is_sensitive());
     assert!(!process_warning_row.is_focusable());
     assert!(process_warning_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let process_warning_check = process_warning_row
+        .first_child()
+        .expect("process warning row content")
+        .first_child()
+        .expect("process warning row label")
+        .next_sibling()
+        .expect("process warning row checkmark");
+    assert!(!process_warning_check.get_visible());
     let process_hint =
         find_widget_with_class(&process_warning_row, "dim-label").expect("Read Only hint");
     assert!(!process_hint.get_visible());
@@ -7040,7 +7056,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     let editor_focus = GtkWindowExt::focus(&window.window);
     let tab = window.active_tab();
     let popover = tab.status.mode_popover();
-    let warning = tab.status.read_only_warning_popover();
+    let warning = tab.status.read_only_warning_popover().unwrap();
     let keys = named_key_controller(
         window.active_tab().editor_view.upcast_ref(),
         "based-read-only-keys",
@@ -7077,13 +7093,23 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     let entry = find_widget_with_class(warning.upcast_ref(), "flat").unwrap();
     assert_eq!(entry.css_name(), "button");
     assert!(entry.has_css_class("based-tab-menu-check-row"));
+    let entry_check = entry
+        .first_child()
+        .expect("warning row content")
+        .first_child()
+        .expect("warning row label")
+        .next_sibling()
+        .expect("warning row checkmark");
+    assert!(entry_check.get_visible());
     assert!(!warning.is_autohide());
+    assert!(window.read_only_warning_shield.is_visible());
     assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
     assert!(press(Key::Return, Mod::empty()));
     assert!(!press(Key::Escape, Mod::empty()));
     assert!(!warning.is_visible());
+    assert!(!window.read_only_warning_shield.is_visible());
 
     // Native editing actions also report the warning before mutating text.
     for signal in ["backspace", "cut-clipboard", "paste-clipboard"] {
@@ -7092,6 +7118,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
             .editor_view
             .emit_by_name::<()>(signal, &[]);
         assert!(warning.is_visible(), "{signal} did not open the warning");
+        assert!(window.read_only_warning_shield.is_visible());
         assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
         assert_eq!(buffer.selection_bounds(), selection);
         warning.popdown();
@@ -7102,63 +7129,40 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .emit_by_name::<()>("delete-from-cursor", &[&gtk::DeleteType::Chars, &1i32]);
     assert!(warning.is_visible());
     wait_for(|| !warning.is_visible());
+    assert!(!window.read_only_warning_shield.is_visible());
     assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
 
-    // A Capture-phase legacy event controller on the window swallows
-    // pointer presses anywhere outside the warning (dismissing it without
-    // passing the click through), while a press inside it does not.
-    let window_controllers = window.window.observe_controllers();
-    let warning_outside = (0..window_controllers.n_items())
-        .filter_map(|index| window_controllers.item(index))
-        .filter_map(|controller| controller.downcast::<gtk::EventControllerLegacy>().ok())
-        .find(|controller| {
-            controller.name().as_deref() == Some("based-read-only-warning-outside-click")
-        })
-        .expect("read-only warning outside-click legacy controller");
-    assert_eq!(
-        warning_outside.propagation_phase(),
-        gtk::PropagationPhase::Capture
-    );
+    // While the warning is visible, a transparent, non-focusable overlay
+    // shield covers the window, absorbing pointer hover/cursors/clicks
+    // outside the warning popover and dismissing the warning on press.
     assert!(press(Key::a, Mod::empty()));
     wait_for(|| warning.is_visible());
-    let window_widget = window.window.upcast_ref::<gtk::Widget>().clone();
-    assert!(
-        tab.status
-            .dismiss_read_only_warning_at(&window_widget, None, 5.0, 5.0)
-    );
+    assert!(window.read_only_warning_shield.is_visible());
+    assert!(!window.read_only_warning_shield.can_focus());
+    assert!(!window.read_only_warning_shield.is_focusable());
+    let shield_controllers = window.read_only_warning_shield.observe_controllers();
+    let shield_click = (0..shield_controllers.n_items())
+        .filter_map(|i| shield_controllers.item(i))
+        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .expect("read-only warning shield click gesture");
+    shield_click.emit_by_name::<()>("pressed", &[&1i32, &5.0f64, &5.0f64]);
     assert!(!warning.is_visible());
-    assert!(press(Key::a, Mod::empty()));
-    wait_for(|| warning.is_visible());
-    let warning_bounds = warning
-        .compute_bounds(&window_widget)
-        .expect("warning popover bounds");
-    assert!(!tab.status.dismiss_read_only_warning_at(
-        &window_widget,
-        None,
-        f64::from(warning_bounds.x() + warning_bounds.width() / 2.0),
-        f64::from(warning_bounds.y() + warning_bounds.height() / 2.0),
-    ));
-    assert!(warning.is_visible());
+    assert!(!window.read_only_warning_shield.is_visible());
 
-    // Clicking the mode field while the warning shows is an outside press
-    // (swallowed to dismiss the warning); clicking again opens the normal
-    // menu, which suppresses the "Mode" tooltip while visible.
+    // Clicking the mode field while the warning shows hits the overlay
+    // shield (dismissing the warning without opening the menu); clicking
+    // again opens the normal menu, which suppresses the "Mode" tooltip
+    // while visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
     let label = popover.parent().unwrap();
     assert_eq!(label.tooltip_text().as_deref(), Some("Mode"));
     assert!(!label.has_tooltip());
-    let label_bounds = label
-        .compute_bounds(&window_widget)
-        .expect("mode label bounds");
-    assert!(tab.status.dismiss_read_only_warning_at(
-        &window_widget,
-        None,
-        f64::from(label_bounds.x() + label_bounds.width() / 2.0),
-        f64::from(label_bounds.y() + label_bounds.height() / 2.0),
-    ));
+    assert!(window.read_only_warning_shield.is_visible());
+    shield_click.emit_by_name::<()>("pressed", &[&1i32, &5.0f64, &5.0f64]);
     assert!(!warning.is_visible());
+    assert!(!window.read_only_warning_shield.is_visible());
     assert!(!popover.is_visible());
     let controllers = label.observe_controllers();
     let click = (0..controllers.n_items())

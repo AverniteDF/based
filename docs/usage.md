@@ -559,7 +559,8 @@ notes for details and workarounds.
   control underneath (a second click on the mode field opens the normal
   **MODE** popover). On strictly read-only tabs (command output and
   built-in reference documents) the same warning appears, but the outlined
-  **Read Only** entry is an inert label: normal colours, no **Alt+R** hint,
+  **Read Only** entry is an inert label: normal colours, no checkmark or
+  **Alt+R** hint,
   and unclickable — it explains the refusal without offering to unlock,
   and **Alt+R** is disabled too. The normal **MODE** popover omits that
   inert entry whenever **Markdown Preview** is there to show instead.

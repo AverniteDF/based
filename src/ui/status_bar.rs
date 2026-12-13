@@ -68,7 +68,12 @@ impl ModeMenu {
         let markdown_visible = self.markdown_eligible.get();
         self.read_only_row
             .set_visible(!self.markdown_active.get() && (!locked || !markdown_visible));
-        apply_locked_row_style(&self.read_only_row, &self.read_only_accel, locked);
+        apply_locked_row_style(
+            &self.read_only_row,
+            &self.read_only_check,
+            &self.read_only_accel,
+            locked,
+        );
         self.markdown_row.set_visible(markdown_visible);
     }
 }
@@ -83,6 +88,7 @@ struct ReadOnlyWarning {
     popover: gtk::Popover,
     timer: Rc<WarningTimer>,
     row: gtk::Button,
+    check: gtk::Image,
     accel: gtk::Label,
 }
 
@@ -103,7 +109,7 @@ impl ReadOnlyWarning {
         container.set_margin_bottom(6);
         container.set_margin_start(6);
         container.set_margin_end(6);
-        let (row, _check, accel) = crate::ui::build_menu_toggle_row("Read Only", "Alt+R", true);
+        let (row, check, accel) = crate::ui::build_menu_toggle_row("Read Only", "Alt+R", true);
         let popover_weak = popover.downgrade();
         row.connect_clicked(move |button| {
             if button.has_css_class(READ_ONLY_LOCKED_CLASS) {
@@ -147,12 +153,13 @@ impl ReadOnlyWarning {
             popover,
             timer,
             row,
+            check,
             accel,
         }
     }
 
     fn set_locked(&self, locked: bool) {
-        apply_locked_row_style(&self.row, &self.accel, locked);
+        apply_locked_row_style(&self.row, &self.check, &self.accel, locked);
     }
 }
 
@@ -164,8 +171,8 @@ impl Drop for ReadOnlyWarning {
 
 /// Configure a **Read Only** row as either an active toggle or a
 /// permanently locked inert label (sensitive so it is not dimmed, but
-/// unfocusable, without hover highlight, and without its `Alt+R` hint).
-fn apply_locked_row_style(row: &gtk::Button, accel: &gtk::Label, locked: bool) {
+/// unfocusable, without hover highlight, checkmark, or `Alt+R` hint).
+fn apply_locked_row_style(row: &gtk::Button, check: &gtk::Image, accel: &gtk::Label, locked: bool) {
     row.set_focusable(!locked);
     row.set_cursor_from_name(locked.then_some("default"));
     if locked {
@@ -173,6 +180,7 @@ fn apply_locked_row_style(row: &gtk::Button, accel: &gtk::Label, locked: bool) {
     } else {
         row.remove_css_class(READ_ONLY_LOCKED_CLASS);
     }
+    check.set_visible(!locked);
     accel.set_visible(!locked);
 }
 
@@ -1087,53 +1095,24 @@ impl StatusBar {
         )));
     }
 
-    /// Dismiss the read-only warning if a button press at `(x, y)` in
-    /// `window` coordinates lands outside it. Returns `true` when the
-    /// warning was dismissed so the window's Capture-phase legacy event
-    /// controller can swallow the press (and its matching release).
-    pub(super) fn dismiss_read_only_warning_at(
-        &self,
-        window: &gtk::Widget,
-        surface: Option<&gdk::Surface>,
-        x: f64,
-        y: f64,
-    ) -> bool {
-        let Some(warning) = &self.read_only_warning else {
-            return false;
-        };
-        if !warning.popover.is_visible() {
-            return false;
-        }
-        let inside_bounds = warning
-            .popover
-            .compute_bounds(window)
-            .is_some_and(|bounds| {
-                x >= f64::from(bounds.x())
-                    && x < f64::from(bounds.x() + bounds.width())
-                    && y >= f64::from(bounds.y())
-                    && y < f64::from(bounds.y() + bounds.height())
-            });
-        if inside_bounds {
-            return false;
-        }
-        let target = window.pick(x, y, gtk::PickFlags::DEFAULT);
-        if surface.is_some_and(|surface| warning.popover.surface().as_ref() == Some(surface))
-            || target
-                .as_ref()
-                .is_some_and(|widget| widget.is_ancestor(&warning.popover))
-        {
-            return false;
-        }
-        warning.popover.popdown();
-        true
-    }
-
     pub fn dismiss_read_only_warning(&self) {
         if let Some(warning) = &self.read_only_warning
             && warning.popover.is_visible()
         {
             warning.popover.popdown();
         }
+    }
+
+    pub(super) fn is_read_only_warning_visible(&self) -> bool {
+        self.read_only_warning
+            .as_ref()
+            .is_some_and(|warning| warning.popover.is_visible())
+    }
+
+    pub(super) fn read_only_warning_popover(&self) -> Option<&gtk::Popover> {
+        self.read_only_warning
+            .as_ref()
+            .map(|warning| &warning.popover)
     }
 
     pub fn dismiss_mode_menu(&self) {
@@ -1148,11 +1127,6 @@ impl StatusBar {
     #[cfg(test)]
     pub(super) fn mode_popover(&self) -> &gtk::PopoverMenu {
         &self.mode_menu.get().unwrap().popover
-    }
-
-    #[cfg(test)]
-    pub(super) fn read_only_warning_popover(&self) -> &gtk::Popover {
-        &self.read_only_warning.as_ref().unwrap().popover
     }
 
     fn attach_menu(

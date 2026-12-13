@@ -135,6 +135,7 @@ pub(super) fn initialize(app: &adw::Application) {
 
 pub struct AppWindow {
     window: adw::ApplicationWindow,
+    read_only_warning_shield: gtk::Box,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
     paned: gtk::Paned,
@@ -431,7 +432,23 @@ impl AppWindow {
         let toolbar_view = adw::ToolbarView::new();
         toolbar_view.add_top_bar(&header);
         toolbar_view.set_content(Some(&toast_overlay));
-        window.set_content(Some(&toolbar_view));
+
+        // Transparent, non-focusable shield covering the entire window while
+        // the non-modal Read Only warning popover is visible: absorbs pointer
+        // motion, hover highlights, cursor changes, tooltips, and clicks
+        // outside the warning popover (dismissing it on press) while leaving
+        // keyboard focus and input untouched in the editor.
+        let window_overlay = gtk::Overlay::new();
+        window_overlay.set_child(Some(&toolbar_view));
+        let read_only_warning_shield = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        read_only_warning_shield.set_hexpand(true);
+        read_only_warning_shield.set_vexpand(true);
+        read_only_warning_shield.set_can_focus(false);
+        read_only_warning_shield.set_focusable(false);
+        read_only_warning_shield.set_cursor_from_name(Some("default"));
+        read_only_warning_shield.set_visible(false);
+        window_overlay.add_overlay(&read_only_warning_shield);
+        window.set_content(Some(&window_overlay));
 
         let behavior = behavior_dir
             .as_ref()
@@ -439,6 +456,7 @@ impl AppWindow {
             .unwrap_or_default();
         let this = Rc::new(Self {
             window: window.clone(),
+            read_only_warning_shield: read_only_warning_shield.clone(),
             toast_overlay,
             explorer,
             paned,
@@ -642,9 +660,35 @@ impl AppWindow {
         for popover in tab.status.popovers() {
             Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
         }
+        if let Some(warning) = tab.status.read_only_warning_popover() {
+            let weak = Rc::downgrade(self);
+            warning.connect_visible_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    let visible = this
+                        .try_active_tab()
+                        .is_some_and(|tab| tab.status.is_read_only_warning_visible());
+                    this.read_only_warning_shield.set_visible(visible);
+                }
+            });
+        }
     }
 
     fn connect_signals(this: &Rc<Self>, diff_button: &gtk::Button) {
+        {
+            let shield_click = gtk::GestureClick::new();
+            shield_click.set_button(0);
+            let weak = Rc::downgrade(this);
+            shield_click.connect_pressed(move |gesture, _, _, _| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(this) = weak.upgrade() {
+                    if let Some(tab) = this.try_active_tab() {
+                        tab.status.dismiss_read_only_warning();
+                    }
+                    this.read_only_warning_shield.set_visible(false);
+                }
+            });
+            this.read_only_warning_shield.add_controller(shield_click);
+        }
         {
             let weak = Rc::downgrade(this);
             this.tab_view.connect_selected_page_notify(move |_| {
