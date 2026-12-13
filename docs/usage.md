@@ -1483,7 +1483,7 @@ fields.
 ```
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
-`writable-dir` or `none`; default `read-only`), `output` (`document`,
+`writable-dir` or `none`; default `read-only`), `output` (`document`, `stream`,
 `none` or `none-unless-stderr`; default `document`), `output_ext` (default
 `txt`), and `form_version` (default `1`).
 
@@ -1586,9 +1586,18 @@ Only run scripts you trust.
 
 ### Output and errors
 
-- Scripts run asynchronously; click **Cancel** while running to stop the script
-  process group. A background process cannot keep the run waiting indefinitely
-  just by holding an output pipe open.
+- Scripts run asynchronously; click **Cancel** while running to send
+  `SIGTERM` to the script process group (escalating to `SIGKILL` after 500 ms).
+  A background process cannot keep the run waiting indefinitely just by holding
+  an output pipe open.
+- Scripts declaring `output = stream` close the dialog on launch and stream
+  merged `stdout` and `stderr` continuously into a strictly read-only process
+  output tab — with bold `stderr`, ANSI stripping, UTF-8/NUL sanitization,
+  smart tail-following auto-scroll, 16 MiB head-trimming, a dimmed trailing
+  `--- Exited (N) ---` / `--- Stopped ---` status line, inline **Clear** /
+  **Rerun** / **Stop** controls, and **Markdown Preview** once finished — just
+  like **Commands**. Named presets reuse their existing output tab on
+  subsequent runs and can be stopped from the status-bar launcher.
 - Scripts declaring `output = none` discard `stdout` on exit status 0 and open
   no document (their `stdout` encoding is not validated; the 16 MiB capture
   cap still applies); only the `stderr` summary toast appears.

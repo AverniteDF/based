@@ -95,7 +95,7 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `name` | File name stem | Display name shown in the sidebar and form header |
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
-| `output` | `document` | `document` opens `stdout` as a document on success; `none` discards `stdout` and opens nothing (for side-effect-only scripts); `none-unless-stderr` discards `stdout` but opens the captured `stderr` as a document on success when it has content |
+| `output` | `document` | `document` opens `stdout` as an editable document on success; `stream` streams `stdout` and `stderr` live into a strictly read-only process output tab; `none` discards `stdout` and opens nothing (for side-effect-only scripts); `none-unless-stderr` discards `stdout` but opens the captured `stderr` as a document on success when it has content |
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
@@ -299,7 +299,7 @@ Every invocation receives:
 | `BASED_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
 | `BASED_CURRENT_DIR` | Parent directory of `BASED_CURRENT_FILE` (omitted for untitled windows) |
 | `BASED_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |
-| `BASED_OUTPUT` | Declared output mode: `document`, `none`, or `none-unless-stderr` |
+| `BASED_OUTPUT` | Declared output mode: `document`, `stream`, `none`, or `none-unless-stderr` |
 | `BASED_WRITABLE_DIR` | Path of the allowed writable directory (set only when `BASED_SANDBOX=writable-dir`) |
 
 If the invoking window has a saved file, the script's working directory (`cwd`)
@@ -350,9 +350,17 @@ They are not an isolation boundary for untrusted scripts.
   If a pre-release build wrote an oversized file, back it up and reduce the
   original below 1 MiB before reopening Run Script.
 - **Asynchronous & cancellable:** Scripts run on a background thread. Clicking
-  **Cancel** (or closing the dialog) terminates the script process group.
+  **Cancel** (or closing the dialog) sends `SIGTERM` to the script process
+  group and escalates to `SIGKILL` after 500 ms.
   A background process that holds an output pipe open does not delay
   completion indefinitely; keep output-producing jobs in the foreground.
+- **`output = stream` (live process output tab):** closes the dialog on launch
+  and streams `stdout` and `stderr` continuously into a strictly read-only
+  process tab (with bold `stderr`, ANSI stripping, UTF-8/NUL sanitization,
+  smart tail-following scroll, 16 MiB head-trimming, a dimmed trailing
+  `--- Exited (N) ---` / `--- Stopped ---` line, and inline **Clear** /
+  **Rerun** / **Stop** controls). `PYTHONUNBUFFERED=1` is set automatically.
+  Named presets reuse their existing output tab on subsequent runs.
 - **`output = none` (instead of a document):** on exit status `0`,
   `stdout` is discarded (its encoding is not validated) and no tab opens;
   the first non-empty `stderr` line still shows as a summary toast. The

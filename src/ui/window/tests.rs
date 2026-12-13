@@ -1449,6 +1449,52 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         "unexpected toast: {fail_toast}"
     );
 
+    // A streaming script (`output = stream`) opens a strictly read-only process
+    // tab, streams stdout/stderr, and reuses the tab for the same preset.
+    let script_dir = test_dir();
+    let stream_script = script_dir.join("demo.sh");
+    std::fs::write(
+        &stream_script,
+        "#!/bin/sh\necho from-script\necho err-line >&2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stream_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tabs_before_stream_script = window.tab_view.n_pages();
+    let stream_launch = crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: stream_script.clone(),
+        preset_name: Some("Stream Preset".to_string()),
+        display_name: "Stream Preset".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(script_dir.clone()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stream,
+        },
+    };
+    window.launch_streaming_script(stream_launch.clone());
+    assert_eq!(window.tab_view.n_pages(), tabs_before_stream_script + 1);
+    let script_tab = window.active_tab();
+    assert!(script_tab.is_process_tab());
+    assert!(script_tab.flags.locked_read_only.get());
+    wait_for(|| !script_tab.is_process_running());
+    let script_text = script_tab.current_text();
+    assert!(script_text.contains("from-script"));
+    assert!(script_text.contains("err-line"));
+    assert!(script_text.contains("--- Exited (0) ---"));
+
+    // Relaunching the same preset reuses the existing process tab.
+    window.launch_streaming_script(stream_launch);
+    assert_eq!(window.tab_view.n_pages(), tabs_before_stream_script + 1);
+    assert!(Rc::ptr_eq(&window.active_tab(), &script_tab));
+    wait_for(|| !script_tab.is_process_running());
+    let _ = std::fs::remove_dir_all(&script_dir);
+
     window.window.destroy();
 }
 

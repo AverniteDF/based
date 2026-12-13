@@ -22,7 +22,7 @@ use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
 use crate::core::indent::IndentStyle;
 use crate::core::scratchpads::Scratchpad;
-use crate::core::scripts::{CancelHandle, SandboxMode};
+use crate::core::scripts::{CancelHandle, InvocationContext, SandboxMode};
 use crate::core::session::DiffSession;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
@@ -103,15 +103,33 @@ pub(super) enum ProcessTextStyle {
 const TAG_PROCESS_STDERR: &str = "based-process-stderr";
 const TAG_PROCESS_STATUS: &str = "based-process-status";
 
-/// Live or finished shell command attached to a strictly read-only output tab.
+/// What a strictly read-only process output tab executes and reruns.
+#[derive(Clone, Debug)]
+pub(super) enum ProcessKind {
+    Command {
+        /// Saved command name (when launched from a saved command), used to
+        /// reuse this tab on subsequent runs of the same command.
+        saved_name: Option<String>,
+        command: String,
+        working_dir: Option<PathBuf>,
+        sandbox: SandboxMode,
+    },
+    Script {
+        script_path: PathBuf,
+        /// Saved preset name (when launched from a named preset), used to
+        /// reuse this tab on subsequent runs of the same preset.
+        preset_name: Option<String>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        context: InvocationContext,
+    },
+}
+
+/// Live or finished shell command or streaming script attached to a strictly
+/// read-only output tab.
 pub(super) struct ProcessTabState {
-    /// Saved command name (when launched from a saved command), used to reuse
-    /// this tab on subsequent runs of the same command.
-    pub(super) saved_name: Option<String>,
     pub(super) display_name: String,
-    pub(super) command: String,
-    pub(super) working_dir: Option<PathBuf>,
-    pub(super) sandbox: SandboxMode,
+    pub(super) kind: ProcessKind,
     pub(super) running: bool,
     pub(super) cancel: Option<CancelHandle>,
     pub(super) poll_source: Option<glib::SourceId>,
@@ -126,6 +144,38 @@ impl ProcessTabState {
             source.remove();
         }
         self.running = false;
+    }
+
+    pub(super) fn working_dir(&self) -> Option<PathBuf> {
+        match &self.kind {
+            ProcessKind::Command { working_dir, .. } => working_dir.clone(),
+            ProcessKind::Script { context, .. } => context.current_dir.clone(),
+        }
+    }
+
+    pub(super) fn tooltip(&self) -> String {
+        match &self.kind {
+            ProcessKind::Command { command, .. } => command.clone(),
+            ProcessKind::Script { script_path, .. } => script_path.display().to_string(),
+        }
+    }
+
+    pub(super) fn saved_command_name(&self) -> Option<&str> {
+        match &self.kind {
+            ProcessKind::Command { saved_name, .. } => saved_name.as_deref(),
+            ProcessKind::Script { .. } => None,
+        }
+    }
+
+    pub(super) fn script_preset_key(&self) -> Option<(PathBuf, String)> {
+        match &self.kind {
+            ProcessKind::Script {
+                script_path,
+                preset_name: Some(preset),
+                ..
+            } => Some((script_path.clone(), preset.clone())),
+            _ => None,
+        }
     }
 }
 
@@ -482,20 +532,27 @@ impl DocumentTab {
             .is_some_and(|proc| proc.running)
     }
 
-    /// Working directory of the attached command, if any: the base for
-    /// relative links in a preview of its output.
+    /// Working directory of the attached command or script, if any: the base
+    /// for relative links in a preview of its output.
     pub(super) fn process_working_dir(&self) -> Option<PathBuf> {
         self.process
             .borrow()
             .as_ref()
-            .and_then(|proc| proc.working_dir.clone())
+            .and_then(ProcessTabState::working_dir)
     }
 
     pub(super) fn process_saved_name(&self) -> Option<String> {
         self.process
             .borrow()
             .as_ref()
-            .and_then(|proc| proc.saved_name.clone())
+            .and_then(|proc| proc.saved_command_name().map(str::to_owned))
+    }
+
+    pub(super) fn process_script_preset_key(&self) -> Option<(PathBuf, String)> {
+        self.process
+            .borrow()
+            .as_ref()
+            .and_then(ProcessTabState::script_preset_key)
     }
 
     pub(super) fn clear_process_state(&self) {
@@ -631,7 +688,7 @@ impl DocumentTab {
         if let Some(proc) = self.process.borrow().as_ref() {
             let prefix = if proc.running { "▶  " } else { "" };
             page.set_title(&format!("{prefix}{}", proc.display_name));
-            page.set_tooltip(&proc.command);
+            page.set_tooltip(&proc.tooltip());
             return;
         }
         let name = self.display_name();

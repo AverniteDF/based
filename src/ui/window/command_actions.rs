@@ -1,7 +1,7 @@
 //! Live streaming shell command execution and strictly read-only process output
 //! tabs for `AppWindow`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
@@ -12,12 +12,14 @@ use gtk::glib;
 
 use crate::core::command_state::{CommandConfig, CommandOutput, CommandStateStore};
 use crate::core::commands::{self, StreamEvent};
-use crate::core::scripts::{CancelHandle, SandboxDefault, SandboxMode};
+use crate::core::script_state::canonical_script_key;
+use crate::core::scripts::{self, CancelHandle, SandboxDefault, SandboxMode};
 use crate::ui::dialogs::{self, Response};
+use crate::ui::run_script_dialog::StreamingScriptLaunch;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
-use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
+use super::tab::{DocumentTab, ProcessKind, ProcessTabState, ProcessTextStyle, TabSortKey};
 
 /// A command running in the background (`no_output = true`) with no output tab.
 pub(super) struct BackgroundCommandRun {
@@ -137,6 +139,54 @@ impl AppWindow {
         stopped_bg
     }
 
+    pub(super) fn running_streaming_script_presets(&self) -> Vec<(PathBuf, String)> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.is_process_running())
+            .filter_map(|tab| tab.process_script_preset_key())
+            .collect()
+    }
+
+    pub(super) fn is_streaming_script_preset_running(
+        &self,
+        script_path: &Path,
+        preset_name: &str,
+    ) -> bool {
+        let key = canonical_script_key(script_path);
+        self.tabs.borrow().iter().any(|tab| {
+            tab.is_process_running()
+                && tab
+                    .process_script_preset_key()
+                    .is_some_and(|(p, name)| canonical_script_key(&p) == key && name == preset_name)
+        })
+    }
+
+    pub(super) fn stop_streaming_script_preset(
+        &self,
+        script_path: &Path,
+        preset_name: &str,
+    ) -> bool {
+        let key = canonical_script_key(script_path);
+        let target = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|tab| {
+                tab.is_process_running()
+                    && tab.process_script_preset_key().is_some_and(|(p, name)| {
+                        canonical_script_key(&p) == key && name == preset_name
+                    })
+            })
+            .cloned();
+        if let Some(tab) = target {
+            self.stop_process_in_tab(&tab);
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn first_running_bg_command_name(&self) -> Option<String> {
         self.running_bg_commands
             .borrow()
@@ -175,15 +225,9 @@ impl AppWindow {
             if proc.running {
                 return;
             }
-            (
-                proc.saved_name.clone(),
-                proc.display_name.clone(),
-                proc.command.clone(),
-                proc.working_dir.clone(),
-                proc.sandbox.clone(),
-            )
+            (proc.display_name.clone(), proc.kind.clone())
         };
-        self.start_process_in_tab(tab, spec.0, spec.1, spec.2, spec.3, spec.4);
+        self.start_process_in_tab(tab, spec.0, spec.1);
     }
 
     /// Launch a saved command by name (used by the status-bar popover and
@@ -422,6 +466,12 @@ impl AppWindow {
         working_dir: Option<PathBuf>,
         sandbox: SandboxMode,
     ) {
+        let kind = ProcessKind::Command {
+            saved_name: saved_name.clone(),
+            command,
+            working_dir,
+            sandbox,
+        };
         // Reuse an existing tab for the same saved command name.
         if let Some(ref name) = saved_name
             && let Some(existing) = self
@@ -436,14 +486,7 @@ impl AppWindow {
                 existing.editor_view.grab_focus();
                 return;
             }
-            self.start_process_in_tab(
-                &existing,
-                saved_name,
-                display_name,
-                command,
-                working_dir,
-                sandbox,
-            );
+            self.start_process_in_tab(&existing, display_name, kind);
             return;
         }
 
@@ -455,24 +498,68 @@ impl AppWindow {
             }
         };
         self.tab_view.set_selected_page(tab.page());
-        self.start_process_in_tab(
-            &tab,
-            saved_name,
+        self.start_process_in_tab(&tab, display_name, kind);
+    }
+
+    /// Open (or reuse, for a named preset) a strictly read-only process output
+    /// tab and stream a Run Script invocation (`output = stream`) into it.
+    pub(super) fn launch_streaming_script(self: &Rc<Self>, launch: StreamingScriptLaunch) {
+        let StreamingScriptLaunch {
+            script_path,
+            preset_name,
             display_name,
-            command,
-            working_dir,
-            sandbox,
-        );
+            args,
+            env,
+            context,
+        } = launch;
+        let reuse_key = preset_name
+            .as_ref()
+            .map(|preset| (canonical_script_key(&script_path), preset.clone()));
+        let kind = ProcessKind::Script {
+            script_path,
+            preset_name,
+            args,
+            env,
+            context,
+        };
+
+        if let Some((ref canon, ref preset)) = reuse_key
+            && let Some(existing) = self
+                .tabs
+                .borrow()
+                .iter()
+                .find(|tab| {
+                    tab.process_script_preset_key().is_some_and(|(p, name)| {
+                        canonical_script_key(&p) == *canon && name == *preset
+                    })
+                })
+                .cloned()
+        {
+            self.tab_view.set_selected_page(existing.page());
+            if existing.is_process_running() {
+                existing.editor_view.grab_focus();
+                return;
+            }
+            self.start_process_in_tab(&existing, display_name, kind);
+            return;
+        }
+
+        let tab = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
+            _ => {
+                let sort_name = display_name.clone();
+                self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
+            }
+        };
+        self.tab_view.set_selected_page(tab.page());
+        self.start_process_in_tab(&tab, display_name, kind);
     }
 
     fn start_process_in_tab(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
-        saved_name: Option<String>,
         display_name: String,
-        command: String,
-        working_dir: Option<PathBuf>,
-        sandbox: SandboxMode,
+        kind: ProcessKind,
     ) {
         // Starting (or rerunning) streams into the editor: leave any
         // Markdown Preview of the previous finished output first.
@@ -498,23 +585,50 @@ impl AppWindow {
 
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
-        let worker_cmd = command.clone();
-        let worker_dir = working_dir.clone();
-        let worker_sandbox = sandbox.clone();
+        let worker_kind = kind.clone();
         let (sender, receiver) = mpsc::channel::<StreamEvent>();
 
+        let thread_name = match &kind {
+            ProcessKind::Command { .. } => "based-command",
+            ProcessKind::Script { .. } => "based-script-stream",
+        };
         let spawn_result = thread::Builder::new()
-            .name("based-command".into())
-            .spawn(move || {
-                commands::run_streaming_command(
-                    &worker_cmd,
-                    worker_dir.as_deref(),
-                    &worker_sandbox,
-                    &worker_cancel,
-                    |event| {
-                        let _ = sender.send(event);
-                    },
-                );
+            .name(thread_name.into())
+            .spawn(move || match worker_kind {
+                ProcessKind::Command {
+                    command,
+                    working_dir,
+                    sandbox,
+                    ..
+                } => {
+                    commands::run_streaming_command(
+                        &command,
+                        working_dir.as_deref(),
+                        &sandbox,
+                        &worker_cancel,
+                        |event| {
+                            let _ = sender.send(event);
+                        },
+                    );
+                }
+                ProcessKind::Script {
+                    script_path,
+                    args,
+                    env,
+                    context,
+                    ..
+                } => {
+                    scripts::run_streaming_script(
+                        &script_path,
+                        &args,
+                        &env,
+                        &context,
+                        &worker_cancel,
+                        |event| {
+                            let _ = sender.send(event);
+                        },
+                    );
+                }
             });
 
         if let Err(err) = spawn_result {
@@ -524,11 +638,8 @@ impl AppWindow {
             );
             append_status_line(tab, "Failed to start");
             *tab.process.borrow_mut() = Some(ProcessTabState {
-                saved_name,
                 display_name,
-                command,
-                working_dir,
-                sandbox,
+                kind,
                 running: false,
                 cancel: None,
                 poll_source: None,
@@ -617,11 +728,8 @@ impl AppWindow {
         });
 
         *tab.process.borrow_mut() = Some(ProcessTabState {
-            saved_name,
             display_name,
-            command,
-            working_dir,
-            sandbox,
+            kind,
             running: true,
             cancel: Some(cancel),
             poll_source: Some(poll_source),

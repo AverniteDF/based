@@ -16,10 +16,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
+use super::commands::{StreamEvent, run_streaming_prepared};
 use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
 pub use super::process::is_executable_file;
 use super::process::{
     SandboxBuildError, build_sandboxed_command, child_exited, find_in_path, kill_group,
+    terminate_group,
 };
 
 /// A bundled example script embedded in the binary so it can be restored or
@@ -207,13 +209,15 @@ impl SandboxMode {
     }
 }
 
-/// Whether a successful run opens a document: its stdout (`Document`, the
-/// default), nothing (`None`, for side-effect-only scripts), or its stderr
-/// only when stderr has content (`NoneUnlessStderr`).
+/// How a script's output is presented: buffered stdout as an editable document
+/// (`Document`, the default), live streaming stdout/stderr into a read-only
+/// process tab (`Stream`), nothing (`None`, for side-effect-only scripts), or
+/// stderr only when stderr has content (`NoneUnlessStderr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputMode {
     #[default]
     Document,
+    Stream,
     None,
     NoneUnlessStderr,
 }
@@ -222,6 +226,7 @@ impl OutputMode {
     pub fn as_env_str(&self) -> &'static str {
         match self {
             Self::Document => "document",
+            Self::Stream => "stream",
             Self::None => "none",
             Self::NoneUnlessStderr => "none-unless-stderr",
         }
@@ -242,7 +247,7 @@ impl OutputMode {
                 text: std::mem::take(&mut output.stdout),
                 from_stderr: false,
             }),
-            Self::None => None,
+            Self::Stream | Self::None => None,
             Self::NoneUnlessStderr if has_stderr_content(&output.stderr) => Some(ScriptDocument {
                 title: title(),
                 text: std::mem::take(&mut output.stderr),
@@ -1087,11 +1092,12 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
     };
     let output = match header_keys.get("output").map(String::as_str) {
         None | Some("document") => OutputMode::Document,
+        Some("stream") => OutputMode::Stream,
         Some("none") => OutputMode::None,
         Some("none-unless-stderr") => OutputMode::NoneUnlessStderr,
         Some(other) => {
             return Err(format!(
-                "invalid output value `{other}` (expected document, none, or none-unless-stderr)"
+                "invalid output value `{other}` (expected document, stream, none, or none-unless-stderr)"
             ));
         }
     };
@@ -1514,6 +1520,35 @@ pub fn build_command(
     Ok(cmd)
 }
 
+/// Execute `script_path` on the current thread (call from a dedicated worker
+/// thread), streaming merged sanitized `stdout`/`stderr` chunks to `on_event`
+/// until the process exits or `cancel` is triggered.
+pub fn run_streaming_script(
+    script_path: &Path,
+    args: &[String],
+    env_vars: &[(String, String)],
+    context: &InvocationContext,
+    cancel: &CancelHandle,
+    mut on_event: impl FnMut(StreamEvent),
+) {
+    if cancel.is_cancelled() {
+        on_event(StreamEvent::Exited {
+            code: None,
+            signal: None,
+            stopped: true,
+        });
+        return;
+    }
+    let cmd = match build_command(script_path, args, env_vars, context) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            on_event(StreamEvent::Error(err.message()));
+            return;
+        }
+    };
+    run_streaming_prepared(cmd, cancel, on_event);
+}
+
 /// Execute `script_path` synchronously (call from a background thread).
 /// Enforces the 16 MiB stdout limit, UTF-8/NUL validation, and cooperative cancellation.
 pub fn run_script(
@@ -1568,7 +1603,7 @@ pub fn run_script(
     // opens as a document is resolved by the caller.
     if matches!(
         context.output,
-        OutputMode::None | OutputMode::NoneUnlessStderr
+        OutputMode::Stream | OutputMode::None | OutputMode::NoneUnlessStderr
     ) {
         return Ok(ScriptOutput {
             stdout: String::new(),
@@ -1605,9 +1640,27 @@ fn collect_output(
         }
     }
     let mut drain_deadline = None;
+    let mut term_sent_at: Option<std::time::Instant> = None;
     loop {
         if cancel.is_cancelled() {
-            return Err(ScriptRunError::Cancelled);
+            match term_sent_at {
+                None => {
+                    terminate_group(pid);
+                    term_sent_at = Some(std::time::Instant::now());
+                }
+                Some(sent_at) => {
+                    if child_exited(pid).unwrap_or(true)
+                        || sent_at.elapsed() >= Duration::from_millis(500)
+                    {
+                        return Err(ScriptRunError::Cancelled);
+                    }
+                }
+            }
+            if child_exited(pid).unwrap_or(true) {
+                return Err(ScriptRunError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
         }
         let read_stdout = out.drain(stdout).map_err(run_io_error)?;
         if out.truncated {
@@ -2495,6 +2548,104 @@ print("ok")
         assert_eq!(
             unmatched_exclude_patterns(std::slice::from_ref(&dir), &patterns, 1),
             vec![false; patterns.len()]
+        );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parses_stream_output_mode_and_streams_script_output() {
+        let dir = temp_dir("stream-script");
+        let script = dir.join("stream.sh");
+        let source = r#"#!/bin/sh
+# --- based-script ---
+# name = Stream Demo
+# output = stream
+# --- end-based-script ---
+printf '\033[32mhello\033[0m %s\n' "$BASED_OUTPUT"
+printf 'warn-line\n' >&2
+"#;
+        write_exec(&script, source);
+
+        let meta = parse_metadata(source, &script).unwrap();
+        assert_eq!(meta.output, OutputMode::Stream);
+        assert_eq!(meta.output.as_env_str(), "stream");
+
+        let ctx = InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.clone()),
+            sandbox: SandboxMode::None,
+            output: meta.output,
+        };
+        let (args, env) = build_invocation(&meta, &[], &ctx);
+        let cancel = CancelHandle::new();
+        let mut out_text = String::new();
+        let mut err_text = String::new();
+        let mut exited = None;
+        run_streaming_script(&script, &args, &env, &ctx, &cancel, |ev| match ev {
+            StreamEvent::Chunk { text, is_stderr } => {
+                if is_stderr {
+                    err_text.push_str(&text);
+                } else {
+                    out_text.push_str(&text);
+                }
+            }
+            StreamEvent::Exited {
+                code,
+                signal,
+                stopped,
+            } => exited = Some((code, signal, stopped)),
+            StreamEvent::Error(e) => panic!("unexpected error: {e}"),
+        });
+
+        assert_eq!(out_text, "hello stream\n");
+        assert_eq!(err_text, "warn-line\n");
+        assert_eq!(exited, Some((Some(0), None, false)));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancels_buffered_script_with_sigterm_grace() {
+        let dir = temp_dir("sigterm-grace");
+        let ready = dir.join("ready");
+        let trapped = dir.join("trapped");
+        let script = dir.join("trap.sh");
+        write_exec(
+            &script,
+            &format!(
+                "#!/bin/sh\ntrap 'touch \"{}\"; exit 0' TERM\ntouch \"{}\"\nsleep 30 &\nwait $!\n",
+                trapped.display(),
+                ready.display()
+            ),
+        );
+
+        let ctx = InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.clone()),
+            sandbox: SandboxMode::None,
+            output: OutputMode::Document,
+        };
+        let cancel = CancelHandle::new();
+        let worker_cancel = cancel.clone();
+        let worker_script = script.clone();
+        let handle =
+            thread::spawn(move || run_script(&worker_script, &[], &[], &ctx, &worker_cancel));
+
+        let start = std::time::Instant::now();
+        while !ready.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "timed out waiting for script to start"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        cancel.cancel();
+        let result = handle.join().unwrap();
+        assert_eq!(result, Err(ScriptRunError::Cancelled));
+        assert!(
+            trapped.exists(),
+            "script should receive SIGTERM before SIGKILL on cancel"
         );
 
         fs::remove_dir_all(dir).unwrap();

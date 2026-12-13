@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::process::{
@@ -238,6 +238,26 @@ pub fn run_streaming_command(
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
+    run_streaming_prepared(cmd, cancel, on_event);
+}
+
+/// Spawn and stream a pre-built `Command` on the current thread (call from a
+/// dedicated worker thread), forwarding sanitized `stdout`/`stderr` chunks to
+/// `on_event` until the process exits or `cancel` is triggered.
+pub fn run_streaming_prepared(
+    mut cmd: Command,
+    cancel: &CancelHandle,
+    mut on_event: impl FnMut(StreamEvent),
+) {
+    if cancel.is_cancelled() {
+        on_event(StreamEvent::Exited {
+            code: None,
+            signal: None,
+            stopped: true,
+        });
+        return;
+    }
+
     // Encourage Python/other tools to flush line-by-line when stdout is a pipe.
     cmd.env("PYTHONUNBUFFERED", "1");
 

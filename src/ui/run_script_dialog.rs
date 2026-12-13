@@ -6,6 +6,7 @@ mod commands_page;
 mod launch;
 
 pub(crate) use commands_page::CommandCallbacks;
+pub use launch::StreamingScriptLaunch;
 
 #[cfg(test)]
 pub(super) use launch::run as run_for_smoke;
@@ -35,8 +36,8 @@ use crate::core::script_state::{
 use crate::core::scripts::FieldValue;
 use crate::core::scripts::{
     self, CancelHandle, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget,
-    InvocationContext, SandboxDefault, SandboxMode, ScriptDocument, ScriptMetadata, ScriptOutput,
-    ScriptRunError, normalize_exclude_entry, resolve_existing_path,
+    InvocationContext, OutputMode, SandboxDefault, SandboxMode, ScriptDocument, ScriptMetadata,
+    ScriptOutput, ScriptRunError, normalize_exclude_entry, resolve_existing_path,
 };
 use crate::ui::dialogs::{self, Response};
 use crate::ui::display_path;
@@ -73,6 +74,7 @@ fn ensure_chain_link_icon() {
 }
 
 type OutputCallback = Box<dyn Fn(Option<ScriptDocument>, ScriptOutput)>;
+type StreamScriptCallback = Box<dyn Fn(StreamingScriptLaunch)>;
 type OpenDocsCallback = Box<dyn Fn()>;
 type OpenScriptCallback = Box<dyn Fn(&Path)>;
 type PinsChangedCallback = Box<dyn Fn()>;
@@ -108,6 +110,7 @@ pub fn present_with_target(
     on_open_docs: impl Fn() + 'static,
     on_open_script: impl Fn(&Path) + 'static,
     on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
+    on_stream: impl Fn(StreamingScriptLaunch) + 'static,
     on_pins_changed: impl Fn() + 'static,
 ) {
     let initial_command = match &target {
@@ -123,6 +126,7 @@ pub fn present_with_target(
         Box::new(on_open_docs),
         Box::new(on_open_script),
         Box::new(on_output),
+        Box::new(on_stream),
         Box::new(on_pins_changed),
     ));
     state.wire_signals();
@@ -175,6 +179,7 @@ pub fn run_pinned_preset(
     on_started: impl Fn(CancelHandle) + 'static,
     on_finished: impl Fn() + 'static,
     on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
+    on_stream: impl Fn(StreamingScriptLaunch) + 'static,
 ) {
     let state = ScriptStateStore::default().load();
     let key = script_state::canonical_script_key(&script_path);
@@ -331,6 +336,18 @@ pub fn run_pinned_preset(
             sandbox,
             output: meta.output,
         };
+        if meta.output == OutputMode::Stream {
+            let (args, env) = scripts::build_invocation(&meta, &values, &context);
+            on_stream(StreamingScriptLaunch {
+                script_path,
+                preset_name: Some(preset_name.clone()),
+                display_name: preset_name,
+                args,
+                env,
+                context,
+            });
+            return;
+        }
         let cancel = launch::run(script_path, &meta, &values, context, move |result| {
             on_finished();
             match result {
@@ -488,6 +505,7 @@ echo ok
         Box::new(|| {}),
         Box::new(|_| {}),
         Box::new(|_, _| {}),
+        Box::new(|_| {}),
         Box::new(|| {}),
     ));
     state1.wire_signals();
@@ -650,6 +668,7 @@ echo ok
         Box::new(|| {}),
         Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
         Box::new(|_, _| {}),
+        Box::new(|_| {}),
         Box::new(|| {}),
     ));
     let weak = Rc::downgrade(&state);
@@ -1530,6 +1549,7 @@ struct DialogState {
     on_open_docs: OpenDocsCallback,
     on_open_script: OpenScriptCallback,
     on_output: OutputCallback,
+    on_stream: StreamScriptCallback,
     on_pins_changed: PinsChangedCallback,
 }
 
@@ -1612,6 +1632,7 @@ impl DialogState {
         on_open_docs: OpenDocsCallback,
         on_open_script: OpenScriptCallback,
         on_output: OutputCallback,
+        on_stream: StreamScriptCallback,
         on_pins_changed: PinsChangedCallback,
     ) -> Self {
         let current_dir = current_file
@@ -1880,6 +1901,7 @@ impl DialogState {
             on_open_docs,
             on_open_script,
             on_output,
+            on_stream,
             on_pins_changed,
         }
     }
@@ -6886,6 +6908,21 @@ impl DialogState {
             sandbox,
             output: meta.output,
         };
+        if meta.output == OutputMode::Stream {
+            let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
+            let preset_name = self.clean_active_preset();
+            let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());
+            (self.on_stream)(StreamingScriptLaunch {
+                script_path: script.path,
+                preset_name,
+                display_name,
+                args,
+                env,
+                context,
+            });
+            self.dialog.close();
+            return;
+        }
         let weak = Rc::downgrade(self);
         let cancel = launch::run(script.path, &meta, &form.values, context, move |result| {
             if let Some(this) = weak.upgrade() {

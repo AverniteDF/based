@@ -1939,6 +1939,7 @@ impl AppWindow {
         let weak_docs = Rc::downgrade(self);
         let weak_script = Rc::downgrade(self);
         let weak_out = Rc::downgrade(self);
+        let weak_stream = Rc::downgrade(self);
         let weak_pins = Rc::downgrade(self);
         let weak_cmd_running = Rc::downgrade(self);
         let weak_cmd_run = Rc::downgrade(self);
@@ -1988,6 +1989,11 @@ impl AppWindow {
                         Some(document) => this.open_script_output_tab(document, output),
                         None => this.complete_no_document_script(output),
                     }
+                }
+            },
+            move |launch| {
+                if let Some(this) = weak_stream.upgrade() {
+                    this.launch_streaming_script(launch);
                 }
             },
             move || {
@@ -2053,6 +2059,7 @@ impl AppWindow {
         let state = match runs.get(key) {
             Some(run) if run.cancelling_since.is_some() => "cancelling",
             Some(_) => "running",
+            None if self.is_streaming_script_preset_running(&key.0, &key.1) => "running",
             None => "idle",
         };
         row.status.set_visible_child_name(state);
@@ -2108,6 +2115,15 @@ impl AppWindow {
         for running_key in self.running_pinned_scripts.borrow().keys() {
             if !script_entries.contains(running_key) {
                 script_entries.push(running_key.clone());
+            }
+        }
+        for running_key in self.running_streaming_script_presets() {
+            let canon = crate::core::script_state::canonical_script_key(&running_key.0);
+            if !script_entries.iter().any(|(p, name)| {
+                crate::core::script_state::canonical_script_key(p) == canon
+                    && name == &running_key.1
+            }) {
+                script_entries.push(running_key);
             }
         }
         if command_entries.is_empty() && script_entries.is_empty() {
@@ -2270,6 +2286,12 @@ impl AppWindow {
                         this.sync_pinned_row(&key);
                         return;
                     }
+                    if this.stop_streaming_script_preset(&path, &preset) {
+                        if let Some(pop) = pop_weak.upgrade() {
+                            pop.popdown();
+                        }
+                        return;
+                    }
                     if let Some(pop) = pop_weak.upgrade() {
                         pop.popdown();
                     }
@@ -2279,6 +2301,7 @@ impl AppWindow {
                     let weak_start = Rc::downgrade(&this);
                     let weak_finish = Rc::downgrade(&this);
                     let weak_out = Rc::downgrade(&this);
+                    let weak_stream = Rc::downgrade(&this);
                     let key_start = key.clone();
                     let key_finish = key;
                     crate::ui::run_script_dialog::run_pinned_preset(
@@ -2318,6 +2341,11 @@ impl AppWindow {
                                     Some(document) => this.open_script_output_tab(document, output),
                                     None => this.complete_no_document_script(output),
                                 }
+                            }
+                        },
+                        move |launch| {
+                            if let Some(this) = weak_stream.upgrade() {
+                                this.launch_streaming_script(launch);
                             }
                         },
                     );
