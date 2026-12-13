@@ -376,9 +376,10 @@ They are not an isolation boundary for untrusted scripts.
   **The script wrote to standard error**; whitespace-only `stderr` opens
   nothing and shows no toast. The read-only document is clean, so closing
   it never prompts; **Save As** keeps a copy, and toggling **Read Only**
-  off in the status bar makes it editable. The `stderr` text is shown verbatim as
-  captured (including the truncation marker past 256 KiB), and
-  `output_ext` names this document. Emit on `stderr` only detail the user
+  off in the status bar makes it editable. The `stderr` text is sanitized of
+  ANSI escape sequences, invalid UTF-8, and NUL bytes (and includes the
+  truncation marker past 256 KiB), and `output_ext` names this document. Emit on
+  `stderr` only detail the user
   should read in full — redirect routine progress chatter to `stdout` or
   `/dev/null` so clean runs stay tab-free. Failures behave as below (the
   error dialog, not a document).

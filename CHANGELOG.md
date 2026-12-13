@@ -51,6 +51,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   rerunning leaves preview), so commands whose primary output is
   Markdown can be previewed like any document.
 
+### Fixed
+
+- Strip ANSI escape sequences from captured `stderr` in buffered **Run Script**
+  runs (including `output = none-unless-stderr` documents, summary toasts, and
+  non-zero exit error dialogs) so terminal color codes no longer appear as raw
+  escape characters.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

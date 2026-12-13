@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
-use super::commands::{StreamEvent, run_streaming_prepared};
+use super::commands::{StreamEvent, StreamSanitizer, run_streaming_prepared};
 use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
 pub use super::process::is_executable_file;
 use super::process::{
@@ -1641,7 +1641,9 @@ pub fn run_script(
         return Err(ScriptRunError::Cancelled);
     }
 
-    let mut stderr = String::from_utf8_lossy(&err.bytes).replace('\0', "\u{fffd}");
+    let mut err_sanitizer = StreamSanitizer::new();
+    let mut stderr = err_sanitizer.push(&err.bytes);
+    stderr.push_str(&err_sanitizer.flush());
     if err.truncated {
         stderr.push_str("\n… (stderr truncated)");
     }
@@ -2745,5 +2747,25 @@ printf 'warn-line\n' >&2
         // Rejects monospace on non-text/multiline fields.
         let bad_mono = "# --- based-script ---\n# [field.n]\n# type = int\n# monospace = true\n# --- end-based-script ---\n";
         assert!(parse_metadata(bad_mono, Path::new("a.sh")).is_err());
+    }
+
+    #[test]
+    fn strips_ansi_escapes_from_buffered_stderr() {
+        let dir = temp_dir("stderr-ansi");
+        let script = dir.join("warn.sh");
+        write_exec(
+            &script,
+            "#!/bin/sh\nprintf '\\033[31mwarning\\033[0m: plain text\\n' >&2\n",
+        );
+        let ctx = InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.clone()),
+            sandbox: SandboxMode::None,
+            output: OutputMode::NoneUnlessStderr,
+        };
+        let output = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
+        assert_eq!(output.stderr, "warning: plain text\n");
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }
