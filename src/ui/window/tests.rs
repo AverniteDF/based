@@ -1231,48 +1231,48 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     status_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(!window.active_tab().markdown_active());
 
-    // Back in the (locked read-only) editor, a blocked edit still shows
-    // the warning form — no header, **Markdown Preview** row hidden — with
-    // the **Read Only** row outlined as an inert label: undimmed (locked
-    // CSS class), unclickable, and without its `Alt+R` hint. The text is
-    // unchanged and the tab stays clean. Closing the warning restores the
-    // headed form.
+    // Back in the (locked read-only) editor, a blocked edit shows the
+    // dedicated warning popover with the **Read Only** row outlined as an
+    // inert label: undimmed (locked CSS class), unclickable, and without
+    // its `Alt+R` hint. The text is unchanged and the tab stays clean.
+    // The normal headed **MODE** popover stays untouched.
+    let warning_popover = ref_tab.status.read_only_warning_popover();
     window
         .active_tab()
         .editor_view
         .emit_by_name::<()>("backspace", &[]);
-    wait_for(|| mode_popover.is_visible());
-    assert!(mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
-    assert!(find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header").is_none());
-    let warning_row = find_widget_with_class(mode_popover.upcast_ref(), "based-tab-menu-check-row")
-        .expect("Read Only warning row");
+    wait_for(|| warning_popover.is_visible());
+    assert!(!mode_popover.is_visible());
+    assert!(warning_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    assert!(find_widget_with_class(warning_popover.upcast_ref(), "based-popover-header").is_none());
+    let warning_row =
+        find_widget_with_class(warning_popover.upcast_ref(), "based-tab-menu-check-row")
+            .expect("Read Only warning row");
     assert!(warning_row.get_visible());
     assert!(warning_row.is_sensitive());
     assert!(!warning_row.is_focusable());
     assert!(warning_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
     let warning_hint = find_widget_with_class(&warning_row, "dim-label").expect("Read Only hint");
     assert!(!warning_hint.get_visible());
-    assert!(!markdown_item.get_visible());
-    assert_eq!(crate::ui::enabled_popover_menu_items(mode_popover).len(), 0);
     // The inert row swallows clicks: no popdown, no unlock.
     warning_row
         .clone()
         .downcast::<gtk::Button>()
         .unwrap()
         .emit_clicked();
-    assert!(mode_popover.is_visible());
+    assert!(warning_popover.is_visible());
     assert!(window.active_tab().flags.read_only.get());
     assert_eq!(
         window.current_text(),
         "# Guide\n\n| Key | Action |\n| --- | --- |\n| `F1` | **Help** |\n"
     );
     assert!(!window.active_tab().flags.dirty.get());
-    mode_popover.popdown();
-    wait_for(|| !mode_popover.is_visible());
+    warning_popover.popdown();
+    wait_for(|| !warning_popover.is_visible());
     assert!(markdown_item.get_visible());
     assert!(
         find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header")
-            .expect("restored mode popover header")
+            .expect("mode popover header")
             .get_visible()
     );
 
@@ -1299,12 +1299,12 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(window.active_tab().markdown_active());
 
     // A strictly read-only command-output tab behaves the same way,
-    // except that while the command runs its MODE field is dimmed and
-    // insensitive (nothing to offer yet); a blocked edit temporarily
-    // re-sensitizes the field so the warning form's inert **Read Only**
-    // row stays undimmed, and close restores the dimmed field. Markdown
-    // Preview is unavailable while it runs, then becomes available on
-    // the finished output like any other tab's.
+    // except that while the command runs its MODE field stays dimmed and
+    // insensitive (nothing to offer yet); a blocked edit shows the
+    // dedicated warning popover (parented outside the insensitive label,
+    // so its inert **Read Only** row stays undimmed). Markdown Preview is
+    // unavailable while it runs, then becomes available on the finished
+    // output like any other tab's.
     window.launch_streaming_command(
         Some("echo-test".to_string()),
         "echo-test".to_string(),
@@ -1316,31 +1316,31 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(window.active_tab().flags.locked_read_only.get());
     let process_tab = window.active_tab();
     let process_popover = process_tab.status.mode_popover();
+    let process_warning = process_tab.status.read_only_warning_popover();
     let process_mode_label = process_popover.parent().unwrap();
     assert!(!process_mode_label.is_sensitive());
-    assert!(process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
     assert!(process_tab.is_process_running());
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
-    // Temporarily re-sensitized for the warning, but still class-dimmed.
-    // Asserted synchronously here: by the time the popover is mapped the
-    // echo may already have finished, legitimately clearing the class.
-    assert!(process_mode_label.is_sensitive());
-    assert!(process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
-    wait_for(|| process_popover.is_visible());
-    assert!(process_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
-    let process_row =
-        find_widget_with_class(process_popover.upcast_ref(), "based-tab-menu-check-row")
+    // The mode label stays genuinely insensitive while the separate
+    // warning popover shows undimmed.
+    assert!(!process_mode_label.is_sensitive());
+    wait_for(|| process_warning.is_visible());
+    assert!(!process_popover.is_visible());
+    assert!(process_warning.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    let process_warning_row =
+        find_widget_with_class(process_warning.upcast_ref(), "based-tab-menu-check-row")
             .expect("Read Only warning row");
-    assert!(process_row.get_visible());
-    assert!(process_row.is_sensitive());
-    assert!(!process_row.is_focusable());
-    assert!(process_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
-    let process_hint = find_widget_with_class(&process_row, "dim-label").expect("Read Only hint");
+    assert!(process_warning_row.get_visible());
+    assert!(process_warning_row.is_sensitive());
+    assert!(!process_warning_row.is_focusable());
+    assert!(process_warning_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let process_hint =
+        find_widget_with_class(&process_warning_row, "dim-label").expect("Read Only hint");
     assert!(!process_hint.get_visible());
-    process_popover.popdown();
-    wait_for(|| !process_popover.is_visible());
+    process_warning.popdown();
+    wait_for(|| !process_warning.is_visible());
 
     // Once the process finishes, Markdown Preview becomes available and
     // the MODE field is sensitive again.
@@ -1348,7 +1348,6 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(process_tab.markdown_eligible());
     assert!(preview_action.is_enabled());
     assert!(process_mode_label.is_sensitive());
-    assert!(!process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
 
     // Clicking the MODE field opens the headed popover, which omits the
     // inert **Read Only** row and offers only **Markdown Preview**, the
@@ -1359,6 +1358,9 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         .unwrap();
     process_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     wait_for(|| process_popover.is_visible());
+    let process_row =
+        find_widget_with_class(process_popover.upcast_ref(), "based-tab-menu-check-row")
+            .expect("Read Only mode row");
     assert!(!process_row.get_visible());
     assert!(process_row.is_sensitive());
     assert!(!process_row.is_focusable());
@@ -7038,6 +7040,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     let editor_focus = GtkWindowExt::focus(&window.window);
     let tab = window.active_tab();
     let popover = tab.status.mode_popover();
+    let warning = tab.status.read_only_warning_popover();
     let keys = named_key_controller(
         window.active_tab().editor_view.upcast_ref(),
         "based-read-only-keys",
@@ -7058,23 +7061,29 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .active_tab()
         .editor_view
         .emit_by_name::<()>("copy-clipboard", &[]);
+    assert!(!warning.is_visible());
     assert!(!popover.is_visible());
 
+    let warning_anchor = warning.parent().unwrap();
+    let anchor_width_before = warning_anchor.width();
+    assert!(anchor_width_before > 0);
     assert!(press(Key::a, Mod::empty()));
-    wait_for(|| popover.is_mapped());
-    assert!(popover.has_css_class(READ_ONLY_WARNING_CLASS));
-    // The warning form omits the MODE header.
-    assert!(find_widget_with_class(popover.upcast_ref(), "based-popover-header").is_none());
-    let entry = find_widget_with_class(popover.upcast_ref(), "flat").unwrap();
+    wait_for(|| warning.is_mapped());
+    assert_eq!(warning_anchor.width(), anchor_width_before);
+    assert!(!popover.is_visible());
+    assert!(warning.has_css_class(READ_ONLY_WARNING_CLASS));
+    // The dedicated warning popover omits the MODE header.
+    assert!(find_widget_with_class(warning.upcast_ref(), "based-popover-header").is_none());
+    let entry = find_widget_with_class(warning.upcast_ref(), "flat").unwrap();
     assert_eq!(entry.css_name(), "button");
     assert!(entry.has_css_class("based-tab-menu-check-row"));
-    assert!(!popover.is_autohide());
+    assert!(!warning.is_autohide());
     assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
     assert!(press(Key::Return, Mod::empty()));
     assert!(!press(Key::Escape, Mod::empty()));
-    assert!(!popover.is_visible());
+    assert!(!warning.is_visible());
 
     // Native editing actions also report the warning before mutating text.
     for signal in ["backspace", "cut-clipboard", "paste-clipboard"] {
@@ -7082,65 +7091,81 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
             .active_tab()
             .editor_view
             .emit_by_name::<()>(signal, &[]);
-        assert!(popover.is_visible(), "{signal} did not open the warning");
+        assert!(warning.is_visible(), "{signal} did not open the warning");
         assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
         assert_eq!(buffer.selection_bounds(), selection);
-        popover.popdown();
+        warning.popdown();
     }
     window
         .active_tab()
         .editor_view
         .emit_by_name::<()>("delete-from-cursor", &[&gtk::DeleteType::Chars, &1i32]);
-    assert!(popover.is_visible());
-    wait_for(|| !popover.is_visible());
+    assert!(warning.is_visible());
+    wait_for(|| !warning.is_visible());
     assert_eq!(GtkWindowExt::focus(&window.window), editor_focus);
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
 
-    // A press anywhere outside the warning dismisses it (the click
-    // itself still reaches its target), while a press inside it does not.
-    assert!(press(Key::a, Mod::empty()));
-    wait_for(|| popover.is_visible());
+    // A Capture-phase legacy event controller on the window swallows
+    // pointer presses anywhere outside the warning (dismissing it without
+    // passing the click through), while a press inside it does not.
     let window_controllers = window.window.observe_controllers();
-    let outside_click = (0..window_controllers.n_items())
+    let warning_outside = (0..window_controllers.n_items())
         .filter_map(|index| window_controllers.item(index))
-        .filter_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
-        .find(|gesture| gesture.name().as_deref() == Some("based-whitespace-outside-click"))
-        .unwrap();
-    outside_click.emit_by_name::<()>("pressed", &[&1i32, &5f64, &5f64]);
-    assert!(!popover.is_visible());
+        .filter_map(|controller| controller.downcast::<gtk::EventControllerLegacy>().ok())
+        .find(|controller| {
+            controller.name().as_deref() == Some("based-read-only-warning-outside-click")
+        })
+        .expect("read-only warning outside-click legacy controller");
+    assert_eq!(
+        warning_outside.propagation_phase(),
+        gtk::PropagationPhase::Capture
+    );
     assert!(press(Key::a, Mod::empty()));
-    wait_for(|| popover.is_visible());
+    wait_for(|| warning.is_visible());
     let window_widget = window.window.upcast_ref::<gtk::Widget>().clone();
-    let warning_bounds = popover
+    assert!(
+        tab.status
+            .dismiss_read_only_warning_at(&window_widget, None, 5.0, 5.0)
+    );
+    assert!(!warning.is_visible());
+    assert!(press(Key::a, Mod::empty()));
+    wait_for(|| warning.is_visible());
+    let warning_bounds = warning
         .compute_bounds(&window_widget)
         .expect("warning popover bounds");
-    outside_click.emit_by_name::<()>(
-        "pressed",
-        &[
-            &1i32,
-            &f64::from(warning_bounds.x() + warning_bounds.width() / 2.0),
-            &f64::from(warning_bounds.y() + warning_bounds.height() / 2.0),
-        ],
-    );
-    assert!(popover.is_visible());
+    assert!(!tab.status.dismiss_read_only_warning_at(
+        &window_widget,
+        None,
+        f64::from(warning_bounds.x() + warning_bounds.width() / 2.0),
+        f64::from(warning_bounds.y() + warning_bounds.height() / 2.0),
+    ));
+    assert!(warning.is_visible());
 
-    // Clicking the mode field while the warning shows simply closes it
-    // (without reopening); clicking again opens the normal menu, which
-    // suppresses the "Mode" tooltip while visible.
+    // Clicking the mode field while the warning shows is an outside press
+    // (swallowed to dismiss the warning); clicking again opens the normal
+    // menu, which suppresses the "Mode" tooltip while visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
     let label = popover.parent().unwrap();
     assert_eq!(label.tooltip_text().as_deref(), Some("Mode"));
     assert!(!label.has_tooltip());
+    let label_bounds = label
+        .compute_bounds(&window_widget)
+        .expect("mode label bounds");
+    assert!(tab.status.dismiss_read_only_warning_at(
+        &window_widget,
+        None,
+        f64::from(label_bounds.x() + label_bounds.width() / 2.0),
+        f64::from(label_bounds.y() + label_bounds.height() / 2.0),
+    ));
+    assert!(!warning.is_visible());
+    assert!(!popover.is_visible());
     let controllers = label.observe_controllers();
     let click = (0..controllers.n_items())
         .filter_map(|i| controllers.item(i))
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
     window.window.set_focus_visible(false);
-    click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
-    assert!(!popover.is_visible());
-    assert!(!popover.has_css_class(READ_ONLY_WARNING_CLASS));
     click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(popover.is_visible());
     assert!(!label.has_tooltip());

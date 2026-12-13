@@ -551,13 +551,13 @@ notes for details and workarounds.
   Diff Mode and while a command is running). Each item shows a checkmark
   after its label while its mode is on. Locking and unlocking do not change
   the text. A blocked edit
-  in the read-only editor opens the same popover without the header or
-  **Markdown Preview** row and outlines the **Read Only** entry in yellow
+  in the read-only editor opens a separate warning popover above the mode
+  field outlining the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking anywhere
-  outside the warning closes it (the click itself still reaches its
-  target); clicking the mode field while it shows simply closes it too,
-  and clicking again opens the normal popover. On strictly read-only tabs (command output and
+  outside the warning closes it without passing the click through to the
+  control underneath (a second click on the mode field opens the normal
+  **MODE** popover). On strictly read-only tabs (command output and
   built-in reference documents) the same warning appears, but the outlined
   **Read Only** entry is an inert label: normal colours, no **Alt+R** hint,
   and unclickable — it explains the refusal without offering to unlock,

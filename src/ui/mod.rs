@@ -595,16 +595,6 @@ pub(crate) fn wrap_menu_with_header(items: &gtk::gio::Menu) -> gtk::gio::Menu {
 /// skipped by popover keyboard navigation, which only collects buttons and
 /// model buttons.
 pub(crate) fn headed_popover_menu(items: &gtk::gio::Menu, header_title: &str) -> gtk::PopoverMenu {
-    headed_popover_menu_with_header(items, header_title).0
-}
-
-/// Like `headed_popover_menu`, but also returns the header label so
-/// callers that rebuild the popover model (for example to drop the
-/// header for a transient warning form) can re-add the same widget.
-pub(crate) fn headed_popover_menu_with_header(
-    items: &gtk::gio::Menu,
-    header_title: &str,
-) -> (gtk::PopoverMenu, gtk::Label) {
     use gtk::prelude::*;
     let popover = gtk::PopoverMenu::from_model(Some(&wrap_menu_with_header(items)));
     let header = popover_header_label(header_title);
@@ -613,7 +603,7 @@ pub(crate) fn headed_popover_menu_with_header(
     // the status bar's own 2px separator margins.
     popover.add_css_class("based-status-headed-popover");
     popover.add_child(&header, POPOVER_MENU_HEADER_ID);
-    (popover, header)
+    popover
 }
 
 /// The custom-child id for the status-bar mode popover's **Read Only**

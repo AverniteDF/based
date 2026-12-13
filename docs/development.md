@@ -296,7 +296,7 @@ shared helpers in `src/ui/mod.rs`):
     4px spacing around it. Every headed popover standardizes on 6px
     above and below its separator: standalone menus natively, the
     status-bar headed menus (EOL Conversion, MODE, built by
-    `headed_popover_menu_with_header` with class
+    `headed_popover_menu` with class
     `based-status-headed-popover`) via CSS pinning their separator
     margins at 6px — anchored inside `.status-bar` they would otherwise
     inherit that class's own 2px separator margins (application priority

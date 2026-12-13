@@ -13,18 +13,10 @@ use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextSta
 
 const ENCODING_LABEL: &str = "UTF-8";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
-/// Marker set on the warning popover when an outside press on the mode
-/// field dismisses it, so the field's release handler does not reopen
-/// the popover for the same click (see `dismiss_read_only_warning_on_outside_click`).
-pub(super) const WARNING_CLICK_CLOSE_CLASS: &str = "based-warning-click-close";
 /// CSS class on the **Read Only** row while permanently locked: the row is
 /// an inert label (sensitive but unfocusable, click-guarded, and without
 /// hover highlighting, so it keeps normal colours instead of dimming).
 pub(super) const READ_ONLY_LOCKED_CLASS: &str = "based-read-only-locked";
-/// CSS class on the mode field while its base state is insensitive
-/// (while a command runs): keeps the field dimmed even during the
-/// warning's temporary re-sensitization (see `warn_read_only`).
-pub(super) const MODE_DIMMED_CLASS: &str = "based-mode-dimmed";
 
 #[derive(Default)]
 struct WarningTimer(RefCell<Option<glib::SourceId>>);
@@ -39,13 +31,6 @@ impl WarningTimer {
 
 struct ModeMenu {
     popover: gtk::PopoverMenu,
-    timer: Rc<WarningTimer>,
-    /// The popover's `MODE` header label (only in the headed model form).
-    header: gtk::Label,
-    /// The unwrapped row model, reused to rebuild the headed/plain forms.
-    model: gio::Menu,
-    /// Whether the popover currently uses the headed model form.
-    headed: Cell<bool>,
     read_only_row: gtk::Button,
     /// The **Read Only** toggle row's checkmark, shown while read-only.
     read_only_check: gtk::Image,
@@ -69,76 +54,126 @@ impl ModeMenu {
     /// Whether the mode field itself should be sensitive: locked tabs
     /// keep it sensitive only while Markdown Preview can be offered
     /// (while a command runs there is nothing to offer, so the field is
-    /// dimmed; `warn_read_only` temporarily re-sensitizes it so the
-    /// warning subtree is not dimmed by ancestor insensitivity).
+    /// dimmed and insensitive).
     fn field_sensitive(&self) -> bool {
         !self.locked_read_only.get() || self.markdown_eligible.get()
     }
 
-    /// Show the **Markdown Preview** row only when eligible and the
-    /// read-only warning is not showing, and the **Read Only** row unless
-    /// Markdown Preview is active — except that a permanently locked row
-    /// is an inert label, so the headed popover omits it whenever the
-    /// **Markdown Preview** row is there to show; it appears in the
-    /// warning form (and as the sole row on tabs without preview). The
-    /// inert row remains sensitive (so it is not dimmed) but is
-    /// unfocusable, carries the locked CSS class (no hover highlight,
-    /// default cursor), has its click guarded in `set_mode_menu`, is
-    /// outlined by the warning form, and has no `Alt+R` hint, which cannot
-    /// apply there.
+    /// Show the **Markdown Preview** row when eligible, and the **Read
+    /// Only** row unless Markdown Preview is active — except that a
+    /// permanently locked row is an inert label, so the headed popover
+    /// omits it whenever **Markdown Preview** is there to show.
     fn apply_row_visibility(&self) {
-        let warning = self.popover.has_css_class(READ_ONLY_WARNING_CLASS);
         let locked = self.locked_read_only.get();
-        let markdown_visible = self.markdown_eligible.get() && !warning;
+        let markdown_visible = self.markdown_eligible.get();
         self.read_only_row
-            .set_visible(!self.markdown_active.get() && (!locked || warning || !markdown_visible));
-        self.read_only_row.set_focusable(!locked);
-        self.read_only_row
-            .set_cursor_from_name(locked.then_some("default"));
-        if locked {
-            self.read_only_row.add_css_class(READ_ONLY_LOCKED_CLASS);
-        } else {
-            self.read_only_row.remove_css_class(READ_ONLY_LOCKED_CLASS);
-        }
-        self.read_only_accel.set_visible(!locked);
+            .set_visible(!self.markdown_active.get() && (!locked || !markdown_visible));
+        apply_locked_row_style(&self.read_only_row, &self.read_only_accel, locked);
         self.markdown_row.set_visible(markdown_visible);
-    }
-
-    /// Switch between the headed model form (header section above the
-    /// rows) and the plain form (rows only, used by the read-only
-    /// warning), rebuilding the model and re-adding the custom children.
-    /// Callers invoke this while the popover is not visible.
-    fn set_headed(&self, headed: bool) {
-        if self.headed.get() == headed {
-            self.apply_row_visibility();
-            return;
-        }
-        if self.headed.get() {
-            self.popover.remove_child(&self.header);
-        }
-        self.popover.remove_child(&self.read_only_row);
-        self.popover.remove_child(&self.markdown_row);
-        if headed {
-            self.popover
-                .set_menu_model(Some(&crate::ui::wrap_menu_with_header(&self.model)));
-            self.popover
-                .add_child(&self.header, crate::ui::POPOVER_MENU_HEADER_ID);
-        } else {
-            self.popover.set_menu_model(Some(&self.model));
-        }
-        self.popover
-            .add_child(&self.read_only_row, crate::ui::MODE_READ_ONLY_ID);
-        self.popover
-            .add_child(&self.markdown_row, crate::ui::MODE_MARKDOWN_ID);
-        self.headed.set(headed);
-        self.apply_row_visibility();
     }
 }
 
-impl Drop for ModeMenu {
+/// Dedicated non-modal popover shown briefly above the mode field when an
+/// edit is blocked in a read-only editor. Parented to a sensitive
+/// `gtk::Overlay` wrapping the mode label so an insensitive (dimmed) `RO`
+/// field while a command runs never dims the warning notice, and so
+/// showing the popover never expands the status bar's layout width (as a
+/// `gtk::Box` parent would when measuring visible children).
+struct ReadOnlyWarning {
+    popover: gtk::Popover,
+    timer: Rc<WarningTimer>,
+    row: gtk::Button,
+    accel: gtk::Label,
+}
+
+impl ReadOnlyWarning {
+    fn new(anchor: &gtk::Overlay, mode_label: &gtk::Label) -> Self {
+        let popover = gtk::Popover::new();
+        popover.add_css_class("based-trim-popover");
+        popover.add_css_class(READ_ONLY_WARNING_CLASS);
+        popover.set_parent(anchor);
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::End);
+        popover.set_autohide(false);
+        popover.set_can_focus(false);
+        crate::ui::suppress_tooltip_while_popover_open(mode_label, &popover);
+
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        container.set_margin_top(6);
+        container.set_margin_bottom(6);
+        container.set_margin_start(6);
+        container.set_margin_end(6);
+        let (row, _check, accel) = crate::ui::build_menu_toggle_row("Read Only", "Alt+R", true);
+        let popover_weak = popover.downgrade();
+        row.connect_clicked(move |button| {
+            if button.has_css_class(READ_ONLY_LOCKED_CLASS) {
+                return;
+            }
+            if let Some(popover) = popover_weak.upgrade() {
+                popover.popdown();
+            }
+            let _ = button.activate_action("win.read-only", None);
+        });
+        container.append(&row);
+        popover.set_child(Some(&container));
+
+        let timer = Rc::new(WarningTimer::default());
+        {
+            let timer_for_close = timer.clone();
+            popover.connect_closed(move |_| {
+                timer_for_close.cancel();
+            });
+        }
+        {
+            let weak = popover.downgrade();
+            anchor.connect_unmap(move |_| {
+                if let Some(popover) = weak.upgrade()
+                    && popover.is_visible()
+                {
+                    popover.popdown();
+                }
+            });
+        }
+        {
+            let weak = popover.downgrade();
+            anchor.connect_destroy(move |_| {
+                if let Some(popover) = weak.upgrade() {
+                    popover.unparent();
+                }
+            });
+        }
+
+        Self {
+            popover,
+            timer,
+            row,
+            accel,
+        }
+    }
+
+    fn set_locked(&self, locked: bool) {
+        apply_locked_row_style(&self.row, &self.accel, locked);
+    }
+}
+
+impl Drop for ReadOnlyWarning {
     fn drop(&mut self) {
         self.timer.cancel();
     }
+}
+
+/// Configure a **Read Only** row as either an active toggle or a
+/// permanently locked inert label (sensitive so it is not dimmed, but
+/// unfocusable, without hover highlight, and without its `Alt+R` hint).
+fn apply_locked_row_style(row: &gtk::Button, accel: &gtk::Label, locked: bool) {
+    row.set_focusable(!locked);
+    row.set_cursor_from_name(locked.then_some("default"));
+    if locked {
+        row.add_css_class(READ_ONLY_LOCKED_CLASS);
+    } else {
+        row.remove_css_class(READ_ONLY_LOCKED_CLASS);
+    }
+    accel.set_visible(!locked);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -467,6 +502,7 @@ pub struct StatusBar {
     /// Editor bar only.
     mode: Option<gtk::Label>,
     mode_menu: OnceCell<Rc<ModeMenu>>,
+    read_only_warning: Option<ReadOnlyWarning>,
 }
 
 impl StatusBar {
@@ -585,13 +621,16 @@ impl StatusBar {
         root.append(&separator());
         root.append(&field(ENCODING_LABEL));
 
-        let mode = if editor {
+        let (mode, read_only_warning) = if editor {
             root.append(&separator());
+            let mode_anchor = gtk::Overlay::new();
             let label = field(EditMode::Insert.label());
-            root.append(&label);
-            Some(label)
+            mode_anchor.set_child(Some(&label));
+            root.append(&mode_anchor);
+            let warning = ReadOnlyWarning::new(&mode_anchor, &label);
+            (Some(label), Some(warning))
         } else {
-            None
+            (None, None)
         };
 
         Self {
@@ -617,6 +656,7 @@ impl StatusBar {
             ending_model: OnceCell::new(),
             mode,
             mode_menu: OnceCell::new(),
+            read_only_warning,
         }
     }
 
@@ -921,10 +961,10 @@ impl StatusBar {
     /// the main menu: **Read Only** (`Alt+R`, toggling `win.read-only`)
     /// above **Markdown Preview** (`Alt+P`, toggling
     /// `win.markdown-preview`). Row visibility follows the tab's Markdown
-    /// state (see `set_markdown_preview`) and the read-only warning.
+    /// state (see `set_markdown_preview`).
     pub fn set_mode_menu(&self, model: &gio::Menu) {
         if let Some(label) = &self.mode {
-            let (popover, header) = crate::ui::headed_popover_menu_with_header(model, "Mode");
+            let popover = crate::ui::headed_popover_menu(model, "Mode");
             let (read_only_row, read_only_check, read_only_accel) =
                 crate::ui::build_menu_toggle_row("Read Only", "Alt+R", false);
             popover.add_child(&read_only_row, crate::ui::MODE_READ_ONLY_ID);
@@ -950,13 +990,18 @@ impl StatusBar {
                 });
             }
             Self::finish_attach(label, &popover, "Mode");
-            let timer = Rc::new(WarningTimer::default());
+            if let Some(warning) = &self.read_only_warning {
+                let warning_weak = warning.popover.downgrade();
+                popover.connect_show(move |_| {
+                    if let Some(warning) = warning_weak.upgrade()
+                        && warning.is_visible()
+                    {
+                        warning.popdown();
+                    }
+                });
+            }
             let menu = Rc::new(ModeMenu {
-                popover: popover.clone(),
-                timer: timer.clone(),
-                header,
-                model: model.clone(),
-                headed: Cell::new(true),
+                popover,
                 read_only_row,
                 read_only_check,
                 read_only_accel,
@@ -967,27 +1012,6 @@ impl StatusBar {
                 locked_read_only: Cell::new(false),
             });
             menu.apply_row_visibility();
-            {
-                let menu_for_close = menu.clone();
-                let timer_for_close = timer.clone();
-                let label_for_close = label.clone();
-                popover.connect_closed(move |popover| {
-                    timer_for_close.cancel();
-                    popover.remove_css_class(READ_ONLY_WARNING_CLASS);
-                    menu_for_close.set_headed(true);
-                    // Restore the field's base sensitivity (the warning
-                    // may have temporarily sensitized a dimmed field).
-                    sync_mode_field_label(&label_for_close, menu_for_close.field_sensitive());
-                });
-            }
-            let weak = popover.downgrade();
-            label.connect_unmap(move |_| {
-                if let Some(popover) = weak.upgrade()
-                    && popover.has_css_class(READ_ONLY_WARNING_CLASS)
-                {
-                    popover.popdown();
-                }
-            });
             assert!(self.mode_menu.set(menu).is_ok());
         }
     }
@@ -1010,9 +1034,7 @@ impl StatusBar {
     /// reference tabs cannot be taken out of read-only mode). The mode
     /// field is sensitive only when there is something to offer
     /// (unlocked, or Markdown Preview eligible); while a command runs
-    /// it is dimmed and insensitive. `warn_read_only` temporarily
-    /// re-sensitizes it while the warning is up, because an insensitive
-    /// ancestor would dim the whole popover subtree.
+    /// it is dimmed and insensitive.
     pub(super) fn set_locked_read_only(&self, locked: bool) {
         let sensitive = if let Some(menu) = self.mode_menu.get() {
             menu.locked_read_only.set(locked);
@@ -1021,52 +1043,40 @@ impl StatusBar {
         } else {
             !locked
         };
+        if let Some(warning) = &self.read_only_warning {
+            warning.set_locked(locked);
+        }
         if let Some(mode) = &self.mode {
-            sync_mode_field_label(mode, sensitive);
+            mode.set_sensitive(sensitive);
+            mode.set_cursor_from_name(sensitive.then_some("pointer"));
         }
     }
 
-    /// Briefly show the mode menu without making it modal or claiming
-    /// focus. The warning form drops the **MODE** header and the
-    /// **Markdown Preview** row (the `connect_closed` handler in
-    /// `set_mode_menu` restores the headed form), so the popup only
-    /// signals the read-only state.
+    /// Briefly show the dedicated read-only warning popover without
+    /// making it modal or claiming focus.
     pub fn warn_read_only(&self) {
-        let Some(menu) = self.mode_menu.get() else {
+        let Some(warning) = &self.read_only_warning else {
             return;
         };
-        let popover = &menu.popover;
-        let timer = &menu.timer;
         if !self.root.is_mapped() {
             return;
         }
-        if popover.is_visible() {
-            // Do not replace a menu the user explicitly opened.
-            if !popover.has_css_class(READ_ONLY_WARNING_CLASS) {
-                return;
-            }
-        } else {
-            // An insensitive mode field (dimmed while a command runs)
-            // would dim this popover's whole subtree; sensitize it for
-            // the warning's duration (its `based-mode-dimmed` class
-            // stays on, so the field itself remains dimmed). The
-            // `connect_closed` handler in `set_mode_menu` restores the
-            // base sensitivity on close.
-            if let Some(mode) = &self.mode {
-                mode.set_sensitive(true);
-                mode.set_cursor_from_name(Some("pointer"));
-            }
-            popover.set_autohide(false);
-            popover.set_can_focus(false);
-            popover.add_css_class(READ_ONLY_WARNING_CLASS);
-            menu.set_headed(false);
-            popover.popup();
+        // Do not open the warning over a mode menu the user explicitly opened.
+        if self
+            .mode_menu
+            .get()
+            .is_some_and(|menu| menu.popover.is_visible())
+        {
+            return;
+        }
+        if !warning.popover.is_visible() {
+            warning.popover.popup();
         }
 
-        timer.cancel();
-        let weak = popover.downgrade();
-        let timer_for_callback = timer.clone();
-        timer.0.replace(Some(glib::timeout_add_local_once(
+        warning.timer.cancel();
+        let weak = warning.popover.downgrade();
+        let timer_for_callback = warning.timer.clone();
+        warning.timer.0.replace(Some(glib::timeout_add_local_once(
             Duration::from_secs(2),
             move || {
                 timer_for_callback.0.take();
@@ -1077,65 +1087,52 @@ impl StatusBar {
         )));
     }
 
-    /// Dismiss the read-only warning on a press anywhere outside it
-    /// (the window-level capture gesture in `window/status.rs`, the
-    /// same one that dismisses the whitespace popover). The press
-    /// itself still reaches its target (editor cursor placement, tab
-    /// switch, button): this only pops the warning down. A press on
-    /// the mode field marks the popover so the field's release handler
-    /// treats the click as a plain dismiss instead of reopening.
-    pub(super) fn dismiss_read_only_warning_on_outside_click(
+    /// Dismiss the read-only warning if a button press at `(x, y)` in
+    /// `window` coordinates lands outside it. Returns `true` when the
+    /// warning was dismissed so the window's Capture-phase legacy event
+    /// controller can swallow the press (and its matching release).
+    pub(super) fn dismiss_read_only_warning_at(
         &self,
-        gesture: &gtk::GestureClick,
+        window: &gtk::Widget,
+        surface: Option<&gdk::Surface>,
         x: f64,
         y: f64,
-    ) {
-        let Some(menu) = self.mode_menu.get() else {
-            return;
+    ) -> bool {
+        let Some(warning) = &self.read_only_warning else {
+            return false;
         };
-        // Clear a marker left by a press whose release never landed on
-        // the mode field; the release handler clears it on its path.
-        menu.popover.remove_css_class(WARNING_CLICK_CLOSE_CLASS);
-        if !menu.popover.is_visible() || !menu.popover.has_css_class(READ_ONLY_WARNING_CLASS) {
-            return;
+        if !warning.popover.is_visible() {
+            return false;
         }
-        let Some(window) = gesture.widget() else {
-            return;
-        };
-        let inside_bounds = menu.popover.compute_bounds(&window).is_some_and(|bounds| {
-            x >= f64::from(bounds.x())
-                && x < f64::from(bounds.x() + bounds.width())
-                && y >= f64::from(bounds.y())
-                && y < f64::from(bounds.y() + bounds.height())
-        });
+        let inside_bounds = warning
+            .popover
+            .compute_bounds(window)
+            .is_some_and(|bounds| {
+                x >= f64::from(bounds.x())
+                    && x < f64::from(bounds.x() + bounds.width())
+                    && y >= f64::from(bounds.y())
+                    && y < f64::from(bounds.y() + bounds.height())
+            });
         if inside_bounds {
-            return;
+            return false;
         }
-        let surface = gesture.current_event().and_then(|event| event.surface());
         let target = window.pick(x, y, gtk::PickFlags::DEFAULT);
-        if surface.is_some_and(|surface| menu.popover.surface() == Some(surface))
+        if surface.is_some_and(|surface| warning.popover.surface().as_ref() == Some(surface))
             || target
                 .as_ref()
-                .is_some_and(|widget| widget.is_ancestor(&menu.popover))
+                .is_some_and(|widget| widget.is_ancestor(&warning.popover))
         {
-            return;
+            return false;
         }
-        let on_mode_field = self.mode.as_ref().is_some_and(|mode| {
-            target
-                .as_ref()
-                .is_some_and(|widget| widget == mode.upcast_ref::<gtk::Widget>())
-        });
-        if on_mode_field {
-            menu.popover.add_css_class(WARNING_CLICK_CLOSE_CLASS);
-        }
-        menu.popover.popdown();
+        warning.popover.popdown();
+        true
     }
 
     pub fn dismiss_read_only_warning(&self) {
-        if let Some(mode) = self.mode_menu.get()
-            && mode.popover.has_css_class(READ_ONLY_WARNING_CLASS)
+        if let Some(warning) = &self.read_only_warning
+            && warning.popover.is_visible()
         {
-            mode.popover.popdown();
+            warning.popover.popdown();
         }
     }
 
@@ -1145,11 +1142,17 @@ impl StatusBar {
         {
             mode.popover.popdown();
         }
+        self.dismiss_read_only_warning();
     }
 
     #[cfg(test)]
     pub(super) fn mode_popover(&self) -> &gtk::PopoverMenu {
         &self.mode_menu.get().unwrap().popover
+    }
+
+    #[cfg(test)]
+    pub(super) fn read_only_warning_popover(&self) -> &gtk::Popover {
+        &self.read_only_warning.as_ref().unwrap().popover
     }
 
     fn attach_menu(
@@ -1180,26 +1183,6 @@ impl StatusBar {
         {
             let popover = popover.clone();
             click.connect_released(move |_, _, _, _| {
-                // Clicking the field while the read-only warning is
-                // showing simply dismisses it; a second click opens the
-                // normal popover. (Reopening immediately in the same
-                // handler races the warning form's teardown and sizes
-                // the headed popover wrongly.) The marker class covers
-                // the outside-press path, which already dismissed the
-                // warning on press (see
-                // `dismiss_read_only_warning_on_outside_click`).
-                if popover.has_css_class(WARNING_CLICK_CLOSE_CLASS) {
-                    popover.remove_css_class(WARNING_CLICK_CLOSE_CLASS);
-                    return;
-                }
-                if popover.has_css_class(READ_ONLY_WARNING_CLASS) {
-                    popover.popdown();
-                    return;
-                }
-                if !popover.is_autohide() {
-                    popover.set_can_focus(true);
-                    popover.set_autohide(true);
-                }
                 crate::ui::popup_menu_popover(&popover, None);
             });
         }
@@ -1215,20 +1198,6 @@ impl StatusBar {
                 popover.unparent();
             }
         });
-    }
-}
-
-/// Apply a mode field's base sensitivity: actual sensitivity, cursor,
-/// and the dimmed CSS class (which tracks base, not actual, sensitivity
-/// so the field stays dimmed through the warning's temporary
-/// re-sensitization in `warn_read_only`).
-fn sync_mode_field_label(label: &gtk::Label, sensitive: bool) {
-    label.set_sensitive(sensitive);
-    label.set_cursor_from_name(sensitive.then_some("pointer"));
-    if sensitive {
-        label.remove_css_class(MODE_DIMMED_CLASS);
-    } else {
-        label.add_css_class(MODE_DIMMED_CLASS);
     }
 }
 
