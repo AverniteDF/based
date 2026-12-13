@@ -554,7 +554,10 @@ notes for details and workarounds.
   **Markdown Preview** row and outlines the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking the mode field
-  opens the normal popover.
+  opens the normal popover. Strictly read-only tabs (command output and
+  built-in reference documents) refuse blocked edits silently instead: the
+  **Read Only** row is hidden, **Alt+R** is disabled, and the mode field
+  stays clickable only while **Markdown Preview** can be toggled.
   After the cursor
   fields, `31 seconds ago` shows how long ago your last edit was, in
   a single unit (seconds, minutes or hours), with **just now** shown during the
@@ -593,12 +596,18 @@ notes for details and workarounds.
   Clicking the **Markdown Preview** label at the right of preview's status
   bar exits preview. Markdown Preview is unavailable while Diff Mode is
   active.
-- **User Guide** (**F1** or main menu) opens a built-in, read-only
+- **User Guide** (**F1** or main menu) opens a built-in
   `User Guide.md` tab in Markdown Preview with a Getting Started overview and
   keyboard shortcut tables (toggle with **Alt+P** or **Ctrl+Shift+M** to
   view its raw Markdown). Pressing **F1** again while it is open
   focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
-  in Markdown Preview by default.
+  in Markdown Preview by default. Both built-in reference tabs are strictly
+  read-only: they cannot be unlocked with **Alt+R** or the **MODE** popover
+  (which then offers only **Markdown Preview**), because their text is
+  embedded in the application rather than backed by a file. **Save As**
+  saves such a tab to a file, and the saved copy is an ordinary editable
+  document. A real file named `scripts.md` opened from disk is unaffected
+  and toggles read-only like any other document.
 - **About Based** (menu) shows the **Based** title and **Text Editor**
    subtitle. Click the blue version pill to copy the version number.
    Below it is the description: “A tabbed plain-text editor with document
@@ -1264,8 +1273,9 @@ popover:
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
-[Writing Scripts](scripts.md) or click **ℹ️** (**Open the script authoring
-guide**) in the Run Script dialog header.
+[Writing Scripts](scripts.md) or click the document icon (**Open the script
+authoring guide**) in the Run Script dialog header. The guide opens as a
+strictly read-only reference tab (see **User Guide** above).
 
 Keyboard navigation in the Run Script dialog follows the same conventions as
 Manage App: **Ctrl+Tab**/**Ctrl+Shift+Tab** and

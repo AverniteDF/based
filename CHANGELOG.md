@@ -27,6 +27,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The status-bar **EOL Conversion** popover now omits no-op conversion choices,
   and the line-ending field is dimmed and disabled for read-only documents or
   documents with no line breaks.
+- The Run dialog's script-guide button is now a document icon instead of the
+  ℹ️ emoji, and built-in reference tabs (the User Guide and the script
+  authoring guide) are strictly read-only like command output: they cannot
+  be unlocked with **Alt+R** or the **MODE** popover, though **Save As**
+  still saves an ordinary editable copy. A `scripts.md` file opened from
+  disk is unaffected.
 
 ## [1.0.0] - 2026-12-12
 

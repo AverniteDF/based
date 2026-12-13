@@ -642,6 +642,14 @@ impl AppWindow {
         match self.persist_for(tab, Some(destination)) {
             Ok(()) => {
                 *tab.untitled_name.borrow_mut() = None;
+                // Saving a strictly read-only reference tab to a file makes
+                // it an ordinary document: drop the lock so the saved copy
+                // can be edited, instead of staying locked forever.
+                if tab.flags.locked_read_only.get() {
+                    tab.flags.locked_read_only.set(false);
+                    self.set_read_only_for(tab, false);
+                    tab.sync_mode_menu();
+                }
                 self.refresh_explorer_if_affected(
                     previous.as_deref(),
                     tab.canonical_path().as_deref(),

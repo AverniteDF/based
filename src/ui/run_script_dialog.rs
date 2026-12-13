@@ -1637,7 +1637,7 @@ impl DialogState {
         let install_bundled_popover = gtk::Popover::new();
         install_bundled_popover.add_css_class("based-trim-popover");
         install_bundled_button.set_popover(Some(&install_bundled_popover));
-        let guide_button = gtk::Button::with_label("ℹ️");
+        let guide_button = gtk::Button::from_icon_name("text-x-generic-symbolic");
         guide_button.add_css_class("flat");
         guide_button.add_css_class("circular");
         guide_button.set_valign(gtk::Align::Center);

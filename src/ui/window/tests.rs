@@ -1128,12 +1128,22 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     md_page.close_search();
     assert!(!md_page.is_search_open());
 
-    // Toggle back to raw source. The editor's MODE popover then shows the
-    // **Read Only** row (checked: reference tabs are read-only) above the
-    // **Markdown Preview** row, whose trailing checkmark is off and whose
-    // hint advertises `Alt+P`.
+    // Toggle back to raw source. Reference tabs are strictly read-only:
+    // locked, so `Alt+R` is disabled and the MODE popover omits the
+    // **Read Only** row, showing only **Markdown Preview** (whose trailing
+    // checkmark is off and whose hint advertises `Alt+P`). The mode field
+    // itself stays sensitive because preview remains toggleable.
     preview_action.change_state(&false.to_variant());
     assert!(!window.active_tab().markdown_active());
+    assert!(window.active_tab().flags.locked_read_only.get());
+    assert!(window.active_tab().flags.read_only.get());
+    assert!(!window.active_tab().editor_view.is_editable());
+    let read_only_action = window.lookup_simple_action("read-only").unwrap();
+    assert!(!read_only_action.is_enabled());
+    assert_eq!(
+        read_only_action.state().and_then(|v| v.get::<bool>()),
+        Some(true)
+    );
     let ref_tab = window.active_tab();
     let mode_popover = ref_tab.status.mode_popover();
     let mode_label = mode_popover.parent().unwrap();
@@ -1148,10 +1158,10 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(mode_header.text(), "MODE");
+    assert!(mode_label.is_sensitive());
     let mode_items = crate::ui::enabled_popover_menu_items(mode_popover);
-    assert_eq!(mode_items.len(), 2);
-    let (read_only_item, markdown_item) = (mode_items[0].clone(), mode_items[1].clone());
-    assert!(read_only_item.get_visible());
+    assert_eq!(mode_items.len(), 1);
+    let markdown_item = mode_items[0].clone();
     assert!(markdown_item.get_visible());
     let markdown_title = markdown_item
         .first_child()
@@ -1175,7 +1185,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert_eq!(markdown_accel.text(), "Alt+P");
 
     // Clicking the Markdown Preview row enters preview and closes the
-    // popover; the popover's contents then omit **Read Only**.
+    // popover.
     markdown_item
         .clone()
         .downcast::<gtk::Button>()
@@ -1183,7 +1193,6 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         .emit_clicked();
     assert!(window.active_tab().markdown_active());
     assert!(!mode_popover.is_visible());
-    assert!(!read_only_item.get_visible());
     assert!(markdown_item.get_visible());
 
     // Clicking the preview page's status-bar label exits preview directly.
@@ -1211,27 +1220,20 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     status_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(!window.active_tab().markdown_active());
 
-    // Back in the (read-only) editor, a blocked edit shows the warning
-    // form of the popover: no header, **Read Only** outlined, and no
-    // **Markdown Preview** row. Closing it restores the headed form.
+    // Back in the (locked read-only) editor, a blocked edit is refused
+    // silently: no warning popover (there is no **Read Only** row to
+    // outline), no text change, and the tab stays clean.
     window
         .active_tab()
         .editor_view
         .emit_by_name::<()>("backspace", &[]);
-    wait_for(|| mode_popover.is_visible());
-    assert!(mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
-    assert!(find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header").is_none());
-    assert!(read_only_item.get_visible());
-    assert!(!markdown_item.get_visible());
-    assert_eq!(crate::ui::enabled_popover_menu_items(mode_popover).len(), 1);
-    mode_popover.popdown();
-    wait_for(|| !mode_popover.is_visible());
-    assert!(markdown_item.get_visible());
-    assert!(
-        find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header")
-            .expect("restored mode popover header")
-            .get_visible()
+    assert!(!mode_popover.is_visible());
+    assert!(!mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    assert_eq!(
+        window.current_text(),
+        "# Guide\n\n| Key | Action |\n| --- | --- |\n| `F1` | **Help** |\n"
     );
+    assert!(!window.active_tab().flags.dirty.get());
 
     // Toggle back to Markdown Preview.
     preview_action.change_state(&true.to_variant());

@@ -45,7 +45,8 @@ struct ModeMenu {
     /// Whether this tab may show Markdown Preview (any tab outside Diff
     /// Mode).
     markdown_eligible: Cell<bool>,
-    /// Whether Read Only is permanently locked (process-output tabs).
+    /// Whether Read Only is permanently locked (process-output and
+    /// reference tabs).
     locked_read_only: Cell<bool>,
 }
 
@@ -952,16 +953,24 @@ impl StatusBar {
         menu.apply_row_visibility();
     }
 
-    /// Lock or unlock Read Only in the status bar (process-output tabs cannot
-    /// be taken out of read-only mode).
+    /// Lock or unlock Read Only in the status bar (process-output and
+    /// reference tabs cannot be taken out of read-only mode). The mode
+    /// field stays sensitive while Markdown Preview is eligible, so its
+    /// popover can still toggle preview; it is disabled only when locking
+    /// leaves nothing to show (process-output tabs).
     pub(super) fn set_locked_read_only(&self, locked: bool) {
+        let markdown_eligible = self
+            .mode_menu
+            .get()
+            .is_some_and(|menu| menu.markdown_eligible.get());
         if let Some(menu) = self.mode_menu.get() {
             menu.locked_read_only.set(locked);
             menu.apply_row_visibility();
         }
         if let Some(mode) = &self.mode {
-            mode.set_sensitive(!locked);
-            mode.set_cursor_from_name((!locked).then_some("pointer"));
+            let sensitive = !locked || markdown_eligible;
+            mode.set_sensitive(sensitive);
+            mode.set_cursor_from_name(sensitive.then_some("pointer"));
         }
     }
 

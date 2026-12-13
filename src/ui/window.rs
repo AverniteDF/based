@@ -2598,13 +2598,18 @@ impl AppWindow {
         false
     }
 
-    /// Open a clean read-only tab displaying built-in reference documentation,
-    /// focusing the existing tab if the same reference document is already open.
+    /// Open a clean, strictly read-only tab displaying built-in reference
+    /// documentation, focusing the existing tab if the same reference
+    /// document is already open. The text is embedded rather than backed by
+    /// a file, so (like process-output tabs) it cannot be unlocked via
+    /// `Alt+R` or the MODE popover; a real `scripts.md` file opened from
+    /// disk is an ordinary document instead.
     pub(super) fn open_reference_tab(self: &Rc<Self>, title: &str, text: &str) {
         let existing = self.tabs.borrow().iter().find_map(|tab| {
             let matches = tab.doc.borrow().path().is_none()
                 && tab.untitled_name.borrow().as_deref() == Some(title)
                 && tab.flags.read_only.get()
+                && tab.flags.locked_read_only.get()
                 && !tab.flags.dirty.get();
             matches.then(|| tab.clone())
         });
@@ -2634,7 +2639,9 @@ impl AppWindow {
         self.clear_edit_for(&tab);
         tab.set_editor_text(text);
         tab.flags.dirty.set(false);
+        tab.flags.locked_read_only.set(true);
         self.set_read_only_for(&tab, true);
+        tab.sync_mode_menu();
         tab.reset_cursor_to_top();
         self.update_title_for(&tab);
         if is_new {

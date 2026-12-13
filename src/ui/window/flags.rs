@@ -9,7 +9,8 @@ pub(super) struct DocumentFlags {
     pub(super) dirty: Cell<bool>,
     pub(super) dirty_check_pending: Cell<bool>,
     pub(super) read_only: Cell<bool>,
-    /// True for process-output tabs that cannot be unlocked from read-only mode.
+    /// True for process-output and built-in reference tabs that cannot be
+    /// unlocked from read-only mode.
     pub(super) locked_read_only: Cell<bool>,
     pub(super) external_dialog_open: Cell<bool>,
     /// Keep the line endings already chosen by Add Text from File instead of
