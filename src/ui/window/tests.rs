@@ -1318,12 +1318,17 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_popover = process_tab.status.mode_popover();
     let process_mode_label = process_popover.parent().unwrap();
     assert!(!process_mode_label.is_sensitive());
+    assert!(process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
     assert!(process_tab.is_process_running());
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
-    wait_for(|| process_popover.is_visible());
+    // Temporarily re-sensitized for the warning, but still class-dimmed.
+    // Asserted synchronously here: by the time the popover is mapped the
+    // echo may already have finished, legitimately clearing the class.
     assert!(process_mode_label.is_sensitive());
+    assert!(process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
+    wait_for(|| process_popover.is_visible());
     assert!(process_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
     let process_row =
         find_widget_with_class(process_popover.upcast_ref(), "based-tab-menu-check-row")
@@ -1343,6 +1348,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(process_tab.markdown_eligible());
     assert!(preview_action.is_enabled());
     assert!(process_mode_label.is_sensitive());
+    assert!(!process_mode_label.has_css_class(crate::ui::status_bar::MODE_DIMMED_CLASS));
 
     // Clicking the MODE field opens the headed popover, which omits the
     // inert **Read Only** row and offers only **Markdown Preview**, the
@@ -7091,8 +7097,9 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
 
-    // Explicitly opening RO during the warning restores the normal menu and
-    // suppresses the "Mode" tooltip while the popover is visible.
+    // Clicking the mode field while the warning shows simply closes it
+    // (without reopening); clicking again opens the normal menu, which
+    // suppresses the "Mode" tooltip while visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
     let label = popover.parent().unwrap();
     assert_eq!(label.tooltip_text().as_deref(), Some("Mode"));
@@ -7103,6 +7110,9 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
     window.window.set_focus_visible(false);
+    click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    assert!(!popover.is_visible());
+    assert!(!popover.has_css_class(READ_ONLY_WARNING_CLASS));
     click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(popover.is_visible());
     assert!(!label.has_tooltip());

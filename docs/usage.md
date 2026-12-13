@@ -555,7 +555,8 @@ notes for details and workarounds.
   **Markdown Preview** row and outlines the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking the mode field
-  opens the normal popover. On strictly read-only tabs (command output and
+  while the warning shows simply closes it; clicking again opens the
+  normal popover. On strictly read-only tabs (command output and
   built-in reference documents) the same warning appears, but the outlined
   **Read Only** entry is an inert label: normal colours, no **Alt+R** hint,
   and unclickable — it explains the refusal without offering to unlock,
@@ -1271,9 +1272,9 @@ popover:
   **Markdown Preview** (`Alt+P`) becomes available once the command has
   finished — including for commands whose primary output is Markdown —
   and rerunning a command leaves preview. While a command is running the
-  `RO` mode field is dimmed and inactive (there is nothing to offer yet),
-  though a blocked edit still flashes the read-only warning at full
-  strength.
+  `RO` mode field is dimmed and inactive (there is nothing to offer yet,
+  and it stays dimmed even while a blocked edit flashes the read-only
+  warning, whose notice itself stays at full strength).
 - Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
   asks **Stop running command?** before terminating its process group.
 - Unsandboxed commands require confirmation (**Run without a sandbox?**), with

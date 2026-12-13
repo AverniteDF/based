@@ -17,6 +17,10 @@ pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
 /// an inert label (sensitive but unfocusable, click-guarded, and without
 /// hover highlighting, so it keeps normal colours instead of dimming).
 pub(super) const READ_ONLY_LOCKED_CLASS: &str = "based-read-only-locked";
+/// CSS class on the mode field while its base state is insensitive
+/// (while a command runs): keeps the field dimmed even during the
+/// warning's temporary re-sensitization (see `warn_read_only`).
+pub(super) const MODE_DIMMED_CLASS: &str = "based-mode-dimmed";
 
 #[derive(Default)]
 struct WarningTimer(RefCell<Option<glib::SourceId>>);
@@ -969,9 +973,7 @@ impl StatusBar {
                     menu_for_close.set_headed(true);
                     // Restore the field's base sensitivity (the warning
                     // may have temporarily sensitized a dimmed field).
-                    let sensitive = menu_for_close.field_sensitive();
-                    label_for_close.set_sensitive(sensitive);
-                    label_for_close.set_cursor_from_name(sensitive.then_some("pointer"));
+                    sync_mode_field_label(&label_for_close, menu_for_close.field_sensitive());
                 });
             }
             let weak = popover.downgrade();
@@ -1016,8 +1018,7 @@ impl StatusBar {
             !locked
         };
         if let Some(mode) = &self.mode {
-            mode.set_sensitive(sensitive);
-            mode.set_cursor_from_name(sensitive.then_some("pointer"));
+            sync_mode_field_label(mode, sensitive);
         }
     }
 
@@ -1043,8 +1044,10 @@ impl StatusBar {
         } else {
             // An insensitive mode field (dimmed while a command runs)
             // would dim this popover's whole subtree; sensitize it for
-            // the warning's duration. The `connect_closed` handler in
-            // `set_mode_menu` restores the base sensitivity on close.
+            // the warning's duration (its `based-mode-dimmed` class
+            // stays on, so the field itself remains dimmed). The
+            // `connect_closed` handler in `set_mode_menu` restores the
+            // base sensitivity on close.
             if let Some(mode) = &self.mode {
                 mode.set_sensitive(true);
                 mode.set_cursor_from_name(Some("pointer"));
@@ -1119,8 +1122,14 @@ impl StatusBar {
         {
             let popover = popover.clone();
             click.connect_released(move |_, _, _, _| {
+                // Clicking the field while the read-only warning is
+                // showing simply dismisses it; a second click opens the
+                // normal popover. (Reopening immediately in the same
+                // handler races the warning form's teardown and sizes
+                // the headed popover wrongly.)
                 if popover.has_css_class(READ_ONLY_WARNING_CLASS) {
                     popover.popdown();
+                    return;
                 }
                 if !popover.is_autohide() {
                     popover.set_can_focus(true);
@@ -1141,6 +1150,20 @@ impl StatusBar {
                 popover.unparent();
             }
         });
+    }
+}
+
+/// Apply a mode field's base sensitivity: actual sensitivity, cursor,
+/// and the dimmed CSS class (which tracks base, not actual, sensitivity
+/// so the field stays dimmed through the warning's temporary
+/// re-sensitization in `warn_read_only`).
+fn sync_mode_field_label(label: &gtk::Label, sensitive: bool) {
+    label.set_sensitive(sensitive);
+    label.set_cursor_from_name(sensitive.then_some("pointer"));
+    if sensitive {
+        label.remove_css_class(MODE_DIMMED_CLASS);
+    } else {
+        label.add_css_class(MODE_DIMMED_CLASS);
     }
 }
 
