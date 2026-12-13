@@ -554,10 +554,12 @@ notes for details and workarounds.
   **Markdown Preview** row and outlines the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
   seconds; another blocked edit restarts the timer. Clicking the mode field
-  opens the normal popover. Strictly read-only tabs (command output and
-  built-in reference documents) refuse blocked edits silently instead: the
-  **Read Only** row is hidden, **Alt+R** is disabled, and the mode field
-  stays clickable only while **Markdown Preview** can be toggled.
+  opens the normal popover. On strictly read-only tabs (command output and
+  built-in reference documents) the same warning appears, but the outlined
+  **Read Only** entry is an inert label: normal colours, no **Alt+R** hint,
+  and unclickable — it explains the refusal without offering to unlock,
+  and **Alt+R** is disabled too. The normal **MODE** popover omits that
+  inert entry whenever **Markdown Preview** is there to show instead.
   After the cursor
   fields, `31 seconds ago` shows how long ago your last edit was, in
   a single unit (seconds, minutes or hours), with **just now** shown during the
@@ -603,8 +605,9 @@ notes for details and workarounds.
   focuses the existing tab. The Run Script guide (`scripts.md`) likewise opens
   in Markdown Preview by default. Both built-in reference tabs are strictly
   read-only: they cannot be unlocked with **Alt+R** or the **MODE** popover
-  (which then offers only **Markdown Preview**), because their text is
-  embedded in the application rather than backed by a file. **Save As**
+  (a blocked edit shows the **Read Only** entry as an inert label with no
+  shortcut hint), because their text is embedded in the application
+  rather than backed by a file. **Save As**
   saves such a tab to a file, and the saved copy is an ordinary editable
   document. A real file named `scripts.md` opened from disk is unaffected
   and toggles read-only like any other document.

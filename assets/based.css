@@ -115,6 +115,14 @@ popover.based-read-only-warning button.based-tab-menu-check-row {
     outline-offset: -2px;
 }
 
+/* A permanently locked Read Only row is an inert label, not a disabled
+   control: it stays sensitive (so it is not dimmed), but it must not
+   light up on hover or press like a live menu row. */
+button.based-tab-menu-check-row.based-read-only-locked:hover,
+button.based-tab-menu-check-row.based-read-only-locked:active {
+    background-color: transparent;
+}
+
 /* One keyboard-focus outline everywhere: faint (Adwaita's 50% accent
    button colour) and snappy (no fade). Plain buttons keep Adwaita's
    per-variant outline width/offset (suggested-action, OSD, pills), so

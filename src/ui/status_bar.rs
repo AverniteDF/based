@@ -13,6 +13,10 @@ use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextSta
 
 const ENCODING_LABEL: &str = "UTF-8";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
+/// CSS class on the **Read Only** row while permanently locked: the row is
+/// an inert label (sensitive but unfocusable, click-guarded, and without
+/// hover highlighting, so it keeps normal colours instead of dimming).
+pub(super) const READ_ONLY_LOCKED_CLASS: &str = "based-read-only-locked";
 
 #[derive(Default)]
 struct WarningTimer(RefCell<Option<glib::SourceId>>);
@@ -37,6 +41,9 @@ struct ModeMenu {
     read_only_row: gtk::Button,
     /// The **Read Only** toggle row's checkmark, shown while read-only.
     read_only_check: gtk::Image,
+    /// The **Read Only** row's accelerator hint, hidden while locked (the
+    /// shortcut cannot apply there).
+    read_only_accel: gtk::Label,
     markdown_row: gtk::Button,
     /// The **Markdown Preview** toggle row's checkmark, shown in preview.
     markdown_check: gtk::Image,
@@ -51,15 +58,33 @@ struct ModeMenu {
 }
 
 impl ModeMenu {
-    /// Show the **Read Only** row unless Markdown Preview is active or Read
-    /// Only is permanently locked, and the **Markdown Preview** row only when
-    /// eligible and the read-only warning is not showing.
+    /// Show the **Markdown Preview** row only when eligible and the
+    /// read-only warning is not showing, and the **Read Only** row unless
+    /// Markdown Preview is active — except that a permanently locked row
+    /// is an inert label, so the headed popover omits it whenever the
+    /// **Markdown Preview** row is there to show; it appears in the
+    /// warning form (and as the sole row on tabs without preview). The
+    /// inert row remains sensitive (so it is not dimmed) but is
+    /// unfocusable, carries the locked CSS class (no hover highlight,
+    /// default cursor), has its click guarded in `set_mode_menu`, is
+    /// outlined by the warning form, and has no `Alt+R` hint, which cannot
+    /// apply there.
     fn apply_row_visibility(&self) {
         let warning = self.popover.has_css_class(READ_ONLY_WARNING_CLASS);
+        let locked = self.locked_read_only.get();
+        let markdown_visible = self.markdown_eligible.get() && !warning;
         self.read_only_row
-            .set_visible(!self.markdown_active.get() && !self.locked_read_only.get());
-        self.markdown_row
-            .set_visible(self.markdown_eligible.get() && !warning);
+            .set_visible(!self.markdown_active.get() && (!locked || warning || !markdown_visible));
+        self.read_only_row.set_focusable(!locked);
+        self.read_only_row
+            .set_cursor_from_name(locked.then_some("default"));
+        if locked {
+            self.read_only_row.add_css_class(READ_ONLY_LOCKED_CLASS);
+        } else {
+            self.read_only_row.remove_css_class(READ_ONLY_LOCKED_CLASS);
+        }
+        self.read_only_accel.set_visible(!locked);
+        self.markdown_row.set_visible(markdown_visible);
     }
 
     /// Switch between the headed model form (header section above the
@@ -883,10 +908,10 @@ impl StatusBar {
     pub fn set_mode_menu(&self, model: &gio::Menu) {
         if let Some(label) = &self.mode {
             let (popover, header) = crate::ui::headed_popover_menu_with_header(model, "Mode");
-            let (read_only_row, read_only_check) =
+            let (read_only_row, read_only_check, read_only_accel) =
                 crate::ui::build_menu_toggle_row("Read Only", "Alt+R", false);
             popover.add_child(&read_only_row, crate::ui::MODE_READ_ONLY_ID);
-            let (markdown_row, markdown_check) =
+            let (markdown_row, markdown_check, _markdown_accel) =
                 crate::ui::build_menu_toggle_row("Markdown Preview", "Alt+P", false);
             popover.add_child(&markdown_row, crate::ui::MODE_MARKDOWN_ID);
             for (row, action) in [
@@ -895,6 +920,12 @@ impl StatusBar {
             ] {
                 let popover_weak = popover.downgrade();
                 row.connect_clicked(move |button| {
+                    // A locked **Read Only** row is an inert label: it
+                    // stays sensitive so it is not dimmed, but clicks do
+                    // nothing (no popdown, no action).
+                    if button.has_css_class(READ_ONLY_LOCKED_CLASS) {
+                        return;
+                    }
                     if let Some(popover) = popover_weak.upgrade() {
                         popover.popdown();
                     }
@@ -911,6 +942,7 @@ impl StatusBar {
                 headed: Cell::new(true),
                 read_only_row,
                 read_only_check,
+                read_only_accel,
                 markdown_row,
                 markdown_check,
                 markdown_active: Cell::new(false),
@@ -955,22 +987,18 @@ impl StatusBar {
 
     /// Lock or unlock Read Only in the status bar (process-output and
     /// reference tabs cannot be taken out of read-only mode). The mode
-    /// field stays sensitive while Markdown Preview is eligible, so its
-    /// popover can still toggle preview; it is disabled only when locking
-    /// leaves nothing to show (process-output tabs).
+    /// field itself stays sensitive even while locked: an insensitive
+    /// field would dim the whole popover subtree, including the inert
+    /// locked **Read Only** row, and would block opening the popover
+    /// that shows it.
     pub(super) fn set_locked_read_only(&self, locked: bool) {
-        let markdown_eligible = self
-            .mode_menu
-            .get()
-            .is_some_and(|menu| menu.markdown_eligible.get());
         if let Some(menu) = self.mode_menu.get() {
             menu.locked_read_only.set(locked);
             menu.apply_row_visibility();
         }
         if let Some(mode) = &self.mode {
-            let sensitive = !locked || markdown_eligible;
-            mode.set_sensitive(sensitive);
-            mode.set_cursor_from_name(sensitive.then_some("pointer"));
+            mode.set_sensitive(true);
+            mode.set_cursor_from_name(Some("pointer"));
         }
     }
 

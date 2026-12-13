@@ -631,12 +631,13 @@ pub(crate) const MODE_MARKDOWN_ID: &str = "mode-markdown-preview";
 /// the checkmark, as in the main menu's **Word Wrap** row. Callers add the
 /// row to a `GtkPopoverMenu` as a custom child under the id named by the
 /// model's custom item, and sync the returned check image's opacity with
-/// the toggle's state.
+/// the toggle's state. The accelerator hint label is also returned so
+/// callers can hide it while the row's shortcut does not apply.
 pub(crate) fn build_menu_toggle_row(
     label_text: &str,
     accel_text: &str,
     active: bool,
-) -> (gtk::Button, gtk::Image) {
+) -> (gtk::Button, gtk::Image, gtk::Label) {
     use gtk::prelude::*;
     let label = gtk::Label::new(Some(label_text));
     label.set_xalign(0.0);
@@ -659,7 +660,7 @@ pub(crate) fn build_menu_toggle_row(
     button.set_child(Some(&content));
     button.add_css_class("flat");
     button.add_css_class("based-tab-menu-check-row");
-    (button, check)
+    (button, check, accel)
 }
 
 /// Guard a popover's content container against a synthetic initial `:hover`

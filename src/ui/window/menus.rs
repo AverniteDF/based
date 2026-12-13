@@ -28,7 +28,7 @@ pub(super) fn build_menu_toggle_row(
     label_text: &str,
     accel_text: &str,
     active: bool,
-) -> (gtk::Button, gtk::Image) {
+) -> (gtk::Button, gtk::Image, gtk::Label) {
     crate::ui::build_menu_toggle_row(label_text, accel_text, active)
 }
 
@@ -51,7 +51,7 @@ impl AppWindow {
                 "toggle-explorer",
             ),
         ] {
-            let (button, check) = build_menu_toggle_row(label_text, accel_text, false);
+            let (button, check, _accel) = build_menu_toggle_row(label_text, accel_text, false);
 
             let weak = Rc::downgrade(this);
             let popover_weak = popover.downgrade();

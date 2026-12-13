@@ -1129,10 +1129,11 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!md_page.is_search_open());
 
     // Toggle back to raw source. Reference tabs are strictly read-only:
-    // locked, so `Alt+R` is disabled and the MODE popover omits the
-    // **Read Only** row, showing only **Markdown Preview** (whose trailing
-    // checkmark is off and whose hint advertises `Alt+P`). The mode field
-    // itself stays sensitive because preview remains toggleable.
+    // locked, so `Alt+R` is disabled and the headed MODE popover omits
+    // the inert **Read Only** row, showing only **Markdown Preview**
+    // (whose trailing checkmark is off and whose hint advertises
+    // `Alt+P`); the inert row appears only in the warning form below.
+    // The mode field itself stays sensitive, as it does on every tab.
     preview_action.change_state(&false.to_variant());
     assert!(!window.active_tab().markdown_active());
     assert!(window.active_tab().flags.locked_read_only.get());
@@ -1159,6 +1160,16 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         .unwrap();
     assert_eq!(mode_header.text(), "MODE");
     assert!(mode_label.is_sensitive());
+    let read_only_row =
+        find_widget_with_class(mode_popover.upcast_ref(), "based-tab-menu-check-row")
+            .expect("Read Only row");
+    assert!(!read_only_row.get_visible());
+    assert!(read_only_row.is_sensitive());
+    assert!(!read_only_row.is_focusable());
+    assert!(read_only_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let read_only_hint =
+        find_widget_with_class(&read_only_row, "dim-label").expect("Read Only hint");
+    assert!(!read_only_hint.get_visible());
     let mode_items = crate::ui::enabled_popover_menu_items(mode_popover);
     assert_eq!(mode_items.len(), 1);
     let markdown_item = mode_items[0].clone();
@@ -1220,20 +1231,50 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     status_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(!window.active_tab().markdown_active());
 
-    // Back in the (locked read-only) editor, a blocked edit is refused
-    // silently: no warning popover (there is no **Read Only** row to
-    // outline), no text change, and the tab stays clean.
+    // Back in the (locked read-only) editor, a blocked edit still shows
+    // the warning form — no header, **Markdown Preview** row hidden — with
+    // the **Read Only** row outlined as an inert label: undimmed (locked
+    // CSS class), unclickable, and without its `Alt+R` hint. The text is
+    // unchanged and the tab stays clean. Closing the warning restores the
+    // headed form.
     window
         .active_tab()
         .editor_view
         .emit_by_name::<()>("backspace", &[]);
-    assert!(!mode_popover.is_visible());
-    assert!(!mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    wait_for(|| mode_popover.is_visible());
+    assert!(mode_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    assert!(find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header").is_none());
+    let warning_row = find_widget_with_class(mode_popover.upcast_ref(), "based-tab-menu-check-row")
+        .expect("Read Only warning row");
+    assert!(warning_row.get_visible());
+    assert!(warning_row.is_sensitive());
+    assert!(!warning_row.is_focusable());
+    assert!(warning_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let warning_hint = find_widget_with_class(&warning_row, "dim-label").expect("Read Only hint");
+    assert!(!warning_hint.get_visible());
+    assert!(!markdown_item.get_visible());
+    assert_eq!(crate::ui::enabled_popover_menu_items(mode_popover).len(), 0);
+    // The inert row swallows clicks: no popdown, no unlock.
+    warning_row
+        .clone()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    assert!(mode_popover.is_visible());
+    assert!(window.active_tab().flags.read_only.get());
     assert_eq!(
         window.current_text(),
         "# Guide\n\n| Key | Action |\n| --- | --- |\n| `F1` | **Help** |\n"
     );
     assert!(!window.active_tab().flags.dirty.get());
+    mode_popover.popdown();
+    wait_for(|| !mode_popover.is_visible());
+    assert!(markdown_item.get_visible());
+    assert!(
+        find_widget_with_class(mode_popover.upcast_ref(), "based-popover-header")
+            .expect("restored mode popover header")
+            .get_visible()
+    );
 
     // Toggle back to Markdown Preview.
     preview_action.change_state(&true.to_variant());
@@ -1256,6 +1297,56 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert_eq!(window.tab_view.n_pages(), 2);
     assert_eq!(window.active_tab().id, ref_id);
     assert!(window.active_tab().markdown_active());
+
+    // A strictly read-only command-output tab behaves the same way: its
+    // MODE field stays sensitive (an insensitive ancestor would dim the
+    // popover subtree), and a blocked edit pops the warning form with the
+    // **Read Only** row as an undimmed, unclickable label carrying no
+    // `Alt+R` hint.
+    window.launch_streaming_command(
+        None,
+        "echo-test".to_string(),
+        "echo hi".to_string(),
+        None,
+        crate::core::scripts::SandboxMode::None,
+    );
+    assert!(window.active_tab().is_process_tab());
+    assert!(window.active_tab().flags.locked_read_only.get());
+    let process_tab = window.active_tab();
+    let process_popover = process_tab.status.mode_popover();
+    let process_mode_label = process_popover.parent().unwrap();
+    assert!(process_mode_label.is_sensitive());
+    process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
+    wait_for(|| process_popover.is_visible());
+    assert!(process_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
+    let process_row =
+        find_widget_with_class(process_popover.upcast_ref(), "based-tab-menu-check-row")
+            .expect("Read Only warning row");
+    assert!(process_row.get_visible());
+    assert!(process_row.is_sensitive());
+    assert!(!process_row.is_focusable());
+    assert!(process_row.has_css_class(crate::ui::status_bar::READ_ONLY_LOCKED_CLASS));
+    let process_hint = find_widget_with_class(&process_row, "dim-label").expect("Read Only hint");
+    assert!(!process_hint.get_visible());
+    process_popover.popdown();
+    wait_for(|| !process_popover.is_visible());
+
+    // Clicking the MODE field opens the headed popover, whose only row is
+    // the same inert label; with no enabled items it takes no focus.
+    let process_click = (0..process_mode_label.observe_controllers().n_items())
+        .filter_map(|i| process_mode_label.observe_controllers().item(i))
+        .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .unwrap();
+    process_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    wait_for(|| process_popover.is_visible());
+    assert!(process_row.get_visible());
+    assert!(process_row.is_sensitive());
+    assert!(!process_row.is_focusable());
+    assert_eq!(
+        crate::ui::enabled_popover_menu_items(process_popover).len(),
+        0
+    );
+    process_popover.popdown();
 
     window.window.destroy();
 }

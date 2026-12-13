@@ -30,9 +30,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The Run dialog's script-guide button is now a document icon instead of the
   ℹ️ emoji, and built-in reference tabs (the User Guide and the script
   authoring guide) are strictly read-only like command output: they cannot
-  be unlocked with **Alt+R** or the **MODE** popover, though **Save As**
-  still saves an ordinary editable copy. A `scripts.md` file opened from
-  disk is unaffected.
+  be unlocked with **Alt+R** or the **MODE** popover, though a blocked edit
+  still shows the read-only warning with its entry as an inert,
+  hint-less label, and **Save As** still saves an ordinary editable copy.
+  A `scripts.md` file opened from disk is unaffected.
 
 ## [1.0.0] - 2026-12-12
 

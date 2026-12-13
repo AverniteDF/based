@@ -322,7 +322,7 @@ impl AppWindow {
         if !tab.flags.read_only.get() || tab.diff_active() {
             return false;
         }
-        if !tab.flags.locked_read_only.get() && self.window.visible_dialog().is_none() {
+        if self.window.visible_dialog().is_none() {
             tab.status.warn_read_only();
         }
         true
