@@ -81,6 +81,7 @@ searchentry.based-search-no-match:focus-within {
     min-height: 0;
     min-width: 0;
     padding: 0 4px;
+    font-weight: normal;
 }
 
 .status-bar button.status-bar-button image {

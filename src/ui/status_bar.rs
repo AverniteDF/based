@@ -464,7 +464,6 @@ impl ProcessStatusControls {
         let btn = gtk::Button::with_label(label);
         btn.add_css_class("flat");
         btn.add_css_class("status-bar-button");
-        btn.add_css_class("caption");
         if destructive {
             btn.add_css_class("destructive-action");
         }
