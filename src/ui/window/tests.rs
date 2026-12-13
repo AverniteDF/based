@@ -7097,6 +7097,34 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(window.current_text(), "plain text\n");
     assert_eq!(buffer.selection_bounds(), selection);
 
+    // A press anywhere outside the warning dismisses it (the click
+    // itself still reaches its target), while a press inside it does not.
+    assert!(press(Key::a, Mod::empty()));
+    wait_for(|| popover.is_visible());
+    let window_controllers = window.window.observe_controllers();
+    let outside_click = (0..window_controllers.n_items())
+        .filter_map(|index| window_controllers.item(index))
+        .filter_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+        .find(|gesture| gesture.name().as_deref() == Some("based-whitespace-outside-click"))
+        .unwrap();
+    outside_click.emit_by_name::<()>("pressed", &[&1i32, &5f64, &5f64]);
+    assert!(!popover.is_visible());
+    assert!(press(Key::a, Mod::empty()));
+    wait_for(|| popover.is_visible());
+    let window_widget = window.window.upcast_ref::<gtk::Widget>().clone();
+    let warning_bounds = popover
+        .compute_bounds(&window_widget)
+        .expect("warning popover bounds");
+    outside_click.emit_by_name::<()>(
+        "pressed",
+        &[
+            &1i32,
+            &f64::from(warning_bounds.x() + warning_bounds.width() / 2.0),
+            &f64::from(warning_bounds.y() + warning_bounds.height() / 2.0),
+        ],
+    );
+    assert!(popover.is_visible());
+
     // Clicking the mode field while the warning shows simply closes it
     // (without reopening); clicking again opens the normal menu, which
     // suppresses the "Mode" tooltip while visible.

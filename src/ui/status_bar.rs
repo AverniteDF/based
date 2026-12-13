@@ -13,6 +13,10 @@ use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextSta
 
 const ENCODING_LABEL: &str = "UTF-8";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
+/// Marker set on the warning popover when an outside press on the mode
+/// field dismisses it, so the field's release handler does not reopen
+/// the popover for the same click (see `dismiss_read_only_warning_on_outside_click`).
+pub(super) const WARNING_CLICK_CLOSE_CLASS: &str = "based-warning-click-close";
 /// CSS class on the **Read Only** row while permanently locked: the row is
 /// an inert label (sensitive but unfocusable, click-guarded, and without
 /// hover highlighting, so it keeps normal colours instead of dimming).
@@ -1073,6 +1077,60 @@ impl StatusBar {
         )));
     }
 
+    /// Dismiss the read-only warning on a press anywhere outside it
+    /// (the window-level capture gesture in `window/status.rs`, the
+    /// same one that dismisses the whitespace popover). The press
+    /// itself still reaches its target (editor cursor placement, tab
+    /// switch, button): this only pops the warning down. A press on
+    /// the mode field marks the popover so the field's release handler
+    /// treats the click as a plain dismiss instead of reopening.
+    pub(super) fn dismiss_read_only_warning_on_outside_click(
+        &self,
+        gesture: &gtk::GestureClick,
+        x: f64,
+        y: f64,
+    ) {
+        let Some(menu) = self.mode_menu.get() else {
+            return;
+        };
+        // Clear a marker left by a press whose release never landed on
+        // the mode field; the release handler clears it on its path.
+        menu.popover.remove_css_class(WARNING_CLICK_CLOSE_CLASS);
+        if !menu.popover.is_visible() || !menu.popover.has_css_class(READ_ONLY_WARNING_CLASS) {
+            return;
+        }
+        let Some(window) = gesture.widget() else {
+            return;
+        };
+        let inside_bounds = menu.popover.compute_bounds(&window).is_some_and(|bounds| {
+            x >= f64::from(bounds.x())
+                && x < f64::from(bounds.x() + bounds.width())
+                && y >= f64::from(bounds.y())
+                && y < f64::from(bounds.y() + bounds.height())
+        });
+        if inside_bounds {
+            return;
+        }
+        let surface = gesture.current_event().and_then(|event| event.surface());
+        let target = window.pick(x, y, gtk::PickFlags::DEFAULT);
+        if surface.is_some_and(|surface| menu.popover.surface() == Some(surface))
+            || target
+                .as_ref()
+                .is_some_and(|widget| widget.is_ancestor(&menu.popover))
+        {
+            return;
+        }
+        let on_mode_field = self.mode.as_ref().is_some_and(|mode| {
+            target
+                .as_ref()
+                .is_some_and(|widget| widget == mode.upcast_ref::<gtk::Widget>())
+        });
+        if on_mode_field {
+            menu.popover.add_css_class(WARNING_CLICK_CLOSE_CLASS);
+        }
+        menu.popover.popdown();
+    }
+
     pub fn dismiss_read_only_warning(&self) {
         if let Some(mode) = self.mode_menu.get()
             && mode.popover.has_css_class(READ_ONLY_WARNING_CLASS)
@@ -1126,7 +1184,14 @@ impl StatusBar {
                 // showing simply dismisses it; a second click opens the
                 // normal popover. (Reopening immediately in the same
                 // handler races the warning form's teardown and sizes
-                // the headed popover wrongly.)
+                // the headed popover wrongly.) The marker class covers
+                // the outside-press path, which already dismissed the
+                // warning on press (see
+                // `dismiss_read_only_warning_on_outside_click`).
+                if popover.has_css_class(WARNING_CLICK_CLOSE_CLASS) {
+                    popover.remove_css_class(WARNING_CLICK_CLOSE_CLASS);
+                    return;
+                }
                 if popover.has_css_class(READ_ONLY_WARNING_CLASS) {
                     popover.popdown();
                     return;

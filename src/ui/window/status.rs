@@ -185,6 +185,8 @@ impl AppWindow {
             {
                 tab.status
                     .dismiss_whitespace_popover_on_outside_click(gesture, x, y);
+                tab.status
+                    .dismiss_read_only_warning_on_outside_click(gesture, x, y);
             }
         });
         this.window.add_controller(outside);

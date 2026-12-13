@@ -554,9 +554,10 @@ notes for details and workarounds.
   in the read-only editor opens the same popover without the header or
   **Markdown Preview** row and outlines the **Read Only** entry in yellow
   without moving keyboard focus. It closes after about two
-  seconds; another blocked edit restarts the timer. Clicking the mode field
-  while the warning shows simply closes it; clicking again opens the
-  normal popover. On strictly read-only tabs (command output and
+  seconds; another blocked edit restarts the timer. Clicking anywhere
+  outside the warning closes it (the click itself still reaches its
+  target); clicking the mode field while it shows simply closes it too,
+  and clicking again opens the normal popover. On strictly read-only tabs (command output and
   built-in reference documents) the same warning appears, but the outlined
   **Read Only** entry is an inert label: normal colours, no **Alt+R** hint,
   and unclickable — it explains the refusal without offering to unlock,
