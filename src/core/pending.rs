@@ -47,11 +47,20 @@ pub enum CloseStep {
     AskToSave,
     FlushScratchpad,
     AskToDiscardReview,
+    AskToStopProcess,
     Finish,
 }
 
 impl CloseStep {
-    pub fn for_tab(dirty: bool, scratchpad: bool, accepted_review: bool) -> Self {
+    pub fn for_tab(
+        dirty: bool,
+        scratchpad: bool,
+        accepted_review: bool,
+        running_process: bool,
+    ) -> Self {
+        if running_process {
+            return Self::AskToStopProcess;
+        }
         match (dirty, scratchpad, accepted_review) {
             (true, true, _) => Self::FlushScratchpad,
             (true, false, _) => Self::AskToSave,
@@ -105,21 +114,34 @@ mod tests {
 
     #[test]
     fn close_resolves_draft_before_review() {
-        assert_eq!(CloseStep::for_tab(true, false, true), CloseStep::AskToSave);
         assert_eq!(
-            CloseStep::for_tab(false, false, true),
+            CloseStep::for_tab(true, false, true, false),
+            CloseStep::AskToSave
+        );
+        assert_eq!(
+            CloseStep::for_tab(false, false, true, false),
             CloseStep::AskToDiscardReview
         );
-        assert_eq!(CloseStep::for_tab(false, false, false), CloseStep::Finish);
+        assert_eq!(
+            CloseStep::for_tab(false, false, false, false),
+            CloseStep::Finish
+        );
+        assert_eq!(
+            CloseStep::for_tab(false, false, false, true),
+            CloseStep::AskToStopProcess
+        );
     }
 
     #[test]
     fn only_dirty_scratchpads_need_a_flush_on_close() {
         assert_eq!(
-            CloseStep::for_tab(true, true, false),
+            CloseStep::for_tab(true, true, false, false),
             CloseStep::FlushScratchpad
         );
-        assert_eq!(CloseStep::for_tab(false, true, false), CloseStep::Finish);
+        assert_eq!(
+            CloseStep::for_tab(false, true, false, false),
+            CloseStep::Finish
+        );
     }
 
     #[test]

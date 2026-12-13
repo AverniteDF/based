@@ -36,7 +36,7 @@ impl AppWindow {
             self.set_action_enabled("markdown-preview", false);
             return;
         };
-        let eligible = !tab.diff_active();
+        let eligible = !tab.diff_active() && !tab.is_process_tab();
         let active = eligible && tab.markdown_active();
         tab.sync_mode_menu();
         if let Some(action) = self.lookup_simple_action("markdown-preview") {
@@ -48,7 +48,7 @@ impl AppWindow {
     }
 
     pub(super) fn enter_markdown_preview_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        if tab.diff_active() {
+        if tab.diff_active() || tab.is_process_tab() {
             return;
         }
         tab.search_bar.set_search_mode(false);

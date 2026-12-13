@@ -40,12 +40,17 @@ impl AppWindow {
         let is_scratchpad = tab
             .as_ref()
             .is_some_and(|tab| tab.scratchpad.get().is_some());
+        let is_process = tab.as_ref().is_some_and(|tab| tab.is_process_tab());
         let has_path = tab
             .as_ref()
             .is_some_and(|tab| tab.doc.borrow().path().is_some());
+        self.set_action_enabled("save", !is_process);
         self.set_action_enabled("save-as", enabled);
-        self.set_action_enabled("rename", enabled && !is_scratchpad);
-        self.set_action_enabled("reload", enabled && has_path && !is_scratchpad);
+        self.set_action_enabled("rename", enabled && !is_scratchpad && !is_process);
+        self.set_action_enabled(
+            "reload",
+            enabled && has_path && !is_scratchpad && !is_process,
+        );
         self.update_open_tooltip();
         self.update_tab_history_ui();
     }
@@ -69,6 +74,9 @@ impl AppWindow {
         });
         add_action(window, this, "save", |this| {
             let tab = this.active_tab();
+            if tab.is_process_tab() {
+                return;
+            }
             this.save_then_for(&tab, None);
         });
         add_action(window, this, "save-as", |this| {
@@ -136,6 +144,7 @@ impl AppWindow {
     }
 
     fn load_document_into(&self, tab: &DocumentTab, document: Document) {
+        tab.clear_process_state();
         *tab.doc.borrow_mut() = document;
         *tab.untitled_name.borrow_mut() = None;
         self.show_document_text_for(tab);
@@ -517,6 +526,7 @@ impl AppWindow {
         }
 
         let scratchpad = tab.scratchpad.get();
+        let is_process = tab.is_process_tab();
         let initial_name = tab
             .doc
             .borrow()
@@ -525,6 +535,16 @@ impl AppWindow {
             .and_then(|name| name.to_str())
             .map(ToOwned::to_owned)
             .or_else(|| scratchpad.map(|pad| format!("{}.txt", pad.name())))
+            .or_else(|| {
+                is_process.then(|| {
+                    let safe: String = tab
+                        .display_name()
+                        .chars()
+                        .map(|c| if c == '/' || c.is_control() { '-' } else { c })
+                        .collect();
+                    format!("{safe}.log")
+                })
+            })
             .or_else(|| tab.untitled_name.borrow().clone())
             .unwrap_or_else(|| "untitled.md".to_string());
 
@@ -534,7 +554,7 @@ impl AppWindow {
             .path()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .or_else(|| self.explorer.root_folder());
-        let title = if scratchpad.is_some() {
+        let title = if scratchpad.is_some() || is_process {
             SAVE_COPY_LABEL
         } else {
             "Save As"
@@ -602,7 +622,7 @@ impl AppWindow {
             return;
         }
 
-        if tab.scratchpad.get().is_some() {
+        if tab.scratchpad.get().is_some() || tab.is_process_tab() {
             match Document::new().save_to(destination, tab.current_text()) {
                 Ok(()) => {
                     self.refresh_explorer_if_affected(None, Some(canonical));
@@ -877,6 +897,7 @@ impl AppWindow {
             tab.flags.dirty.get(),
             tab.scratchpad.get().is_some(),
             tab.has_accepted_diff(),
+            tab.is_process_running(),
         )
     }
 
@@ -894,8 +915,37 @@ impl AppWindow {
             CloseStep::AskToDiscardReview => {
                 self.confirm_discard_review_for(tab, AfterDiscardReview::Close(target));
             }
+            CloseStep::AskToStopProcess => {
+                self.confirm_stop_process_for(tab, target);
+            }
             CloseStep::Finish => self.finish_close_for(tab, target),
         }
+    }
+
+    fn confirm_stop_process_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, target: CloseTarget) {
+        let name = tab.display_name();
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::ask(
+            &self.window,
+            "Stop running command?",
+            &format!("“{name}” is still running. Closing this tab will stop the process."),
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("stop", "Stop and Close"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "stop" {
+                    tab.clear_process_state();
+                    this.refresh_pinned_scripts();
+                    this.finish_close_for(&tab, target);
+                } else {
+                    this.cancel_close_for(target);
+                }
+            },
+        );
     }
 
     pub(super) fn finish_close_for(self: &Rc<Self>, tab: &DocumentTab, target: CloseTarget) {
@@ -955,7 +1005,7 @@ impl AppWindow {
 
     /// Ask for a new name or path for `tab`. Does nothing in Diff Mode.
     pub(super) fn show_rename_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        if tab.diff_active() || tab.scratchpad.get().is_some() {
+        if tab.diff_active() || tab.scratchpad.get().is_some() || tab.is_process_tab() {
             return;
         }
         let Some(path) = tab.canonical_path() else {

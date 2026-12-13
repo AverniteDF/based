@@ -1,0 +1,447 @@
+//! Live streaming shell command execution and strictly read-only process output
+//! tabs for `AppWindow`.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::core::command_state::{CommandConfig, CommandStateStore};
+use crate::core::commands::{self, StreamEvent};
+use crate::core::scripts::{CancelHandle, SandboxDefault, SandboxMode};
+use crate::ui::dialogs::{self, Response};
+use crate::ui::toast::ToastKind;
+
+use super::AppWindow;
+use super::tab::{DocumentTab, ProcessTabState, TabSortKey};
+
+impl AppWindow {
+    /// Wire the Stop, Rerun, and Clear buttons on `tab`'s process bar.
+    pub(super) fn connect_process_bar_signals(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.process_bar.stop_button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.stop_process_in_tab(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.process_bar.rerun_button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.rerun_process_in_tab(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            tab.process_bar.clear_button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    tab.set_editor_text("");
+                    this.update_status_for(&tab);
+                }
+            });
+        }
+    }
+
+    pub(super) fn any_command_running(&self) -> bool {
+        self.tabs
+            .borrow()
+            .iter()
+            .any(|tab| tab.is_process_running())
+    }
+
+    pub(super) fn running_command_names(&self) -> Vec<String> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.is_process_running())
+            .filter_map(|tab| tab.process_saved_name())
+            .collect()
+    }
+
+    pub(super) fn is_command_running(&self, saved_name: &str) -> bool {
+        self.tabs.borrow().iter().any(|tab| {
+            tab.is_process_running() && tab.process_saved_name().as_deref() == Some(saved_name)
+        })
+    }
+
+    pub(super) fn stop_command_by_name(&self, saved_name: &str) -> bool {
+        let target = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|tab| {
+                tab.is_process_running() && tab.process_saved_name().as_deref() == Some(saved_name)
+            })
+            .cloned();
+        if let Some(tab) = target {
+            self.stop_process_in_tab(&tab);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn stop_process_in_tab(&self, tab: &DocumentTab) {
+        {
+            let mut proc = tab.process.borrow_mut();
+            let Some(proc) = proc.as_mut() else {
+                return;
+            };
+            if !proc.running {
+                return;
+            }
+            if let Some(cancel) = &proc.cancel {
+                cancel.cancel();
+            }
+            proc.status_text = "Stopping…".to_string();
+            tab.process_bar.sync(true, &proc.status_text, true);
+            tab.process_bar.stop_button.set_sensitive(false);
+        }
+        self.refresh_pinned_scripts();
+    }
+
+    fn rerun_process_in_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let spec = {
+            let proc = tab.process.borrow();
+            let Some(proc) = proc.as_ref() else {
+                return;
+            };
+            if proc.running {
+                return;
+            }
+            (
+                proc.saved_name.clone(),
+                proc.display_name.clone(),
+                proc.command.clone(),
+                proc.working_dir.clone(),
+                proc.sandbox.clone(),
+            )
+        };
+        self.start_process_in_tab(tab, spec.0, spec.1, spec.2, spec.3, spec.4);
+    }
+
+    /// Launch a saved command by name (used by the status-bar popover and
+    /// Run Command or Script dialog). Prompts before unsandboxed runs unless
+    /// the saved command is already trusted at its current hash.
+    pub(super) fn run_saved_command_by_name(self: &Rc<Self>, name: &str) {
+        let store = CommandStateStore::default();
+        let state = store.load();
+        let Some(cfg) = state.commands.get(name).cloned() else {
+            self.toast(ToastKind::Warning, "Saved command no longer exists");
+            self.refresh_pinned_scripts();
+            return;
+        };
+        let fallback_writable = state.writable_dir.clone();
+        self.launch_command_config(cfg, fallback_writable, true);
+    }
+
+    /// Launch a `CommandConfig` (saved or ad-hoc), resolving its working
+    /// directory and sandbox, and prompting for unsandboxed confirmation when
+    /// required.
+    pub(super) fn launch_command_config(
+        self: &Rc<Self>,
+        cfg: CommandConfig,
+        fallback_writable: Option<PathBuf>,
+        is_saved: bool,
+    ) {
+        if cfg.command.trim().is_empty() {
+            self.toast(ToastKind::Warning, "Command is empty");
+            return;
+        }
+        let sandbox = match cfg.sandbox {
+            SandboxDefault::ReadOnly => SandboxMode::ReadOnly,
+            SandboxDefault::WritableDir => {
+                let Some(dir) = cfg.writable_dir.clone().or(fallback_writable) else {
+                    self.toast(
+                        ToastKind::Warning,
+                        "Choose an allowed writable folder in Run Command or Script first",
+                    );
+                    return;
+                };
+                if !dir.is_dir() {
+                    self.toast(
+                        ToastKind::Warning,
+                        "Allowed writable folder no longer exists",
+                    );
+                    return;
+                }
+                SandboxMode::WritableDir(dir)
+            }
+            SandboxDefault::None => SandboxMode::None,
+        };
+
+        let working_dir = cfg
+            .working_dir
+            .clone()
+            .or_else(|| Some(self.default_folder()));
+        let saved_name = is_saved.then(|| cfg.name.clone());
+        let display_name = if cfg.name.trim().is_empty() {
+            "Command".to_string()
+        } else {
+            cfg.name.clone()
+        };
+
+        if sandbox == SandboxMode::None && !(is_saved && cfg.is_trusted_unsandboxed()) {
+            let this = self.clone();
+            let offer_trust = is_saved;
+            confirm_unsandboxed_command(&self.window, offer_trust, move |trusted| {
+                if trusted && let Some(ref name) = saved_name {
+                    let store = CommandStateStore::default();
+                    let mut state = store.load();
+                    if let Some(entry) = state.commands.get_mut(name) {
+                        entry.grant_trust();
+                        let _ = store.save(&state);
+                    }
+                }
+                this.launch_streaming_command(
+                    saved_name,
+                    display_name,
+                    cfg.command,
+                    working_dir,
+                    sandbox,
+                );
+            });
+            return;
+        }
+
+        self.launch_streaming_command(saved_name, display_name, cfg.command, working_dir, sandbox);
+    }
+
+    /// Open (or reuse) a strictly read-only process output tab and stream
+    /// `command` into it.
+    pub(super) fn launch_streaming_command(
+        self: &Rc<Self>,
+        saved_name: Option<String>,
+        display_name: String,
+        command: String,
+        working_dir: Option<PathBuf>,
+        sandbox: SandboxMode,
+    ) {
+        // Reuse an existing tab for the same saved command name.
+        if let Some(ref name) = saved_name
+            && let Some(existing) = self
+                .tabs
+                .borrow()
+                .iter()
+                .find(|tab| tab.process_saved_name().as_deref() == Some(name.as_str()))
+                .cloned()
+        {
+            self.tab_view.set_selected_page(existing.page());
+            if existing.is_process_running() {
+                existing.editor_view.grab_focus();
+                return;
+            }
+            self.start_process_in_tab(
+                &existing,
+                saved_name,
+                display_name,
+                command,
+                working_dir,
+                sandbox,
+            );
+            return;
+        }
+
+        let tab = match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
+            _ => {
+                let sort_name = display_name.clone();
+                self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
+            }
+        };
+        self.tab_view.set_selected_page(tab.page());
+        self.start_process_in_tab(
+            &tab,
+            saved_name,
+            display_name,
+            command,
+            working_dir,
+            sandbox,
+        );
+    }
+
+    fn start_process_in_tab(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        saved_name: Option<String>,
+        display_name: String,
+        command: String,
+        working_dir: Option<PathBuf>,
+        sandbox: SandboxMode,
+    ) {
+        // Stop any previous process on this tab and reset the buffer.
+        if let Some(mut old) = tab.process.borrow_mut().take() {
+            old.stop_and_cleanup();
+        }
+        *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        *tab.untitled_name.borrow_mut() = None;
+        tab.set_editor_text("");
+        tab.reset_cursor_to_top();
+        tab.flags.dirty.set(false);
+        tab.flags.locked_read_only.set(true);
+        self.set_read_only_for(tab, true);
+        tab.sync_mode_menu();
+
+        let cancel = CancelHandle::new();
+        let worker_cancel = cancel.clone();
+        let worker_cmd = command.clone();
+        let worker_dir = working_dir.clone();
+        let worker_sandbox = sandbox.clone();
+        let (sender, receiver) = mpsc::channel::<StreamEvent>();
+
+        let spawn_result = thread::Builder::new()
+            .name("based-command".into())
+            .spawn(move || {
+                commands::run_streaming_command(
+                    &worker_cmd,
+                    worker_dir.as_deref(),
+                    &worker_sandbox,
+                    &worker_cancel,
+                    |event| {
+                        let _ = sender.send(event);
+                    },
+                );
+            });
+
+        if let Err(err) = spawn_result {
+            tab.append_process_text(&format!("Error: could not spawn worker thread: {err}\n"));
+            *tab.process.borrow_mut() = Some(ProcessTabState {
+                saved_name,
+                display_name,
+                command,
+                working_dir,
+                sandbox,
+                running: false,
+                status_text: "Failed to start".to_string(),
+                cancel: None,
+                poll_source: None,
+            });
+            tab.process_bar.sync(true, "Failed to start", false);
+            self.sync_process_tab_chrome(tab);
+            return;
+        }
+
+        let weak_win = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        let poll_source = glib::timeout_add_local(Duration::from_millis(35), move || {
+            let (Some(this), Some(tab)) = (weak_win.upgrade(), weak_tab.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            let mut batch = String::new();
+            let mut finished_status: Option<String> = None;
+
+            loop {
+                match receiver.try_recv() {
+                    Ok(StreamEvent::Chunk(chunk)) => batch.push_str(&chunk),
+                    Ok(StreamEvent::Exited {
+                        code,
+                        signal,
+                        stopped,
+                    }) => {
+                        finished_status = Some(StreamEvent::exit_summary(code, signal, stopped));
+                        break;
+                    }
+                    Ok(StreamEvent::Error(msg)) => {
+                        if !batch.is_empty() && !batch.ends_with('\n') {
+                            batch.push('\n');
+                        }
+                        batch.push_str(&format!("Error: {msg}\n"));
+                        finished_status = Some("Failed".to_string());
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        finished_status = Some("Exited".to_string());
+                        break;
+                    }
+                }
+            }
+
+            if !batch.is_empty() {
+                tab.append_process_text(&batch);
+            }
+
+            if let Some(status_text) = finished_status {
+                if let Some(proc) = tab.process.borrow_mut().as_mut() {
+                    proc.running = false;
+                    proc.cancel = None;
+                    proc.poll_source = None;
+                    proc.status_text = status_text.clone();
+                }
+                tab.process_bar.sync(true, &status_text, false);
+                this.sync_process_tab_chrome(&tab);
+                this.refresh_pinned_scripts();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+
+        *tab.process.borrow_mut() = Some(ProcessTabState {
+            saved_name,
+            display_name,
+            command,
+            working_dir,
+            sandbox,
+            running: true,
+            status_text: "Running…".to_string(),
+            cancel: Some(cancel),
+            poll_source: Some(poll_source),
+        });
+        tab.process_bar.sync(true, "Running…", true);
+        self.sync_process_tab_chrome(tab);
+        self.refresh_pinned_scripts();
+        tab.editor_view.grab_focus();
+    }
+
+    fn sync_process_tab_chrome(&self, tab: &DocumentTab) {
+        self.update_title_for(tab);
+        self.update_status_for(tab);
+        if self.is_active_tab(tab) {
+            self.update_file_actions();
+            self.sync_editing_actions_for(tab);
+            self.sync_markdown_action();
+            self.update_diff_button();
+            self.update_search_actions();
+        }
+    }
+}
+
+/// Ask before an unsandboxed command run.
+pub(crate) fn confirm_unsandboxed_command(
+    parent: &impl glib::prelude::IsA<gtk::Widget>,
+    offer_trust: bool,
+    confirmed: impl FnOnce(bool) + 'static,
+) {
+    let dialog = dialogs::build(
+        "Run without a sandbox?",
+        "This command will run with your normal permissions and can read or change files. Only continue if you trust it.",
+        &[
+            Response::new("cancel", "Cancel"),
+            Response::destructive("run", "Run Without Sandbox"),
+        ],
+        "cancel",
+        "cancel",
+    );
+    let trust_check = offer_trust.then(|| {
+        let check = gtk::CheckButton::with_label("Don't ask again for this command");
+        check.add_css_class("based-labeled-check");
+        dialog.set_extra_child(Some(&check));
+        check
+    });
+    dialogs::choose(&dialog, parent, move |response| {
+        if response == "run" {
+            let trusted = trust_check.is_some_and(|check| check.is_active());
+            confirmed(trusted);
+        }
+    });
+}

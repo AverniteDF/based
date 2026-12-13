@@ -322,7 +322,7 @@ impl AppWindow {
         if !tab.flags.read_only.get() || tab.diff_active() {
             return false;
         }
-        if self.window.visible_dialog().is_none() {
+        if !tab.flags.locked_read_only.get() && self.window.visible_dialog().is_none() {
             tab.status.warn_read_only();
         }
         true
@@ -333,13 +333,14 @@ impl AppWindow {
         tab.sync_editor_history_actions();
         let in_editor = !tab.diff_active() && !tab.markdown_active();
         let read_only = tab.flags.read_only.get();
+        let locked_read_only = tab.flags.locked_read_only.get();
         if let Some(action) = self.lookup_simple_action("word-wrap") {
             action.set_state(&tab.word_wrap.get().to_variant());
             action.set_enabled(in_editor);
         }
         if let Some(action) = self.lookup_simple_action("read-only") {
             action.set_state(&read_only.to_variant());
-            action.set_enabled(in_editor);
+            action.set_enabled(in_editor && !locked_read_only);
         }
         self.set_edit_actions_enabled(in_editor && !read_only);
     }
@@ -361,8 +362,13 @@ impl AppWindow {
 
     /// Lock or unlock the editor for `tab`.
     pub(super) fn set_read_only_for(&self, tab: &DocumentTab, read_only: bool) {
-        tab.flags.read_only.set(read_only);
-        tab.editor_view.set_editable(!read_only);
+        let effective = if tab.flags.locked_read_only.get() {
+            true
+        } else {
+            read_only
+        };
+        tab.flags.read_only.set(effective);
+        tab.editor_view.set_editable(!effective);
         if self.is_active_tab(tab) {
             self.sync_editing_actions_for(tab);
             self.update_search_actions();

@@ -1,12 +1,13 @@
 //! Script metadata parsing, discovery, invocation building and sandboxed execution (no GTK).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(test)]
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,6 +17,10 @@ use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
 use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
+pub use super::process::is_executable_file;
+use super::process::{
+    SandboxBuildError, build_sandboxed_command, child_exited, find_in_path, kill_group,
+};
 
 /// A bundled example script embedded in the binary so it can be restored or
 /// reinstalled from Run Script even when the source repository is absent.
@@ -758,23 +763,6 @@ pub fn bwrap_available() -> bool {
     })
 }
 
-fn find_in_path(binary: &str) -> Option<PathBuf> {
-    let paths = env::var_os("PATH")?;
-    for dir in env::split_paths(&paths) {
-        let candidate = dir.join(binary);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-pub fn is_executable_file(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
-        .unwrap_or(false)
-}
-
 /// Add execute permission using the same rules as `chmod +x`, including umask.
 pub fn make_executable(path: &Path) -> Result<(), String> {
     if !fs::metadata(path).map_err(|err| err.to_string())?.is_file() {
@@ -1489,59 +1477,12 @@ pub fn build_command(
         return Err(ScriptRunError::NotExecutable(script_path.to_path_buf()));
     }
 
-    let mut cmd = match &context.sandbox {
-        SandboxMode::None => {
-            let mut cmd = Command::new(script_path);
-            cmd.args(args);
-            cmd
-        }
-        SandboxMode::ReadOnly => {
-            let bwrap = find_in_path("bwrap").ok_or(ScriptRunError::MissingSandboxTool)?;
-            let mut cmd = Command::new(bwrap);
-            cmd.args([
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--",
-            ]);
-            cmd.arg(script_path);
-            cmd.args(args);
-            cmd
-        }
-        SandboxMode::WritableDir(dir) => {
-            let bwrap = find_in_path("bwrap").ok_or(ScriptRunError::MissingSandboxTool)?;
-            if !dir.is_dir() {
-                return Err(ScriptRunError::InvalidWritableDir(dir.clone()));
-            }
-            let mut cmd = Command::new(bwrap);
-            cmd.args([
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--bind",
-            ]);
-            cmd.arg(dir);
-            cmd.arg(dir);
-            cmd.arg("--");
-            cmd.arg(script_path);
-            cmd.args(args);
-            cmd
-        }
-    };
+    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let mut cmd = build_sandboxed_command(script_path.as_os_str(), &os_args, &context.sandbox)
+        .map_err(|err| match err {
+            SandboxBuildError::MissingSandboxTool => ScriptRunError::MissingSandboxTool,
+            SandboxBuildError::InvalidWritableDir(dir) => ScriptRunError::InvalidWritableDir(dir),
+        })?;
 
     if let Some(ref dir) = context.current_dir
         && dir.is_dir()
@@ -1712,37 +1653,6 @@ fn collect_output(
     }
 }
 
-fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
-    // WNOWAIT keeps the leader's PID reserved until group cleanup is finished.
-    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-    // SAFETY: info is writable storage for waitid, and pid is our child.
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            info.as_mut_ptr(),
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if result == 0 {
-        // SAFETY: on success waitid populates the child status (PID zero when
-        // no child has exited); the storage was zero initialized.
-        Ok(unsafe { info.assume_init().si_pid() } != 0)
-    } else {
-        let err = io::Error::last_os_error();
-        if err.kind() == io::ErrorKind::Interrupted {
-            Ok(false)
-        } else {
-            Err(err)
-        }
-    }
-}
-
-fn kill_group(pid: libc::pid_t) {
-    // SAFETY: a positive PID from spawn was made its own process-group ID.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
-}
-
 struct Capture {
     bytes: Vec<u8>,
     limit: usize,
@@ -1791,6 +1701,7 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
     use std::thread;
 
     fn temp_dir(name: &str) -> PathBuf {

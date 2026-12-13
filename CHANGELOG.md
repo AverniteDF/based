@@ -7,6 +7,22 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Persistent shell commands in the unified **Run Command or Script** dialog
+  (**Run…**, `F9`) with a **Commands** | **Scripts** header switcher,
+  working-directory selection, bubblewrap sandbox and unsandboxed trust
+  controls, status-bar pinning, and live streaming into strictly read-only
+  process output tabs (with ANSI stripping, smart tail-following scroll,
+  16 MiB head-trimming, **Stop** / **Rerun** / **Clear** controls, tab reuse,
+  and stop confirmation on tab close or quit).
+
+### Changed
+
+- Main menu **Run Script…** is now **Run…** (`F9`), and the status-bar
+  launcher now serves both pinned commands and pinned script presets under
+  **Run command or script** (`RUN COMMAND OR SCRIPT`).
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

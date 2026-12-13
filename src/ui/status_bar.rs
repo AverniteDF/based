@@ -45,15 +45,18 @@ struct ModeMenu {
     /// Whether this tab may show Markdown Preview (any tab outside Diff
     /// Mode).
     markdown_eligible: Cell<bool>,
+    /// Whether Read Only is permanently locked (process-output tabs).
+    locked_read_only: Cell<bool>,
 }
 
 impl ModeMenu {
-    /// Show the **Read Only** row unless Markdown Preview is active, and
-    /// the **Markdown Preview** row only when eligible and the read-only
-    /// warning is not showing.
+    /// Show the **Read Only** row unless Markdown Preview is active or Read
+    /// Only is permanently locked, and the **Markdown Preview** row only when
+    /// eligible and the read-only warning is not showing.
     fn apply_row_visibility(&self) {
         let warning = self.popover.has_css_class(READ_ONLY_WARNING_CLASS);
-        self.read_only_row.set_visible(!self.markdown_active.get());
+        self.read_only_row
+            .set_visible(!self.markdown_active.get() && !self.locked_read_only.get());
         self.markdown_row
             .set_visible(self.markdown_eligible.get() && !warning);
     }
@@ -434,7 +437,7 @@ impl StatusBar {
                 scripts_btn.set_focus_on_click(false);
                 scripts_btn.set_valign(gtk::Align::Center);
                 scripts_btn.set_cursor_from_name(Some("pointer"));
-                scripts_btn.set_tooltip_text(Some("Run script"));
+                scripts_btn.set_tooltip_text(Some("Run command or script"));
                 scripts_btn.set_visible(false);
                 root.append(&scripts_btn);
 
@@ -574,14 +577,14 @@ impl StatusBar {
                 btn.set_child(Some(&image));
             }
             if btn.tooltip_text().is_some() {
-                btn.set_tooltip_text(Some("Script running"));
+                btn.set_tooltip_text(Some("Running…"));
             }
         } else {
             if btn.icon_name().is_none() {
                 btn.set_icon_name("emblem-system-symbolic");
             }
             if btn.tooltip_text().is_some() {
-                btn.set_tooltip_text(Some("Run script"));
+                btn.set_tooltip_text(Some("Run command or script"));
             }
         }
     }
@@ -733,6 +736,7 @@ impl StatusBar {
                 markdown_check,
                 markdown_active: Cell::new(false),
                 markdown_eligible: Cell::new(false),
+                locked_read_only: Cell::new(false),
             });
             menu.apply_row_visibility();
             {
@@ -768,6 +772,22 @@ impl StatusBar {
         menu.markdown_check
             .set_opacity(if active { 1.0 } else { 0.0 });
         menu.apply_row_visibility();
+    }
+
+    /// Lock or unlock Read Only in the status bar (process-output tabs cannot
+    /// be taken out of read-only mode or have their line endings converted).
+    pub(super) fn set_locked_read_only(&self, locked: bool) {
+        if let Some(menu) = self.mode_menu.get() {
+            menu.locked_read_only.set(locked);
+            menu.apply_row_visibility();
+        }
+        if let Some(mode) = &self.mode {
+            mode.set_sensitive(!locked);
+            mode.set_cursor_from_name((!locked).then_some("pointer"));
+        }
+        self.ending.set_sensitive(!locked);
+        self.ending
+            .set_cursor_from_name((!locked).then_some("pointer"));
     }
 
     /// Briefly show the mode menu without making it modal or claiming

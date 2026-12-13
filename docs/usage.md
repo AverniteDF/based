@@ -1207,18 +1207,53 @@ saved first. Renaming or moving with **Rename or Move** needs none of this,
 because the baseline moves with the file, and Save As can copy the baseline
 for you.
 
-## Run Script
+## Run Command or Script
 
-Press **F9** or choose **Run Script…** in the main menu to run an
-executable script and open its output in Based. An empty untitled tab is
-reused; otherwise output opens in a new tab without modifying the current
-document. **Run Script…** remains available while Diff Mode is open.
+Press **F9** or choose **Run…** in the main menu to open the **Run Command or
+Script** dialog. Use the **Commands** | **Scripts** switcher in the header bar
+to switch between persistent shell commands and parameterized scripts (Based
+remembers the last active page). **Run…** remains available while Diff Mode is
+open.
 
-**Open Terminal** (`Ctrl+T`) is just below **Run Script…** in the main menu.
+**Open Terminal** (`Ctrl+T`) is just below **Run…** in the main menu.
 It opens the terminal in the Folder Sidebar's current folder, or, if no
 sidebar folder is set, in the active file's folder or your home folder.
 Based uses `$TERMINAL`, `x-terminal-emulator`, or another installed Linux terminal.
 On ChromeOS, Based passes the folder to the host Terminal explicitly.
+
+### Commands (live streaming output)
+
+The **Commands** page manages persistent shell commands saved in
+`$XDG_DATA_HOME/based/commands` (normally `~/.local/share/based/commands`).
+Click **New** in the header bar to draft a command, enter a **Name** and a
+shell **Command** (run via `sh -c`), optionally pick a **Working Directory**
+(defaulting to the active folder: Folder Sidebar root, active document folder,
+or home), choose a sandbox mode, and click **Save** (`Ctrl+S`) or **Run**
+(`Ctrl+Enter`). Click the pin icon beside a saved command in the sidebar to
+pin or unpin it in the status bar.
+
+Running a command opens (or reuses and clears, for a saved command) a strictly
+read-only output tab that cannot be unlocked via **Alt+R** or the **MODE**
+popover:
+
+- Merged `stdout` and `stderr` stream continuously as the process runs, with
+  ANSI escape sequences stripped, invalid UTF-8 / NUL bytes sanitized, smart
+  tail-following auto-scroll (pausing when you scroll up), and automatic
+  head-trimming to stay within Based's 16 MiB document limit.
+- A compact bar above the output shows the process state (`Running…`,
+  `Exited (0)`, `Stopped`, etc.) with **Clear**, **Rerun**, and **Stop**
+  controls.
+- **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
+  (`Alt+Z`), and **Save As** (`Ctrl+Shift+S`, saving a copy without changing
+  the tab) remain available; editing, Save, Reload, Rename/Move, Diff Mode,
+  and Markdown Preview are disabled.
+- Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
+  asks **Stop running command?** before terminating its process group.
+- Unsandboxed commands require confirmation (**Run without a sandbox?**), with
+  an optional **Don't ask again for this command** checkbox bound to a hash of
+  the saved command text, working directory, and sandbox settings.
+
+### Scripts
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
@@ -1316,17 +1351,18 @@ requires two clicks: the first click keeps the menu open and turns the item red
 to arm it (clicking the other delete item disarms the first, and closing the
 menu disarms it); clicking the armed item again performs the deletion.
 
-When at least one preset is pinned, a clickable gear icon (**Run script**)
+When at least one command or script preset is pinned (or while any command or
+pinned script is running), a clickable gear icon (**Run command or script**)
 appears in the editor status bar (to the right of the whitespace indicator),
-swapping to an animated spinner while one or more pinned scripts are running.
-Right-clicking it opens the **Run Script** dialog, just like `F9`. Left-clicking
-it opens a **Run Script** popover listing all pinned script-preset pairs with a live
-**Filter** input at the bottom (press **Enter** to launch the first match or
-**Esc** to clear/dismiss). Left-clicking a row closes the popover and runs the
-preset immediately; while running, reopening the popover shows **Running…**
-followed by a red circle-with-slash cancel icon. Clicking the
-row cancels the run and shows yellow **Cancelling…** until it stops.
-Right-clicking any row opens that script and preset in **Run Script**.
+swapping to an animated spinner while any command or pinned script is running.
+Right-clicking it opens the **Run Command or Script** dialog, just like `F9`.
+Left-clicking it opens a **RUN COMMAND OR SCRIPT** popover listing all pinned
+(and active) commands and script presets with a live **Filter** input at the
+bottom (press **Enter** to activate the first match or **Esc** to
+clear/dismiss). Left-clicking an idle row closes the popover and runs it
+immediately; clicking a running command stops it, and clicking a running script
+cancels it (showing yellow **Cancelling…** until it stops). Right-clicking any
+row opens that command or script preset in **Run Command or Script**.
 
 ### Bundled scripts
 

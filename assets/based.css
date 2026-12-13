@@ -93,6 +93,10 @@ button.based-script-cancelling label.warning:disabled {
     filter: none;
 }
 
+.based-process-bar {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+
 .status-bar button.diffs-clean-button:hover,
 .status-bar button.diffs-clean-button:active,
 .status-bar button.orphan-presets-button:hover,

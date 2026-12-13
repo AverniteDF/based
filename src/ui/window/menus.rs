@@ -134,7 +134,7 @@ impl AppWindow {
             );
         });
         add_action(window, this, "run-script", |this| {
-            this.open_run_script_dialog(None);
+            this.open_run_dialog(crate::ui::run_script_dialog::InitialRunTarget::Default);
         });
         add_action(window, this, "open-terminal", |this| {
             this.open_terminal_in(&this.default_folder());
@@ -252,7 +252,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     menu.append_section(None, &data);
 
     let scripts = gio::Menu::new();
-    scripts.append(Some("Run Script…"), Some("win.run-script"));
+    scripts.append(Some("Run…"), Some("win.run-script"));
     scripts.append(Some("Open Terminal"), Some("win.open-terminal"));
     menu.append_section(None, &scripts);
 

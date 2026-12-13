@@ -14,12 +14,15 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use sourceview5::prelude::*;
 
+use crate::core::MAX_OPEN_BYTES;
 use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
+use crate::core::commands;
 use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
 use crate::core::indent::IndentStyle;
 use crate::core::scratchpads::Scratchpad;
+use crate::core::scripts::{CancelHandle, SandboxMode};
 use crate::core::session::DiffSession;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
@@ -89,13 +92,102 @@ impl TabSortKey {
     }
 }
 
+/// Compact top bar shown only on live process-output tabs.
+pub(super) struct ProcessBar {
+    pub(super) root: gtk::Box,
+    pub(super) status_label: gtk::Label,
+    pub(super) stop_button: gtk::Button,
+    pub(super) rerun_button: gtk::Button,
+    pub(super) clear_button: gtk::Button,
+}
+
+impl ProcessBar {
+    fn new() -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        root.add_css_class("based-process-bar");
+        root.set_margin_start(10);
+        root.set_margin_end(8);
+        root.set_margin_top(4);
+        root.set_margin_bottom(4);
+        root.set_visible(false);
+
+        let status_label = gtk::Label::new(None);
+        status_label.set_xalign(0.0);
+        status_label.set_hexpand(true);
+        status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        status_label.add_css_class("caption");
+
+        let stop_button = gtk::Button::with_label("Stop");
+        stop_button.add_css_class("destructive-action");
+        stop_button.add_css_class("flat");
+
+        let rerun_button = gtk::Button::with_label("Rerun");
+        rerun_button.add_css_class("flat");
+
+        let clear_button = gtk::Button::with_label("Clear");
+        clear_button.add_css_class("flat");
+
+        root.append(&status_label);
+        root.append(&clear_button);
+        root.append(&rerun_button);
+        root.append(&stop_button);
+
+        Self {
+            root,
+            status_label,
+            stop_button,
+            rerun_button,
+            clear_button,
+        }
+    }
+
+    pub(super) fn sync(&self, visible: bool, status: &str, running: bool) {
+        self.root.set_visible(visible);
+        self.status_label.set_text(status);
+        self.stop_button.set_visible(running);
+        self.stop_button.set_sensitive(running);
+        self.rerun_button.set_visible(!running);
+        self.rerun_button.set_sensitive(!running);
+    }
+}
+
+/// Live or finished shell command attached to a strictly read-only output tab.
+pub(super) struct ProcessTabState {
+    /// Saved command name (when launched from a saved command), used to reuse
+    /// this tab on subsequent runs of the same command.
+    pub(super) saved_name: Option<String>,
+    pub(super) display_name: String,
+    pub(super) command: String,
+    pub(super) working_dir: Option<PathBuf>,
+    pub(super) sandbox: SandboxMode,
+    pub(super) running: bool,
+    pub(super) status_text: String,
+    pub(super) cancel: Option<CancelHandle>,
+    pub(super) poll_source: Option<glib::SourceId>,
+}
+
+impl ProcessTabState {
+    pub(super) fn stop_and_cleanup(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(source) = self.poll_source.take() {
+            source.remove();
+        }
+        self.running = false;
+    }
+}
+
 pub(super) struct DocumentTab {
     pub(super) id: u64,
     page: OnceCell<adw::TabPage>,
     pub(super) stack: gtk::Stack,
     pub(super) editor_page: gtk::Box,
+    pub(super) editor_scroller: gtk::ScrolledWindow,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
+    pub(super) process_bar: ProcessBar,
+    pub(super) process: RefCell<Option<ProcessTabState>>,
     pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
@@ -186,8 +278,10 @@ impl DocumentTab {
         status.set_baseline_diff_action("win.enter-diff");
 
         let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);
+        let process_bar = ProcessBar::new();
 
         let editor_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        editor_page.append(&process_bar.root);
         editor_page.append(&search_bar);
         editor_page.append(&editor_scroller);
         editor_page.append(&status.root);
@@ -338,8 +432,11 @@ impl DocumentTab {
             page: OnceCell::new(),
             stack,
             editor_page,
+            editor_scroller,
             editor_view,
             editor_buffer,
+            process_bar,
+            process: RefCell::new(None),
             _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
             wrap_width_row,
@@ -409,9 +506,75 @@ impl DocumentTab {
     /// Sync this tab's status-bar mode popover rows to its Markdown
     /// Preview eligibility and state.
     pub(super) fn sync_mode_menu(&self) {
-        let eligible = !self.diff_active();
+        let eligible = !self.diff_active() && !self.is_process_tab();
         let active = eligible && self.markdown_active();
         self.status.set_markdown_preview(active, eligible);
+        self.status
+            .set_locked_read_only(self.flags.locked_read_only.get());
+    }
+
+    pub(super) fn is_process_tab(&self) -> bool {
+        self.process.borrow().is_some()
+    }
+
+    pub(super) fn is_process_running(&self) -> bool {
+        self.process
+            .borrow()
+            .as_ref()
+            .is_some_and(|proc| proc.running)
+    }
+
+    pub(super) fn process_saved_name(&self) -> Option<String> {
+        self.process
+            .borrow()
+            .as_ref()
+            .and_then(|proc| proc.saved_name.clone())
+    }
+
+    pub(super) fn clear_process_state(&self) {
+        if let Some(mut proc) = self.process.borrow_mut().take() {
+            proc.stop_and_cleanup();
+        }
+        self.flags.locked_read_only.set(false);
+        self.process_bar.sync(false, "", false);
+        self.status.set_locked_read_only(false);
+    }
+
+    /// Append live process output to the buffer inside `with_programmatic_load`,
+    /// enforcing the 16 MiB cap by trimming oldest lines and auto-scrolling only
+    /// when the viewport is already following the bottom.
+    pub(super) fn append_process_text(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        let vadj = self.editor_scroller.vadjustment();
+        let at_bottom = vadj.value() + vadj.page_size() >= vadj.upper() - 24.0;
+
+        self.flags.with_programmatic_load(|| {
+            let mut end = self.editor_buffer.end_iter();
+            self.editor_buffer.insert(&mut end, chunk);
+
+            let full = self.buffer_text();
+            if let Some(cut_bytes) =
+                commands::trim_head_to_limit(full.as_str(), MAX_OPEN_BYTES as usize)
+            {
+                let cut_chars = full.as_str()[..cut_bytes].chars().count() as i32;
+                let mut start = self.editor_buffer.start_iter();
+                let mut cut_iter = self.editor_buffer.iter_at_offset(cut_chars);
+                self.editor_buffer.delete(&mut start, &mut cut_iter);
+            }
+        });
+
+        if at_bottom {
+            let weak_view = self.editor_view.downgrade();
+            let weak_buf = self.editor_buffer.downgrade();
+            glib::idle_add_local_once(move || {
+                if let (Some(view), Some(buf)) = (weak_view.upgrade(), weak_buf.upgrade()) {
+                    let mut end = buf.end_iter();
+                    view.scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
+                }
+            });
+        }
     }
 
     pub(super) fn buffer_text(&self) -> glib::GString {
@@ -432,6 +595,7 @@ impl DocumentTab {
     /// Diff Mode and can be reused directly for an opened file or script output.
     pub(super) fn is_empty_untitled(&self) -> bool {
         self.scratchpad.get().is_none()
+            && !self.is_process_tab()
             && self.doc.borrow().path().is_none()
             && self.untitled_name.borrow().is_none()
             && self.editor_buffer.char_count() == 0
@@ -444,6 +608,9 @@ impl DocumentTab {
     pub(super) fn display_name(&self) -> String {
         if let Some(pad) = self.scratchpad.get() {
             return pad.name().to_string();
+        }
+        if let Some(proc) = self.process.borrow().as_ref() {
+            return proc.display_name.clone();
         }
         self.doc
             .borrow()
@@ -478,6 +645,12 @@ impl DocumentTab {
         if self.scratchpad.get().is_some() {
             page.set_title("");
             page.set_tooltip("");
+            return;
+        }
+        if let Some(proc) = self.process.borrow().as_ref() {
+            let prefix = if proc.running { "▶ " } else { "" };
+            page.set_title(&format!("{prefix}{}", proc.display_name));
+            page.set_tooltip(&proc.command);
             return;
         }
         let name = self.display_name();
@@ -775,6 +948,9 @@ impl DocumentTab {
 
 impl Drop for DocumentTab {
     fn drop(&mut self) {
+        if let Some(mut proc) = self.process.borrow_mut().take() {
+            proc.stop_and_cleanup();
+        }
         self.history.clear(self.id);
     }
 }
