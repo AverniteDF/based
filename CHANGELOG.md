@@ -24,6 +24,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Main menu **Run Script…** is now **Run…** (`F9`), and the status-bar
   launcher now serves both pinned commands and pinned script presets under
   **Run command or script** (`RUN COMMAND OR SCRIPT`).
+- The status-bar **EOL Conversion** popover now omits no-op conversion choices,
+  and the line-ending field is dimmed and disabled for read-only documents or
+  documents with no line breaks.
 
 ## [1.0.0] - 2026-12-12
 

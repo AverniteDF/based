@@ -7035,8 +7035,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     window.set_read_only(false);
     assert!(!tab.flags.read_only.get());
 
-    // Clicking the status-bar EOL label opens its popover with focus, Up/Down
-    // navigation, and tooltip suppression while open.
+    // On a Unix (LF) document, the EOL popover omits the no-op Unix (LF) option.
     let eol_popover = tab
         .status
         .popovers()
@@ -7044,6 +7043,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .find(|p| p != popover.upcast_ref::<gtk::Popover>())
         .unwrap();
     let eol_label = eol_popover.parent().unwrap();
+    assert!(eol_label.is_sensitive());
     assert_eq!(
         eol_label.tooltip_text().as_deref(),
         Some("Convert line endings")
@@ -7054,6 +7054,21 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .filter_map(|i| eol_controllers.item(i))
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
+    eol_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    assert!(eol_popover.is_visible());
+    assert_eq!(crate::ui::enabled_popover_menu_items(&eol_popover).len(), 1);
+    assert!(context_menu_model_button(eol_popover.upcast_ref(), "Windows (CRLF)").is_some());
+    assert!(context_menu_model_button(eol_popover.upcast_ref(), "Unix (LF)").is_none());
+    eol_popover.popdown();
+
+    // With no line breaks at all, the EOL field is dimmed/disabled.
+    window.set_editor_text("no breaks");
+    wait_for(|| !eol_label.is_sensitive());
+
+    // On a Mixed document, clicking the status-bar EOL label opens both choices
+    // with focus, Up/Down navigation, and tooltip suppression while open.
+    window.set_editor_text("plain\r\ntext\n");
+    wait_for(|| eol_label.is_sensitive());
     window.window.set_focus_visible(false);
     eol_click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     assert!(eol_popover.is_visible());

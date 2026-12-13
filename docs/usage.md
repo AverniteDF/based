@@ -502,9 +502,12 @@ notes for details and workarounds.
   - **Unwrap** removes hard line breaks inside each paragraph, leaving blank
     lines and each paragraph's leading indentation intact.
 - **EOL Conversion** (click the status-bar line-ending field) converts every line ending in the document to
-  Windows (CRLF) or Unix (LF), including mixed endings. It is one undo step and
-  leaves the document with unsaved changes. It is unavailable in Diff Mode, and
-  the status-bar field is dimmed and disabled for read-only documents.
+  Windows (CRLF) or Unix (LF), including mixed endings. The popover omits any
+  target that would be a no-op (showing only **Windows (CRLF)** for `Unix (LF)`
+  files, only **Unix (LF)** for `Windows (CRLF)` files, and both for `Mixed`
+  files). It is one undo step and leaves the document with unsaved changes. It
+  is unavailable in Diff Mode, and the status-bar field is dimmed and disabled
+  for read-only documents or documents with no line breaks.
 - A status bar under the editing area shows
   `bytes: <n>  chars: <n>  lines: <n> | Ln: <line>  Col: <col>  Pos: <byte pos>`
   on the left, and the line-ending style (Unix (LF), Windows (CRLF) or Mixed),

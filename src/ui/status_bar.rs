@@ -9,7 +9,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use crate::core::textstats::{CursorPosition, SelectionStats, TextStats};
+use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextStats};
 
 const ENCODING_LABEL: &str = "UTF-8";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
@@ -417,8 +417,10 @@ pub struct StatusBar {
     process_controls: Option<ProcessStatusControls>,
     process_scripts_separator: Option<gtk::Separator>,
     alt_held: Cell<bool>,
+    read_only: Cell<bool>,
     ending: gtk::Label,
     ending_menu: OnceCell<gtk::PopoverMenu>,
+    ending_model: OnceCell<gio::Menu>,
     /// Editor bar only.
     mode: Option<gtk::Label>,
     mode_menu: OnceCell<Rc<ModeMenu>>,
@@ -566,8 +568,10 @@ impl StatusBar {
             process_controls,
             process_scripts_separator,
             alt_held: Cell::new(false),
+            read_only: Cell::new(false),
             ending,
             ending_menu: OnceCell::new(),
+            ending_model: OnceCell::new(),
             mode,
             mode_menu: OnceCell::new(),
         }
@@ -584,6 +588,7 @@ impl StatusBar {
         self.last_stats.set(Some(*stats));
         self.stats.set_text(&stats.summary());
         self.ending.set_text(stats.line_ending.label());
+        self.sync_ending_controls();
         if let Some(indicator) = &self.whitespace {
             indicator.refresh(Some(*stats), self.alt_held.get());
         }
@@ -781,9 +786,10 @@ impl StatusBar {
     }
 
     /// Show INS, OVR or RO (no-op on a pane bar). Disables and dims the EOL
-    /// Conversion field while read-only.
+    /// Conversion field while read-only or when there are no line breaks.
     pub fn set_mode(&self, mode: EditMode) {
         let read_only = mode == EditMode::ReadOnly;
+        self.read_only.set(read_only);
         if !read_only {
             self.dismiss_read_only_warning();
         }
@@ -794,14 +800,39 @@ impl StatusBar {
             menu.read_only_check
                 .set_opacity(if read_only { 1.0 } else { 0.0 });
         }
-        if let Some(ending_popover) = self.ending_menu.get() {
-            if read_only && ending_popover.is_visible() {
-                ending_popover.popdown();
+        self.sync_ending_controls();
+    }
+
+    fn sync_ending_controls(&self) {
+        let Some(ending_popover) = self.ending_menu.get() else {
+            return;
+        };
+        let stats = self.last_stats.get();
+        let has_breaks = stats.is_some_and(|s| s.lines > 1);
+        let interactive = !self.read_only.get() && has_breaks;
+        if let Some(model) = self.ending_model.get() {
+            model.remove_all();
+            if has_breaks && let Some(stats) = stats {
+                match stats.line_ending {
+                    LineEnding::Lf => {
+                        model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
+                    }
+                    LineEnding::CrLf => {
+                        model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
+                    }
+                    LineEnding::Mixed => {
+                        model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
+                        model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
+                    }
+                }
             }
-            self.ending.set_sensitive(!read_only);
-            self.ending
-                .set_cursor_from_name((!read_only).then_some("pointer"));
         }
+        if !interactive && ending_popover.is_visible() {
+            ending_popover.popdown();
+        }
+        self.ending.set_sensitive(interactive);
+        self.ending
+            .set_cursor_from_name(interactive.then_some("pointer"));
     }
 
     /// Show the last-edit text, or hide the field for `None` (no-op on a
@@ -824,6 +855,8 @@ impl StatusBar {
             Some("EOL Conversion"),
         );
         assert!(self.ending_menu.set(popover).is_ok());
+        assert!(self.ending_model.set(model.clone()).is_ok());
+        self.sync_ending_controls();
     }
 
     /// Return all menu popovers owned by this status bar so the window can
