@@ -1244,9 +1244,10 @@ popover:
   `Exited (0)`, `Stopped`, etc.) with **Clear**, **Rerun**, and **Stop**
   controls.
 - **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
-  (`Alt+Z`), and **Save As** (`Ctrl+Shift+S`, saving a copy without changing
-  the tab) remain available; editing, Save, Reload, Rename/Move, Diff Mode,
-  and Markdown Preview are disabled.
+  (`Alt+Z`, off by default for command output tabs), and **Save As**
+  (`Ctrl+Shift+S`, saving a copy without changing the tab) remain available;
+  editing, Save, Reload, Rename/Move, Diff Mode, and Markdown Preview are
+  disabled.
 - Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
   asks **Stop running command?** before terminating its process group.
 - Unsandboxed commands require confirmation (**Run without a sandbox?**), with

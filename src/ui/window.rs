@@ -2090,18 +2090,6 @@ impl AppWindow {
         let mut filterable_rows: Vec<(gtk::Button, String, String, bool)> =
             Vec::with_capacity(command_entries.len() + script_entries.len());
 
-        let commands_section_label = both_kinds.then(|| {
-            let lbl = gtk::Label::new(Some("Commands"));
-            lbl.set_xalign(0.0);
-            lbl.add_css_class("dim-label");
-            lbl.add_css_class("caption");
-            lbl.set_margin_start(6);
-            lbl.set_margin_top(4);
-            lbl.set_margin_bottom(2);
-            content.append(&lbl);
-            lbl
-        });
-
         for (cmd_name, cmd_preview) in command_entries {
             let running = self.is_command_running(&cmd_name);
             let row_btn = gtk::Button::new();
@@ -2176,16 +2164,12 @@ impl AppWindow {
             content.append(&row_btn);
         }
 
-        let scripts_section_label = both_kinds.then(|| {
-            let lbl = gtk::Label::new(Some("Scripts"));
-            lbl.set_xalign(0.0);
-            lbl.add_css_class("dim-label");
-            lbl.add_css_class("caption");
-            lbl.set_margin_start(6);
-            lbl.set_margin_top(6);
-            lbl.set_margin_bottom(2);
-            content.append(&lbl);
-            lbl
+        let kind_separator = both_kinds.then(|| {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.set_margin_top(4);
+            sep.set_margin_bottom(4);
+            content.append(&sep);
+            sep
         });
 
         for (script_path, preset_name) in script_entries {
@@ -2355,8 +2339,7 @@ impl AppWindow {
             let empty = empty_label.clone();
             let content = content.clone();
             let min_width_floor = min_width_floor.clone();
-            let cmd_hdr = commands_section_label;
-            let script_hdr = scripts_section_label;
+            let sep = kind_separator;
             filter_entry.connect_changed(move |entry| {
                 crate::ui::ratchet_min_width(&content, &min_width_floor);
                 let query = entry.text().trim().to_lowercase();
@@ -2375,11 +2358,8 @@ impl AppWindow {
                         }
                     }
                 }
-                if let Some(lbl) = &cmd_hdr {
-                    lbl.set_visible(any_cmd && any_script);
-                }
-                if let Some(lbl) = &script_hdr {
-                    lbl.set_visible(any_cmd && any_script);
+                if let Some(sep) = &sep {
+                    sep.set_visible(any_cmd && any_script);
                 }
                 empty.set_visible(!any_cmd && !any_script);
             });

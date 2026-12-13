@@ -280,6 +280,7 @@ impl AppWindow {
         sandbox: SandboxMode,
     ) {
         // Stop any previous process on this tab and reset the buffer.
+        let is_new_process_tab = tab.process.borrow().is_none();
         if let Some(mut old) = tab.process.borrow_mut().take() {
             old.stop_and_cleanup();
         }
@@ -290,6 +291,9 @@ impl AppWindow {
         tab.flags.dirty.set(false);
         tab.flags.locked_read_only.set(true);
         self.set_read_only_for(tab, true);
+        if is_new_process_tab {
+            self.set_word_wrap_for(tab, false);
+        }
         tab.sync_mode_menu();
 
         let cancel = CancelHandle::new();
