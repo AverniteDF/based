@@ -58,6 +58,15 @@ struct ModeMenu {
 }
 
 impl ModeMenu {
+    /// Whether the mode field itself should be sensitive: locked tabs
+    /// keep it sensitive only while Markdown Preview can be offered
+    /// (while a command runs there is nothing to offer, so the field is
+    /// dimmed; `warn_read_only` temporarily re-sensitizes it so the
+    /// warning subtree is not dimmed by ancestor insensitivity).
+    fn field_sensitive(&self) -> bool {
+        !self.locked_read_only.get() || self.markdown_eligible.get()
+    }
+
     /// Show the **Markdown Preview** row only when eligible and the
     /// read-only warning is not showing, and the **Read Only** row unless
     /// Markdown Preview is active — except that a permanently locked row
@@ -953,10 +962,16 @@ impl StatusBar {
             {
                 let menu_for_close = menu.clone();
                 let timer_for_close = timer.clone();
+                let label_for_close = label.clone();
                 popover.connect_closed(move |popover| {
                     timer_for_close.cancel();
                     popover.remove_css_class(READ_ONLY_WARNING_CLASS);
                     menu_for_close.set_headed(true);
+                    // Restore the field's base sensitivity (the warning
+                    // may have temporarily sensitized a dimmed field).
+                    let sensitive = menu_for_close.field_sensitive();
+                    label_for_close.set_sensitive(sensitive);
+                    label_for_close.set_cursor_from_name(sensitive.then_some("pointer"));
                 });
             }
             let weak = popover.downgrade();
@@ -987,18 +1002,22 @@ impl StatusBar {
 
     /// Lock or unlock Read Only in the status bar (process-output and
     /// reference tabs cannot be taken out of read-only mode). The mode
-    /// field itself stays sensitive even while locked: an insensitive
-    /// field would dim the whole popover subtree, including the inert
-    /// locked **Read Only** row, and would block opening the popover
-    /// that shows it.
+    /// field is sensitive only when there is something to offer
+    /// (unlocked, or Markdown Preview eligible); while a command runs
+    /// it is dimmed and insensitive. `warn_read_only` temporarily
+    /// re-sensitizes it while the warning is up, because an insensitive
+    /// ancestor would dim the whole popover subtree.
     pub(super) fn set_locked_read_only(&self, locked: bool) {
-        if let Some(menu) = self.mode_menu.get() {
+        let sensitive = if let Some(menu) = self.mode_menu.get() {
             menu.locked_read_only.set(locked);
             menu.apply_row_visibility();
-        }
+            menu.field_sensitive()
+        } else {
+            !locked
+        };
         if let Some(mode) = &self.mode {
-            mode.set_sensitive(true);
-            mode.set_cursor_from_name(Some("pointer"));
+            mode.set_sensitive(sensitive);
+            mode.set_cursor_from_name(sensitive.then_some("pointer"));
         }
     }
 
@@ -1022,6 +1041,14 @@ impl StatusBar {
                 return;
             }
         } else {
+            // An insensitive mode field (dimmed while a command runs)
+            // would dim this popover's whole subtree; sensitize it for
+            // the warning's duration. The `connect_closed` handler in
+            // `set_mode_menu` restores the base sensitivity on close.
+            if let Some(mode) = &self.mode {
+                mode.set_sensitive(true);
+                mode.set_cursor_from_name(Some("pointer"));
+            }
             popover.set_autohide(false);
             popover.set_can_focus(false);
             popover.add_css_class(READ_ONLY_WARNING_CLASS);

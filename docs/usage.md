@@ -1270,7 +1270,10 @@ popover:
   editing, Save, Reload, Rename/Move, and Diff Mode are disabled.
   **Markdown Preview** (`Alt+P`) becomes available once the command has
   finished — including for commands whose primary output is Markdown —
-  and rerunning a command leaves preview.
+  and rerunning a command leaves preview. While a command is running the
+  `RO` mode field is dimmed and inactive (there is nothing to offer yet),
+  though a blocked edit still flashes the read-only warning at full
+  strength.
 - Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
   asks **Stop running command?** before terminating its process group.
 - Unsandboxed commands require confirmation (**Run without a sandbox?**), with

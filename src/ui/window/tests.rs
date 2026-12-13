@@ -1298,12 +1298,13 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert_eq!(window.active_tab().id, ref_id);
     assert!(window.active_tab().markdown_active());
 
-    // A strictly read-only command-output tab behaves the same way: its
-    // MODE field stays sensitive (an insensitive ancestor would dim the
-    // popover subtree), and a blocked edit pops the warning form with the
-    // **Read Only** row as an undimmed, unclickable label carrying no
-    // `Alt+R` hint. Markdown Preview is unavailable while it runs, then
-    // becomes available on the finished output like any other tab's.
+    // A strictly read-only command-output tab behaves the same way,
+    // except that while the command runs its MODE field is dimmed and
+    // insensitive (nothing to offer yet); a blocked edit temporarily
+    // re-sensitizes the field so the warning form's inert **Read Only**
+    // row stays undimmed, and close restores the dimmed field. Markdown
+    // Preview is unavailable while it runs, then becomes available on
+    // the finished output like any other tab's.
     window.launch_streaming_command(
         Some("echo-test".to_string()),
         "echo-test".to_string(),
@@ -1316,12 +1317,13 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_tab = window.active_tab();
     let process_popover = process_tab.status.mode_popover();
     let process_mode_label = process_popover.parent().unwrap();
-    assert!(process_mode_label.is_sensitive());
+    assert!(!process_mode_label.is_sensitive());
     assert!(process_tab.is_process_running());
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
     wait_for(|| process_popover.is_visible());
+    assert!(process_mode_label.is_sensitive());
     assert!(process_popover.has_css_class(crate::ui::status_bar::READ_ONLY_WARNING_CLASS));
     let process_row =
         find_widget_with_class(process_popover.upcast_ref(), "based-tab-menu-check-row")
@@ -1335,10 +1337,12 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     process_popover.popdown();
     wait_for(|| !process_popover.is_visible());
 
-    // Once the process finishes, Markdown Preview becomes available.
+    // Once the process finishes, Markdown Preview becomes available and
+    // the MODE field is sensitive again.
     wait_for(|| !process_tab.is_process_running());
     assert!(process_tab.markdown_eligible());
     assert!(preview_action.is_enabled());
+    assert!(process_mode_label.is_sensitive());
 
     // Clicking the MODE field opens the headed popover, which omits the
     // inert **Read Only** row and offers only **Markdown Preview**, the
