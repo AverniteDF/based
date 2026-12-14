@@ -2261,8 +2261,9 @@ impl AppWindow {
 
         let stderr_section_sep = has_scripts.then(|| {
             let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-            sep.set_margin_top(4);
-            sep.set_margin_bottom(4);
+            // Status-bar CSS adds 2px top / 4px bottom margins; adding 2px
+            // here plus 2px box spacing gives a symmetric 6px above and below.
+            sep.set_margin_top(2);
             sep.set_visible(!pending_stderr.is_empty());
             content.append(&sep);
             sep
@@ -2270,11 +2271,11 @@ impl AppWindow {
 
         let remaining_stderr = Rc::new(Cell::new(pending_stderr.len()));
         let mut first_stderr_btn: Option<gtk::Button> = None;
-        let mut stderr_rows: Vec<(gtk::Box, gtk::Button, gtk::Button)> =
+        let mut stderr_rows: Vec<(gtk::Overlay, gtk::Button, gtk::Button)> =
             Vec::with_capacity(pending_stderr.len());
 
         for shared in pending_stderr {
-            let (row_box, row_btn, dismiss_btn) = self.append_pending_stderr_row(
+            let (row_overlay, row_btn, dismiss_btn) = self.append_pending_stderr_row(
                 popover,
                 &stderr_box,
                 stderr_section_sep.as_ref(),
@@ -2285,7 +2286,7 @@ impl AppWindow {
             if first_stderr_btn.is_none() {
                 first_stderr_btn = Some(row_btn.clone());
             }
-            stderr_rows.push((row_box, row_btn, dismiss_btn));
+            stderr_rows.push((row_overlay, row_btn, dismiss_btn));
         }
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =
@@ -2730,12 +2731,12 @@ impl AppWindow {
         remaining_stderr: &Rc<Cell<usize>>,
         has_scripts: bool,
         shared: Rc<RefCell<script_actions::BackgroundRunShared>>,
-    ) -> (gtk::Box, gtk::Button, gtk::Button) {
+    ) -> (gtk::Overlay, gtk::Button, gtk::Button) {
         let (run_id, display_name, time_str) = {
             let s = shared.borrow();
             (s.id(), s.display_name(), s.stderr_time())
         };
-        let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let row_overlay = gtk::Overlay::new();
 
         let row_btn = gtk::Button::new();
         row_btn.add_css_class("flat");
@@ -2743,6 +2744,9 @@ impl AppWindow {
         row_btn.set_halign(gtk::Align::Fill);
 
         let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        // Reserve room for the overlaid circular close button so text never
+        // runs underneath it.
+        labels.set_margin_end(30);
         let title_label = gtk::Label::new(Some(&display_name));
         title_label.set_xalign(0.0);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -2786,11 +2790,13 @@ impl AppWindow {
         let dismiss_btn = gtk::Button::from_icon_name("window-close-symbolic");
         dismiss_btn.add_css_class("flat");
         dismiss_btn.add_css_class("circular");
+        dismiss_btn.set_halign(gtk::Align::End);
         dismiss_btn.set_valign(gtk::Align::Center);
+        dismiss_btn.set_margin_end(4);
         {
             let weak = Rc::downgrade(self);
             let pop_weak = popover.downgrade();
-            let row_weak = row_box.downgrade();
+            let row_weak = row_overlay.downgrade();
             let row_btn_weak = row_btn.downgrade();
             let dismiss_weak = dismiss_btn.downgrade();
             let list_weak = list_box.downgrade();
@@ -2876,13 +2882,13 @@ impl AppWindow {
                     btn.emit_clicked();
                 }
             });
-            row_box.add_controller(right_click);
+            row_overlay.add_controller(right_click);
         }
 
-        row_box.append(&row_btn);
-        row_box.append(&dismiss_btn);
-        list_box.append(&row_box);
-        (row_box, row_btn, dismiss_btn)
+        row_overlay.set_child(Some(&row_btn));
+        row_overlay.add_overlay(&dismiss_btn);
+        list_box.append(&row_overlay);
+        (row_overlay, row_btn, dismiss_btn)
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {

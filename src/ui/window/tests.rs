@@ -5396,23 +5396,20 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .and_then(|w| w.next_sibling())
         .and_downcast::<gtk::Box>()
         .expect("stderr box");
-    let stderr_row1 = stderr_box.first_child().and_downcast::<gtk::Box>().unwrap();
-    let stderr_row1_btn = stderr_row1
+    let stderr_row1 = stderr_box
         .first_child()
-        .and_downcast::<gtk::Button>()
+        .and_downcast::<gtk::Overlay>()
         .unwrap();
+    let stderr_row1_btn = stderr_row1.child().and_downcast::<gtk::Button>().unwrap();
     let stderr_row1_dismiss = stderr_row1
         .last_child()
         .and_downcast::<gtk::Button>()
         .unwrap();
     let stderr_row2 = stderr_row1
         .next_sibling()
-        .and_downcast::<gtk::Box>()
+        .and_downcast::<gtk::Overlay>()
         .unwrap();
-    let stderr_row2_btn = stderr_row2
-        .first_child()
-        .and_downcast::<gtk::Button>()
-        .unwrap();
+    let stderr_row2_btn = stderr_row2.child().and_downcast::<gtk::Button>().unwrap();
 
     let entry_focused =
         || filter_entry.is_focus() || filter_entry.delegate().is_some_and(|d| d.is_focus());
