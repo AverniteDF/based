@@ -2024,6 +2024,13 @@ impl AppWindow {
             None if self.is_streaming_script_preset_running(&key.0, &key.1) => "running",
             None => "idle",
         };
+        // Keep a row that was already showing "Running…" visually frozen while
+        // the popover stays open so it cannot silently flip into a launch row
+        // right before the user clicks to stop it. Explicit cancellation
+        // ("cancelling" -> "idle") still transitions normally.
+        if state == "idle" && row.status.visible_child_name().as_deref() == Some("running") {
+            return;
+        }
         row.status.set_visible_child_name(state);
         let cancelling = state == "cancelling";
         if cancelling {
@@ -2163,12 +2170,18 @@ impl AppWindow {
             {
                 let weak = Rc::downgrade(self);
                 let pop_weak = popover.downgrade();
+                let status_weak = status.downgrade();
                 let path = script_path.clone();
                 let preset = preset_name.clone();
                 row_btn.connect_clicked(move |_| {
                     let Some(this) = weak.upgrade() else {
                         return;
                     };
+                    let was_running_row = status_weak
+                        .upgrade()
+                        .and_then(|s| s.visible_child_name())
+                        .as_deref()
+                        == Some("running");
                     let key = (path.clone(), preset.clone());
                     let cancelled = {
                         let mut runs = this.running_pinned_scripts.borrow_mut();
@@ -2187,6 +2200,15 @@ impl AppWindow {
                         return;
                     }
                     if this.stop_streaming_script_preset(&path, &preset) {
+                        if let Some(pop) = pop_weak.upgrade() {
+                            pop.popdown();
+                        }
+                        return;
+                    }
+                    // If the row was showing "Running…" when clicked, the
+                    // script finished while the popover was open; dismiss
+                    // without starting a new run.
+                    if was_running_row {
                         if let Some(pop) = pop_weak.upgrade() {
                             pop.popdown();
                         }

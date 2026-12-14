@@ -1349,8 +1349,10 @@ script presets with a live **Filter** input at the bottom (press **Enter** to
 activate the first match or **Esc** to clear/dismiss). Left-clicking an idle
 preset row closes the popover and runs it immediately; clicking a running row
 stops/cancels it (showing yellow **Cancelling…** for buffered presets until
-they stop). Right-clicking any preset row opens that script preset in
-**Run Script**.
+they stop). If a running script finishes on its own while the popover is still
+open, its row stays visually unchanged and clicking it simply closes the
+popover without starting a new run. Right-clicking any preset row opens that
+script preset in **Run Script**.
 
 ### Bundled scripts
 

@@ -49,6 +49,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Clicking a **Running…** row in the status-bar **Run Script** popover after
+  the script has already finished while the popover remained open now closes
+  the popover instead of starting a new run (and running rows stay visually
+  frozen while the popover is open so they cannot flip into launch rows under
+  the pointer).
 - Strip ANSI escape sequences from captured `stdout` and `stderr` in buffered
   **Run Script** runs (output documents, summary toasts, and non-zero exit
   error dialogs) so terminal color codes no longer appear as raw escape

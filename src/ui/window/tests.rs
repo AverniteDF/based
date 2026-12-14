@@ -5206,6 +5206,21 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         key.clone(),
         super::PinnedScriptRun {
             cancel: crate::core::scripts::CancelHandle::new(),
+            cancelling_since: None,
+        },
+    );
+    window.sync_pinned_row(&key);
+    assert_eq!(status.visible_child_name().as_deref(), Some("running"));
+    // Finishing without explicit cancellation keeps a "Running…" row frozen
+    // while the popover stays open so it cannot silently flip into a launch row.
+    window.finish_pinned_script(&key, false);
+    assert_eq!(status.visible_child_name().as_deref(), Some("running"));
+    assert!(row_btn.is_sensitive());
+
+    window.running_pinned_scripts.borrow_mut().insert(
+        key.clone(),
+        super::PinnedScriptRun {
+            cancel: crate::core::scripts::CancelHandle::new(),
             cancelling_since: Some(std::time::Instant::now()),
         },
     );
@@ -5218,6 +5233,55 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     assert!(row_btn.is_sensitive());
     assert!(!row_btn.has_css_class("based-script-cancelling"));
 
+    // Clicking a "Running…" row whose script already finished while the popover
+    // stayed open must dismiss the popover without launching a new run.
+    let tab = window.active_tab();
+    let gear = tab.status.scripts_button().unwrap();
+    let other_key = (PathBuf::from("/test/other.py"), "Other".to_string());
+    {
+        let mut runs = window.running_pinned_scripts.borrow_mut();
+        runs.insert(
+            key.clone(),
+            super::PinnedScriptRun {
+                cancel: crate::core::scripts::CancelHandle::new(),
+                cancelling_since: None,
+            },
+        );
+        runs.insert(
+            other_key.clone(),
+            super::PinnedScriptRun {
+                cancel: crate::core::scripts::CancelHandle::new(),
+                cancelling_since: None,
+            },
+        );
+    }
+    window.refresh_pinned_scripts();
+    window.open_pinned_scripts_popover(gear);
+    let (pop_row_btn, pop_status) = {
+        let rows = window.pinned_popover_rows.borrow();
+        let row = rows.get(&key).expect("running row present in popover");
+        (row.row_btn.clone(), row.status.clone())
+    };
+    assert_eq!(pop_status.visible_child_name().as_deref(), Some("running"));
+    window.finish_pinned_script(&key, false);
+    assert_eq!(
+        pop_status.visible_child_name().as_deref(),
+        Some("running"),
+        "row must stay visually frozen while popover remains open"
+    );
+    window.last_toast.borrow_mut().take();
+    pop_row_btn.emit_clicked();
+    wait_for(|| window.pinned_popover_rows.borrow().is_empty());
+    assert!(
+        window.last_toast.borrow().is_none(),
+        "clicking a finished Running… row must not fall through to run_pinned_preset"
+    );
+    window
+        .running_pinned_scripts
+        .borrow_mut()
+        .remove(&other_key);
+    window.refresh_pinned_scripts();
+
     // Exercise the same action as F9 without reading or writing the user's
     // installed scripts or Run Script state.
     window.window.remove_action("run-script");
@@ -5227,9 +5291,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     action.connect_activate(move |_, _| activations.set(activations.get() + 1));
     window.window.add_action(&action);
 
-    let tab = window.active_tab();
     tab.status.set_pinned_scripts_visible(true);
-    let gear = tab.status.scripts_button().unwrap();
     let controllers = gear.observe_controllers();
     let right_click = (0..controllers.n_items())
         .filter_map(|index| {
