@@ -5344,6 +5344,141 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .remove(&third_key);
     window.refresh_pinned_scripts();
 
+    // Verify popover keyboard navigation (Up/Down wrap, Left/Right near-aliases,
+    // Delete and right-click on pending stderr rows).
+    let stderr1 = Rc::new(std::cell::RefCell::new(
+        super::script_actions::BackgroundRunShared::dummy_for_test(101, "Stderr One"),
+    ));
+    let stderr2 = Rc::new(std::cell::RefCell::new(
+        super::script_actions::BackgroundRunShared::dummy_for_test(102, "Stderr Two"),
+    ));
+    window.register_pending_stderr(&stderr1);
+    window.register_pending_stderr(&stderr2);
+    window.running_pinned_scripts.borrow_mut().insert(
+        key.clone(),
+        super::PinnedScriptRun {
+            cancel: crate::core::scripts::CancelHandle::new(),
+            cancelling_since: None,
+        },
+    );
+    window.refresh_pinned_scripts();
+    window.open_pinned_scripts_popover(gear);
+
+    let script_row_btn = window
+        .pinned_popover_rows
+        .borrow()
+        .get(&key)
+        .expect("script row present")
+        .row_btn
+        .clone();
+    let content = script_row_btn
+        .parent()
+        .and_downcast::<gtk::Box>()
+        .expect("popover content box");
+    let nav_keys = {
+        let ctrls = content.observe_controllers();
+        (0..ctrls.n_items())
+            .filter_map(|i| ctrls.item(i)?.downcast::<gtk::EventControllerKey>().ok())
+            .find(|c| c.name().as_deref() == Some("based-pinned-popover-nav"))
+            .expect("popover nav controller")
+    };
+    let send_nav = |key: gdk::Key| -> bool {
+        nav_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    let filter_entry = content
+        .last_child()
+        .and_downcast::<gtk::Entry>()
+        .expect("filter entry");
+    // Locate stderr_box (3rd child of content: header_overlay, separator, stderr_box).
+    let stderr_box = content
+        .first_child()
+        .and_then(|w| w.next_sibling())
+        .and_then(|w| w.next_sibling())
+        .and_downcast::<gtk::Box>()
+        .expect("stderr box");
+    let stderr_row1 = stderr_box.first_child().and_downcast::<gtk::Box>().unwrap();
+    let stderr_row1_btn = stderr_row1
+        .first_child()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
+    let stderr_row1_dismiss = stderr_row1
+        .last_child()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
+    let stderr_row2 = stderr_row1
+        .next_sibling()
+        .and_downcast::<gtk::Box>()
+        .unwrap();
+    let stderr_row2_btn = stderr_row2
+        .first_child()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
+
+    let entry_focused =
+        || filter_entry.is_focus() || filter_entry.delegate().is_some_and(|d| d.is_focus());
+    wait_for(entry_focused);
+    // Down from Filter wraps to first stderr row; Up wraps back to Filter.
+    assert!(send_nav(gdk::Key::Down));
+    assert!(stderr_row1_btn.is_focus());
+    assert!(send_nav(gdk::Key::Up));
+    assert!(entry_focused());
+    // Left from empty Filter steps to script row; Right returns to Filter.
+    assert!(send_nav(gdk::Key::Left));
+    assert!(script_row_btn.is_focus());
+    assert!(send_nav(gdk::Key::Right));
+    assert!(entry_focused());
+    // On a stderr row, Right moves to its dismiss button and Left returns.
+    assert!(send_nav(gdk::Key::Down));
+    assert!(stderr_row1_btn.is_focus());
+    assert!(send_nav(gdk::Key::Right));
+    assert!(stderr_row1_dismiss.is_focus());
+    assert!(send_nav(gdk::Key::Left));
+    assert!(stderr_row1_btn.is_focus());
+    // Delete dismisses stderr row 1 and moves focus to stderr row 2.
+    assert!(send_nav(gdk::Key::Delete));
+    assert!(!stderr_row1.get_visible());
+    assert_eq!(window.pending_stderr_runs.borrow().len(), 1);
+    assert!(stderr_row2_btn.is_focus());
+    // Right-click on stderr row 2 dismisses it as well.
+    let stderr2_right_click = {
+        let ctrls = stderr_row2.observe_controllers();
+        (0..ctrls.n_items())
+            .filter_map(|i| ctrls.item(i)?.downcast::<gtk::GestureClick>().ok())
+            .find(|g| g.button() == gdk::BUTTON_SECONDARY)
+            .expect("stderr row right-click gesture")
+    };
+    stderr2_right_click.emit_by_name::<()>("released", &[&1i32, &4.0f64, &4.0f64]);
+    assert!(!stderr_row2.get_visible());
+    assert!(window.pending_stderr_runs.borrow().is_empty());
+
+    // F5 does nothing while fresh, then refreshes in place once stale.
+    let pop = content
+        .ancestor(gtk::Popover::static_type())
+        .and_downcast::<gtk::Popover>()
+        .expect("popover ancestor");
+    assert!(!send_nav(gdk::Key::F5));
+    window.running_pinned_scripts.borrow_mut().insert(
+        other_key.clone(),
+        super::PinnedScriptRun {
+            cancel: crate::core::scripts::CancelHandle::new(),
+            cancelling_since: None,
+        },
+    );
+    window.finish_pinned_script(&key, false);
+    assert!(send_nav(gdk::Key::F5));
+    assert!(window.open_pinned_popover.borrow().is_some());
+    assert!(!window.pinned_popover_rows.borrow().contains_key(&key));
+    assert!(window.pinned_popover_rows.borrow().contains_key(&other_key));
+
+    // Close popover and clean up test state.
+    pop.popdown();
+    wait_for(|| window.open_pinned_popover.borrow().is_none());
+    window
+        .running_pinned_scripts
+        .borrow_mut()
+        .remove(&other_key);
+    window.refresh_pinned_scripts();
+
     // Exercise the same action as F9 without reading or writing the user's
     // installed scripts or Run Script state.
     window.window.remove_action("run-script");

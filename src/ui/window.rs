@@ -217,6 +217,16 @@ fn set_popover_refresh_active(btn: &gtk::Button, active: bool) {
     btn.set_focusable(active);
 }
 
+fn widget_is_focused(widget: &gtk::Widget) -> bool {
+    if widget.is_focus() {
+        return true;
+    }
+    widget
+        .downcast_ref::<gtk::Entry>()
+        .and_then(|e| e.delegate())
+        .is_some_and(|d| d.is_focus())
+}
+
 fn pinned_script_status(script_name: &str) -> gtk::Stack {
     let status = gtk::Stack::new();
     status.set_hhomogeneous(false);
@@ -2260,9 +2270,11 @@ impl AppWindow {
 
         let remaining_stderr = Rc::new(Cell::new(pending_stderr.len()));
         let mut first_stderr_btn: Option<gtk::Button> = None;
+        let mut stderr_rows: Vec<(gtk::Box, gtk::Button, gtk::Button)> =
+            Vec::with_capacity(pending_stderr.len());
 
         for shared in pending_stderr {
-            let row_btn = self.append_pending_stderr_row(
+            let (row_box, row_btn, dismiss_btn) = self.append_pending_stderr_row(
                 popover,
                 &stderr_box,
                 stderr_section_sep.as_ref(),
@@ -2271,8 +2283,9 @@ impl AppWindow {
                 shared,
             );
             if first_stderr_btn.is_none() {
-                first_stderr_btn = Some(row_btn);
+                first_stderr_btn = Some(row_btn.clone());
             }
+            stderr_rows.push((row_box, row_btn, dismiss_btn));
         }
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =
@@ -2483,7 +2496,7 @@ impl AppWindow {
             });
         }
         {
-            let rows = filterable_rows;
+            let rows = filterable_rows.clone();
             filter_entry.connect_activate(move |_| {
                 if let Some((btn, _, _)) = rows.iter().find(|(btn, _, _)| btn.is_visible()) {
                     btn.emit_clicked();
@@ -2510,6 +2523,154 @@ impl AppWindow {
                 glib::Propagation::Proceed
             });
             filter_entry.add_controller(keys);
+        }
+
+        // Keyboard navigation across the popover:
+        // - Up/Down step row-by-row with wraparound.
+        // - Left/Right are near-aliases for Up/Down (preserving text caret
+        //   movement inside Filter until its start/end boundary, and stepping
+        //   between a stderr row and its dismiss button).
+        // - Home/End jump to the first/last row when outside Filter.
+        // - Delete dismisses a focused pending-stderr row.
+        {
+            let refresh_btn = refresh_btn.clone();
+            let stderr_rows = Rc::new(stderr_rows);
+            let script_rows = filterable_rows;
+            let filter_entry = filter_entry.clone();
+            let nav_keys = gtk::EventControllerKey::new();
+            nav_keys.set_name(Some("based-pinned-popover-nav"));
+            nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            nav_keys.connect_key_pressed(move |_, key, _, modifiers| {
+                if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
+                    return glib::Propagation::Proceed;
+                }
+                if key == gtk::gdk::Key::F5
+                    && refresh_btn.is_sensitive()
+                    && refresh_btn.is_focusable()
+                {
+                    refresh_btn.emit_clicked();
+                    return glib::Propagation::Stop;
+                }
+                if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
+                    for (row_box, row_btn, dismiss_btn) in stderr_rows.iter() {
+                        if row_box.get_visible() && (row_btn.is_focus() || dismiss_btn.is_focus()) {
+                            dismiss_btn.emit_clicked();
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    return glib::Propagation::Proceed;
+                }
+
+                enum Nav {
+                    Up,
+                    Down,
+                    Left,
+                    Right,
+                    Home,
+                    End,
+                }
+                let nav = match key {
+                    gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => Nav::Up,
+                    gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => Nav::Down,
+                    gtk::gdk::Key::Left | gtk::gdk::Key::KP_Left => Nav::Left,
+                    gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => Nav::Right,
+                    gtk::gdk::Key::Home | gtk::gdk::Key::KP_Home => Nav::Home,
+                    gtk::gdk::Key::End | gtk::gdk::Key::KP_End => Nav::End,
+                    _ => return glib::Propagation::Proceed,
+                };
+
+                let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
+                if refresh_btn.is_sensitive() && refresh_btn.is_focusable() {
+                    rows.push(vec![refresh_btn.clone().upcast()]);
+                }
+                for (row_box, row_btn, dismiss_btn) in stderr_rows.iter() {
+                    if row_box.get_visible() {
+                        rows.push(vec![row_btn.clone().upcast(), dismiss_btn.clone().upcast()]);
+                    }
+                }
+                for (btn, _, _) in script_rows.iter() {
+                    if btn.get_visible() && btn.is_sensitive() {
+                        rows.push(vec![btn.clone().upcast()]);
+                    }
+                }
+                if filter_entry.get_visible() {
+                    rows.push(vec![filter_entry.clone().upcast()]);
+                }
+                if rows.is_empty() {
+                    return glib::Propagation::Proceed;
+                }
+
+                let current = rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(r, row)| row.iter().position(widget_is_focused).map(|c| (r, c)));
+
+                let in_filter = current
+                    .is_some_and(|(r, c)| rows[r][c] == *filter_entry.upcast_ref::<gtk::Widget>());
+                if in_filter {
+                    match nav {
+                        Nav::Home | Nav::End => return glib::Propagation::Proceed,
+                        Nav::Left => {
+                            if filter_entry.selection_bounds().is_some()
+                                || filter_entry.position() > 0
+                            {
+                                return glib::Propagation::Proceed;
+                            }
+                        }
+                        Nav::Right => {
+                            let len = filter_entry.text().chars().count() as i32;
+                            if filter_entry.selection_bounds().is_some()
+                                || filter_entry.position() < len
+                            {
+                                return glib::Propagation::Proceed;
+                            }
+                        }
+                        Nav::Up | Nav::Down => {}
+                    }
+                }
+
+                let (target, enter_from_right) = match nav {
+                    Nav::Home => (&rows[0][0], false),
+                    Nav::End => (&rows[rows.len() - 1][0], true),
+                    Nav::Up => {
+                        let prev = match current {
+                            Some((0, _)) | None => rows.len() - 1,
+                            Some((r, _)) => r - 1,
+                        };
+                        (&rows[prev][0], true)
+                    }
+                    Nav::Down => {
+                        let next = match current {
+                            Some((r, _)) => (r + 1) % rows.len(),
+                            None => 0,
+                        };
+                        (&rows[next][0], false)
+                    }
+                    Nav::Left => match current {
+                        Some((r, c)) if c > 0 => (&rows[r][c - 1], true),
+                        Some((0, _)) | None => {
+                            let last = &rows[rows.len() - 1];
+                            (&last[last.len() - 1], true)
+                        }
+                        Some((r, _)) => {
+                            let prev = &rows[r - 1];
+                            (&prev[prev.len() - 1], true)
+                        }
+                    },
+                    Nav::Right => match current {
+                        Some((r, c)) if c + 1 < rows[r].len() => (&rows[r][c + 1], false),
+                        Some((r, _)) => (&rows[(r + 1) % rows.len()][0], false),
+                        None => (&rows[0][0], false),
+                    },
+                };
+
+                crate::ui::focus_popover_menu_item(target);
+                if let Some(entry) = target.downcast_ref::<gtk::Entry>() {
+                    entry.set_position(if enter_from_right { -1 } else { 0 });
+                }
+                glib::Propagation::Stop
+            });
+            content.add_controller(nav_keys);
         }
 
         if has_scripts && !initial_filter.is_empty() {
@@ -2569,7 +2730,7 @@ impl AppWindow {
         remaining_stderr: &Rc<Cell<usize>>,
         has_scripts: bool,
         shared: Rc<RefCell<script_actions::BackgroundRunShared>>,
-    ) -> gtk::Button {
+    ) -> (gtk::Box, gtk::Button, gtk::Button) {
         let (run_id, display_name, time_str) = {
             let s = shared.borrow();
             (s.id(), s.display_name(), s.stderr_time())
@@ -2630,9 +2791,55 @@ impl AppWindow {
             let weak = Rc::downgrade(self);
             let pop_weak = popover.downgrade();
             let row_weak = row_box.downgrade();
+            let row_btn_weak = row_btn.downgrade();
+            let dismiss_weak = dismiss_btn.downgrade();
+            let list_weak = list_box.downgrade();
             let sep_weak = section_sep.map(glib::object::ObjectExt::downgrade);
             let remaining = Rc::clone(remaining_stderr);
             dismiss_btn.connect_clicked(move |_| {
+                let had_focus = row_btn_weak.upgrade().is_some_and(|w| w.is_focus())
+                    || dismiss_weak.upgrade().is_some_and(|w| w.is_focus());
+                let next_focus: Option<gtk::Widget> = if had_focus
+                    && let (Some(row), Some(list)) = (row_weak.upgrade(), list_weak.upgrade())
+                {
+                    let mut after = row.next_sibling();
+                    let mut found = None;
+                    while let Some(sib) = after {
+                        if sib.get_visible()
+                            && let Some(first) = sib.first_child()
+                        {
+                            found = Some(first);
+                            break;
+                        }
+                        after = sib.next_sibling();
+                    }
+                    if found.is_none() {
+                        let mut before = row.prev_sibling();
+                        while let Some(sib) = before {
+                            if sib.get_visible()
+                                && let Some(first) = sib.first_child()
+                            {
+                                found = Some(first);
+                                break;
+                            }
+                            before = sib.prev_sibling();
+                        }
+                    }
+                    if found.is_none() {
+                        let mut sib = list.next_sibling();
+                        while let Some(w) = sib {
+                            if w.get_visible() && w.is_sensitive() && w.is_focusable() {
+                                found = Some(w);
+                                break;
+                            }
+                            sib = w.next_sibling();
+                        }
+                    }
+                    found
+                } else {
+                    None
+                };
+
                 if let Some(this) = weak.upgrade() {
                     if let Some(open) = this.open_pinned_popover.borrow_mut().as_mut() {
                         open.shown_stderr_ids.retain(|id| *id != run_id);
@@ -2650,15 +2857,32 @@ impl AppWindow {
                     }
                     if !has_scripts && let Some(pop) = pop_weak.upgrade() {
                         pop.popdown();
+                        return;
                     }
                 }
+                if let Some(target) = next_focus {
+                    crate::ui::focus_popover_menu_item(&target);
+                }
             });
+        }
+
+        {
+            let dismiss_weak = dismiss_btn.downgrade();
+            let right_click = gtk::GestureClick::new();
+            right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            right_click.connect_released(move |gesture, _, _, _| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(btn) = dismiss_weak.upgrade() {
+                    btn.emit_clicked();
+                }
+            });
+            row_box.add_controller(right_click);
         }
 
         row_box.append(&row_btn);
         row_box.append(&dismiss_btn);
         list_box.append(&row_box);
-        row_btn
+        (row_box, row_btn, dismiss_btn)
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {

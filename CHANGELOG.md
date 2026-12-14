@@ -54,8 +54,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the popover instead of starting a new run (and running rows stay visually
   frozen while the popover is open so they cannot flip into launch rows under
   the pointer). Whenever live script or pending `stderr` state diverges from an
-  open **Run Script** popover, a refresh icon appears in its header to update
-  the popover in place without losing the current filter text.
+  open **Run Script** popover, a refresh icon appears in its header (also
+  triggered by **F5**) to update the popover in place without losing the
+  current filter text. The popover also
+  now wraps **Up**/**Down** across rows, treats **Left**/**Right** as
+  near-aliases (preserving caret movement in **Filter** and stepping to a
+  **View stderr** row's close button), and lets **Delete** or right-click
+  dismiss **View stderr** rows.
 - Strip ANSI escape sequences from captured `stdout` and `stderr` in buffered
   **Run Script** runs (output documents, summary toasts, and non-zero exit
   error dialogs) so terminal color codes no longer appear as raw escape

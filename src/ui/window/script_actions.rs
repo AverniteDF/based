@@ -52,6 +52,33 @@ impl BackgroundRunShared {
     pub(super) fn stderr_time(&self) -> Option<String> {
         self.stderr_time.clone()
     }
+
+    #[cfg(test)]
+    pub(super) fn dummy_for_test(id: u64, display_name: &str) -> Self {
+        Self {
+            id,
+            launch: StreamingScriptLaunch {
+                script_path: PathBuf::from("/test/bg.sh"),
+                preset_name: None,
+                display_name: display_name.to_string(),
+                args: Vec::new(),
+                env: Vec::new(),
+                context: scripts::InvocationContext {
+                    current_file: None,
+                    current_dir: None,
+                    sandbox: crate::core::scripts::SandboxMode::None,
+                    output: OutputMode::None,
+                },
+            },
+            stderr_buf: "err\n".to_string(),
+            promoted_tab: None,
+            finished_status: Some("Exited (1)".to_string()),
+            stderr_toast_shown: true,
+            stderr_time: Some("12:00".to_string()),
+            cancel: None,
+            poll_source: None,
+        }
+    }
 }
 
 /// A script running in the background (`output = none`) with no open output tab.

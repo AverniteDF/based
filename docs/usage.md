@@ -1344,17 +1344,21 @@ running and turning yellow while unviewed background `stderr` is waiting.
 Right-clicking it opens the **Run Script** dialog, just like `F9`.
 Left-clicking it opens a **RUN SCRIPT** popover listing any transient
 **View stderr** rows (click a row to open its live or finished `stderr` output
-tab, or click its close button to dismiss it) followed by pinned (and active)
-script presets with a live **Filter** input at the bottom (press **Enter** to
-activate the first match or **Esc** to clear/dismiss). Left-clicking an idle
+tab, or click its close button, right-click it, or press **Delete** while it is
+focused to dismiss it) followed by pinned (and active)
+script presets with a live **Filter** input at the bottom (**Up**/**Down** wrap
+across rows, **Left**/**Right** step through items while preserving caret
+movement inside **Filter**, **Home**/**End** jump to the first/last row outside
+**Filter**, **Enter** activates the first match from **Filter**, and **Esc**
+clears/dismisses). Left-clicking an idle
 preset row closes the popover and runs it immediately; clicking a running row
 stops/cancels it (showing yellow **Cancelling…** for buffered presets until
 they stop). If a running script finishes on its own while the popover is still
 open, its row stays visually unchanged and clicking it simply closes the
 popover without starting a new run. Whenever live script or pending `stderr`
 state diverges from what the open popover is showing, a refresh icon appears
-in the **RUN SCRIPT** header; clicking it rebuilds the popover in place
-(preserving any filter text). Right-clicking any preset row opens that
+in the **RUN SCRIPT** header; clicking it (or pressing **F5**) rebuilds the
+popover in place (preserving any filter text). Right-clicking any preset row opens that
 script preset in **Run Script**.
 
 ### Bundled scripts
