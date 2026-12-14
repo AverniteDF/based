@@ -542,7 +542,7 @@ impl AppWindow {
                         .chars()
                         .map(|c| if c == '/' || c.is_control() { '-' } else { c })
                         .collect();
-                    format!("{safe}.log")
+                    format!("{safe}.{}", tab.process_save_ext())
                 })
             })
             .or_else(|| tab.untitled_name.borrow().clone())

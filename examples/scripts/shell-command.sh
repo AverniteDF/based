@@ -1,9 +1,9 @@
 #!/bin/sh
 # --- based-script ---
 # name = Shell Command
-# description = Run a shell command with live streaming, buffered document, or silent background output
+# description = Run a shell command with mixed, stdout-only, or stderr-only streaming output
 # sandbox = none
-# output = stream
+# output = mixed
 # output_field = output
 #
 # [field.command]
@@ -21,14 +21,14 @@
 # [field.output]
 # label = Output
 # type = choice
-# default = stream
+# default = mixed
 #
-# [field.output.option.stream]
-# label = Stream
-# [field.output.option.buffered]
-# label = Buffered
-# [field.output.option.none]
-# label = None
+# [field.output.option.mixed]
+# label = Mixed
+# [field.output.option.stdout]
+# label = Stdout
+# [field.output.option.stderr]
+# label = Stderr
 # --- end-based-script ---
 
 # Save commands worth reusing as named presets (Presets menu); each preset

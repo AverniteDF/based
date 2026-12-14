@@ -4,10 +4,7 @@
 
 mod launch;
 
-pub use launch::{BufferedScriptMeta, StreamingScriptLaunch};
-
-#[cfg(test)]
-pub(super) use launch::run as run_for_smoke;
+pub use launch::StreamingScriptLaunch;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -31,9 +28,8 @@ use crate::core::script_state::{
 #[cfg(test)]
 use crate::core::scripts::FieldValue;
 use crate::core::scripts::{
-    self, CancelHandle, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget,
-    InvocationContext, OutputMode, SandboxDefault, SandboxMode, ScriptDocument, ScriptMetadata,
-    ScriptOutput, ScriptRunError, normalize_exclude_entry, resolve_existing_path,
+    self, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget, InvocationContext,
+    SandboxDefault, SandboxMode, ScriptMetadata, normalize_exclude_entry, resolve_existing_path,
 };
 use crate::ui::dialogs::{self, Response};
 use crate::ui::display_path;
@@ -69,7 +65,6 @@ fn ensure_chain_link_icon() {
     }
 }
 
-type OutputCallback = Box<dyn Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput)>;
 type StreamScriptCallback = Box<dyn Fn(StreamingScriptLaunch)>;
 type OpenDocsCallback = Box<dyn Fn()>;
 type OpenScriptCallback = Box<dyn Fn(&Path)>;
@@ -98,7 +93,6 @@ pub fn present(
     initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
     on_open_script: impl Fn(&Path) + 'static,
-    on_output: impl Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
     on_pins_changed: impl Fn() + 'static,
 ) {
@@ -109,7 +103,6 @@ pub fn present(
         ScriptStateStore::default(),
         Box::new(on_open_docs),
         Box::new(on_open_script),
-        Box::new(on_output),
         Box::new(on_stream),
         Box::new(on_pins_changed),
     ));
@@ -127,8 +120,8 @@ pub fn present(
 
 /// Run a pinned `(script_path, preset_name)` immediately without opening the
 /// Run Script dialog. Shows a confirmation dialog if the preset uses
-/// `No Sandbox`, validates the form and its active paths, runs asynchronously, and
-/// delivers the resolved document (if any) via `on_output`.
+/// `No Sandbox`, validates the form and its active paths, and launches via
+/// `on_stream`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_pinned_preset(
     parent: &adw::ApplicationWindow,
@@ -137,9 +130,6 @@ pub fn run_pinned_preset(
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
     on_toast: impl Fn(ToastKind, &str) + 'static,
-    on_started: impl Fn(CancelHandle) + 'static,
-    on_finished: impl Fn() + 'static,
-    on_output: impl Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
 ) {
     let state = ScriptStateStore::default().load();
@@ -257,7 +247,6 @@ pub fn run_pinned_preset(
         && scripts::trusted_content_hash(&script_path, &meta) == params.trusted_hash;
     let grant_trusted = Rc::new(Cell::new(false));
     let grant_cell = grant_trusted.clone();
-    let error_parent = parent.downgrade();
     let launch = move || {
         if grant_cell.get() {
             let mut new_state = state.clone();
@@ -298,45 +287,16 @@ pub fn run_pinned_preset(
             sandbox,
             output: effective_output,
         };
-        if matches!(effective_output, OutputMode::Stream | OutputMode::None) {
-            let (args, env) = scripts::build_invocation(&meta, &values, &context);
-            on_stream(StreamingScriptLaunch {
-                script_path,
-                preset_name: Some(preset_name.clone()),
-                display_name: preset_name,
-                args,
-                env,
-                context,
-            });
-            return;
-        }
-        let buffered_meta = BufferedScriptMeta {
-            script_path: script_path.clone(),
+        let (args, env) = scripts::build_invocation(&meta, &values, &context);
+        on_stream(StreamingScriptLaunch {
+            script_path,
             preset_name: Some(preset_name.clone()),
             display_name: preset_name,
-            context: context.clone(),
-        };
-        let cancel = launch::run(script_path, &meta, &values, context, move |result| {
-            on_finished();
-            match result {
-                Ok((document, output)) => on_output(buffered_meta, document, output),
-                Err(ScriptRunError::Cancelled) => {}
-                Err(err) => {
-                    if let Some(parent) = error_parent.upgrade() {
-                        dialogs::ask(
-                            &parent,
-                            err.heading(),
-                            &err.message(),
-                            &[Response::new("close", "Close")],
-                            "close",
-                            "close",
-                            |_| {},
-                        );
-                    }
-                }
-            }
+            output_ext: meta.output_ext.clone(),
+            args,
+            env,
+            context,
         });
-        on_started(cancel);
     };
 
     if trusted {
@@ -471,7 +431,6 @@ echo ok
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
         Box::new(|_| {}),
-        Box::new(|_, _, _| {}),
         Box::new(|_| {}),
         Box::new(|| {}),
     ));
@@ -520,7 +479,6 @@ echo ok
         0
     );
     assert!(state1.run_button.is_sensitive());
-    assert!(state1.running_cancel.borrow().is_none());
     assert_eq!(
         state1.controls.borrow()[0].value(),
         FieldValue::Text("saved-query".into())
@@ -633,7 +591,6 @@ echo ok
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
         Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
-        Box::new(|_, _, _| {}),
         Box::new(|_| {}),
         Box::new(|| {}),
     ));
@@ -846,7 +803,6 @@ echo ok
     assert!(marker.has_css_class("script-uninstalled"));
     assert_eq!(marker.text(), " ●");
     assert_eq!(marker.tooltip_text().as_deref(), Some("Not installed"));
-    assert!(state.running_cancel.borrow().is_none());
     let mode = fs::metadata(&script_a).unwrap().permissions().mode();
     assert_ne!(mode & 0o111, 0);
     assert_eq!(mode & 0o666, 0o640);
@@ -1491,8 +1447,6 @@ struct DialogState {
     sandbox_dropdown: gtk::DropDown,
     writable_dir_button: gtk::Button,
     writable_dir_popover: gtk::Popover,
-    running_box: gtk::Box,
-    spinner: gtk::Spinner,
     current_file: Option<PathBuf>,
     current_dir: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
@@ -1508,10 +1462,8 @@ struct DialogState {
     saved_state: RefCell<ScriptDialogState>,
     duplicate_flash_gens: RefCell<HashMap<usize, u64>>,
     rebuilding_sidebar: Cell<bool>,
-    running_cancel: RefCell<Option<CancelHandle>>,
     on_open_docs: OpenDocsCallback,
     on_open_script: OpenScriptCallback,
-    on_output: OutputCallback,
     on_stream: StreamScriptCallback,
     on_pins_changed: PinsChangedCallback,
 }
@@ -1593,7 +1545,6 @@ impl DialogState {
         state_store: ScriptStateStore,
         on_open_docs: OpenDocsCallback,
         on_open_script: OpenScriptCallback,
-        on_output: OutputCallback,
         on_stream: StreamScriptCallback,
         on_pins_changed: PinsChangedCallback,
     ) -> Self {
@@ -1721,18 +1672,9 @@ impl DialogState {
         split.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         split.append(&right_pane);
 
-        // Footer bar: running indicator on left; safety controls + Run right-aligned.
+        // Footer bar: safety controls + Run right-aligned.
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         footer.add_css_class("script-footer");
-
-        let spinner = gtk::Spinner::new();
-        let running_label = gtk::Label::new(Some("Running…"));
-        running_label.add_css_class("dim-label");
-        let running_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        running_box.append(&spinner);
-        running_box.append(&running_label);
-        running_box.set_visible(false);
-        footer.append(&running_box);
 
         if !bwrap_ok {
             let hint = gtk::Label::new(Some("Bubblewrap sandboxing is unavailable"));
@@ -1819,8 +1761,6 @@ impl DialogState {
             sandbox_dropdown,
             writable_dir_button,
             writable_dir_popover,
-            running_box,
-            spinner,
             current_file,
             current_dir,
             sidebar_root,
@@ -1836,10 +1776,8 @@ impl DialogState {
             saved_state: RefCell::new(saved_state),
             duplicate_flash_gens: RefCell::new(HashMap::new()),
             rebuilding_sidebar: Cell::new(false),
-            running_cancel: RefCell::new(None),
             on_open_docs,
             on_open_script,
-            on_output,
             on_stream,
             on_pins_changed,
         }
@@ -1964,16 +1902,12 @@ impl DialogState {
             });
         }
 
-        // Run / Cancel button.
+        // Run button.
         {
             let weak = Rc::downgrade(self);
             self.run_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    if let Some(cancel) = this.running_cancel.borrow().as_ref() {
-                        cancel.cancel();
-                    } else {
-                        this.request_run();
-                    }
+                    this.request_run();
                 }
             });
         }
@@ -1986,9 +1920,6 @@ impl DialogState {
             };
             keep_alive.capture_current_script_state();
             keep_alive.flush_state();
-            if let Some(cancel) = keep_alive.running_cancel.borrow().as_ref() {
-                cancel.cancel();
-            };
         });
     }
 
@@ -2905,9 +2836,6 @@ impl DialogState {
     }
 
     fn script_index(&self, path: &Path) -> Option<usize> {
-        if self.running_cancel.borrow().is_some() {
-            return None;
-        }
         self.scripts
             .borrow()
             .iter()
@@ -6148,9 +6076,6 @@ impl DialogState {
     }
 
     fn handle_save_preset_shortcut(self: &Rc<Self>) -> bool {
-        if self.running_cancel.borrow().is_some() {
-            return false;
-        }
         let Some(btn) = self.presets_button.borrow().clone() else {
             return false;
         };
@@ -6535,11 +6460,6 @@ impl DialogState {
 
     fn update_run_sensitivity(&self) {
         self.refresh_presets_button_label();
-        if self.running_cancel.borrow().is_some() {
-            self.set_sandbox_needs_write(false, false);
-            self.run_button.set_sensitive(true);
-            return;
-        }
         let scripts = self.scripts.borrow();
         let Some(script) = self
             .selected_index
@@ -6691,42 +6611,6 @@ impl DialogState {
         }
     }
 
-    fn set_running(&self, cancel: Option<CancelHandle>) {
-        let running = cancel.is_some();
-        *self.running_cancel.borrow_mut() = cancel;
-        self.sidebar_list.set_sensitive(!running);
-        if running {
-            self.orphan_popover.popdown();
-        }
-        self.orphan_button.set_sensitive(!running);
-        self.form_box.set_sensitive(!running);
-        self.browse_button.set_sensitive(!running);
-        self.sandbox_dropdown
-            .set_sensitive(!running && self.bwrap_ok);
-        self.writable_dir_button.set_sensitive(!running);
-        self.running_box.set_visible(running);
-        if running {
-            self.set_sandbox_needs_write(false, false);
-            self.spinner.start();
-            self.run_button.set_label("Cancel");
-            self.run_button.remove_css_class("suggested-action");
-            self.run_button.add_css_class("destructive-action");
-            self.run_button.set_sensitive(true);
-        } else {
-            self.spinner.stop();
-            self.run_button.set_label("Run");
-            self.run_button.remove_css_class("destructive-action");
-            self.run_button.add_css_class("suggested-action");
-            self.update_run_sensitivity();
-        }
-        if let Some(ref btn) = *self.presets_button.borrow() {
-            if running {
-                btn.popdown();
-            }
-            btn.set_sensitive(!running);
-        }
-    }
-
     fn start_run(self: &Rc<Self>) {
         let Some(script) = self.selected_script() else {
             return;
@@ -6798,32 +6682,17 @@ impl DialogState {
         };
         let preset_name = self.clean_active_preset();
         let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());
-        if matches!(effective_output, OutputMode::Stream | OutputMode::None) {
-            let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
-            (self.on_stream)(StreamingScriptLaunch {
-                script_path: script.path,
-                preset_name,
-                display_name,
-                args,
-                env,
-                context,
-            });
-            self.dialog.close();
-            return;
-        }
-        let buffered_meta = BufferedScriptMeta {
-            script_path: script.path.clone(),
+        let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
+        (self.on_stream)(StreamingScriptLaunch {
+            script_path: script.path,
             preset_name,
             display_name,
-            context: context.clone(),
-        };
-        let weak = Rc::downgrade(self);
-        let cancel = launch::run(script.path, &meta, &form.values, context, move |result| {
-            if let Some(this) = weak.upgrade() {
-                this.finish_run(buffered_meta, result);
-            }
+            output_ext: meta.output_ext.clone(),
+            args,
+            env,
+            context,
         });
-        self.set_running(Some(cancel));
+        self.dialog.close();
     }
 
     fn validate_writable_sandbox(&self) -> bool {
@@ -6933,32 +6802,6 @@ impl DialogState {
                 this.start_run();
             }
         });
-    }
-
-    fn finish_run(self: &Rc<Self>, meta: BufferedScriptMeta, result: launch::ScriptCompletion) {
-        self.set_running(None);
-        match result {
-            Ok((document, output)) => {
-                self.dialog.close();
-                (self.on_output)(meta, document, output);
-            }
-            Err(ScriptRunError::Cancelled) => {
-                let t = toast::new(ToastKind::Info, "Script cancelled");
-                t.set_timeout(3);
-                self.toasts.add_toast(t);
-            }
-            Err(err) => {
-                dialogs::ask(
-                    &self.dialog,
-                    err.heading(),
-                    &err.message(),
-                    &[Response::new("close", "Close")],
-                    "close",
-                    "close",
-                    |_| {},
-                );
-            }
-        }
     }
 }
 

@@ -3,6 +3,7 @@
 # name = Coding Project Report
 # description = Prepare a project review prompt tailored to specific goals.
 # sandbox = read-only
+# output = stdout
 # output_ext = md
 #
 # [dependency.prompt_packer]

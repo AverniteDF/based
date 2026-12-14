@@ -1,5 +1,5 @@
-//! Live streaming and background script execution (`output = stream` and
-//! `output = none`) and strictly read-only process output tabs for `AppWindow`.
+//! Unified streaming script execution (`output = mixed`, `stdout`, and
+//! `stderr`) and strictly read-only process output tabs for `AppWindow`.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -15,16 +15,21 @@ use crate::core::MAX_OPEN_BYTES;
 use crate::core::process_stream::{self, StreamEvent};
 use crate::core::script_state::canonical_script_key;
 use crate::core::scripts::{self, CancelHandle, OutputMode};
-use crate::ui::run_script_dialog::{BufferedScriptMeta, StreamingScriptLaunch};
+use crate::ui::run_script_dialog::StreamingScriptLaunch;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
 
-/// Shared live/finished state for an `output = none` background script run.
+/// Shared live/finished stderr state for `output = stderr` background runs and
+/// the separate `stderr` sidecar of `output = stdout` runs.
 pub(super) struct BackgroundRunShared {
     id: u64,
     launch: StreamingScriptLaunch,
+    /// True when this stderr tracker is the sidecar of an `output = stdout`
+    /// tab (whose own tab owns Stop/Rerun, so the promoted stderr tab hides
+    /// Stop/Rerun and does not own the child process).
+    is_separate_stderr: bool,
     stderr_buf: String,
     /// Once promoted to a process output tab (via the toast's "Show Output"
     /// button or the popover's "View stderr" row), subsequent stderr chunks
@@ -61,15 +66,17 @@ impl BackgroundRunShared {
                 script_path: PathBuf::from("/test/bg.sh"),
                 preset_name: None,
                 display_name: display_name.to_string(),
+                output_ext: None,
                 args: Vec::new(),
                 env: Vec::new(),
                 context: scripts::InvocationContext {
                     current_file: None,
                     current_dir: None,
                     sandbox: crate::core::scripts::SandboxMode::None,
-                    output: OutputMode::None,
+                    output: OutputMode::Stderr,
                 },
             },
+            is_separate_stderr: false,
             stderr_buf: "err\n".to_string(),
             promoted_tab: None,
             finished_status: Some("Exited (1)".to_string()),
@@ -87,6 +94,47 @@ pub(super) struct BackgroundScriptRun {
 }
 
 impl BackgroundScriptRun {
+    #[cfg(test)]
+    pub(super) fn dummy_running_preset(id: u64, script_path: PathBuf, preset_name: String) -> Self {
+        Self {
+            shared: Rc::new(RefCell::new(BackgroundRunShared {
+                id,
+                launch: StreamingScriptLaunch {
+                    script_path,
+                    preset_name: Some(preset_name.clone()),
+                    display_name: preset_name,
+                    output_ext: None,
+                    args: Vec::new(),
+                    env: Vec::new(),
+                    context: scripts::InvocationContext {
+                        current_file: None,
+                        current_dir: None,
+                        sandbox: crate::core::scripts::SandboxMode::None,
+                        output: OutputMode::Stderr,
+                    },
+                },
+                is_separate_stderr: false,
+                stderr_buf: String::new(),
+                promoted_tab: None,
+                finished_status: None,
+                stderr_toast_shown: false,
+                stderr_time: None,
+                cancel: None,
+                poll_source: None,
+            })),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn display_name_for_test(&self) -> String {
+        self.display_name()
+    }
+
+    #[cfg(test)]
+    pub(super) fn script_path_for_test(&self) -> PathBuf {
+        self.shared.borrow().launch.script_path.clone()
+    }
+
     fn id(&self) -> u64 {
         self.shared.borrow().id
     }
@@ -327,7 +375,9 @@ impl AppWindow {
             let Some(proc) = proc.as_ref() else {
                 return;
             };
-            if proc.running || proc.launch.context.output == OutputMode::Buffered {
+            if proc.running
+                || (proc.is_stderr_view && proc.launch.context.output != OutputMode::Stderr)
+            {
                 return;
             }
             proc.launch.clone()
@@ -335,56 +385,18 @@ impl AppWindow {
         self.start_process_in_tab(tab, launch);
     }
 
-    /// Register captured `stderr` from a finished `output = buffered` run
-    /// using the same warning toast (**Show Output**) and transient
-    /// **View stderr** popover entry as `output = none`.
-    pub(super) fn notify_buffered_stderr(
-        self: &Rc<Self>,
-        meta: BufferedScriptMeta,
-        stderr: String,
-    ) {
-        if !scripts::has_stderr_content(&stderr) {
-            return;
-        }
-        let run_id = self.next_bg_script_id.get();
-        self.next_bg_script_id.set(run_id.wrapping_add(1));
-        let display_name = meta.display_name.clone();
-        let shared = Rc::new(RefCell::new(BackgroundRunShared {
-            id: run_id,
-            launch: StreamingScriptLaunch {
-                script_path: meta.script_path,
-                preset_name: meta.preset_name,
-                display_name: meta.display_name,
-                args: Vec::new(),
-                env: Vec::new(),
-                context: meta.context,
-            },
-            stderr_buf: stderr,
-            promoted_tab: None,
-            finished_status: Some(StreamEvent::exit_summary(Some(0), None, false)),
-            stderr_toast_shown: true,
-            stderr_time: None,
-            cancel: None,
-            poll_source: None,
-        }));
-        self.register_pending_stderr(&shared);
-        self.show_stderr_toast(
-            ToastKind::Warning,
-            &format!("“{display_name}” wrote to stderr"),
-            shared,
-        );
-    }
-
-    /// Launch a `output = stream` or `output = none` Run Script invocation.
+    /// Launch a Run Script invocation (`output = mixed`, `stdout`, or `stderr`).
     ///
-    /// - `OutputMode::Stream`: opens (or reuses, for a named preset) a strictly
-    ///   read-only process output tab and streams stdout/stderr live into it.
-    /// - `OutputMode::None`: runs silently in the background, discarding stdout
-    ///   and buffering stderr. If stderr receives non-whitespace output (or the
-    ///   script fails), shows a toast offering to open a live/finished stderr
-    ///   output tab.
+    /// - `OutputMode::Mixed`: opens (or reuses, for a named preset) a strictly
+    ///   read-only process output tab and streams `stdout` + bold `stderr` live.
+    /// - `OutputMode::Stdout`: opens (or reuses, for a named preset) a strictly
+    ///   read-only process output tab streaming `stdout` live (omitting the
+    ///   trailing status line on clean exit), while routing `stderr` through
+    ///   the lazy **Show Output** toast and **View stderr** popover row.
+    /// - `OutputMode::Stderr`: runs silently in the background, discarding
+    ///   `stdout` and surfacing `stderr` via **Show Output** / **View stderr**.
     pub(super) fn launch_streaming_script(self: &Rc<Self>, launch: StreamingScriptLaunch) {
-        if launch.context.output == OutputMode::None {
+        if launch.context.output == OutputMode::Stderr {
             self.launch_background_script(launch);
             return;
         }
@@ -399,9 +411,10 @@ impl AppWindow {
                 .borrow()
                 .iter()
                 .find(|tab| {
-                    tab.process_script_preset_key().is_some_and(|(p, name)| {
-                        canonical_script_key(&p) == *canon && name == *preset
-                    })
+                    !tab.is_process_stderr_view()
+                        && tab.process_script_preset_key().is_some_and(|(p, name)| {
+                            canonical_script_key(&p) == *canon && name == *preset
+                        })
                 })
                 .cloned()
         {
@@ -502,6 +515,7 @@ impl AppWindow {
         let shared = Rc::new(RefCell::new(BackgroundRunShared {
             id: run_id,
             launch,
+            is_separate_stderr: false,
             stderr_buf: String::new(),
             promoted_tab: None,
             finished_status: None,
@@ -703,11 +717,20 @@ impl AppWindow {
             return;
         }
 
-        let (run_id, launch, buffered_stderr, finished_status, cancel, poll_source) = {
+        let (
+            run_id,
+            launch,
+            is_separate_stderr,
+            buffered_stderr,
+            finished_status,
+            cancel,
+            poll_source,
+        ) = {
             let mut s = shared.borrow_mut();
             (
                 s.id,
                 s.launch.clone(),
+                s.is_separate_stderr,
                 std::mem::take(&mut s.stderr_buf),
                 s.finished_status.clone(),
                 s.cancel.take(),
@@ -730,7 +753,7 @@ impl AppWindow {
             }
         }
 
-        // Reuse an existing finished tab for the same named preset if one exists.
+        // Reuse an existing finished stderr tab for the same named preset if one exists.
         let reuse_key = launch
             .preset_name
             .as_ref()
@@ -741,7 +764,8 @@ impl AppWindow {
                     .borrow()
                     .iter()
                     .find(|tab| {
-                        !tab.is_process_running()
+                        tab.is_process_stderr_view()
+                            && !tab.is_process_running()
                             && tab.process_script_preset_key().is_some_and(|(p, name)| {
                                 canonical_script_key(&p) == canon && name == preset
                             })
@@ -760,15 +784,17 @@ impl AppWindow {
             append_status_line(&tab, status_line);
         }
 
-        let can_rerun = launch.context.output != OutputMode::Buffered;
+        let can_rerun = !is_separate_stderr;
+        let show_stop = running && !is_separate_stderr;
         *tab.process.borrow_mut() = Some(ProcessTabState {
             launch,
-            running,
+            is_stderr_view: true,
+            running: running && !is_separate_stderr,
             cancel,
             poll_source,
         });
         shared.borrow_mut().promoted_tab = Some(tab.clone());
-        tab.status.set_process_controls(true, running, can_rerun);
+        tab.status.set_process_controls(true, show_stop, can_rerun);
         self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(&tab);
         self.refresh_pinned_scripts();
@@ -777,6 +803,25 @@ impl AppWindow {
 
     fn start_process_in_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>, launch: StreamingScriptLaunch) {
         self.prepare_tab_for_process(tab);
+
+        let separate_stderr = launch.context.output == OutputMode::Stdout;
+        let display_name = launch.display_name.clone();
+        let stderr_shared = separate_stderr.then(|| {
+            let run_id = self.next_bg_script_id.get();
+            self.next_bg_script_id.set(run_id.wrapping_add(1));
+            Rc::new(RefCell::new(BackgroundRunShared {
+                id: run_id,
+                launch: launch.clone(),
+                is_separate_stderr: true,
+                stderr_buf: String::new(),
+                promoted_tab: None,
+                finished_status: None,
+                stderr_toast_shown: false,
+                stderr_time: None,
+                cancel: None,
+                poll_source: None,
+            }))
+        });
 
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
@@ -799,13 +844,21 @@ impl AppWindow {
             });
 
         if let Err(err) = spawn_result {
-            tab.append_process_text(
-                &format!("Error: could not spawn worker thread: {err}\n"),
-                ProcessTextStyle::Stderr,
-            );
-            append_status_line(tab, "Failed to start");
+            if separate_stderr {
+                self.toast(
+                    ToastKind::Error,
+                    &format!("“{display_name}” failed to start: {err}"),
+                );
+            } else {
+                tab.append_process_text(
+                    &format!("Error: could not spawn worker thread: {err}\n"),
+                    ProcessTextStyle::Stderr,
+                );
+                append_status_line(tab, "Failed to start");
+            }
             *tab.process.borrow_mut() = Some(ProcessTabState {
                 launch,
+                is_stderr_view: false,
                 running: false,
                 cancel: None,
                 poll_source: None,
@@ -822,7 +875,8 @@ impl AppWindow {
                 return glib::ControlFlow::Break;
             };
             let mut segments: Vec<(ProcessTextStyle, String)> = Vec::new();
-            let mut finished_status: Option<String> = None;
+            let mut stderr_chunk = String::new();
+            let mut finished: Option<(String, Option<String>)> = None;
 
             let push_seg = |segments: &mut Vec<(ProcessTextStyle, String)>,
                             style: ProcessTextStyle,
@@ -842,33 +896,57 @@ impl AppWindow {
             loop {
                 match receiver.try_recv() {
                     Ok(StreamEvent::Chunk { text, is_stderr }) => {
-                        let style = if is_stderr {
-                            ProcessTextStyle::Stderr
+                        if separate_stderr && is_stderr {
+                            stderr_chunk.push_str(&text);
                         } else {
-                            ProcessTextStyle::Stdout
-                        };
-                        push_seg(&mut segments, style, text);
+                            let style = if is_stderr {
+                                ProcessTextStyle::Stderr
+                            } else {
+                                ProcessTextStyle::Stdout
+                            };
+                            push_seg(&mut segments, style, text);
+                        }
                     }
                     Ok(StreamEvent::Exited {
                         code,
                         signal,
                         stopped,
                     }) => {
-                        finished_status = Some(StreamEvent::exit_summary(code, signal, stopped));
+                        let status_line = StreamEvent::exit_summary(code, signal, stopped);
+                        let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
+                            None
+                        } else if let Some(sig) = signal {
+                            Some(format!("“{display_name}” terminated by signal {sig}"))
+                        } else if let Some(code) = code {
+                            Some(format!("“{display_name}” exited with status {code}"))
+                        } else {
+                            Some(format!("“{display_name}” exited abnormally"))
+                        };
+                        finished = Some((status_line, error_toast));
                         break;
                     }
                     Ok(StreamEvent::Error(msg)) => {
-                        push_seg(
-                            &mut segments,
-                            ProcessTextStyle::Stderr,
-                            format!("Error: {msg}\n"),
-                        );
-                        finished_status = Some("Failed".to_string());
+                        if separate_stderr {
+                            stderr_chunk.push_str(&format!("Error: {msg}\n"));
+                        } else {
+                            push_seg(
+                                &mut segments,
+                                ProcessTextStyle::Stderr,
+                                format!("Error: {msg}\n"),
+                            );
+                        }
+                        finished = Some((
+                            "Failed".to_string(),
+                            Some(format!("“{display_name}” failed: {msg}")),
+                        ));
                         break;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        finished_status = Some("Exited".to_string());
+                        finished = Some((
+                            "Exited".to_string(),
+                            Some(format!("“{display_name}” exited abnormally")),
+                        ));
                         break;
                     }
                 }
@@ -878,8 +956,76 @@ impl AppWindow {
                 tab.append_process_text(&text, style);
             }
 
-            if let Some(status_text) = finished_status {
-                append_status_line(&tab, &status_text);
+            // Route separate stderr chunks (for `output = stdout`) to either an
+            // already-promoted stderr tab or the lazy toast + popover queue.
+            if let Some(ref shared) = stderr_shared {
+                let promoted_tab = shared.borrow().promoted_tab.clone();
+                if let Some(err_tab) = promoted_tab {
+                    let still_open = this.tabs.borrow().iter().any(|t| Rc::ptr_eq(t, &err_tab));
+                    if still_open {
+                        if !stderr_chunk.is_empty() {
+                            err_tab.append_process_text(&stderr_chunk, ProcessTextStyle::Stderr);
+                        }
+                        if let Some((ref status_line, _)) = finished {
+                            append_status_line(&err_tab, status_line);
+                            shared.borrow_mut().finished_status = Some(status_line.clone());
+                            this.sync_process_tab_chrome(&err_tab);
+                        }
+                    } else if let Some((ref status_line, _)) = finished {
+                        shared.borrow_mut().finished_status = Some(status_line.clone());
+                    }
+                } else {
+                    let mut show_warning_toast = false;
+                    if !stderr_chunk.is_empty() {
+                        let mut s = shared.borrow_mut();
+                        s.stderr_buf.push_str(&stderr_chunk);
+                        if let Some(cut) = process_stream::trim_head_to_limit(
+                            &s.stderr_buf,
+                            MAX_OPEN_BYTES as usize,
+                        ) {
+                            s.stderr_buf.drain(..cut);
+                        }
+                        if !s.stderr_toast_shown && scripts::has_stderr_content(&s.stderr_buf) {
+                            s.stderr_toast_shown = true;
+                            show_warning_toast = true;
+                        }
+                    }
+                    if let Some((ref status_line, ref error_toast)) = finished {
+                        let has_stderr = {
+                            let mut s = shared.borrow_mut();
+                            s.finished_status = Some(status_line.clone());
+                            scripts::has_stderr_content(&s.stderr_buf)
+                        };
+                        if let Some(msg) = error_toast {
+                            if has_stderr {
+                                this.register_pending_stderr(shared);
+                                this.show_stderr_toast(ToastKind::Error, msg, Rc::clone(shared));
+                            } else {
+                                this.toast(ToastKind::Error, msg);
+                            }
+                        } else if show_warning_toast {
+                            this.register_pending_stderr(shared);
+                            this.show_stderr_toast(
+                                ToastKind::Warning,
+                                &format!("“{display_name}” wrote to stderr"),
+                                Rc::clone(shared),
+                            );
+                        }
+                    } else if show_warning_toast {
+                        this.register_pending_stderr(shared);
+                        this.show_stderr_toast(
+                            ToastKind::Warning,
+                            &format!("“{display_name}” wrote to stderr"),
+                            Rc::clone(shared),
+                        );
+                    }
+                }
+            }
+
+            if let Some((status_text, _)) = finished {
+                if !separate_stderr {
+                    append_status_line(&tab, &status_text);
+                }
                 if let Some(proc) = tab.process.borrow_mut().as_mut() {
                     proc.running = false;
                     proc.cancel = None;
@@ -895,6 +1041,7 @@ impl AppWindow {
 
         *tab.process.borrow_mut() = Some(ProcessTabState {
             launch,
+            is_stderr_view: false,
             running: true,
             cancel: Some(cancel),
             poll_source: Some(poll_source),

@@ -4,25 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
-use super::MAX_OPEN_BYTES;
 use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
 pub use super::process::is_executable_file;
-use super::process::{
-    SandboxBuildError, build_sandboxed_command, child_exited, find_in_path, kill_group,
-    terminate_group,
-};
-use super::process_stream::{StreamEvent, StreamSanitizer, run_streaming_prepared};
+use super::process::{SandboxBuildError, build_sandboxed_command, find_in_path};
+use super::process_stream::{StreamEvent, run_streaming_prepared};
 
 /// A bundled example script embedded in the binary so it can be restored or
 /// reinstalled from Run Script even when the source repository is absent.
@@ -69,9 +62,6 @@ pub const BUNDLED_SCRIPTS_DOC: &str = include_str!("../../docs/scripts.md");
 /// Metadata blocks are read from the top of the script file, bounded so large
 /// scripts do not waste I/O during discovery.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-
-/// Cap captured stderr so a verbose script cannot exhaust memory.
-const MAX_STDERR_BYTES: usize = 256 * 1024;
 
 const START_MARKER: &str = "--- based-script ---";
 const END_MARKER: &str = "--- end-based-script ---";
@@ -209,50 +199,34 @@ impl SandboxMode {
     }
 }
 
-/// How a script's output is presented: buffered stdout as an editable document
-/// (`Buffered`, the default), live streaming stdout/stderr into a read-only
-/// process tab (`Stream`), or background execution with no tab opened
-/// automatically (`None`, offering to open a streaming stderr tab if stderr
-/// receives content).
+/// How a script's streamed `stdout` and `stderr` are presented: merged into a
+/// read-only process tab (`Mixed`, the default), `stdout` streamed cleanly into
+/// a read-only tab with `stderr` surfaced lazily via **Show Output** / **View
+/// stderr** (`Stdout`), or `stdout` discarded in the background with `stderr`
+/// surfaced lazily (`Stderr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputMode {
     #[default]
-    Buffered,
-    Stream,
-    None,
+    Mixed,
+    Stdout,
+    Stderr,
 }
 
 impl OutputMode {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "buffered" => Some(Self::Buffered),
-            "stream" => Some(Self::Stream),
-            "none" => Some(Self::None),
+            "mixed" => Some(Self::Mixed),
+            "stdout" => Some(Self::Stdout),
+            "stderr" => Some(Self::Stderr),
             _ => None,
         }
     }
 
     pub fn as_env_str(&self) -> &'static str {
         match self {
-            Self::Buffered => "buffered",
-            Self::Stream => "stream",
-            Self::None => "none",
-        }
-    }
-
-    /// Resolve the editable document a successful `Buffered` run opens, taking
-    /// stdout out of `output`. `title` is called only when a document opens.
-    pub fn take_document(
-        &self,
-        output: &mut ScriptOutput,
-        title: impl FnOnce() -> String,
-    ) -> Option<ScriptDocument> {
-        match self {
-            Self::Buffered => Some(ScriptDocument {
-                title: title(),
-                text: std::mem::take(&mut output.stdout),
-            }),
-            Self::Stream | Self::None => None,
+            Self::Mixed => "mixed",
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
         }
     }
 }
@@ -318,7 +292,7 @@ pub struct ScriptMetadata {
     pub sandbox: SandboxDefault,
     pub output: OutputMode,
     pub output_field: Option<String>,
-    pub output_ext: String,
+    pub output_ext: Option<String>,
     pub fields: Vec<FieldSpec>,
     pub sections: Vec<FormSection>,
     dependencies: Vec<String>,
@@ -598,87 +572,6 @@ pub struct InvocationContext {
     pub output: OutputMode,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptOutput {
-    pub stdout: String,
-    pub stderr: String,
-}
-
-/// A document resolved from a successful `Buffered` run, ready to open in an
-/// editable untitled tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptDocument {
-    pub title: String,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScriptRunError {
-    NotExecutable(PathBuf),
-    MissingSandboxTool,
-    InvalidWritableDir(PathBuf),
-    SpawnFailed(String),
-    Cancelled,
-    OutputTooLarge,
-    InvalidUtf8,
-    ContainsNul,
-    NonZeroExit { code: Option<i32>, stderr: String },
-}
-
-impl ScriptRunError {
-    pub fn heading(&self) -> &'static str {
-        match self {
-            Self::NotExecutable(_) => "Script is not executable",
-            Self::MissingSandboxTool => "Sandbox unavailable",
-            Self::InvalidWritableDir(_) => "Invalid writable folder",
-            Self::SpawnFailed(_) => "Could not run script",
-            Self::Cancelled => "Script cancelled",
-            Self::OutputTooLarge => "Script output too large",
-            Self::InvalidUtf8 | Self::ContainsNul => "Unsupported script output",
-            Self::NonZeroExit { .. } => "Script failed",
-        }
-    }
-
-    pub fn message(&self) -> String {
-        match self {
-            Self::NotExecutable(path) => format!(
-                "{} does not have execute permission.\n\nRun chmod +x on it first.",
-                path.display()
-            ),
-            Self::MissingSandboxTool => {
-                "bubblewrap (bwrap) was not found in PATH. Install it or choose No Sandbox."
-                    .to_string()
-            }
-            Self::InvalidWritableDir(path) => {
-                format!("{} is not an existing directory.", path.display())
-            }
-            Self::SpawnFailed(err) => err.clone(),
-            Self::Cancelled => "The script was cancelled.".to_string(),
-            Self::OutputTooLarge => {
-                "Script output exceeded the 16 MiB document limit and was stopped.".to_string()
-            }
-            Self::InvalidUtf8 => {
-                "Script output is not valid UTF-8. Based only opens UTF-8 plain text.".to_string()
-            }
-            Self::ContainsNul => {
-                "Script output contains a NUL byte (binary data) and cannot be opened.".to_string()
-            }
-            Self::NonZeroExit { code, stderr } => {
-                let status = match code {
-                    Some(c) => format!("The script exited with status {c}."),
-                    None => "The script was terminated by a signal.".to_string(),
-                };
-                let trimmed = stderr.trim();
-                if trimmed.is_empty() {
-                    status
-                } else {
-                    format!("{status}\n\n{trimmed}")
-                }
-            }
-        }
-    }
-}
-
 /// Cooperative cancellation handle for a running script.
 #[derive(Clone, Default)]
 pub struct CancelHandle {
@@ -706,29 +599,6 @@ pub fn default_script_name(path: &Path) -> String {
         .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "script".to_string())
-}
-
-/// Format the timestamped untitled document name for script output.
-pub fn format_output_filename(script_path: &Path, output_ext: &str, timestamp: &str) -> String {
-    let raw_stem = default_script_name(script_path);
-    let stem: String = raw_stem
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let stem = stem.trim_matches('-');
-    let stem = if stem.is_empty() { "script" } else { stem };
-    let ext = output_ext.trim_start_matches('.');
-    if ext.is_empty() {
-        format!("{stem}-{timestamp}")
-    } else {
-        format!("{stem}-{timestamp}.{ext}")
-    }
 }
 
 /// Whether stderr has any non-whitespace content.
@@ -923,9 +793,9 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             name: default_script_name(script_path),
             description: String::new(),
             sandbox: SandboxDefault::ReadOnly,
-            output: OutputMode::Buffered,
+            output: OutputMode::Mixed,
             output_field: None,
-            output_ext: "txt".to_string(),
+            output_ext: None,
             fields: Vec::new(),
             sections: Vec::new(),
             dependencies: Vec::new(),
@@ -1092,9 +962,9 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         }
     };
     let output = match header_keys.get("output").map(String::as_str) {
-        None => OutputMode::Buffered,
+        None => OutputMode::Mixed,
         Some(raw) => OutputMode::parse(raw).ok_or_else(|| {
-            format!("invalid output value `{raw}` (expected buffered, stream, or none)")
+            format!("invalid output value `{raw}` (expected mixed, stdout, or stderr)")
         })?,
     };
     let output_field = header_keys
@@ -1102,13 +972,13 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         .filter(|s| !s.is_empty())
         .cloned();
     let output_ext = match header_keys.get("output_ext") {
-        None => "txt".to_string(),
+        None => None,
         Some(ext) => {
             let ext = ext.trim_start_matches('.');
-            if ext.len() > 16 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            if ext.is_empty() || ext.len() > 16 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
                 return Err(format!("invalid output_ext `{ext}`"));
             }
-            ext.to_string()
+            Some(ext.to_string())
         }
     };
 
@@ -1276,7 +1146,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         for opt in &field.options {
             if OutputMode::parse(opt).is_none() {
                 return Err(format!(
-                    "`output_field` `{field_id}` has invalid option `{opt}` (expected buffered, stream, or none)"
+                    "`output_field` `{field_id}` has invalid option `{opt}` (expected mixed, stdout, or stderr)"
                 ));
             }
         }
@@ -1506,16 +1376,24 @@ pub fn build_command(
     args: &[String],
     env_vars: &[(String, String)],
     context: &InvocationContext,
-) -> Result<Command, ScriptRunError> {
+) -> Result<Command, String> {
     if !is_executable_file(script_path) {
-        return Err(ScriptRunError::NotExecutable(script_path.to_path_buf()));
+        return Err(format!(
+            "{} does not have execute permission.\n\nRun chmod +x on it first.",
+            script_path.display()
+        ));
     }
 
     let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
     let mut cmd = build_sandboxed_command(script_path.as_os_str(), &os_args, &context.sandbox)
         .map_err(|err| match err {
-            SandboxBuildError::MissingSandboxTool => ScriptRunError::MissingSandboxTool,
-            SandboxBuildError::InvalidWritableDir(dir) => ScriptRunError::InvalidWritableDir(dir),
+            SandboxBuildError::MissingSandboxTool => {
+                "bubblewrap (bwrap) was not found in PATH. Install it or choose No Sandbox."
+                    .to_string()
+            }
+            SandboxBuildError::InvalidWritableDir(dir) => {
+                format!("{} is not an existing directory.", dir.display())
+            }
         })?;
 
     if let Some(ref dir) = context.current_dir
@@ -1570,219 +1448,11 @@ pub fn run_streaming_script(
     let cmd = match build_command(script_path, args, env_vars, context) {
         Ok(cmd) => cmd,
         Err(err) => {
-            on_event(StreamEvent::Error(err.message()));
+            on_event(StreamEvent::Error(err));
             return;
         }
     };
     run_streaming_prepared(cmd, cancel, on_event);
-}
-
-/// Execute `script_path` synchronously (call from a background thread).
-/// Enforces the 16 MiB stdout limit, UTF-8/NUL validation, and cooperative cancellation.
-pub fn run_script(
-    script_path: &Path,
-    args: &[String],
-    env_vars: &[(String, String)],
-    context: &InvocationContext,
-    cancel: &CancelHandle,
-) -> Result<ScriptOutput, ScriptRunError> {
-    if cancel.is_cancelled() {
-        return Err(ScriptRunError::Cancelled);
-    }
-    let mut cmd = build_command(script_path, args, env_vars, context)?;
-    cmd.process_group(0);
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| ScriptRunError::SpawnFailed(err.to_string()))?;
-
-    let pid = child.id() as libc::pid_t;
-    let mut stdout = child.stdout.take().expect("stdout piped");
-    let mut stderr = child.stderr.take().expect("stderr piped");
-    let mut out = Capture::new(MAX_OPEN_BYTES as usize);
-    let mut err = Capture::new(MAX_STDERR_BYTES);
-    let collected = collect_output(pid, &mut stdout, &mut stderr, &mut out, &mut err, cancel);
-    if collected.is_err() || !out.closed || !err.closed {
-        kill_group(pid);
-        let _ = child.kill();
-    }
-    let status = child.wait();
-    collected?;
-    let status = status.map_err(run_io_error)?;
-
-    if cancel.is_cancelled() {
-        return Err(ScriptRunError::Cancelled);
-    }
-
-    let mut err_sanitizer = StreamSanitizer::new();
-    let mut stderr = err_sanitizer.push(&err.bytes);
-    stderr.push_str(&err_sanitizer.flush());
-    if err.truncated {
-        stderr.push_str("\n… (stderr truncated)");
-    }
-
-    if !status.success() {
-        return Err(ScriptRunError::NonZeroExit {
-            code: status.code(),
-            stderr,
-        });
-    }
-
-    // Non-buffered scripts discard stdout without opening an editable
-    // document, so its encoding does not matter; the 16 MiB capture cap above
-    // still applies.
-    if matches!(context.output, OutputMode::Stream | OutputMode::None) {
-        return Ok(ScriptOutput {
-            stdout: String::new(),
-            stderr,
-        });
-    }
-
-    if out.bytes.contains(&0) {
-        return Err(ScriptRunError::ContainsNul);
-    }
-
-    let raw_stdout = String::from_utf8(out.bytes).map_err(|_| ScriptRunError::InvalidUtf8)?;
-    let stdout = if raw_stdout.contains('\x1b') {
-        let mut out_sanitizer = StreamSanitizer::new();
-        let mut clean = out_sanitizer.push(raw_stdout.as_bytes());
-        clean.push_str(&out_sanitizer.flush());
-        clean
-    } else {
-        raw_stdout
-    };
-    Ok(ScriptOutput { stdout, stderr })
-}
-
-fn run_io_error(err: io::Error) -> ScriptRunError {
-    ScriptRunError::SpawnFailed(err.to_string())
-}
-
-fn collect_output(
-    pid: libc::pid_t,
-    stdout: &mut (impl Read + AsRawFd),
-    stderr: &mut (impl Read + AsRawFd),
-    out: &mut Capture,
-    err: &mut Capture,
-    cancel: &CancelHandle,
-) -> Result<(), ScriptRunError> {
-    let stdout_fd = stdout.as_raw_fd();
-    let stderr_fd = stderr.as_raw_fd();
-    for fd in [stdout_fd, stderr_fd] {
-        // SAFETY: the descriptors are owned by the live pipe objects above.
-        if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
-            return Err(run_io_error(io::Error::last_os_error()));
-        }
-    }
-    let mut drain_deadline = None;
-    let mut term_sent_at: Option<std::time::Instant> = None;
-    loop {
-        if cancel.is_cancelled() {
-            match term_sent_at {
-                None => {
-                    terminate_group(pid);
-                    term_sent_at = Some(std::time::Instant::now());
-                }
-                Some(sent_at) => {
-                    if child_exited(pid).unwrap_or(true)
-                        || sent_at.elapsed() >= Duration::from_millis(500)
-                    {
-                        return Err(ScriptRunError::Cancelled);
-                    }
-                }
-            }
-            if child_exited(pid).unwrap_or(true) {
-                return Err(ScriptRunError::Cancelled);
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        let read_stdout = out.drain(stdout).map_err(run_io_error)?;
-        if out.truncated {
-            return Err(ScriptRunError::OutputTooLarge);
-        }
-        let read_stderr = err.drain(stderr).map_err(run_io_error)?;
-        if drain_deadline.is_none() && child_exited(pid).map_err(run_io_error)? {
-            if out.closed && err.closed {
-                return Ok(());
-            }
-            // Do not let a background descendant keep the run alive. Give
-            // buffered output a final bounded drain even if a pipe stays open.
-            kill_group(pid);
-            drain_deadline = Some(std::time::Instant::now() + Duration::from_millis(250));
-        }
-        if let Some(deadline) = drain_deadline
-            && ((out.closed && err.closed) || std::time::Instant::now() >= deadline)
-        {
-            return Ok(());
-        }
-        if !read_stdout && !read_stderr {
-            let mut fds = [
-                libc::pollfd {
-                    fd: if out.closed { -1 } else { stdout_fd },
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: if err.closed { -1 } else { stderr_fd },
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-            ];
-            // SAFETY: poll receives a writable array of two descriptors tied
-            // to the live pipes. The timeout also bounds cancellation latency.
-            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 20) } == -1 {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(run_io_error(error));
-                }
-            }
-        }
-    }
-}
-
-struct Capture {
-    bytes: Vec<u8>,
-    limit: usize,
-    truncated: bool,
-    closed: bool,
-}
-
-impl Capture {
-    fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            limit,
-            truncated: false,
-            closed: false,
-        }
-    }
-
-    fn drain(&mut self, reader: &mut impl Read) -> io::Result<bool> {
-        let mut progress = false;
-        let mut chunk = [0u8; 8192];
-        if !self.closed {
-            // Keep stdout, stderr, child status, and cancellation all moving
-            // even when one stream produces data continuously.
-            for _ in 0..32 {
-                match reader.read(&mut chunk) {
-                    Ok(0) => {
-                        self.closed = true;
-                        break;
-                    }
-                    Ok(n) => {
-                        progress = true;
-                        let keep = n.min(self.limit - self.bytes.len());
-                        self.bytes.extend_from_slice(&chunk[..keep]);
-                        self.truncated |= keep < n;
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-        Ok(progress)
-    }
 }
 
 #[cfg(test)]
@@ -1888,7 +1558,7 @@ print("ok")
         assert_eq!(meta.name, "Sample Tool");
         assert_eq!(meta.description, "Demonstrates all field types");
         assert_eq!(meta.sandbox, SandboxDefault::WritableDir);
-        assert_eq!(meta.output_ext, "md");
+        assert_eq!(meta.output_ext.as_deref(), Some("md"));
         assert_eq!(meta.fields.len(), 10);
         assert_eq!(meta.fields[4].options, vec!["markdown", "json", "plain"]);
         assert_eq!(meta.fields[5].field_type, FieldType::Slider);
@@ -1916,8 +1586,8 @@ print("ok")
         let meta = parse_metadata("#!/bin/sh\necho hi\n", Path::new("/tmp/hello.sh")).unwrap();
         assert_eq!(meta.name, "hello");
         assert_eq!(meta.sandbox, SandboxDefault::ReadOnly);
-        assert_eq!(meta.output, OutputMode::Buffered);
-        assert_eq!(meta.output_ext, "txt");
+        assert_eq!(meta.output, OutputMode::Mixed);
+        assert_eq!(meta.output_ext, None);
         assert!(meta.fields.is_empty());
     }
 
@@ -2002,7 +1672,7 @@ print("ok")
             current_file: Some(PathBuf::from("/work/doc.md")),
             current_dir: Some(PathBuf::from("/work")),
             sandbox: SandboxMode::ReadOnly,
-            output: OutputMode::Buffered,
+            output: OutputMode::Mixed,
         };
         let (args, env_vars) = build_invocation(&meta, &values, &ctx);
         assert_eq!(
@@ -2024,18 +1694,54 @@ print("ok")
         assert!(env_vars.contains(&("BASED_INPUT_VERBOSE".into(), "1".into())));
         assert!(env_vars.contains(&("BASED_CURRENT_FILE".into(), "/work/doc.md".into())));
         assert!(env_vars.contains(&("BASED_SANDBOX".into(), "read-only".into())));
-        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "buffered".into())));
+        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "mixed".into())));
 
-        let stream_ctx = InvocationContext {
-            output: OutputMode::Stream,
+        let stdout_ctx = InvocationContext {
+            output: OutputMode::Stdout,
             ..ctx.clone()
         };
-        let (_, env_vars) = build_invocation(&meta, &values, &stream_ctx);
-        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "stream".into())));
+        let (_, env_vars) = build_invocation(&meta, &values, &stdout_ctx);
+        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "stdout".into())));
+    }
+
+    type StreamCapture = (
+        String,
+        String,
+        Option<(Option<i32>, Option<i32>, bool)>,
+        Option<String>,
+    );
+
+    fn collect_stream(
+        script: &Path,
+        args: &[String],
+        env: &[(String, String)],
+        ctx: &InvocationContext,
+        cancel: &CancelHandle,
+    ) -> StreamCapture {
+        let mut out_text = String::new();
+        let mut err_text = String::new();
+        let mut exited = None;
+        let mut error = None;
+        run_streaming_script(script, args, env, ctx, cancel, |ev| match ev {
+            StreamEvent::Chunk { text, is_stderr } => {
+                if is_stderr {
+                    err_text.push_str(&text);
+                } else {
+                    out_text.push_str(&text);
+                }
+            }
+            StreamEvent::Exited {
+                code,
+                signal,
+                stopped,
+            } => exited = Some((code, signal, stopped)),
+            StreamEvent::Error(e) => error = Some(e),
+        });
+        (out_text, err_text, exited, error)
     }
 
     #[test]
-    fn runs_script_captures_stdout_stderr_and_enforces_limits() {
+    fn runs_streaming_script_captures_stdout_stderr_and_sandbox() {
         let dir = temp_dir("exec");
         let ok_script = dir.join("ok.sh");
         write_exec(
@@ -2046,49 +1752,28 @@ print("ok")
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Buffered,
+            output: OutputMode::Mixed,
         };
-        let res = run_script(
+        let (out, err, exited, run_err) = collect_stream(
             &ok_script,
             &["world".into()],
             &[],
             &ctx,
             &CancelHandle::new(),
-        )
-        .unwrap();
-        assert_eq!(res.stdout, "hello world\n");
-        assert_eq!(res.stderr, "status line\n");
-        assert!(has_stderr_content(&res.stderr));
+        );
+        assert!(run_err.is_none());
+        assert_eq!(out, "hello world\n");
+        assert_eq!(err, "status line\n");
+        assert_eq!(exited, Some((Some(0), None, false)));
+        assert!(has_stderr_content(&err));
 
-        // Non-zero exit returns stderr.
+        // Non-zero exit returns status and stderr.
         let fail_script = dir.join("fail.sh");
         write_exec(&fail_script, "#!/bin/sh\necho 'bad input' >&2\nexit 2\n");
-        let err = run_script(&fail_script, &[], &[], &ctx, &CancelHandle::new()).unwrap_err();
-        assert_eq!(
-            err,
-            ScriptRunError::NonZeroExit {
-                code: Some(2),
-                stderr: "bad input\n".into()
-            }
-        );
-
-        // NUL byte is refused.
-        let nul_script = dir.join("nul.sh");
-        write_exec(&nul_script, "#!/bin/sh\nprintf 'a\\0b'\n");
-        assert_eq!(
-            run_script(&nul_script, &[], &[], &ctx, &CancelHandle::new()).unwrap_err(),
-            ScriptRunError::ContainsNul
-        );
-
-        let large_script = dir.join("large.sh");
-        write_exec(
-            &large_script,
-            &format!("#!/bin/sh\nhead -c {} /dev/zero\n", MAX_OPEN_BYTES + 1),
-        );
-        assert_eq!(
-            run_script(&large_script, &[], &[], &ctx, &CancelHandle::new()).unwrap_err(),
-            ScriptRunError::OutputTooLarge
-        );
+        let (_, err, exited, _) =
+            collect_stream(&fail_script, &[], &[], &ctx, &CancelHandle::new());
+        assert_eq!(exited, Some((Some(2), None, false)));
+        assert_eq!(err, "bad input\n");
 
         // Sandbox read-only test when bwrap is available.
         if bwrap_available() {
@@ -2102,19 +1787,22 @@ print("ok")
                 current_file: None,
                 current_dir: Some(dir.clone()),
                 sandbox: SandboxMode::ReadOnly,
-                output: OutputMode::Buffered,
+                output: OutputMode::Mixed,
             };
-            let err = run_script(&write_script, &[], &[], &ro_ctx, &CancelHandle::new());
-            assert!(err.is_err(), "read-only sandbox must block writes");
+            let (_, _, exited, _) =
+                collect_stream(&write_script, &[], &[], &ro_ctx, &CancelHandle::new());
+            assert_ne!(exited, Some((Some(0), None, false)));
             assert!(!target.exists());
 
             let rw_ctx = InvocationContext {
                 current_file: None,
                 current_dir: Some(dir.clone()),
                 sandbox: SandboxMode::WritableDir(dir.clone()),
-                output: OutputMode::Buffered,
+                output: OutputMode::Mixed,
             };
-            run_script(&write_script, &[], &[], &rw_ctx, &CancelHandle::new()).unwrap();
+            let (_, _, exited, _) =
+                collect_stream(&write_script, &[], &[], &rw_ctx, &CancelHandle::new());
+            assert_eq!(exited, Some((Some(0), None, false)));
             assert!(target.exists());
         }
 
@@ -2136,88 +1824,31 @@ print("ok")
 
     #[test]
     fn output_mode_header_parsing() {
-        let none = "# --- based-script ---\n# output = none\n# --- end-based-script ---\n";
+        let stderr = "# --- based-script ---\n# output = stderr\n# --- end-based-script ---\n";
         assert_eq!(
-            parse_metadata(none, Path::new("cmd.sh")).unwrap().output,
-            OutputMode::None
+            parse_metadata(stderr, Path::new("cmd.sh")).unwrap().output,
+            OutputMode::Stderr
         );
-        let buffered = "# --- based-script ---\n# output = buffered\n# --- end-based-script ---\n";
+        assert_eq!(OutputMode::Stderr.as_env_str(), "stderr");
+        let stdout = "# --- based-script ---\n# output = stdout\n# --- end-based-script ---\n";
         assert_eq!(
-            parse_metadata(buffered, Path::new("doc.sh"))
-                .unwrap()
-                .output,
-            OutputMode::Buffered
+            parse_metadata(stdout, Path::new("doc.sh")).unwrap().output,
+            OutputMode::Stdout
         );
-        assert_eq!(OutputMode::Buffered.as_env_str(), "buffered");
-        let stream = "# --- based-script ---\n# output = stream\n# --- end-based-script ---\n";
+        assert_eq!(OutputMode::Stdout.as_env_str(), "stdout");
+        let mixed = "# --- based-script ---\n# output = mixed\n# --- end-based-script ---\n";
         assert_eq!(
-            parse_metadata(stream, Path::new("tail.sh")).unwrap().output,
-            OutputMode::Stream
+            parse_metadata(mixed, Path::new("tail.sh")).unwrap().output,
+            OutputMode::Mixed
         );
-        assert_eq!(OutputMode::Stream.as_env_str(), "stream");
+        assert_eq!(OutputMode::Mixed.as_env_str(), "mixed");
         let invalid = "# --- based-script ---\n# output = sideways\n# --- end-based-script ---\n";
         let err = parse_metadata(invalid, Path::new("bad.sh")).unwrap_err();
         assert!(err.contains("invalid output value `sideways`"), "{err}");
-        assert!(err.contains("buffered, stream, or none"), "{err}");
-    }
-
-    #[test]
-    fn take_document_resolves_each_output_mode() {
-        let title = || "out-2026-01-01-000000.txt".to_string();
-
-        // Buffered mode takes stdout (even when empty) and leaves stderr.
-        let mut output = ScriptOutput {
-            stdout: "body\n".into(),
-            stderr: "note\n".into(),
-        };
-        let document = OutputMode::Buffered
-            .take_document(&mut output, title)
-            .unwrap();
-        assert_eq!(document.text, "body\n");
-        assert_eq!(output.stdout, "");
-        assert_eq!(output.stderr, "note\n");
-
-        // Stream and None never open a buffered document.
-        let mut output = ScriptOutput {
-            stdout: String::new(),
-            stderr: "note\n".into(),
-        };
-        assert!(
-            OutputMode::Stream
-                .take_document(&mut output, title)
-                .is_none()
-        );
-        assert!(OutputMode::None.take_document(&mut output, title).is_none());
-        assert_eq!(output.stderr, "note\n");
+        assert!(err.contains("mixed, stdout, or stderr"), "{err}");
 
         assert!(has_stderr_content(" \n x\n"));
         assert!(!has_stderr_content(" \n\t\n"));
-    }
-
-    #[test]
-    fn runner_discards_stdout_for_output_none_scripts() {
-        let dir = temp_dir("output-none");
-        let script = dir.join("test.sh");
-        write_exec(
-            &script,
-            "#!/bin/sh\nprintf 'bin\\000ary\\377'\nprintf 'note\\n' >&2\n",
-        );
-        let mut ctx = InvocationContext {
-            current_file: None,
-            current_dir: Some(dir.clone()),
-            sandbox: SandboxMode::None,
-            output: OutputMode::None,
-        };
-        let result = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
-        assert_eq!(result.stdout, "");
-        assert_eq!(result.stderr, "note\n");
-
-        ctx.output = OutputMode::Buffered;
-        assert_eq!(
-            run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap_err(),
-            ScriptRunError::ContainsNul
-        );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2262,30 +1893,32 @@ print("ok")
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Buffered,
+            output: OutputMode::Mixed,
         };
         write_exec(&script, "#!/bin/sh\nsleep 5 &\nprintf 'complete\\n'\n");
         let start = std::time::Instant::now();
-        let result = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
-        assert_eq!(result.stdout, "complete\n");
-        assert!(start.elapsed() < Duration::from_secs(3));
+        let (out, _, exited, _) = collect_stream(&script, &[], &[], &ctx, &CancelHandle::new());
+        assert_eq!(out, "complete\n");
+        assert_eq!(exited, Some((Some(0), None, false)));
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
 
         write_exec(&script, "#!/bin/sh\nsleep 5 &\ntouch started\nwait\n");
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
-        let worker = thread::spawn(move || run_script(&script, &[], &[], &ctx, &worker_cancel));
+        let worker = thread::spawn(move || collect_stream(&script, &[], &[], &ctx, &worker_cancel));
         let start = std::time::Instant::now();
         while !dir.join("started").exists() {
-            assert!(start.elapsed() < Duration::from_secs(3));
-            thread::sleep(Duration::from_millis(5));
+            assert!(start.elapsed() < std::time::Duration::from_secs(3));
+            thread::sleep(std::time::Duration::from_millis(5));
         }
         let start = std::time::Instant::now();
         cancel.cancel();
-        assert_eq!(
-            worker.join().unwrap().unwrap_err(),
-            ScriptRunError::Cancelled
+        let (_, _, exited, _) = worker.join().unwrap();
+        assert!(
+            matches!(exited, Some((_, _, true))),
+            "expected stopped=true, got {exited:?}"
         );
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2552,13 +2185,13 @@ print("ok")
     }
 
     #[test]
-    fn parses_stream_output_mode_and_streams_script_output() {
+    fn parses_mixed_output_mode_and_streams_script_output() {
         let dir = temp_dir("stream-script");
         let script = dir.join("stream.sh");
         let source = r#"#!/bin/sh
 # --- based-script ---
 # name = Stream Demo
-# output = stream
+# output = mixed
 # --- end-based-script ---
 printf '\033[32mhello\033[0m %s\n' "$BASED_OUTPUT"
 printf 'warn-line\n' >&2
@@ -2566,8 +2199,8 @@ printf 'warn-line\n' >&2
         write_exec(&script, source);
 
         let meta = parse_metadata(source, &script).unwrap();
-        assert_eq!(meta.output, OutputMode::Stream);
-        assert_eq!(meta.output.as_env_str(), "stream");
+        assert_eq!(meta.output, OutputMode::Mixed);
+        assert_eq!(meta.output.as_env_str(), "mixed");
 
         let ctx = InvocationContext {
             current_file: None,
@@ -2576,27 +2209,10 @@ printf 'warn-line\n' >&2
             output: meta.output,
         };
         let (args, env) = build_invocation(&meta, &[], &ctx);
-        let cancel = CancelHandle::new();
-        let mut out_text = String::new();
-        let mut err_text = String::new();
-        let mut exited = None;
-        run_streaming_script(&script, &args, &env, &ctx, &cancel, |ev| match ev {
-            StreamEvent::Chunk { text, is_stderr } => {
-                if is_stderr {
-                    err_text.push_str(&text);
-                } else {
-                    out_text.push_str(&text);
-                }
-            }
-            StreamEvent::Exited {
-                code,
-                signal,
-                stopped,
-            } => exited = Some((code, signal, stopped)),
-            StreamEvent::Error(e) => panic!("unexpected error: {e}"),
-        });
-
-        assert_eq!(out_text, "hello stream\n");
+        let (out_text, err_text, exited, run_err) =
+            collect_stream(&script, &args, &env, &ctx, &CancelHandle::new());
+        assert!(run_err.is_none());
+        assert_eq!(out_text, "hello mixed\n");
         assert_eq!(err_text, "warn-line\n");
         assert_eq!(exited, Some((Some(0), None, false)));
 
@@ -2604,7 +2220,7 @@ printf 'warn-line\n' >&2
     }
 
     #[test]
-    fn cancels_buffered_script_with_sigterm_grace() {
+    fn cancels_script_with_sigterm_grace() {
         let dir = temp_dir("sigterm-grace");
         let ready = dir.join("ready");
         let trapped = dir.join("trapped");
@@ -2622,25 +2238,28 @@ printf 'warn-line\n' >&2
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Buffered,
+            output: OutputMode::Mixed,
         };
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
         let worker_script = script.clone();
         let handle =
-            thread::spawn(move || run_script(&worker_script, &[], &[], &ctx, &worker_cancel));
+            thread::spawn(move || collect_stream(&worker_script, &[], &[], &ctx, &worker_cancel));
 
         let start = std::time::Instant::now();
         while !ready.exists() {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < std::time::Duration::from_secs(5),
                 "timed out waiting for script to start"
             );
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(std::time::Duration::from_millis(10));
         }
         cancel.cancel();
-        let result = handle.join().unwrap();
-        assert_eq!(result, Err(ScriptRunError::Cancelled));
+        let (_, _, exited, _) = handle.join().unwrap();
+        assert!(
+            matches!(exited, Some((_, _, true))),
+            "expected stopped=true, got {exited:?}"
+        );
         assert!(
             trapped.exists(),
             "script should receive SIGTERM before SIGKILL on cancel"
@@ -2654,21 +2273,21 @@ printf 'warn-line\n' >&2
         let bundled = bundled_script(OsStr::new("shell-command.sh")).unwrap();
         let source = std::str::from_utf8(bundled.bytes).unwrap();
         let meta = parse_metadata(source, Path::new("shell-command.sh")).unwrap();
-        assert_eq!(meta.output, OutputMode::Stream);
+        assert_eq!(meta.output, OutputMode::Mixed);
         assert_eq!(meta.output_field.as_deref(), Some("output"));
         assert!(meta.fields[0].monospace);
         assert!(!meta.fields[1].monospace);
 
         assert_eq!(
-            meta.effective_output(&[("output".into(), FieldValue::Text("none".into()))]),
-            OutputMode::None
+            meta.effective_output(&[("output".into(), FieldValue::Text("stderr".into()))]),
+            OutputMode::Stderr
         );
         assert_eq!(
-            meta.effective_output(&[("output".into(), FieldValue::Text("buffered".into()))]),
-            OutputMode::Buffered
+            meta.effective_output(&[("output".into(), FieldValue::Text("stdout".into()))]),
+            OutputMode::Stdout
         );
         // Falls back to header `output` when field is absent.
-        assert_eq!(meta.effective_output(&[]), OutputMode::Stream);
+        assert_eq!(meta.effective_output(&[]), OutputMode::Mixed);
 
         // Rejects unknown output_field, non-choice output_field, and invalid option values.
         let bad_missing =
@@ -2678,32 +2297,11 @@ printf 'warn-line\n' >&2
         let bad_type = "# --- based-script ---\n# output_field = mode\n# [field.mode]\n# type = text\n# --- end-based-script ---\n";
         assert!(parse_metadata(bad_type, Path::new("a.sh")).is_err());
 
-        let bad_opt = "# --- based-script ---\n# output_field = mode\n# [field.mode]\n# type = choice\n# options = stream | bogus\n# --- end-based-script ---\n";
+        let bad_opt = "# --- based-script ---\n# output_field = mode\n# [field.mode]\n# type = choice\n# options = mixed | bogus\n# --- end-based-script ---\n";
         assert!(parse_metadata(bad_opt, Path::new("a.sh")).is_err());
 
         // Rejects monospace on non-text/multiline fields.
         let bad_mono = "# --- based-script ---\n# [field.n]\n# type = int\n# monospace = true\n# --- end-based-script ---\n";
         assert!(parse_metadata(bad_mono, Path::new("a.sh")).is_err());
-    }
-
-    #[test]
-    fn strips_ansi_escapes_from_buffered_stdout_and_stderr() {
-        let dir = temp_dir("buffered-ansi");
-        let script = dir.join("color.sh");
-        write_exec(
-            &script,
-            "#!/bin/sh\nprintf '\\033[32m[21:23:45] stdout #01:\\033[0m heartbeat ok\\t!\\n'\nprintf '\\033[31mwarning\\033[0m: plain text\\n' >&2\n",
-        );
-        let ctx = InvocationContext {
-            current_file: None,
-            current_dir: Some(dir.clone()),
-            sandbox: SandboxMode::None,
-            output: OutputMode::Buffered,
-        };
-        let output = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
-        assert_eq!(output.stdout, "[21:23:45] stdout #01: heartbeat ok\t!\n");
-        assert_eq!(output.stderr, "warning: plain text\n");
-
-        fs::remove_dir_all(dir).unwrap();
     }
 }

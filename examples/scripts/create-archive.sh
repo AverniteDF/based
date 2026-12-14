@@ -3,6 +3,7 @@
 # name = Create Archive
 # description = Create an archive from selected files or folders
 # sandbox = writable-dir
+# output = stdout
 # output_ext = md
 #
 # [field.paths]

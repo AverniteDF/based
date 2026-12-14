@@ -9,39 +9,39 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Opt-in `output = stream` mode, `output_field` (per-run/per-preset output mode
-  selection via a `choice` field), and `monospace = true` (`text`/`multiline`
-  fields) for **Run Script** metadata headers:
-  - `output = stream` streams merged `stdout` and `stderr` live into a strictly
-    read-only process output tab (with bold `stderr`, ANSI stripping, smart
-    tail-following auto-scroll, 16 MiB head-trimming, dimmed trailing
-    `--- Exited (N) ---` / `--- Stopped ---` status line, inline **Clear** /
-    **Rerun** / **Stop** status-bar controls, tab reuse for named presets,
-    status-bar stop support, and **Markdown Preview** once finished).
-  - `output = none` runs quietly in the background, discarding `stdout` and
-    buffering `stderr` silently (up to 16 MiB); if `stderr` receives content
-    (or the script exits non-zero), a toast offers **Show Output** to open a
-    live or finished strictly read-only `stderr` output tab, and a transient
-    **View stderr** row stays available in the status-bar **Run Script**
-    popover (tinting the gear icon and spinner yellow until opened or
-    dismissed).
+- Unified streaming **Run Script** execution with three `output` modes —
+  `mixed` (default), `stdout`, and `stderr` — plus `output_field` (per-run /
+  per-preset output mode selection via a `choice` field) and `monospace = true`
+  (`text`/`multiline` fields):
+  - `output = mixed` (default) streams merged `stdout` and bold `stderr` live
+    into a strictly read-only process output tab (with ANSI stripping,
+    UTF-8/NUL sanitization, smart tail-following auto-scroll, 16 MiB
+    head-trimming, dimmed trailing `--- Exited (N) ---` / `--- Stopped ---`
+    status line, inline **Clear** / **Rerun** / **Stop** status-bar controls,
+    tab reuse for named presets, status-bar stop support, **Save As** with
+    optional `output_ext`, and **Markdown Preview** once finished).
+  - `output = stdout` streams `stdout` live into a strictly read-only process
+    output tab (omitting `--- Exited (0) ---` so the tab stays pure `stdout`)
+    while buffering `stderr` live and surfacing it via a **Show Output** toast
+    and a transient **View stderr** row in the status-bar **Run Script**
+    popover (tinting the gear icon/spinner yellow until opened or dismissed).
+  - `output = stderr` runs quietly in the background, discarding `stdout` and
+    surfacing `stderr` live via the same **Show Output** toast and **View
+    stderr** popover row (completing silently on a clean exit with no
+    `stderr`).
   - Graceful `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts,
     and an updated bundled `shell-command.sh` (renamed from `run-command.sh`)
-    with a monospace command box, optional working directory, and **Stream** /
-    **Buffered** / **None** output selection.
+    with a monospace command box, optional working directory, and **Mixed** /
+    **Stdout** / **Stderr** output selection.
 
 ### Changed
 
-- Simplified **Run Script**'s `output` header enum to three modes — `buffered`
-  (default, replacing `document`), `stream`, and `none` (replacing
-  `none-unless-stderr` via the lazy `stderr` toast) — and retired the separate
-  **Commands** tab in favor of **Run Script** + `shell-command.sh`.
-- `output = buffered` scripts that exit cleanly with non-empty `stderr` now
-  surface `stderr` the same way as `output = none` — via a warning toast with
-  **Show Output** and a transient **View stderr** row in the status-bar **Run
-  Script** popover opening a read-only output tab — instead of flashing only
-  the first line in a fleeting info toast; bundled scripts stay silent on
-  `stderr` during clean runs under Based.
+- Unified **Run Script** onto the single streaming runner with `output = mixed`
+  (default), `stdout`, and `stderr` (removing the separate buffered batch
+  runner and the **Commands** tab in favor of **Run Script** +
+  `shell-command.sh`), and updated the bundled `prompt-packer.py`,
+  `coding-project-report.py`, and `create-archive.sh` to use `output = stdout`
+  and stay silent on `stderr` during clean runs under Based.
 - The status-bar **EOL Conversion** popover now omits no-op conversion choices,
   and the line-ending field is dimmed and disabled for read-only documents or
   documents with no line breaks.

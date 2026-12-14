@@ -3,6 +3,7 @@
 # name = LLM Prompt Packer
 # description = Pack files and project folders into a single Markdown prompt.
 # sandbox = read-only
+# output = stdout
 # output_ext = md
 #
 # [field.paths]

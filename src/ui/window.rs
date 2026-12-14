@@ -45,19 +45,16 @@ mod theme_keys;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
 use gtk::{gio, glib};
 
-use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
 use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
-use crate::core::scripts::{ScriptDocument, ScriptOutput};
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
 use crate::ui::app_dialog::baselines_tab::{CurrentDocument, LinkTarget};
@@ -184,7 +181,6 @@ pub struct AppWindow {
     scratchpad_root: PathBuf,
     trash_store: TrashStore,
     recent: RecentDocuments,
-    running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     open_pinned_popover: RefCell<Option<OpenPinnedPopover>>,
     running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
@@ -194,12 +190,8 @@ pub struct AppWindow {
     last_toast: RefCell<Option<adw::Toast>>,
 }
 
-struct PinnedScriptRun {
-    cancel: crate::core::scripts::CancelHandle,
-    cancelling_since: Option<Instant>,
-}
-
 struct PinnedRowWidgets {
+    #[cfg(test)]
     row_btn: gtk::Button,
     status: gtk::Stack,
 }
@@ -250,12 +242,6 @@ fn pinned_script_status(script_name: &str) -> gtk::Stack {
     running.append(&running_label);
     running.append(&cancel_icon);
     status.add_named(&running, Some("running"));
-
-    let cancelling = gtk::Label::new(Some("Cancelling…"));
-    cancelling.set_xalign(0.0);
-    cancelling.add_css_class("caption");
-    cancelling.add_css_class("warning");
-    status.add_named(&cancelling, Some("cancelling"));
     status
 }
 
@@ -532,7 +518,6 @@ impl AppWindow {
             store,
             trash_store,
             recent,
-            running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             open_pinned_popover: RefCell::new(None),
             running_bg_scripts: RefCell::new(Vec::new()),
@@ -1965,7 +1950,6 @@ impl AppWindow {
         let sidebar_root = self.explorer.root_folder();
         let weak_docs = Rc::downgrade(self);
         let weak_script = Rc::downgrade(self);
-        let weak_out = Rc::downgrade(self);
         let weak_stream = Rc::downgrade(self);
         let weak_pins = Rc::downgrade(self);
         crate::ui::run_script_dialog::present(
@@ -1981,13 +1965,6 @@ impl AppWindow {
             move |path| {
                 if let Some(this) = weak_script.upgrade() {
                     this.open_path_in_tab(path, false);
-                }
-            },
-            move |meta, document, output| {
-                if let Some(this) = weak_out.upgrade()
-                    && let Some(document) = document
-                {
-                    this.open_script_output_tab(meta, document, output);
                 }
             },
             move |launch| {
@@ -2016,8 +1993,7 @@ impl AppWindow {
     }
 
     pub(super) fn refresh_pinned_scripts(&self) {
-        let running =
-            !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
+        let running = self.any_streaming_script_running();
         let has_pending_stderr = self.has_pending_stderr();
         let visible = running || has_pending_stderr || !self.pinned_script_presets().is_empty();
         for tab in self.tabs.borrow().iter() {
@@ -2029,8 +2005,7 @@ impl AppWindow {
     }
 
     fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
-        let running =
-            !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
+        let running = self.any_streaming_script_running();
         let has_pending_stderr = self.has_pending_stderr();
         let visible = running || has_pending_stderr || !self.pinned_script_presets().is_empty();
         tab.status.set_pinned_scripts_visible(visible);
@@ -2040,18 +2015,6 @@ impl AppWindow {
 
     fn collect_pinned_popover_scripts(&self) -> Vec<(PathBuf, String)> {
         let mut script_entries = self.pinned_script_presets();
-        let mut running_buffered: Vec<(PathBuf, String)> = self
-            .running_pinned_scripts
-            .borrow()
-            .keys()
-            .cloned()
-            .collect();
-        running_buffered.sort();
-        for running_key in running_buffered {
-            if !script_entries.contains(&running_key) {
-                script_entries.push(running_key);
-            }
-        }
         for running_key in self.running_streaming_script_presets() {
             let canon = crate::core::script_state::canonical_script_key(&running_key.0);
             if !script_entries.iter().any(|(p, name)| {
@@ -2065,12 +2028,10 @@ impl AppWindow {
     }
 
     fn live_pinned_row_state(&self, key: &(PathBuf, String)) -> &'static str {
-        let runs = self.running_pinned_scripts.borrow();
-        match runs.get(key) {
-            Some(run) if run.cancelling_since.is_some() => "cancelling",
-            Some(_) => "running",
-            None if self.is_streaming_script_preset_running(&key.0, &key.1) => "running",
-            None => "idle",
+        if self.is_streaming_script_preset_running(&key.0, &key.1) {
+            "running"
+        } else {
+            "idle"
         }
     }
 
@@ -2115,7 +2076,7 @@ impl AppWindow {
     }
 
     fn sync_pinned_row(&self, key: &(PathBuf, String)) {
-        let updated = {
+        {
             let rows = self.pinned_popover_rows.borrow();
             let Some(row) = rows.get(key) else {
                 return;
@@ -2123,51 +2084,12 @@ impl AppWindow {
             let state = self.live_pinned_row_state(key);
             // Keep a row that was already showing "Running…" visually frozen while
             // the popover stays open so it cannot silently flip into a launch row
-            // right before the user clicks to stop it. Explicit cancellation
-            // ("cancelling" -> "idle") still transitions normally.
-            if state == "idle" && row.status.visible_child_name().as_deref() == Some("running") {
-                false
-            } else {
+            // right before the user clicks to stop it.
+            if !(state == "idle" && row.status.visible_child_name().as_deref() == Some("running")) {
                 row.status.set_visible_child_name(state);
-                let cancelling = state == "cancelling";
-                if cancelling {
-                    row.row_btn.add_css_class("based-script-cancelling");
-                } else {
-                    row.row_btn.remove_css_class("based-script-cancelling");
-                }
-                row.row_btn.set_sensitive(!cancelling);
-                true
-            }
-        };
-        let _ = updated;
-        self.sync_open_pinned_popover_refresh();
-    }
-
-    fn finish_pinned_script(self: &Rc<Self>, key: &(PathBuf, String), preview: bool) {
-        // The worker has already finished. Only hold the visual state for
-        // inspection when explicitly previewing it.
-        if preview
-            && let Some(since) = self
-                .running_pinned_scripts
-                .borrow()
-                .get(key)
-                .and_then(|run| run.cancelling_since)
-        {
-            let remaining = Duration::from_secs(2).saturating_sub(since.elapsed());
-            if !remaining.is_zero() {
-                let weak = Rc::downgrade(self);
-                let key = key.clone();
-                glib::timeout_add_local_once(remaining, move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.finish_pinned_script(&key, false);
-                    }
-                });
-                return;
             }
         }
-        self.running_pinned_scripts.borrow_mut().remove(key);
-        self.sync_pinned_row(key);
-        self.refresh_pinned_scripts();
+        self.sync_open_pinned_popover_refresh();
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
@@ -2191,8 +2113,7 @@ impl AppWindow {
             let running = if let Some(this) = weak.upgrade() {
                 this.pinned_popover_rows.borrow_mut().clear();
                 this.open_pinned_popover.borrow_mut().take();
-                !this.running_pinned_scripts.borrow().is_empty()
-                    || this.any_streaming_script_running()
+                this.any_streaming_script_running()
             } else {
                 false
             };
@@ -2331,23 +2252,6 @@ impl AppWindow {
                         .and_then(|s| s.visible_child_name())
                         .as_deref()
                         == Some("running");
-                    let key = (path.clone(), preset.clone());
-                    let cancelled = {
-                        let mut runs = this.running_pinned_scripts.borrow_mut();
-                        if let Some(run) = runs.get_mut(&key) {
-                            if run.cancelling_since.is_none() {
-                                run.cancelling_since = Some(Instant::now());
-                                run.cancel.cancel();
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if cancelled {
-                        this.sync_pinned_row(&key);
-                        return;
-                    }
                     if this.stop_streaming_script_preset(&path, &preset) {
                         if let Some(pop) = pop_weak.upgrade() {
                             pop.popdown();
@@ -2369,12 +2273,7 @@ impl AppWindow {
                     let current_file = this.active_tab().doc.borrow().path().map(Path::to_path_buf);
                     let sidebar_root = this.explorer.root_folder();
                     let weak_toast = Rc::downgrade(&this);
-                    let weak_start = Rc::downgrade(&this);
-                    let weak_finish = Rc::downgrade(&this);
-                    let weak_out = Rc::downgrade(&this);
                     let weak_stream = Rc::downgrade(&this);
-                    let key_start = key.clone();
-                    let key_finish = key;
                     crate::ui::run_script_dialog::run_pinned_preset(
                         &this.window,
                         path.clone(),
@@ -2384,33 +2283,6 @@ impl AppWindow {
                         move |kind, msg| {
                             if let Some(this) = weak_toast.upgrade() {
                                 this.toast(kind, msg);
-                            }
-                        },
-                        move |cancel| {
-                            if let Some(this) = weak_start.upgrade() {
-                                this.running_pinned_scripts.borrow_mut().insert(
-                                    key_start.clone(),
-                                    PinnedScriptRun {
-                                        cancel,
-                                        cancelling_since: None,
-                                    },
-                                );
-                                this.sync_pinned_row(&key_start);
-                                this.refresh_pinned_scripts();
-                            }
-                        },
-                        move || {
-                            if let Some(this) = weak_finish.upgrade() {
-                                let preview = std::env::var_os("BASED_PREVIEW_SCRIPT_CANCELLING")
-                                    .is_some_and(|value| value == "1");
-                                this.finish_pinned_script(&key_finish, preview);
-                            }
-                        },
-                        move |meta, document, output| {
-                            if let Some(this) = weak_out.upgrade()
-                                && let Some(document) = document
-                            {
-                                this.open_script_output_tab(meta, document, output);
                             }
                         },
                         move |launch| {
@@ -2450,6 +2322,7 @@ impl AppWindow {
             self.pinned_popover_rows.borrow_mut().insert(
                 key.clone(),
                 PinnedRowWidgets {
+                    #[cfg(test)]
                     row_btn: row_btn.clone(),
                     status,
                 },
@@ -2927,32 +2800,6 @@ impl AppWindow {
         Some(CurrentDocument::Untitled(tab.display_name()))
     }
 
-    fn load_script_output_into(&self, tab: &DocumentTab, document: ScriptDocument) {
-        let large = document.text.len() as u64 > LARGE_FILE_WARNING_BYTES;
-        tab.doc
-            .borrow_mut()
-            .set_line_ending(detect_line_ending(&document.text));
-        *tab.untitled_name.borrow_mut() = Some(document.title);
-        self.clear_edit_for(tab);
-        tab.set_editor_text(&document.text);
-        tab.flags.dirty.set(!document.text.is_empty());
-        self.set_read_only_for(tab, false);
-        tab.reset_cursor_to_top();
-        tab.search_bar.set_search_mode(false);
-        self.update_title_for(tab);
-        if self.is_active_tab(tab) {
-            self.update_diff_button();
-        }
-        self.update_status_for(tab);
-        tab.editor_view.grab_focus();
-        if large {
-            self.toast(
-                ToastKind::Warning,
-                "Large output (>1 MiB): Diff Mode may be slow",
-            );
-        }
-    }
-
     pub(super) fn short_editor_selection(&self) -> Option<String> {
         let tab = self.try_active_tab()?;
         if tab.diff_active() {
@@ -3104,28 +2951,6 @@ impl AppWindow {
         }
     }
 
-    /// Show a `Buffered` script's resolved stdout document: reuse the active
-    /// tab if it is empty and untitled, otherwise open a new tab.
-    pub(super) fn open_script_output_tab(
-        self: &Rc<Self>,
-        meta: crate::ui::run_script_dialog::BufferedScriptMeta,
-        document: ScriptDocument,
-        output: ScriptOutput,
-    ) {
-        let (tab, is_new) = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => (tab, false),
-            _ => (
-                self.create_tab_with_key(|id| TabSortKey::for_name(&document.title, id)),
-                true,
-            ),
-        };
-        self.load_script_output_into(&tab, document);
-        if is_new {
-            self.tab_view.set_selected_page(tab.page());
-        }
-        self.notify_buffered_stderr(meta, output.stderr);
-        self.window.present();
-    }
     #[cfg(test)]
     fn open_path(self: &Rc<Self>, path: &Path) {
         self.open_path_in_tab(path, true);

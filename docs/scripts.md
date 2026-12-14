@@ -95,9 +95,9 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `name` | File name stem | Display name shown in the sidebar and form header |
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
-| `output` | `buffered` | `buffered` opens `stdout` as an editable document on success; `stream` streams `stdout` and `stderr` live into a strictly read-only process output tab; `none` runs quietly in the background, discarding `stdout` and buffering `stderr` with a toast offering to open a streaming `stderr` tab if `stderr` receives content |
-| `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`buffered`, `stream`, `none`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
-| `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
+| `output` | `mixed` | `mixed` streams `stdout` and bold `stderr` together into a strictly read-only process output tab; `stdout` streams `stdout` cleanly into a read-only tab (omitting the trailing exit line) while surfacing `stderr` lazily via **Show Output** / **View stderr**; `stderr` runs in the background, discarding `stdout` and surfacing `stderr` lazily |
+| `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`mixed`, `stdout`, `stderr`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
+| `output_ext` | *(none)* | Optional file extension for **Save As** on the script's output tab (for example `md`; defaults to `txt` for `stdout` tabs and `log` otherwise). ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
 ### File dependencies
@@ -301,7 +301,7 @@ Every invocation receives:
 | `BASED_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
 | `BASED_CURRENT_DIR` | Parent directory of `BASED_CURRENT_FILE` (omitted for untitled windows) |
 | `BASED_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |
-| `BASED_OUTPUT` | Declared output mode: `buffered`, `stream`, or `none` |
+| `BASED_OUTPUT` | Declared output mode: `mixed`, `stdout`, or `stderr` |
 | `BASED_WRITABLE_DIR` | Path of the allowed writable directory (set only when `BASED_SANDBOX=writable-dir`) |
 
 If the invoking window has a saved file, the script's working directory (`cwd`)
@@ -351,54 +351,37 @@ They are not an isolation boundary for untrusted scripts.
   cannot be saved, Based reports the error and keeps the previous state.
   If a pre-release build wrote an oversized file, back it up and reduce the
   original below 1 MiB before reopening Run Script.
-- **Asynchronous & cancellable:** Scripts run on a background thread. Clicking
-  **Cancel** (or closing the dialog) sends `SIGTERM` to the script process
-  group and escalates to `SIGKILL` after 500 ms.
-  A background process that holds an output pipe open does not delay
-  completion indefinitely; keep output-producing jobs in the foreground.
-- **`output = stream` (live process output tab):** closes the dialog on launch
-  and streams `stdout` and `stderr` continuously into a strictly read-only
-  process tab (with bold `stderr`, ANSI stripping, UTF-8/NUL sanitization,
-  smart tail-following scroll, 16 MiB head-trimming, a dimmed trailing
-  `--- Exited (N) ---` / `--- Stopped ---` line, and inline **Clear** /
-  **Rerun** / **Stop** controls). `PYTHONUNBUFFERED=1` is set automatically.
-  Named presets reuse their existing output tab on subsequent runs.
-- **`output = none` (background run with lazy `stderr`):** closes the dialog
-  on launch and runs in the background (with a status-bar spinner, stop in the
-  launcher popover, and quit confirmation while running). `stdout` is discarded
-  immediately. `stderr` is buffered silently (up to 16 MiB with head-trimming,
-  ANSI-stripped and sanitized); if `stderr` receives non-whitespace content, a
-  warning toast offers a **Show Output** button that opens a strictly read-only
-  process output tab seeded with all captured `stderr` and streaming any new
-  `stderr` live if the script is still running. A non-zero exit shows an error
-  toast (also with **Show Output** when `stderr` is non-empty); a clean exit
-  with no `stderr` completes silently.
-- **`output = buffered` (`stdout` → editable tab on exit status `0`, the default):**
-  - Must be valid UTF-8, contain no NUL bytes, and not exceed **16 MiB**
-    (matching `based`'s document limit). Exceeding 16 MiB stops the script
-    and reports an error.
-  - Output above **1 MiB** opens with a warning toast that Diff Mode may be
-    slow.
-  - If the active tab is empty and untitled (outside Diff Mode), it is
-    reused in place; otherwise a new tab is opened. The output opens
-    editable with a timestamped unsaved title
-    (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`), pre-filled in **Save As**. Closing a
-    non-empty output tab without saving prompts **Save changes?** like any
-    other unsaved document.
-  - Literal tabs in `stdout` are preserved in the editable output.
-- **`stderr` (for `output = buffered`):**
-  - Captured up to **256 KiB** (further bytes are drained and truncated with
-    `… (stderr truncated)` so the child never blocks on a full pipe).
-  - On exit status `0`, if `stderr` has non-whitespace content, Based surfaces
-    it the same way as `output = none`: a warning toast offers **Show Output**
-    to open a strictly read-only output tab seeded with the captured `stderr`
-    (with **Clear** enabled and **Rerun** hidden), and a transient **View
-    stderr** row stays available in the status-bar **Run Script** popover
-    (tinting its gear icon/spinner yellow) until opened or dismissed. Reserve
-    `stderr` for warnings and diagnostics rather than routine success output.
-  - On any non-zero exit status, the **Run Script** dialog stays open and shows
-    an error dialog containing the exit code and captured `stderr` so the user
-    can adjust inputs and retry.
+- **Asynchronous & cancellable:** All scripts close the dialog on launch and
+  stream on a background thread (`PYTHONUNBUFFERED=1` is set automatically).
+  Clicking **Stop** (or stopping from the status-bar launcher) sends `SIGTERM`
+  to the script process group and escalates to `SIGKILL` after 500 ms. A
+  background process that holds an output pipe open does not delay completion
+  indefinitely; keep output-producing jobs in the foreground.
+- **`output = mixed` (default — merged live output tab):** streams `stdout` and
+  `stderr` continuously into a strictly read-only process tab (with bold
+  `stderr`, ANSI stripping, UTF-8/NUL sanitization, smart tail-following
+  scroll, 16 MiB head-trimming, a dimmed trailing `--- Exited (N) ---` /
+  `--- Stopped ---` line, and inline **Clear** / **Rerun** / **Stop**
+  controls). Named presets reuse their existing output tab on subsequent runs.
+- **`output = stdout` (clean live `stdout` tab + lazy `stderr`):** streams
+  `stdout` continuously into a strictly read-only process tab (omitting the
+  trailing `--- Exited (0) ---` line so the buffer stays pure `stdout` for
+  copying, **Save As**, or **Markdown Preview**). In parallel, `stderr` is
+  captured silently (up to 16 MiB with head-trimming, ANSI-stripped and
+  sanitized); as soon as `stderr` receives non-whitespace content, a warning
+  toast offers **Show Output** and a transient **View stderr** row stays in the
+  status-bar **Run Script** popover (tinting its gear/spinner yellow) to open a
+  separate strictly read-only `stderr` tab. Non-zero exits show an error toast
+  (with **Show Output** if `stderr` is non-empty). Reserve `stderr` for
+  warnings and diagnostics rather than routine success output.
+- **`output = stderr` (background run with lazy `stderr`):** runs quietly in
+  the background (with the status-bar spinner, stop in the launcher popover,
+  and quit confirmation while running). `stdout` is discarded immediately;
+  `stderr` is buffered silently (up to 16 MiB with head-trimming) and surfaced
+  via the same **Show Output** toast and **View stderr** popover row as
+  `output = stdout`. A non-zero exit shows an error toast (with **Show Output**
+  when `stderr` is non-empty); a clean exit with no `stderr` completes
+  silently.
 
 ---
 
@@ -488,8 +471,8 @@ See the ready-to-use scripts in `examples/scripts/`:
 - [`examples/scripts/shell-command.sh`](../examples/scripts/shell-command.sh) —
   runs a shell command typed into its monospace `command` field (`sh -c`) with
   an optional **Working Directory** (defaulting to the active folder) and an
-  **Output** selector wired via `output_field` (**Stream** → `stream`,
-  **Buffered** → `buffered`, or **None** → `none`, defaulting to `stream`). Save each command worth reusing as a named preset
+  **Output** selector wired via `output_field` (**Mixed** → `mixed`,
+  **Stdout** → `stdout`, or **Stderr** → `stderr`, defaulting to `mixed`). Save each command worth reusing as a named preset
   (which remembers its command, working directory, output mode, and sandbox
   settings); the script defaults to `sandbox = none`, so the unsandboxed
   confirmation applies until a preset chooses a sandbox or the user trusts that

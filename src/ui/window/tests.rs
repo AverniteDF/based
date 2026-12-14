@@ -340,88 +340,8 @@ fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     manage_app_keyboard_navigation_scenario(app, store);
     pinned_script_status_scenario(app, store);
     async_dialog_ownership_scenario(app, store);
-    script_worker_completion_scenario(dir);
     script_output_tab_scenario(app, dir, store);
     find_in_files_jump_scenario(app, dir, store);
-}
-
-fn script_worker_completion_scenario(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    use crate::core::scripts::{self, InvocationContext, OutputMode, SandboxMode, ScriptRunError};
-    use crate::ui::run_script_dialog::run_for_smoke;
-
-    let path = dir.join("smoke-script.sh");
-    let metadata = scripts::parse_metadata("", &path).unwrap();
-    for (body, expected_error_code) in [("printf 'script output'", None), ("exit 7", Some(7))] {
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let result = Rc::new(std::cell::RefCell::new(None));
-        let done = result.clone();
-        run_for_smoke(
-            path.clone(),
-            &metadata,
-            &[],
-            InvocationContext {
-                current_file: None,
-                current_dir: Some(dir.to_path_buf()),
-                sandbox: SandboxMode::None,
-                output: OutputMode::Buffered,
-            },
-            move |completion| *done.borrow_mut() = Some(completion),
-        );
-        wait_for(|| result.borrow().is_some());
-        match (expected_error_code, result.borrow_mut().take().unwrap()) {
-            (None, Ok((document, output))) => {
-                let document = document.expect("document output");
-                assert!(document.title.starts_with("smoke-script-"));
-                assert!(document.title.ends_with(".txt"));
-                assert_eq!(document.text, "script output");
-                assert_eq!(output.stdout, "");
-            }
-            (Some(expected), Err(ScriptRunError::NonZeroExit { code, .. })) => {
-                assert_eq!(code, Some(expected));
-            }
-            outcome => panic!("unexpected script outcome: {outcome:?}"),
-        }
-    }
-
-    // An `output = none` script completes with no filename and discarded
-    // (even binary) stdout, preserving stderr.
-    let no_doc_metadata = scripts::parse_metadata(
-        "#!/bin/sh\n# --- based-script ---\n# output = none\n# --- end-based-script ---\n",
-        &path,
-    )
-    .unwrap();
-    assert_eq!(no_doc_metadata.output, OutputMode::None);
-    std::fs::write(
-        &path,
-        "#!/bin/sh\nprintf 'a\\0b'\nprintf 'done note\\n' >&2\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let result = Rc::new(std::cell::RefCell::new(None));
-    let done = result.clone();
-    run_for_smoke(
-        path.clone(),
-        &no_doc_metadata,
-        &[],
-        InvocationContext {
-            current_file: None,
-            current_dir: Some(dir.to_path_buf()),
-            sandbox: SandboxMode::None,
-            output: OutputMode::None,
-        },
-        move |completion| *done.borrow_mut() = Some(completion),
-    );
-    wait_for(|| result.borrow().is_some());
-    match result.borrow_mut().take().unwrap() {
-        Ok((None, output)) => {
-            assert_eq!(output.stdout, "");
-            assert_eq!(output.stderr, "done note\n");
-        }
-        outcome => panic!("unexpected no-document outcome: {outcome:?}"),
-    }
 }
 
 fn batch_move_destination_owned_by_tab_scenario(
@@ -1250,13 +1170,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         script_path: echo_script.clone(),
         preset_name: Some("echo-test".to_string()),
         display_name: "echo-test".to_string(),
+        output_ext: None,
         args: Vec::new(),
         env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
             current_dir: Some(script_dir.clone()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::Stream,
+            output: crate::core::scripts::OutputMode::Mixed,
         },
     };
     let tabs_before_stream = window.tab_view.n_pages();
@@ -1356,7 +1277,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 
-    // An `output = none` script runs in the background without opening a tab.
+    // An `output = stderr` script runs in the background without opening a tab.
     // 1) Zero exit with no stderr completes silently (no toast, no tab).
     let bg_ok_script = write_exec_script("bg-ok.sh", "#!/bin/sh\necho ignored-stdout\n");
     let tabs_before_bg = window.tab_view.n_pages();
@@ -1365,13 +1286,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         script_path: bg_ok_script,
         preset_name: None,
         display_name: "bg-ok".to_string(),
+        output_ext: None,
         args: Vec::new(),
         env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
             current_dir: Some(script_dir.clone()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::None,
+            output: crate::core::scripts::OutputMode::Stderr,
         },
     });
     assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
@@ -1385,13 +1307,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         script_path: bg_fail_script,
         preset_name: None,
         display_name: "bg-fail".to_string(),
+        output_ext: None,
         args: Vec::new(),
         env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
             current_dir: Some(script_dir.clone()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::None,
+            output: crate::core::scripts::OutputMode::Stderr,
         },
     });
     assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
@@ -1437,13 +1360,14 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         script_path: bg_live_script,
         preset_name: None,
         display_name: "bg-live".to_string(),
+        output_ext: None,
         args: Vec::new(),
         env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
             current_dir: Some(script_dir.clone()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::None,
+            output: crate::core::scripts::OutputMode::Stderr,
         },
     });
     assert_eq!(window.tab_view.n_pages(), tabs_before_live);
@@ -5199,62 +5123,43 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         Some("action-unavailable-symbolic")
     );
     assert!(cancel_icon.has_css_class("based-running-cancel-icon"));
-    let cancelling = status.child_by_name("cancelling").unwrap();
-    assert!(cancelling.has_css_class("warning"));
 
-    window.running_pinned_scripts.borrow_mut().insert(
-        key.clone(),
-        super::PinnedScriptRun {
-            cancel: crate::core::scripts::CancelHandle::new(),
-            cancelling_since: None,
-        },
-    );
+    let add_running_preset = |id: u64, preset_key: &(PathBuf, String)| {
+        window.running_bg_scripts.borrow_mut().push(
+            super::script_actions::BackgroundScriptRun::dummy_running_preset(
+                id,
+                preset_key.0.clone(),
+                preset_key.1.clone(),
+            ),
+        );
+    };
+    let finish_running_preset = |preset_key: &(PathBuf, String)| {
+        let canon = crate::core::script_state::canonical_script_key(&preset_key.0);
+        window.running_bg_scripts.borrow_mut().retain(|run| {
+            run.display_name_for_test() != preset_key.1
+                || crate::core::script_state::canonical_script_key(&run.script_path_for_test())
+                    != canon
+        });
+        window.sync_pinned_row(preset_key);
+        window.refresh_pinned_scripts();
+    };
+
+    add_running_preset(1, &key);
     window.sync_pinned_row(&key);
     assert_eq!(status.visible_child_name().as_deref(), Some("running"));
-    // Finishing without explicit cancellation keeps a "Running…" row frozen
-    // while the popover stays open so it cannot silently flip into a launch row.
-    window.finish_pinned_script(&key, false);
+    // Finishing while the popover stays open keeps a "Running…" row frozen
+    // so it cannot silently flip into a launch row.
+    finish_running_preset(&key);
     assert_eq!(status.visible_child_name().as_deref(), Some("running"));
     assert!(row_btn.is_sensitive());
-
-    window.running_pinned_scripts.borrow_mut().insert(
-        key.clone(),
-        super::PinnedScriptRun {
-            cancel: crate::core::scripts::CancelHandle::new(),
-            cancelling_since: Some(std::time::Instant::now()),
-        },
-    );
-    window.sync_pinned_row(&key);
-    window.finish_pinned_script(&key, true);
-    assert_eq!(status.visible_child_name().as_deref(), Some("cancelling"));
-    assert!(!row_btn.is_sensitive());
-    assert!(row_btn.has_css_class("based-script-cancelling"));
-    wait_for(|| status.visible_child_name().as_deref() == Some("idle"));
-    assert!(row_btn.is_sensitive());
-    assert!(!row_btn.has_css_class("based-script-cancelling"));
 
     // Clicking a "Running…" row whose script already finished while the popover
     // stayed open must dismiss the popover without launching a new run.
     let tab = window.active_tab();
     let gear = tab.status.scripts_button().unwrap();
     let other_key = (PathBuf::from("/test/other.py"), "Other".to_string());
-    {
-        let mut runs = window.running_pinned_scripts.borrow_mut();
-        runs.insert(
-            key.clone(),
-            super::PinnedScriptRun {
-                cancel: crate::core::scripts::CancelHandle::new(),
-                cancelling_since: None,
-            },
-        );
-        runs.insert(
-            other_key.clone(),
-            super::PinnedScriptRun {
-                cancel: crate::core::scripts::CancelHandle::new(),
-                cancelling_since: None,
-            },
-        );
-    }
+    add_running_preset(2, &key);
+    add_running_preset(3, &other_key);
     window.refresh_pinned_scripts();
     window.open_pinned_scripts_popover(gear);
     let refresh_btn = window
@@ -5275,7 +5180,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
             .clone()
     };
     assert_eq!(pop_status.visible_child_name().as_deref(), Some("running"));
-    window.finish_pinned_script(&key, false);
+    finish_running_preset(&key);
     assert_eq!(
         pop_status.visible_child_name().as_deref(),
         Some("running"),
@@ -5314,13 +5219,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     // the gear visible) and verify clicking its frozen Running… row dismisses
     // the popover without falling through to run_pinned_preset.
     let third_key = (PathBuf::from("/test/third.py"), "Third".to_string());
-    window.running_pinned_scripts.borrow_mut().insert(
-        third_key.clone(),
-        super::PinnedScriptRun {
-            cancel: crate::core::scripts::CancelHandle::new(),
-            cancelling_since: None,
-        },
-    );
+    add_running_preset(4, &third_key);
     let other_row_btn = window
         .pinned_popover_rows
         .borrow()
@@ -5328,7 +5227,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .expect("other running row present")
         .row_btn
         .clone();
-    window.finish_pinned_script(&other_key, false);
+    finish_running_preset(&other_key);
     assert_eq!(refreshed_btn.opacity(), 1.0);
     window.last_toast.borrow_mut().take();
     other_row_btn.emit_clicked();
@@ -5338,11 +5237,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         window.last_toast.borrow().is_none(),
         "clicking a finished Running… row must not fall through to run_pinned_preset"
     );
-    window
-        .running_pinned_scripts
-        .borrow_mut()
-        .remove(&third_key);
-    window.refresh_pinned_scripts();
+    finish_running_preset(&third_key);
 
     // Verify popover keyboard navigation (Up/Down wrap, Left/Right near-aliases,
     // Delete and right-click on pending stderr rows).
@@ -5354,13 +5249,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     ));
     window.register_pending_stderr(&stderr1);
     window.register_pending_stderr(&stderr2);
-    window.running_pinned_scripts.borrow_mut().insert(
-        key.clone(),
-        super::PinnedScriptRun {
-            cancel: crate::core::scripts::CancelHandle::new(),
-            cancelling_since: None,
-        },
-    );
+    add_running_preset(5, &key);
     window.refresh_pinned_scripts();
     window.open_pinned_scripts_popover(gear);
 
@@ -5454,14 +5343,8 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .and_downcast::<gtk::Popover>()
         .expect("popover ancestor");
     assert!(!send_nav(gdk::Key::F5));
-    window.running_pinned_scripts.borrow_mut().insert(
-        other_key.clone(),
-        super::PinnedScriptRun {
-            cancel: crate::core::scripts::CancelHandle::new(),
-            cancelling_since: None,
-        },
-    );
-    window.finish_pinned_script(&key, false);
+    add_running_preset(6, &other_key);
+    finish_running_preset(&key);
     assert!(send_nav(gdk::Key::F5));
     assert!(window.open_pinned_popover.borrow().is_some());
     assert!(!window.pinned_popover_rows.borrow().contains_key(&key));
@@ -5470,11 +5353,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     // Close popover and clean up test state.
     pop.popdown();
     wait_for(|| window.open_pinned_popover.borrow().is_none());
-    window
-        .running_pinned_scripts
-        .borrow_mut()
-        .remove(&other_key);
-    window.refresh_pinned_scripts();
+    finish_running_preset(&other_key);
 
     // Exercise the same action as F9 without reading or writing the user's
     // installed scripts or Run Script state.
@@ -11287,41 +11166,41 @@ fn caret_navigation_scenario(app: &adw::Application, dir: &Path, store: &Baselin
 }
 
 fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
-    // An empty, untitled tab is reused in place for script output.
+    use std::os::unix::fs::PermissionsExt;
+
+    // An empty, untitled tab is reused in place for `output = stdout` streaming;
+    // stdout stays clean (no trailing `--- Exited (0) ---`), `output_ext` feeds
+    // Save As, and stderr is surfaced lazily via Show Output / View stderr.
     let window = AppWindow::with_store(app, store.clone());
     assert_eq!(window.tab_view.n_pages(), 1);
-    let buffered_meta = |name: &str| crate::ui::run_script_dialog::BufferedScriptMeta {
-        script_path: dir.join("prompt-packer.py"),
-        preset_name: None,
-        display_name: name.to_string(),
+    let script = dir.join("stdout-with-warn.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf 'hello world\\nline2\\n'\nprintf 'Warning: skipped binary file\\nDetails (1):\\n  - bin.dat\\n' >&2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: script.clone(),
+        preset_name: Some("Pack".to_string()),
+        display_name: "LLM Prompt Packer".to_string(),
+        output_ext: Some("md".to_string()),
+        args: Vec::new(),
+        env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
-            current_dir: None,
+            current_dir: Some(dir.to_path_buf()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::Buffered,
+            output: crate::core::scripts::OutputMode::Stdout,
         },
-    };
-    let output = crate::core::scripts::ScriptOutput {
-        stdout: String::new(),
-        stderr: "Warning: skipped binary file\nDetails (1):\n  - bin.dat\n".to_string(),
-    };
-    window.open_script_output_tab(
-        buffered_meta("LLM Prompt Packer"),
-        crate::core::scripts::ScriptDocument {
-            title: "prompt-packer-2026-11-22-090000.md".to_string(),
-            text: "hello world\nline2\n".to_string(),
-        },
-        output,
-    );
+    });
     assert_eq!(window.tab_view.n_pages(), 1);
-
-    assert_eq!(
-        window.window.title().as_deref(),
-        Some("●  prompt-packer-2026-11-22-090000.md")
-    );
-    assert!(!window.active_tab().flags.read_only.get());
-    assert!(window.active_tab().flags.dirty.get());
-    assert_eq!(window.current_text(), "hello world\nline2\n");
+    let stdout_tab = window.active_tab();
+    wait_for(|| !stdout_tab.is_process_running());
+    assert!(stdout_tab.flags.locked_read_only.get());
+    assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
+    assert_eq!(stdout_tab.process_save_ext(), "md");
     assert!(window.has_pending_stderr());
     assert_eq!(
         window
@@ -11344,55 +11223,54 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         Some("Show Output")
     );
 
-    // Promoting the buffered stderr entry opens a finished read-only output tab
-    // with the full stderr, Exited (0) status line, and Rerun hidden.
+    // Promoting the separate stderr entry opens a second read-only tab without
+    // overwriting the stdout tab, with Rerun/Stop hidden and Exited (0) appended.
     let pending = window.pending_stderr_runs.borrow()[0].clone();
     window.promote_background_script(&pending);
     assert!(!window.has_pending_stderr());
     assert_eq!(window.tab_view.n_pages(), 2);
-    assert!(window.active_tab().flags.locked_read_only.get());
+    let stderr_tab = window.active_tab();
+    assert!(!Rc::ptr_eq(&stderr_tab, &stdout_tab));
+    assert!(stderr_tab.is_process_stderr_view());
+    assert_eq!(stderr_tab.process_save_ext(), "log");
     assert!(
-        window
+        stderr_tab
             .current_text()
             .contains("Warning: skipped binary file\nDetails (1):\n  - bin.dat\n")
     );
-    assert!(window.current_text().contains("--- Exited (0) ---"));
-    let stderr_tab = window.active_tab();
+    assert!(stderr_tab.current_text().contains("--- Exited (0) ---"));
     let controls = stderr_tab.status.process_controls().unwrap();
     assert!(!controls.rerun_button.is_visible());
     assert!(!controls.stop_button.is_visible());
     window.tab_view.close_page(stderr_tab.page());
     assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
 
-    // Running again from a non-empty tab opens a new tab instead.
-    let tabbed = crate::core::scripts::ScriptOutput {
-        stdout: String::new(),
-        stderr: String::new(),
-    };
-    window.open_script_output_tab(
-        buffered_meta("Tabbed"),
-        crate::core::scripts::ScriptDocument {
-            title: "tabbed-2026-11-22-090000.txt".to_string(),
-            text: "col1\tcol2\n".to_string(),
+    // Clean `output = stdout` script with no stderr opens a new tab (since the
+    // first is occupied) and leaves no pending stderr.
+    let clean_script = dir.join("stdout-clean.sh");
+    std::fs::write(&clean_script, "#!/bin/sh\nprintf 'col1\\tcol2\\n'\n").unwrap();
+    std::fs::set_permissions(&clean_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: clean_script,
+        preset_name: None,
+        display_name: "Tabbed".to_string(),
+        output_ext: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.to_path_buf()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stdout,
         },
-        tabbed,
-    );
-    assert!(!window.has_pending_stderr());
+    });
     assert_eq!(window.tab_view.n_pages(), 2);
-    assert!(window.active_tab().editor_view.is_editable());
-    assert_eq!(
-        window.window.title().as_deref(),
-        Some("●  tabbed-2026-11-22-090000.txt")
-    );
-    assert_eq!(window.current_text(), "col1\tcol2\n");
-
-    // Save As on Tab 1 clears the untitled timestamped name and saves the file.
-    window.select_relative_tab(-1);
-    let saved = dir.join("script-saved.md");
-    window.save_as_path(&saved, None);
-    assert!(window.active_tab().untitled_name.borrow().is_none());
-    assert_eq!(window.window.title().as_deref(), Some("script-saved.md"));
-    assert!(!window.active_tab().flags.dirty.get());
+    let clean_tab = window.active_tab();
+    wait_for(|| !clean_tab.is_process_running());
+    assert!(!window.has_pending_stderr());
+    assert_eq!(clean_tab.current_text(), "col1\tcol2\n");
+    assert_eq!(clean_tab.process_save_ext(), "txt");
     window.window.destroy();
 }
 

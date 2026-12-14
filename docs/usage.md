@@ -1352,8 +1352,7 @@ movement inside **Filter**, **Home**/**End** jump to the first/last row outside
 **Filter**, **Enter** activates the first match from **Filter**, and **Esc**
 clears/dismisses). Left-clicking an idle
 preset row closes the popover and runs it immediately; clicking a running row
-stops/cancels it (showing yellow **Cancelling…** for buffered presets until
-they stop). If a running script finishes on its own while the popover is still
+stops it. If a running script finishes on its own while the popover is still
 open, its row stays visually unchanged and clicking it simply closes the
 popover without starting a new run. Whenever live script or pending `stderr`
 state diverges from what the open popover is showing, a refresh icon appears
@@ -1392,8 +1391,8 @@ The repository includes these example scripts under `examples/scripts/`:
   exclusions, and the executed `tar` command recorded in the Markdown report.
 - `shell-command.sh` — runs a shell command entered in its monospace **Command**
   field, with an optional **Working Directory** (defaulting to the active
-  folder) and an **Output** selector (**Live Output Tab**, **Warnings Only
-  (stderr)**, or **None**, defaulting to **Live Output Tab**). Save each
+  folder) and an **Output** selector (**Mixed**, **Stdout**, or **Stderr**,
+  defaulting to **Mixed**). Save each
   command worth reusing as a preset (the preset remembers its command, working
   directory, output mode, and sandbox settings).
 
@@ -1442,10 +1441,10 @@ fields.
 ```
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
-`writable-dir` or `none`; default `read-only`), `output` (`document`, `stream`,
-`none`; default `buffered`), `output_field` (optional
+`writable-dir` or `none`; default `read-only`), `output` (`mixed`, `stdout`,
+`stderr`; default `mixed`), `output_field` (optional
 `choice` field ID whose value overrides `output` per run/preset), `output_ext`
-(default `txt`), and `form_version` (default `1`).
+(optional **Save As** extension), and `form_version` (default `1`).
 
 Script authors can [group fields, define stable slider values, and add form
 rules](scripts.md#sections-labeled-options-and-validation). Rules update the
@@ -1547,45 +1546,36 @@ Only run scripts you trust.
 
 ### Output and errors
 
-- Scripts run asynchronously; click **Cancel** while running to send
-  `SIGTERM` to the script process group (escalating to `SIGKILL` after 500 ms).
-  A background process cannot keep the run waiting indefinitely just by holding
-  an output pipe open.
-- Scripts declaring `output = stream` close the dialog on launch and stream
-  merged `stdout` and `stderr` continuously into a strictly read-only process
-  output tab — with bold `stderr`, ANSI stripping, UTF-8/NUL sanitization,
-  smart tail-following auto-scroll, 16 MiB head-trimming, a dimmed trailing
-  `--- Exited (N) ---` / `--- Stopped ---` status line, inline **Clear** /
-  **Rerun** / **Stop** controls in the status bar, and **Markdown Preview**
-  once finished (while running, the `RO` mode field is dimmed and inactive;
-  rerunning leaves preview). Named presets reuse their existing output tab on
-  subsequent runs and can be stopped from the status-bar launcher. Closing a
-  tab or quitting while a script is running asks before stopping its process
-  group.
-- Scripts declaring `output = none` close the dialog on launch and run quietly
-  in the background (with the status-bar spinner and quit confirmation while
-  running). `stdout` is discarded; `stderr` is buffered silently (up to 16 MiB
-  with head-trimming). If `stderr` receives non-whitespace content, a warning
-  toast offers **Show Output** to open a strictly read-only process tab seeded
-  with all buffered `stderr` and streaming any subsequent `stderr` live; until
-  opened or dismissed, a transient **View stderr** row also stays available in
-  the status-bar **Run Script** popover and tints its gear icon/spinner yellow.
-  A non-zero exit shows an error toast (also with **Show Output** if `stderr`
-  is non-empty); a clean exit with no `stderr` completes silently.
-- Scripts declaring `output = buffered` (the default) buffer `stdout` until
-  exit status 0 and open it in the active tab if it is empty and untitled, or
-  in a new tab otherwise, with a timestamped unsaved title
-  (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
-  a non-empty output tab without saving prompts **Save changes?** like any
-  other unsaved document. The output is editable and tabs are preserved. If
-  `stderr` receives non-whitespace content on exit status 0, Based surfaces it
-  the same way as `output = none`: a warning toast offers **Show Output** to
-  open a strictly read-only output tab with the captured `stderr` (up to
-  256 KiB, with **Clear** enabled and **Rerun** hidden), and a transient **View
-  stderr** row stays available in the status-bar **Run Script** popover until
-  opened or dismissed.
-- Output must be valid UTF-8, contain no NUL bytes, and stay within Based's
-  16 MiB document limit (output over 1 MiB shows a warning toast).
-- On a non-zero exit status or output validation error, the Run Script dialog
-  stays open. A non-zero exit includes its status and captured `stderr`;
-  validation errors explain why the output could not be opened.
+- All scripts close the dialog on launch and stream asynchronously on a
+  background thread; click **Stop** (in the output tab's status bar or the
+  status-bar **RUN SCRIPT** popover) to send `SIGTERM` to the script process
+  group (escalating to `SIGKILL` after 500 ms). A background process cannot
+  keep the run waiting indefinitely just by holding an output pipe open.
+  Closing a running tab or quitting while a script is running asks before
+  stopping its process group.
+- Scripts declaring `output = mixed` (the default) stream merged `stdout` and
+  `stderr` continuously into a strictly read-only process output tab — with
+  bold `stderr`, ANSI stripping, UTF-8/NUL sanitization, smart tail-following
+  auto-scroll, 16 MiB head-trimming, a dimmed trailing `--- Exited (N) ---` /
+  `--- Stopped ---` status line, inline **Clear** / **Rerun** / **Stop**
+  controls in the status bar, **Save As** (using `output_ext` if declared, or
+  `.log`), and **Markdown Preview** once finished (while running, the `RO` mode
+  field is dimmed and inactive; rerunning leaves preview). Named presets reuse
+  their existing output tab on subsequent runs.
+- Scripts declaring `output = stdout` stream `stdout` live into a strictly
+  read-only process output tab, omitting the trailing `--- Exited (0) ---` line
+  so the buffer stays pure `stdout` for copying, **Save As** (using
+  `output_ext` if declared, or `.txt`), and **Markdown Preview**. In parallel,
+  `stderr` is buffered silently (up to 16 MiB with head-trimming): as soon as
+  `stderr` receives non-whitespace content, a warning toast offers **Show
+  Output** and a transient **View stderr** row stays available in the
+  status-bar **Run Script** popover (tinting its gear icon/spinner yellow) to
+  open a separate strictly read-only `stderr` tab. Non-zero exits show an error
+  toast (with **Show Output** if `stderr` is non-empty).
+- Scripts declaring `output = stderr` run quietly in the background (with the
+  status-bar spinner and quit confirmation while running). `stdout` is
+  discarded; `stderr` is buffered silently (up to 16 MiB with head-trimming)
+  and surfaced via the same **Show Output** toast and **View stderr** popover
+  row as `output = stdout`. A non-zero exit shows an error toast (also with
+  **Show Output** if `stderr` is non-empty); a clean exit with no `stderr`
+  completes silently.
