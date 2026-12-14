@@ -88,6 +88,12 @@ searchentry.based-search-no-match:focus-within {
     -gtk-icon-size: 14px;
 }
 
+/* Tint only the gear/spinner foreground yellow without overriding
+   `--accent-color` (which keeps the keyboard focus outline standard blue). */
+.status-bar button.status-bar-button.based-scripts-warning {
+    color: var(--warning-color);
+}
+
 /* Keep the warning readable without making the cancelling row actionable. */
 button.based-script-cancelling:disabled,
 button.based-script-cancelling label.warning:disabled {

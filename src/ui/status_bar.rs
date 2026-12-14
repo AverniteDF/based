@@ -789,9 +789,9 @@ impl StatusBar {
             return;
         };
         if warning {
-            btn.add_css_class("warning");
+            btn.add_css_class("based-scripts-warning");
         } else {
-            btn.remove_css_class("warning");
+            btn.remove_css_class("based-scripts-warning");
         }
     }
 

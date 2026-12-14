@@ -188,6 +188,7 @@ pub struct AppWindow {
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
     pending_stderr_runs: RefCell<Vec<Rc<RefCell<script_actions::BackgroundRunShared>>>>,
+    pending_stderr_popover: RefCell<Option<PendingStderrPopover>>,
     next_bg_script_id: Cell<u64>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
@@ -201,6 +202,15 @@ struct PinnedScriptRun {
 struct PinnedRowWidgets {
     row_btn: gtk::Button,
     status: gtk::Stack,
+}
+
+struct PendingStderrPopover {
+    popover: gtk::Popover,
+    list_box: gtk::Box,
+    separator: Option<gtk::Separator>,
+    has_scripts: bool,
+    remaining: Rc<Cell<usize>>,
+    shown_ids: Vec<u64>,
 }
 
 fn pinned_script_status(script_name: &str) -> gtk::Stack {
@@ -512,6 +522,7 @@ impl AppWindow {
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             running_bg_scripts: RefCell::new(Vec::new()),
             pending_stderr_runs: RefCell::new(Vec::new()),
+            pending_stderr_popover: RefCell::new(None),
             next_bg_script_id: Cell::new(1),
             #[cfg(test)]
             last_toast: RefCell::new(None),
@@ -2104,102 +2115,45 @@ impl AppWindow {
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let has_scripts = !script_entries.is_empty();
-        let mut first_stderr_btn: Option<gtk::Button> = None;
-        let stderr_section_sep = (!pending_stderr.is_empty() && has_scripts).then(|| {
+        let stderr_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.append(&stderr_box);
+
+        let stderr_section_sep = has_scripts.then(|| {
             let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
             sep.set_margin_top(4);
             sep.set_margin_bottom(4);
+            sep.set_visible(!pending_stderr.is_empty());
+            content.append(&sep);
             sep
         });
+
         let remaining_stderr = Rc::new(Cell::new(pending_stderr.len()));
+        let mut first_stderr_btn: Option<gtk::Button> = None;
+        let mut shown_ids = Vec::with_capacity(pending_stderr.len());
 
         for shared in pending_stderr {
-            let (run_id, display_name) = {
-                let s = shared.borrow();
-                (s.id(), s.display_name())
-            };
-            let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-
-            let row_btn = gtk::Button::new();
-            row_btn.add_css_class("flat");
-            row_btn.set_hexpand(true);
-            row_btn.set_halign(gtk::Align::Fill);
-
-            let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
-            let title_label = gtk::Label::new(Some(&display_name));
-            title_label.set_xalign(0.0);
-            title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            title_label.set_max_width_chars(32);
-            let attrs = gtk::pango::AttrList::new();
-            attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
-            title_label.set_attributes(Some(&attrs));
-            labels.append(&title_label);
-
-            let sub_label = gtk::Label::new(Some("View stderr"));
-            sub_label.set_xalign(0.0);
-            sub_label.add_css_class("caption");
-            sub_label.add_css_class("warning");
-            labels.append(&sub_label);
-
-            row_btn.set_child(Some(&labels));
+            shown_ids.push(shared.borrow().id());
+            let row_btn = self.append_pending_stderr_row(
+                &popover,
+                &stderr_box,
+                stderr_section_sep.as_ref(),
+                &remaining_stderr,
+                has_scripts,
+                shared,
+            );
             if first_stderr_btn.is_none() {
-                first_stderr_btn = Some(row_btn.clone());
+                first_stderr_btn = Some(row_btn);
             }
-
-            {
-                let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
-                let shared = Rc::clone(&shared);
-                row_btn.connect_clicked(move |_| {
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
-                    }
-                    if let Some(this) = weak.upgrade() {
-                        this.promote_background_script(&shared);
-                    }
-                });
-            }
-
-            let dismiss_btn = gtk::Button::from_icon_name("window-close-symbolic");
-            dismiss_btn.add_css_class("flat");
-            dismiss_btn.add_css_class("circular");
-            dismiss_btn.set_valign(gtk::Align::Center);
-            {
-                let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
-                let row_weak = row_box.downgrade();
-                let sep_weak = stderr_section_sep
-                    .as_ref()
-                    .map(glib::object::ObjectExt::downgrade);
-                let remaining = Rc::clone(&remaining_stderr);
-                dismiss_btn.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.dismiss_pending_stderr(run_id);
-                    }
-                    if let Some(row) = row_weak.upgrade() {
-                        row.set_visible(false);
-                    }
-                    let left = remaining.get().saturating_sub(1);
-                    remaining.set(left);
-                    if left == 0 {
-                        if let Some(sep) = sep_weak.as_ref().and_then(glib::WeakRef::upgrade) {
-                            sep.set_visible(false);
-                        }
-                        if !has_scripts && let Some(pop) = pop_weak.upgrade() {
-                            pop.popdown();
-                        }
-                    }
-                });
-            }
-
-            row_box.append(&row_btn);
-            row_box.append(&dismiss_btn);
-            content.append(&row_box);
         }
 
-        if let Some(ref sep) = stderr_section_sep {
-            content.append(sep);
-        }
+        *self.pending_stderr_popover.borrow_mut() = Some(PendingStderrPopover {
+            popover: popover.clone(),
+            list_box: stderr_box,
+            separator: stderr_section_sep,
+            has_scripts,
+            remaining: remaining_stderr,
+            shown_ids,
+        });
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =
             Vec::with_capacity(script_entries.len());
@@ -2431,6 +2385,7 @@ impl AppWindow {
         popover.connect_closed(move |pop| {
             let running = if let Some(this) = weak.upgrade() {
                 this.pinned_popover_rows.borrow_mut().clear();
+                this.pending_stderr_popover.borrow_mut().take();
                 !this.running_pinned_scripts.borrow().is_empty()
                     || this.any_streaming_script_running()
             } else {
@@ -2459,6 +2414,140 @@ impl AppWindow {
                     crate::ui::focus_popover_menu_item(&widget);
                 }
             });
+        }
+    }
+
+    fn append_pending_stderr_row(
+        self: &Rc<Self>,
+        popover: &gtk::Popover,
+        list_box: &gtk::Box,
+        section_sep: Option<&gtk::Separator>,
+        remaining_stderr: &Rc<Cell<usize>>,
+        has_scripts: bool,
+        shared: Rc<RefCell<script_actions::BackgroundRunShared>>,
+    ) -> gtk::Button {
+        let (run_id, display_name, time_str) = {
+            let s = shared.borrow();
+            (s.id(), s.display_name(), s.stderr_time())
+        };
+        let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+
+        let row_btn = gtk::Button::new();
+        row_btn.add_css_class("flat");
+        row_btn.set_hexpand(true);
+        row_btn.set_halign(gtk::Align::Fill);
+
+        let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let title_label = gtk::Label::new(Some(&display_name));
+        title_label.set_xalign(0.0);
+        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title_label.set_max_width_chars(32);
+        let attrs = gtk::pango::AttrList::new();
+        attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+        title_label.set_attributes(Some(&attrs));
+        labels.append(&title_label);
+
+        let sub_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let sub_label = gtk::Label::new(Some("View stderr"));
+        sub_label.set_xalign(0.0);
+        sub_label.add_css_class("caption");
+        sub_label.add_css_class("warning");
+        sub_box.append(&sub_label);
+        if let Some(time) = time_str {
+            let time_label = gtk::Label::new(Some(&format!(" ({time})")));
+            time_label.set_xalign(0.0);
+            time_label.add_css_class("caption");
+            time_label.add_css_class("dim-label");
+            sub_box.append(&time_label);
+        }
+        labels.append(&sub_box);
+
+        row_btn.set_child(Some(&labels));
+
+        {
+            let weak = Rc::downgrade(self);
+            let pop_weak = popover.downgrade();
+            let shared = Rc::clone(&shared);
+            row_btn.connect_clicked(move |_| {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.popdown();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.promote_background_script(&shared);
+                }
+            });
+        }
+
+        let dismiss_btn = gtk::Button::from_icon_name("window-close-symbolic");
+        dismiss_btn.add_css_class("flat");
+        dismiss_btn.add_css_class("circular");
+        dismiss_btn.set_valign(gtk::Align::Center);
+        {
+            let weak = Rc::downgrade(self);
+            let pop_weak = popover.downgrade();
+            let row_weak = row_box.downgrade();
+            let sep_weak = section_sep.map(glib::object::ObjectExt::downgrade);
+            let remaining = Rc::clone(remaining_stderr);
+            dismiss_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.dismiss_pending_stderr(run_id);
+                }
+                if let Some(row) = row_weak.upgrade() {
+                    row.set_visible(false);
+                }
+                let left = remaining.get().saturating_sub(1);
+                remaining.set(left);
+                if left == 0 {
+                    if let Some(sep) = sep_weak.as_ref().and_then(glib::WeakRef::upgrade) {
+                        sep.set_visible(false);
+                    }
+                    if !has_scripts && let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                }
+            });
+        }
+
+        row_box.append(&row_btn);
+        row_box.append(&dismiss_btn);
+        list_box.append(&row_box);
+        row_btn
+    }
+
+    fn sync_open_pending_stderr_popover(
+        self: &Rc<Self>,
+        shared: &Rc<RefCell<script_actions::BackgroundRunShared>>,
+    ) {
+        let run_id = shared.borrow().id();
+        let target = {
+            let mut slot = self.pending_stderr_popover.borrow_mut();
+            let Some(pop) = slot.as_mut() else {
+                return;
+            };
+            if pop.shown_ids.contains(&run_id) {
+                return;
+            }
+            pop.shown_ids.push(run_id);
+            pop.remaining.set(pop.remaining.get() + 1);
+            (
+                pop.popover.clone(),
+                pop.list_box.clone(),
+                pop.separator.clone(),
+                pop.has_scripts,
+                Rc::clone(&pop.remaining),
+            )
+        };
+        let (popover, list_box, separator, has_scripts, remaining) = target;
+        self.append_pending_stderr_row(
+            &popover,
+            &list_box,
+            separator.as_ref(),
+            &remaining,
+            has_scripts,
+            Rc::clone(shared),
+        );
+        if let Some(sep) = separator {
+            sep.set_visible(true);
         }
     }
 

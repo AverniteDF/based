@@ -34,6 +34,8 @@ pub(super) struct BackgroundRunShared {
     finished_status: Option<String>,
     /// Whether the "wrote to stderr" warning toast has already been shown.
     stderr_toast_shown: bool,
+    /// Local `HH:MM` timestamp recorded when stderr first arrived.
+    stderr_time: Option<String>,
     cancel: Option<CancelHandle>,
     poll_source: Option<glib::SourceId>,
 }
@@ -45,6 +47,10 @@ impl BackgroundRunShared {
 
     pub(super) fn display_name(&self) -> String {
         self.launch.display_name.clone()
+    }
+
+    pub(super) fn stderr_time(&self) -> Option<String> {
+        self.stderr_time.clone()
     }
 }
 
@@ -221,8 +227,20 @@ impl AppWindow {
         !self.pending_stderr_runs.borrow().is_empty()
     }
 
-    pub(super) fn register_pending_stderr(&self, shared: &Rc<RefCell<BackgroundRunShared>>) {
-        let id = shared.borrow().id;
+    pub(super) fn register_pending_stderr(
+        self: &Rc<Self>,
+        shared: &Rc<RefCell<BackgroundRunShared>>,
+    ) {
+        let id = {
+            let mut s = shared.borrow_mut();
+            if s.stderr_time.is_none() {
+                s.stderr_time = glib::DateTime::now_local()
+                    .ok()
+                    .and_then(|dt| dt.format("%H:%M").ok())
+                    .map(|t| t.to_string());
+            }
+            s.id
+        };
         {
             let mut pending = self.pending_stderr_runs.borrow_mut();
             if pending.iter().any(|entry| entry.borrow().id == id) {
@@ -242,6 +260,7 @@ impl AppWindow {
             pending.push(Rc::clone(shared));
         }
         self.refresh_pinned_scripts();
+        self.sync_open_pending_stderr_popover(shared);
     }
 
     pub(super) fn dismiss_pending_stderr(&self, id: u64) {
@@ -421,6 +440,7 @@ impl AppWindow {
             promoted_tab: None,
             finished_status: None,
             stderr_toast_shown: false,
+            stderr_time: None,
             cancel: Some(cancel),
             poll_source: None,
         }));
@@ -579,7 +599,6 @@ impl AppWindow {
     ) {
         let toast = crate::ui::toast::new(kind, message);
         toast.set_priority(adw::ToastPriority::High);
-        toast.set_timeout(10);
         toast.set_button_label(Some("Show Output"));
         let holder = Rc::new(RefCell::new(Some(shared)));
         {
