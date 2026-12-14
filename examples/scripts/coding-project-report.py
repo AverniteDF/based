@@ -406,7 +406,7 @@ def main():
 
     if not args.inline_attachments:
         print(prompt)
-        if not args.quiet:
+        if not args.quiet and not os.environ.get("BASED_OUTPUT"):
             chars = len(prompt)
             tokens = (chars + 2) // 4
             print(

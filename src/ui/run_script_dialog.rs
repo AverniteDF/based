@@ -4,7 +4,7 @@
 
 mod launch;
 
-pub use launch::StreamingScriptLaunch;
+pub use launch::{BufferedScriptMeta, StreamingScriptLaunch};
 
 #[cfg(test)]
 pub(super) use launch::run as run_for_smoke;
@@ -69,7 +69,7 @@ fn ensure_chain_link_icon() {
     }
 }
 
-type OutputCallback = Box<dyn Fn(Option<ScriptDocument>, ScriptOutput)>;
+type OutputCallback = Box<dyn Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput)>;
 type StreamScriptCallback = Box<dyn Fn(StreamingScriptLaunch)>;
 type OpenDocsCallback = Box<dyn Fn()>;
 type OpenScriptCallback = Box<dyn Fn(&Path)>;
@@ -98,7 +98,7 @@ pub fn present(
     initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
     on_open_script: impl Fn(&Path) + 'static,
-    on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
+    on_output: impl Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
     on_pins_changed: impl Fn() + 'static,
 ) {
@@ -139,7 +139,7 @@ pub fn run_pinned_preset(
     on_toast: impl Fn(ToastKind, &str) + 'static,
     on_started: impl Fn(CancelHandle) + 'static,
     on_finished: impl Fn() + 'static,
-    on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
+    on_output: impl Fn(BufferedScriptMeta, Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
 ) {
     let state = ScriptStateStore::default().load();
@@ -310,10 +310,16 @@ pub fn run_pinned_preset(
             });
             return;
         }
+        let buffered_meta = BufferedScriptMeta {
+            script_path: script_path.clone(),
+            preset_name: Some(preset_name.clone()),
+            display_name: preset_name,
+            context: context.clone(),
+        };
         let cancel = launch::run(script_path, &meta, &values, context, move |result| {
             on_finished();
             match result {
-                Ok((document, output)) => on_output(document, output),
+                Ok((document, output)) => on_output(buffered_meta, document, output),
                 Err(ScriptRunError::Cancelled) => {}
                 Err(err) => {
                     if let Some(parent) = error_parent.upgrade() {
@@ -465,7 +471,7 @@ echo ok
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
         Box::new(|_| {}),
-        Box::new(|_, _| {}),
+        Box::new(|_, _, _| {}),
         Box::new(|_| {}),
         Box::new(|| {}),
     ));
@@ -627,7 +633,7 @@ echo ok
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
         Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
-        Box::new(|_, _| {}),
+        Box::new(|_, _, _| {}),
         Box::new(|_| {}),
         Box::new(|| {}),
     ));
@@ -6790,10 +6796,10 @@ impl DialogState {
             sandbox,
             output: effective_output,
         };
+        let preset_name = self.clean_active_preset();
+        let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());
         if matches!(effective_output, OutputMode::Stream | OutputMode::None) {
             let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
-            let preset_name = self.clean_active_preset();
-            let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());
             (self.on_stream)(StreamingScriptLaunch {
                 script_path: script.path,
                 preset_name,
@@ -6805,10 +6811,16 @@ impl DialogState {
             self.dialog.close();
             return;
         }
+        let buffered_meta = BufferedScriptMeta {
+            script_path: script.path.clone(),
+            preset_name,
+            display_name,
+            context: context.clone(),
+        };
         let weak = Rc::downgrade(self);
         let cancel = launch::run(script.path, &meta, &form.values, context, move |result| {
             if let Some(this) = weak.upgrade() {
-                this.finish_run(result);
+                this.finish_run(buffered_meta, result);
             }
         });
         self.set_running(Some(cancel));
@@ -6923,12 +6935,12 @@ impl DialogState {
         });
     }
 
-    fn finish_run(self: &Rc<Self>, result: launch::ScriptCompletion) {
+    fn finish_run(self: &Rc<Self>, meta: BufferedScriptMeta, result: launch::ScriptCompletion) {
         self.set_running(None);
         match result {
             Ok((document, output)) => {
                 self.dialog.close();
-                (self.on_output)(document, output);
+                (self.on_output)(meta, document, output);
             }
             Err(ScriptRunError::Cancelled) => {
                 let t = toast::new(ToastKind::Info, "Script cancelled");

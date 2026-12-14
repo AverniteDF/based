@@ -350,5 +350,3 @@ done
 if ((file_count > MAX_REPORT_ENTRIES)); then
   printf -- '- *… and %d more*\n' "$((file_count - MAX_REPORT_ENTRIES))"
 fi
-
-printf 'Created %s (%d files, %s)\n' "$dest_path" "$file_count" "$size_str" >&2

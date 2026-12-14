@@ -12,6 +12,16 @@ use crate::core::scripts::{
 };
 use crate::ui::dialogs::{self, Response};
 
+/// Identity and context for a finished `output = buffered` script run, used to
+/// surface any captured `stderr` in a read-only output tab.
+#[derive(Clone, Debug)]
+pub struct BufferedScriptMeta {
+    pub script_path: PathBuf,
+    pub preset_name: Option<String>,
+    pub display_name: String,
+    pub context: InvocationContext,
+}
+
 /// Resolved invocation for a script declaring `output = stream` or `output = none`,
 /// handled by `AppWindow`'s streaming/background runner.
 #[derive(Clone, Debug)]

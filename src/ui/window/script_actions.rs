@@ -15,7 +15,7 @@ use crate::core::MAX_OPEN_BYTES;
 use crate::core::process_stream::{self, StreamEvent};
 use crate::core::script_state::canonical_script_key;
 use crate::core::scripts::{self, CancelHandle, OutputMode};
-use crate::ui::run_script_dialog::StreamingScriptLaunch;
+use crate::ui::run_script_dialog::{BufferedScriptMeta, StreamingScriptLaunch};
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
@@ -327,12 +327,52 @@ impl AppWindow {
             let Some(proc) = proc.as_ref() else {
                 return;
             };
-            if proc.running {
+            if proc.running || proc.launch.context.output == OutputMode::Buffered {
                 return;
             }
             proc.launch.clone()
         };
         self.start_process_in_tab(tab, launch);
+    }
+
+    /// Register captured `stderr` from a finished `output = buffered` run
+    /// using the same warning toast (**Show Output**) and transient
+    /// **View stderr** popover entry as `output = none`.
+    pub(super) fn notify_buffered_stderr(
+        self: &Rc<Self>,
+        meta: BufferedScriptMeta,
+        stderr: String,
+    ) {
+        if !scripts::has_stderr_content(&stderr) {
+            return;
+        }
+        let run_id = self.next_bg_script_id.get();
+        self.next_bg_script_id.set(run_id.wrapping_add(1));
+        let display_name = meta.display_name.clone();
+        let shared = Rc::new(RefCell::new(BackgroundRunShared {
+            id: run_id,
+            launch: StreamingScriptLaunch {
+                script_path: meta.script_path,
+                preset_name: meta.preset_name,
+                display_name: meta.display_name,
+                args: Vec::new(),
+                env: Vec::new(),
+                context: meta.context,
+            },
+            stderr_buf: stderr,
+            promoted_tab: None,
+            finished_status: Some(StreamEvent::exit_summary(Some(0), None, false)),
+            stderr_toast_shown: true,
+            stderr_time: None,
+            cancel: None,
+            poll_source: None,
+        }));
+        self.register_pending_stderr(&shared);
+        self.show_stderr_toast(
+            ToastKind::Warning,
+            &format!("“{display_name}” wrote to stderr"),
+            shared,
+        );
     }
 
     /// Launch a `output = stream` or `output = none` Run Script invocation.
@@ -540,7 +580,7 @@ impl AppWindow {
                         s.cancel = None;
                         s.poll_source = None;
                     }
-                    tab.status.set_process_controls(true, false);
+                    tab.status.set_process_controls(true, false, true);
                     this.sync_process_tab_chrome(&tab);
                     this.refresh_pinned_scripts();
                     return glib::ControlFlow::Break;
@@ -720,6 +760,7 @@ impl AppWindow {
             append_status_line(&tab, status_line);
         }
 
+        let can_rerun = launch.context.output != OutputMode::Buffered;
         *tab.process.borrow_mut() = Some(ProcessTabState {
             launch,
             running,
@@ -727,7 +768,7 @@ impl AppWindow {
             poll_source,
         });
         shared.borrow_mut().promoted_tab = Some(tab.clone());
-        tab.status.set_process_controls(true, running);
+        tab.status.set_process_controls(true, running, can_rerun);
         self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(&tab);
         self.refresh_pinned_scripts();
@@ -769,7 +810,7 @@ impl AppWindow {
                 cancel: None,
                 poll_source: None,
             });
-            tab.status.set_process_controls(true, false);
+            tab.status.set_process_controls(true, false, true);
             self.sync_process_tab_chrome(tab);
             return;
         }
@@ -844,7 +885,7 @@ impl AppWindow {
                     proc.cancel = None;
                     proc.poll_source = None;
                 }
-                tab.status.set_process_controls(true, false);
+                tab.status.set_process_controls(true, false, true);
                 this.sync_process_tab_chrome(&tab);
                 this.refresh_pinned_scripts();
                 return glib::ControlFlow::Break;
@@ -858,7 +899,7 @@ impl AppWindow {
             cancel: Some(cancel),
             poll_source: Some(poll_source),
         });
-        tab.status.set_process_controls(true, true);
+        tab.status.set_process_controls(true, true, true);
         self.sync_process_tab_chrome(tab);
         self.refresh_pinned_scripts();
         tab.editor_view.grab_focus();

@@ -808,13 +808,14 @@ impl StatusBar {
     /// Show or hide the inline process controls grouped to the left of the
     /// **Run command or script** button, hiding the whitespace indicator on
     /// process tabs.
-    pub(crate) fn set_process_controls(&self, visible: bool, running: bool) {
+    pub(crate) fn set_process_controls(&self, visible: bool, running: bool, can_rerun: bool) {
         if let Some(controls) = &self.process_controls {
             controls.root.set_visible(visible);
             controls.stop_button.set_visible(running);
             controls.stop_button.set_sensitive(running);
-            controls.rerun_button.set_visible(!running);
-            controls.rerun_button.set_sensitive(!running);
+            let show_rerun = !running && can_rerun;
+            controls.rerun_button.set_visible(show_rerun);
+            controls.rerun_button.set_sensitive(show_rerun);
         }
         if let Some(ws) = &self.whitespace
             && visible

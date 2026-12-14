@@ -513,7 +513,7 @@ impl DocumentTab {
             proc.stop_and_cleanup();
         }
         self.flags.locked_read_only.set(false);
-        self.status.set_process_controls(false, false);
+        self.status.set_process_controls(false, false, false);
         self.status.set_locked_read_only(false);
     }
 

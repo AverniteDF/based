@@ -1340,7 +1340,7 @@ When at least one script preset is pinned (or while any pinned, streaming, or
 background script is running, or unviewed `stderr` is pending), a clickable
 gear icon (**Run script**) appears in the editor status bar (to the right of
 the whitespace indicator), swapping to an animated spinner while a script is
-running and turning yellow while unviewed background `stderr` is waiting.
+running and turning yellow while unviewed `stderr` is waiting.
 Right-clicking it opens the **Run Script** dialog, just like `F9`.
 Left-clicking it opens a **RUN SCRIPT** popover listing any transient
 **View stderr** rows (click a row to open its live or finished `stderr` output
@@ -1577,9 +1577,13 @@ Only run scripts you trust.
   in a new tab otherwise, with a timestamped unsaved title
   (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
   a non-empty output tab without saving prompts **Save changes?** like any
-  other unsaved document. The output is editable and tabs are preserved.
-  The first non-empty `stderr` line is shown as a summary toast unless a
-  large-output warning takes precedence.
+  other unsaved document. The output is editable and tabs are preserved. If
+  `stderr` receives non-whitespace content on exit status 0, Based surfaces it
+  the same way as `output = none`: a warning toast offers **Show Output** to
+  open a strictly read-only output tab with the captured `stderr` (up to
+  256 KiB, with **Clear** enabled and **Rerun** hidden), and a transient **View
+  stderr** row stays available in the status-bar **Run Script** popover until
+  opened or dismissed.
 - Output must be valid UTF-8, contain no NUL bytes, and stay within Based's
   16 MiB document limit (output over 1 MiB shows a warning toast).
 - On a non-zero exit status or output validation error, the Run Script dialog

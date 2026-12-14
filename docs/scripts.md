@@ -386,13 +386,16 @@ They are not an isolation boundary for untrusted scripts.
     non-empty output tab without saving prompts **Save changes?** like any
     other unsaved document.
   - Literal tabs in `stdout` are preserved in the editable output.
-- **`stderr`:**
+- **`stderr` (for `output = buffered`):**
   - Captured up to **256 KiB** (further bytes are drained and truncated with
     `… (stderr truncated)` so the child never blocks on a full pipe).
-  - On exit status `0` (for `output = buffered`), the **first non-empty line**
-    of `stderr` (up to 140 characters) is shown as an info toast unless a
-    large-output warning takes precedence. Emit a concise one-line summary on
-    `stderr` if you want status feedback in the UI.
+  - On exit status `0`, if `stderr` has non-whitespace content, Based surfaces
+    it the same way as `output = none`: a warning toast offers **Show Output**
+    to open a strictly read-only output tab seeded with the captured `stderr`
+    (with **Clear** enabled and **Rerun** hidden), and a transient **View
+    stderr** row stays available in the status-bar **Run Script** popover
+    (tinting its gear icon/spinner yellow) until opened or dismissed. Reserve
+    `stderr` for warnings and diagnostics rather than routine success output.
   - On any non-zero exit status, the **Run Script** dialog stays open and shows
     an error dialog containing the exit code and captured `stderr` so the user
     can adjust inputs and retry.

@@ -36,6 +36,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   (default, replacing `document`), `stream`, and `none` (replacing
   `none-unless-stderr` via the lazy `stderr` toast) — and retired the separate
   **Commands** tab in favor of **Run Script** + `shell-command.sh`.
+- `output = buffered` scripts that exit cleanly with non-empty `stderr` now
+  surface `stderr` the same way as `output = none` — via a warning toast with
+  **Show Output** and a transient **View stderr** row in the status-bar **Run
+  Script** popover opening a read-only output tab — instead of flashing only
+  the first line in a fleeting info toast; bundled scripts stay silent on
+  `stderr` during clean runs under Based.
 - The status-bar **EOL Conversion** popover now omits no-op conversion choices,
   and the line-ending field is dimmed and disabled for read-only documents or
   documents with no line breaks.

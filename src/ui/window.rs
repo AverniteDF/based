@@ -57,7 +57,7 @@ use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
 use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
-use crate::core::scripts::{self, ScriptDocument, ScriptOutput};
+use crate::core::scripts::{ScriptDocument, ScriptOutput};
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
 use crate::ui::app_dialog::baselines_tab::{CurrentDocument, LinkTarget};
@@ -1983,11 +1983,11 @@ impl AppWindow {
                     this.open_path_in_tab(path, false);
                 }
             },
-            move |document, output| {
+            move |meta, document, output| {
                 if let Some(this) = weak_out.upgrade()
                     && let Some(document) = document
                 {
-                    this.open_script_output_tab(document, output);
+                    this.open_script_output_tab(meta, document, output);
                 }
             },
             move |launch| {
@@ -2406,11 +2406,11 @@ impl AppWindow {
                                 this.finish_pinned_script(&key_finish, preview);
                             }
                         },
-                        move |document, output| {
+                        move |meta, document, output| {
                             if let Some(this) = weak_out.upgrade()
                                 && let Some(document) = document
                             {
-                                this.open_script_output_tab(document, output);
+                                this.open_script_output_tab(meta, document, output);
                             }
                         },
                         move |launch| {
@@ -2927,12 +2927,7 @@ impl AppWindow {
         Some(CurrentDocument::Untitled(tab.display_name()))
     }
 
-    fn load_script_output_into(
-        &self,
-        tab: &DocumentTab,
-        document: ScriptDocument,
-        output: ScriptOutput,
-    ) {
+    fn load_script_output_into(&self, tab: &DocumentTab, document: ScriptDocument) {
         let large = document.text.len() as u64 > LARGE_FILE_WARNING_BYTES;
         tab.doc
             .borrow_mut()
@@ -2955,8 +2950,6 @@ impl AppWindow {
                 ToastKind::Warning,
                 "Large output (>1 MiB): Diff Mode may be slow",
             );
-        } else if let Some(summary) = scripts::stderr_toast_summary(&output.stderr) {
-            self.toast(ToastKind::Info, &summary);
         }
     }
 
@@ -3115,6 +3108,7 @@ impl AppWindow {
     /// tab if it is empty and untitled, otherwise open a new tab.
     pub(super) fn open_script_output_tab(
         self: &Rc<Self>,
+        meta: crate::ui::run_script_dialog::BufferedScriptMeta,
         document: ScriptDocument,
         output: ScriptOutput,
     ) {
@@ -3125,10 +3119,11 @@ impl AppWindow {
                 true,
             ),
         };
-        self.load_script_output_into(&tab, document, output);
+        self.load_script_output_into(&tab, document);
         if is_new {
             self.tab_view.set_selected_page(tab.page());
         }
+        self.notify_buffered_stderr(meta, output.stderr);
         self.window.present();
     }
     #[cfg(test)]

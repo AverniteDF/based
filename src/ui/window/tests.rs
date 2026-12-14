@@ -11290,11 +11290,23 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     // An empty, untitled tab is reused in place for script output.
     let window = AppWindow::with_store(app, store.clone());
     assert_eq!(window.tab_view.n_pages(), 1);
+    let buffered_meta = |name: &str| crate::ui::run_script_dialog::BufferedScriptMeta {
+        script_path: dir.join("prompt-packer.py"),
+        preset_name: None,
+        display_name: name.to_string(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: None,
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Buffered,
+        },
+    };
     let output = crate::core::scripts::ScriptOutput {
         stdout: String::new(),
-        stderr: "Processed 2 items\n".to_string(),
+        stderr: "Warning: skipped binary file\nDetails (1):\n  - bin.dat\n".to_string(),
     };
     window.open_script_output_tab(
+        buffered_meta("LLM Prompt Packer"),
         crate::core::scripts::ScriptDocument {
             title: "prompt-packer-2026-11-22-090000.md".to_string(),
             text: "hello world\nline2\n".to_string(),
@@ -11310,6 +11322,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(!window.active_tab().flags.read_only.get());
     assert!(window.active_tab().flags.dirty.get());
     assert_eq!(window.current_text(), "hello world\nline2\n");
+    assert!(window.has_pending_stderr());
     assert_eq!(
         window
             .last_toast
@@ -11318,8 +11331,38 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             .and_then(|toast| toast.title())
             .map(|title| title.to_string())
             .as_deref(),
-        Some("ℹ️  Processed 2 items")
+        Some("⚠️  “LLM Prompt Packer” wrote to stderr")
     );
+    assert_eq!(
+        window
+            .last_toast
+            .borrow()
+            .as_ref()
+            .and_then(|toast| toast.button_label())
+            .map(|label| label.to_string())
+            .as_deref(),
+        Some("Show Output")
+    );
+
+    // Promoting the buffered stderr entry opens a finished read-only output tab
+    // with the full stderr, Exited (0) status line, and Rerun hidden.
+    let pending = window.pending_stderr_runs.borrow()[0].clone();
+    window.promote_background_script(&pending);
+    assert!(!window.has_pending_stderr());
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert!(window.active_tab().flags.locked_read_only.get());
+    assert!(
+        window
+            .current_text()
+            .contains("Warning: skipped binary file\nDetails (1):\n  - bin.dat\n")
+    );
+    assert!(window.current_text().contains("--- Exited (0) ---"));
+    let stderr_tab = window.active_tab();
+    let controls = stderr_tab.status.process_controls().unwrap();
+    assert!(!controls.rerun_button.is_visible());
+    assert!(!controls.stop_button.is_visible());
+    window.tab_view.close_page(stderr_tab.page());
+    assert_eq!(window.tab_view.n_pages(), 1);
 
     // Running again from a non-empty tab opens a new tab instead.
     let tabbed = crate::core::scripts::ScriptOutput {
@@ -11327,12 +11370,14 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         stderr: String::new(),
     };
     window.open_script_output_tab(
+        buffered_meta("Tabbed"),
         crate::core::scripts::ScriptDocument {
             title: "tabbed-2026-11-22-090000.txt".to_string(),
             text: "col1\tcol2\n".to_string(),
         },
         tabbed,
     );
+    assert!(!window.has_pending_stderr());
     assert_eq!(window.tab_view.n_pages(), 2);
     assert!(window.active_tab().editor_view.is_editable());
     assert_eq!(

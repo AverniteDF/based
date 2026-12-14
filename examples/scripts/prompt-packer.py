@@ -773,15 +773,19 @@ def main(argv=None):
         os.dup2(devnull, sys.stdout.fileno())
 
     # Status (stderr) ----------------------------------------------------------
-    console.status(summary, kind)
-    if args.verbose:
-        if rows:
-            console.details(rows)
-    elif rows:
-        # Always surface the important warnings; the rest is behind -v
-        for _, reason in rows[:n_warnings]:
-            console.status('Warning: ' + reason, 'warn')
-        console.status('(%d detail%s - run with -v to list)' % (len(rows), '' if len(rows) == 1 else 's'))
+    # Under Based, stay silent on a clean run so stderr is reserved for
+    # warnings or explicit verbose output.
+    in_based = bool(os.environ.get('BASED_OUTPUT'))
+    if not in_based or rows or args.verbose:
+        console.status(summary, kind)
+        if args.verbose:
+            if rows:
+                console.details(rows)
+        elif rows:
+            # Always surface the important warnings; the rest is behind -v
+            for _, reason in rows[:n_warnings]:
+                console.status('Warning: ' + reason, 'warn')
+            console.status('(%d detail%s - run with -v to list)' % (len(rows), '' if len(rows) == 1 else 's'))
 
     return 0
 

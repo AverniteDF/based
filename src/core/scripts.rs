@@ -731,22 +731,9 @@ pub fn format_output_filename(script_path: &Path, output_ext: &str, timestamp: &
     }
 }
 
-/// Whether stderr has any non-whitespace content — the same predicate that
-/// decides whether a stderr summary toast is shown.
+/// Whether stderr has any non-whitespace content.
 pub fn has_stderr_content(stderr: &str) -> bool {
-    stderr_toast_summary(stderr).is_some()
-}
-
-/// Extract a concise single-line summary from stderr for a success toast.
-pub fn stderr_toast_summary(stderr: &str) -> Option<String> {
-    let line = stderr.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut chars = line.chars();
-    let truncated: String = chars.by_ref().take(140).collect();
-    if chars.next().is_some() {
-        Some(format!("{truncated}…"))
-    } else {
-        Some(truncated)
-    }
+    stderr.lines().any(|line| !line.trim().is_empty())
 }
 
 /// Check whether `bwrap` (bubblewrap) is installed and able to create a
@@ -2071,10 +2058,7 @@ print("ok")
         .unwrap();
         assert_eq!(res.stdout, "hello world\n");
         assert_eq!(res.stderr, "status line\n");
-        assert_eq!(
-            stderr_toast_summary(&res.stderr).as_deref(),
-            Some("status line")
-        );
+        assert!(has_stderr_content(&res.stderr));
 
         // Non-zero exit returns stderr.
         let fail_script = dir.join("fail.sh");
