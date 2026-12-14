@@ -22,13 +22,14 @@ use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
 use crate::core::indent::IndentStyle;
 use crate::core::scratchpads::Scratchpad;
-use crate::core::scripts::{CancelHandle, InvocationContext, SandboxMode};
+use crate::core::scripts::CancelHandle;
 use crate::core::session::DiffSession;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::gutter_selection;
 use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
+use crate::ui::run_script_dialog::StreamingScriptLaunch;
 use crate::ui::status_bar::{EditMode, StatusBar};
 use crate::ui::theme;
 
@@ -103,33 +104,9 @@ pub(super) enum ProcessTextStyle {
 const TAG_PROCESS_STDERR: &str = "based-process-stderr";
 const TAG_PROCESS_STATUS: &str = "based-process-status";
 
-/// What a strictly read-only process output tab executes and reruns.
-#[derive(Clone, Debug)]
-pub(super) enum ProcessKind {
-    Command {
-        /// Saved command name (when launched from a saved command), used to
-        /// reuse this tab on subsequent runs of the same command.
-        saved_name: Option<String>,
-        command: String,
-        working_dir: Option<PathBuf>,
-        sandbox: SandboxMode,
-    },
-    Script {
-        script_path: PathBuf,
-        /// Saved preset name (when launched from a named preset), used to
-        /// reuse this tab on subsequent runs of the same preset.
-        preset_name: Option<String>,
-        args: Vec<String>,
-        env: Vec<(String, String)>,
-        context: InvocationContext,
-    },
-}
-
-/// Live or finished shell command or streaming script attached to a strictly
-/// read-only output tab.
+/// Live or finished streaming script attached to a strictly read-only output tab.
 pub(super) struct ProcessTabState {
-    pub(super) display_name: String,
-    pub(super) kind: ProcessKind,
+    pub(super) launch: StreamingScriptLaunch,
     pub(super) running: bool,
     pub(super) cancel: Option<CancelHandle>,
     pub(super) poll_source: Option<glib::SourceId>,
@@ -147,35 +124,18 @@ impl ProcessTabState {
     }
 
     pub(super) fn working_dir(&self) -> Option<PathBuf> {
-        match &self.kind {
-            ProcessKind::Command { working_dir, .. } => working_dir.clone(),
-            ProcessKind::Script { context, .. } => context.current_dir.clone(),
-        }
+        self.launch.context.current_dir.clone()
     }
 
     pub(super) fn tooltip(&self) -> String {
-        match &self.kind {
-            ProcessKind::Command { command, .. } => command.clone(),
-            ProcessKind::Script { script_path, .. } => script_path.display().to_string(),
-        }
-    }
-
-    pub(super) fn saved_command_name(&self) -> Option<&str> {
-        match &self.kind {
-            ProcessKind::Command { saved_name, .. } => saved_name.as_deref(),
-            ProcessKind::Script { .. } => None,
-        }
+        self.launch.script_path.display().to_string()
     }
 
     pub(super) fn script_preset_key(&self) -> Option<(PathBuf, String)> {
-        match &self.kind {
-            ProcessKind::Script {
-                script_path,
-                preset_name: Some(preset),
-                ..
-            } => Some((script_path.clone(), preset.clone())),
-            _ => None,
-        }
+        self.launch
+            .preset_name
+            .as_ref()
+            .map(|preset| (self.launch.script_path.clone(), preset.clone()))
     }
 }
 
@@ -541,13 +501,6 @@ impl DocumentTab {
             .and_then(ProcessTabState::working_dir)
     }
 
-    pub(super) fn process_saved_name(&self) -> Option<String> {
-        self.process
-            .borrow()
-            .as_ref()
-            .and_then(|proc| proc.saved_command_name().map(str::to_owned))
-    }
-
     pub(super) fn process_script_preset_key(&self) -> Option<(PathBuf, String)> {
         self.process
             .borrow()
@@ -648,7 +601,7 @@ impl DocumentTab {
             return pad.name().to_string();
         }
         if let Some(proc) = self.process.borrow().as_ref() {
-            return proc.display_name.clone();
+            return proc.launch.display_name.clone();
         }
         self.doc
             .borrow()
@@ -687,7 +640,7 @@ impl DocumentTab {
         }
         if let Some(proc) = self.process.borrow().as_ref() {
             let prefix = if proc.running { "▶  " } else { "" };
-            page.set_title(&format!("{prefix}{}", proc.display_name));
+            page.set_title(&format!("{prefix}{}", proc.launch.display_name));
             page.set_tooltip(&proc.tooltip());
             return;
         }

@@ -23,8 +23,7 @@ src/
   core/
     appearance.rs       validated, app-written content font preferences
     behavior.rs         editing, session restoration and scratchpad autosave preferences
-    command_state.rs    persistent Run Command configs, pins, trust hashes and last dialog page (`commands`)
-    commands.rs         streaming shell command runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
+    commands.rs         streaming process runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline
@@ -90,7 +89,7 @@ src/
       tab.rs            DocumentTab: per-tab editor, search bar, status bar,
                         document/baseline state and lazy DiffPage
       clipboard.rs      header Copy Selected Text button and focused-pane tracking
-      command_actions.rs live streaming command launch, tab reuse, Stop/Rerun/Clear controls
+      command_actions.rs live streaming and background script launch, tab reuse, Stop/Rerun/Clear controls
       editing.rs        insert filter for document line endings, Tab
                         key, indentation editing, trailing-whitespace find and trim,
                         EOL conversion, file insertion, word wrap, read-only state
@@ -137,8 +136,7 @@ src/
       font_controls.rs  staged font editing, global apply and persistence
     about_dialog.rs     About dialog
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)
-    run_script_dialog.rs Run Command or Script dialog (F9): Commands | Scripts switcher and dynamic parameter form
-    run_script_dialog/commands_page.rs persistent shell commands CRUD, pinning, sandbox and launch
+    run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
     run_script_dialog/launch.rs shared launch, cancellation and completion
                          for the dialog and pinned presets
     dialogs.rs          shared AlertDialog builder and response helpers

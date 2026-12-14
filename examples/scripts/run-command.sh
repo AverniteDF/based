@@ -1,7 +1,7 @@
 #!/bin/sh
 # --- based-script ---
 # name = Run Command
-# description = Run a shell command with live streaming, stderr-only, or silent output
+# description = Run a shell command with live streaming, buffered document, or silent background output
 # sandbox = none
 # output = stream
 # output_field = output
@@ -24,9 +24,9 @@
 # default = stream
 #
 # [field.output.option.stream]
-# label = Live Output Tab
-# [field.output.option.none-unless-stderr]
-# label = Warnings Only (stderr)
+# label = Stream
+# [field.output.option.buffered]
+# label = Buffered
 # [field.output.option.none]
 # label = None
 # --- end-based-script ---

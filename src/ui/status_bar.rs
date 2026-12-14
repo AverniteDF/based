@@ -598,7 +598,7 @@ impl StatusBar {
             scripts_btn.set_focus_on_click(false);
             scripts_btn.set_valign(gtk::Align::Center);
             scripts_btn.set_cursor_from_name(Some("pointer"));
-            scripts_btn.set_tooltip_text(Some("Run command or script"));
+            scripts_btn.set_tooltip_text(Some("Run script"));
             scripts_btn.set_visible(false);
             run_group.append(&scripts_btn);
 
@@ -777,7 +777,7 @@ impl StatusBar {
                 btn.set_icon_name("emblem-system-symbolic");
             }
             if btn.tooltip_text().is_some() {
-                btn.set_tooltip_text(Some("Run command or script"));
+                btn.set_tooltip_text(Some("Run script"));
             }
         }
     }

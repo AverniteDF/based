@@ -1228,69 +1228,16 @@ saved first. Renaming or moving with **Rename or Move** needs none of this,
 because the baseline moves with the file, and Save As can copy the baseline
 for you.
 
-## Run Command or Script
+## Run Script
 
-Press **F9** or choose **Run…** in the main menu to open the **Run Command or
-Script** dialog. Use the **Commands** | **Scripts** switcher in the header bar
-to switch between persistent shell commands and parameterized scripts (starts
-on **Commands** by default and remembers the last active page). **Run…**
-remains available while Diff Mode is open.
+Press **F9** or choose **Run Script…** in the main menu to open the **Run
+Script** dialog. **Run Script…** remains available while Diff Mode is open.
 
-**Open Terminal** (`Ctrl+T`) is just below **Run…** in the main menu.
+**Open Terminal** (`Ctrl+T`) is just below **Run Script…** in the main menu.
 It opens the terminal in the Folder Sidebar's current folder, or, if no
 sidebar folder is set, in the active file's folder or your home folder.
 Based uses `$TERMINAL`, `x-terminal-emulator`, or another installed Linux terminal.
 On ChromeOS, Based passes the folder to the host Terminal explicitly.
-
-### Commands (live streaming output)
-
-The **Commands** page manages persistent shell commands saved in
-`$XDG_DATA_HOME/based/commands` (normally `~/.local/share/based/commands`).
-Click **New** in the header bar to draft a command, enter a **Name** and a
-shell **Command** (run via `sh -c`), optionally pick a **Working Directory**
-(defaulting to the active folder: Folder Sidebar root, active document folder,
-or home), choose an **Output** destination (**Document Tab** or **None**),
-choose a sandbox mode, and click **Save** (`Ctrl+S`) or **Run**
-(`Ctrl+Enter`). Click the pin icon beside a saved command in the sidebar to
-pin or unpin it in the status bar.
-
-When **Output** is set to **None**, the command runs in the background without
-opening a tab (the status-bar launcher shows the running spinner and lets you
-stop it, and quitting asks before stopping it). Normal exit (`0`) and manual
-stops complete silently; non-zero exits, signals, and launch errors show an
-error toast.
-
-With **Document Tab** (the default), running a command opens (or reuses and clears, for a saved command) a strictly
-read-only output tab that cannot be unlocked via **Alt+R** or the **MODE**
-popover:
-
-- `stdout` and `stderr` stream continuously as the process runs (`stderr`
-  rendered in bold, display-only), with ANSI escape sequences stripped,
-  invalid UTF-8 / NUL bytes sanitized, smart tail-following auto-scroll
-  (pausing when you scroll up), and automatic head-trimming to stay within
-  Based's 16 MiB document limit. When the process finishes or is stopped, a
-  dimmed `--- Exited (0) ---` / `--- Stopped ---` line is appended at the end
-  of the output.
-- In the status bar (grouped directly to the left of the **Run command or
-  script** gear icon, with the whitespace indicator hidden), inline **Clear**
-  and **Rerun** / **Stop** controls manage the running or finished process.
-- **Find** (`Ctrl+F`), **Copy**, **Go to Line** (`Ctrl+G`), **Word Wrap**
-  (`Alt+Z`, off by default for command output tabs), and **Save As**
-  (`Ctrl+Shift+S`, saving a copy without changing the tab) remain available;
-  editing, Save, Reload, Rename/Move, and Diff Mode are disabled.
-  **Markdown Preview** (`Alt+P`) becomes available once the command has
-  finished — including for commands whose primary output is Markdown —
-  and rerunning a command leaves preview. While a command is running the
-  `RO` mode field is dimmed and inactive (there is nothing to offer yet,
-  and it stays dimmed even while a blocked edit flashes the read-only
-  warning, whose notice itself stays at full strength).
-- Closing a tab (or quitting with **Ctrl+Q**) while a command is still running
-  asks **Stop running command?** before terminating its process group.
-- Unsandboxed commands require confirmation (**Run without a sandbox?**), with
-  an optional **Don't ask again for this command** checkbox bound to a hash of
-  the saved command text, working directory, and sandbox settings.
-
-### Scripts
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
@@ -1389,18 +1336,18 @@ requires two clicks: the first click keeps the menu open and turns the item red
 to arm it (clicking the other delete item disarms the first, and closing the
 menu disarms it); clicking the armed item again performs the deletion.
 
-When at least one command or script preset is pinned (or while any command or
-pinned script is running), a clickable gear icon (**Run command or script**)
+When at least one script preset is pinned (or while any pinned, streaming, or
+background script is running), a clickable gear icon (**Run script**)
 appears in the editor status bar (to the right of the whitespace indicator),
-swapping to an animated spinner while any command or pinned script is running.
-Right-clicking it opens the **Run Command or Script** dialog, just like `F9`.
-Left-clicking it opens a **RUN COMMAND OR SCRIPT** popover listing all pinned
-(and active) commands and script presets with a live **Filter** input at the
+swapping to an animated spinner while a script is running.
+Right-clicking it opens the **Run Script** dialog, just like `F9`.
+Left-clicking it opens a **RUN SCRIPT** popover listing all pinned
+(and active) script presets with a live **Filter** input at the
 bottom (press **Enter** to activate the first match or **Esc** to
 clear/dismiss). Left-clicking an idle row closes the popover and runs it
-immediately; clicking a running command stops it, and clicking a running script
-cancels it (showing yellow **Cancelling…** until it stops). Right-clicking any
-row opens that command or script preset in **Run Command or Script**.
+immediately; clicking a running row stops/cancels it (showing yellow
+**Cancelling…** for buffered presets until they stop). Right-clicking any
+row opens that script preset in **Run Script**.
 
 ### Bundled scripts
 
@@ -1484,7 +1431,7 @@ fields.
 
 Top-level header keys: `name`, `description`, `sandbox` (`read-only`,
 `writable-dir` or `none`; default `read-only`), `output` (`document`, `stream`,
-`none` or `none-unless-stderr`; default `document`), `output_field` (optional
+`none`; default `buffered`), `output_field` (optional
 `choice` field ID whose value overrides `output` per run/preset), `output_ext`
 (default `txt`), and `form_version` (default `1`).
 
@@ -1597,22 +1544,24 @@ Only run scripts you trust.
   output tab — with bold `stderr`, ANSI stripping, UTF-8/NUL sanitization,
   smart tail-following auto-scroll, 16 MiB head-trimming, a dimmed trailing
   `--- Exited (N) ---` / `--- Stopped ---` status line, inline **Clear** /
-  **Rerun** / **Stop** controls, and **Markdown Preview** once finished — just
-  like **Commands**. Named presets reuse their existing output tab on
-  subsequent runs and can be stopped from the status-bar launcher.
-- Scripts declaring `output = none` discard `stdout` on exit status 0 and open
-  no document (their `stdout` encoding is not validated; the 16 MiB capture
-  cap still applies); only the `stderr` summary toast appears.
-- Scripts declaring `output = none-unless-stderr` also discard `stdout` on
-  exit status 0, but if the captured `stderr` has any non-whitespace content
-  it opens as a read-only document with a timestamped title and the info
-  toast **The script wrote to standard error** instead of the summary toast;
-  whitespace-only `stderr` opens nothing. The read-only document is clean,
-  so closing it never prompts; **Save As** keeps a copy. A non-zero exit
-  still shows the error dialog rather than a document.
-- On exit status 0, `stdout` opens in the active tab if it is empty and
-  untitled, or in a new tab otherwise, with a timestamped unsaved
-  title (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
+  **Rerun** / **Stop** controls in the status bar, and **Markdown Preview**
+  once finished (while running, the `RO` mode field is dimmed and inactive;
+  rerunning leaves preview). Named presets reuse their existing output tab on
+  subsequent runs and can be stopped from the status-bar launcher. Closing a
+  tab or quitting while a script is running asks before stopping its process
+  group.
+- Scripts declaring `output = none` close the dialog on launch and run quietly
+  in the background (with the status-bar spinner and quit confirmation while
+  running). `stdout` is discarded; `stderr` is buffered silently (up to 16 MiB
+  with head-trimming). If `stderr` receives non-whitespace content, a warning
+  toast offers **Show Output** to open a strictly read-only process tab seeded
+  with all buffered `stderr` and streaming any subsequent `stderr` live. A
+  non-zero exit shows an error toast (also with **Show Output** if `stderr` is
+  non-empty); a clean exit with no `stderr` completes silently.
+- Scripts declaring `output = buffered` (the default) buffer `stdout` until
+  exit status 0 and open it in the active tab if it is empty and untitled, or
+  in a new tab otherwise, with a timestamped unsaved title
+  (`<script>-YYYY-MM-DD-HHMMSS.<ext>`) pre-filled in **Save As**. Closing
   a non-empty output tab without saving prompts **Save changes?** like any
   other unsaved document. The output is editable and tabs are preserved.
   The first non-empty `stderr` line is shown as a summary toast unless a

@@ -51,12 +51,12 @@ the right, with changed lines and words highlighted.
 - **Find in Files… (`Ctrl+Shift+F`)**: search a folder (defaulting to the open
   Folder Sidebar folder, then the active tab's folder) with or without its subfolders,
   including unsaved edits in open tabs, and jump to results.
-- **Run… (`F9`)**: unified **Run Command or Script** dialog for running
-  persistent shell commands (streaming merged `stdout`/`stderr` live into
-  strictly read-only output tabs with **Stop** / **Rerun** controls) and local
-  scripts with a dynamic parameter form defined in a `--- based-script ---`
-  comment header, with optional bubblewrap (`bwrap`) filesystem write
-  restrictions and status-bar pinning. Run trusted commands and scripts only.
+- **Run Script… (`F9`)**: run local scripts with a dynamic parameter form
+  defined in a `--- based-script ---` comment header (supporting buffered
+  editable documents, live streaming read-only output tabs with **Stop** /
+  **Rerun** controls, or quiet background runs with on-demand `stderr` output),
+  with optional bubblewrap (`bwrap`) filesystem write restrictions and
+  status-bar pinning. Run trusted scripts only.
 - Explicit protection against external file changes and oversized or binary
   files. The 16 MiB limit applies to opening, reloading, saving and baselines,
   so the app cannot create a file it would refuse to reopen.
@@ -145,7 +145,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `F2` | Rename or Move |
 | `Ctrl+,` | Manage App… |
 | `F5` | Review Changes (Diff Mode) |
-| `F9` | Run… (Run Command or Script) |
+| `F9` | Run Script… |
 | `Ctrl+T` | Open Terminal |
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |

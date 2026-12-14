@@ -9,57 +9,46 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Persistent shell commands in the unified **Run Command or Script** dialog
-  (**Run…**, `F9`) with a **Commands** | **Scripts** header switcher
-  (defaulting to **Commands**), working-directory selection, bubblewrap
-  sandbox and unsandboxed trust controls, status-bar pinning, and live
-  streaming into strictly read-only process output tabs (with bold `stderr`,
-  dimmed trailing `--- Exited (N) ---` / `--- Stopped ---` status line, ANSI
-  stripping, smart tail-following scroll, 16 MiB head-trimming, inline
-  status-bar **Clear** / **Rerun** / **Stop** controls grouped with the
-  status-bar launcher, tab reuse, and stop confirmation on tab close or quit),
-  plus a per-command **Output** selector (**Document Tab** or **None** for
-  background runs with error-only toasts).
 - Opt-in `output = stream` mode, `output_field` (per-run/per-preset output mode
   selection via a `choice` field), and `monospace = true` (`text`/`multiline`
-  fields) for **Run Script** metadata headers, streaming a script's `stdout`
-  and `stderr` live into the same strictly read-only process output tab as
-  **Run Command** (with **Clear** / **Rerun** / **Stop** controls, tab reuse
-  for named presets, and status-bar stop support), along with graceful
-  `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts and an
-  updated bundled `run-command.sh` supporting live streaming, stderr-only, or
-  silent runs with a monospace command box and optional working directory.
+  fields) for **Run Script** metadata headers:
+  - `output = stream` streams merged `stdout` and `stderr` live into a strictly
+    read-only process output tab (with bold `stderr`, ANSI stripping, smart
+    tail-following auto-scroll, 16 MiB head-trimming, dimmed trailing
+    `--- Exited (N) ---` / `--- Stopped ---` status line, inline **Clear** /
+    **Rerun** / **Stop** status-bar controls, tab reuse for named presets,
+    status-bar stop support, and **Markdown Preview** once finished).
+  - `output = none` runs quietly in the background, discarding `stdout` and
+    buffering `stderr` silently (up to 16 MiB); if `stderr` receives content
+    (or the script exits non-zero), a toast offers **Show Output** to open a
+    live or finished strictly read-only `stderr` output tab.
+  - Graceful `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts,
+    and an updated bundled `run-command.sh` with a monospace command box,
+    optional working directory, and **Stream** / **Buffered** / **None** output
+    selection.
 
 ### Changed
 
-- Main menu **Run Script…** is now **Run…** (`F9`), and the status-bar
-  launcher now serves both pinned commands and pinned script presets under
-  **Run command or script** (`RUN COMMAND OR SCRIPT`).
+- Simplified **Run Script**'s `output` header enum to three modes — `buffered`
+  (default, replacing `document`), `stream`, and `none` (replacing
+  `none-unless-stderr` via the lazy `stderr` toast) — and retired the separate
+  **Commands** tab in favor of **Run Script** + `run-command.sh`.
 - The status-bar **EOL Conversion** popover now omits no-op conversion choices,
   and the line-ending field is dimmed and disabled for read-only documents or
   documents with no line breaks.
-- The Run dialog's script-guide button is now a document icon instead of the
-  ℹ️ emoji, and built-in reference tabs (the User Guide and the script
-  authoring guide) are strictly read-only like command output: they cannot
-  be unlocked with **Alt+R** or the **MODE** popover, though a blocked edit
-  still shows the read-only warning with its entry as an inert,
-  hint-less label, and **Save As** still saves an ordinary editable copy.
-  A `scripts.md` file opened from disk is unaffected.
-- **Markdown Preview** is now available on finished command-output tabs
-  (still unavailable while a command is running — the `RO` mode field is
-  dimmed then, though a blocked edit still flashes the warning — and
-  rerunning leaves preview), so commands whose primary output is
-  Markdown can be previewed like any document.
+- The Run Script dialog's script-guide button is now a document icon instead of
+  the ℹ️ emoji, and built-in reference tabs (the User Guide and the script
+  authoring guide) are strictly read-only like streaming script output: they
+  cannot be unlocked with **Alt+R** or the **MODE** popover, though a blocked
+  edit still shows the read-only warning with its entry as an inert, hint-less
+  label, and **Save As** still saves an ordinary editable copy. A `scripts.md`
+  file opened from disk is unaffected.
 
 ### Fixed
 
-- Update the open **Run Command or Script** dialog when a running command
-  finishes (or stops), clearing its `▶` sidebar indicator and reverting the
-  **Stop** button back to **Run**.
 - Strip ANSI escape sequences from captured `stderr` in buffered **Run Script**
-  runs (including `output = none-unless-stderr` documents, summary toasts, and
-  non-zero exit error dialogs) so terminal color codes no longer appear as raw
-  escape characters.
+  runs (including summary toasts and non-zero exit error dialogs) so terminal
+  color codes no longer appear as raw escape characters.
 
 ## [1.0.0] - 2026-12-12
 

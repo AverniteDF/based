@@ -2,16 +2,12 @@
 //! from each script's metadata comment block, runs the script asynchronously
 //! (optionally inside a bubblewrap sandbox), and delivers stdout to the editor.
 
-mod commands_page;
 mod launch;
 
-pub(crate) use commands_page::CommandCallbacks;
 pub use launch::StreamingScriptLaunch;
 
 #[cfg(test)]
 pub(super) use launch::run as run_for_smoke;
-
-use crate::core::command_state::{CommandStateStore, RunDialogPage};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -92,103 +88,25 @@ fn missing_dependency_message(files: &[String]) -> Option<String> {
     }
 }
 
-/// Where the unified **Run Command or Script** dialog should open.
-pub enum InitialRunTarget {
-    Default,
-    Command(String),
-    ScriptPreset(PathBuf, String),
-}
-
-/// Weak handle to an open **Run Command or Script** dialog for pushing live
-/// state updates without keeping the dialog alive after it closes.
-#[derive(Clone)]
-pub struct RunDialogHandle {
-    commands_page: Option<std::rc::Weak<commands_page::CommandsPage>>,
-}
-
-impl RunDialogHandle {
-    /// Refresh the Commands page's running indicators and Run/Stop button.
-    /// Returns `false` if the dialog has already closed.
-    pub fn refresh_running_commands(&self) -> bool {
-        let Some(page) = self.commands_page.as_ref().and_then(std::rc::Weak::upgrade) else {
-            return false;
-        };
-        page.refresh_running_state();
-        true
-    }
-
-    #[cfg(test)]
-    pub(super) fn for_smoke_test(
-        parent: &adw::ApplicationWindow,
-        store: CommandStateStore,
-        initial_command: Option<String>,
-        callbacks: CommandCallbacks,
-    ) -> (adw::Dialog, Self) {
-        let dialog = adw::Dialog::builder().content_width(600).build();
-        let toasts = adw::ToastOverlay::new();
-        let page = Rc::new(commands_page::CommandsPage::new_with_store(
-            &dialog,
-            &toasts,
-            store,
-            None,
-            None,
-            initial_command,
-            callbacks,
-        ));
-        toasts.set_child(Some(&page.root));
-        dialog.set_child(Some(&toasts));
-        let handle = Self {
-            commands_page: Some(Rc::downgrade(&page)),
-        };
-        let keep_alive = Cell::new(Some(page));
-        dialog.connect_closed(move |_| {
-            let _ = keep_alive.take();
-        });
-        dialog.present(Some(parent));
-        (dialog, handle)
-    }
-
-    #[cfg(test)]
-    pub(super) fn sidebar_label_for_test(&self, name: &str) -> Option<String> {
-        self.commands_page
-            .as_ref()
-            .and_then(std::rc::Weak::upgrade)
-            .and_then(|page| page.sidebar_label_for_test(name))
-    }
-
-    #[cfg(test)]
-    pub(super) fn run_button_for_test(&self) -> Option<gtk::Button> {
-        self.commands_page
-            .as_ref()
-            .and_then(std::rc::Weak::upgrade)
-            .map(|page| page.run_button_for_test())
-    }
-}
-
-/// Present the Run Command or Script dialog over `parent`.
+/// Present the Run Script dialog over `parent`, optionally pre-selecting a
+/// `(script_path, preset_name)` pair.
 #[allow(clippy::too_many_arguments)]
-pub fn present_with_target(
+pub fn present(
     parent: &adw::ApplicationWindow,
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
-    target: InitialRunTarget,
-    command_callbacks: CommandCallbacks,
+    initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
     on_open_script: impl Fn(&Path) + 'static,
     on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
     on_pins_changed: impl Fn() + 'static,
-) -> RunDialogHandle {
-    let initial_command = match &target {
-        InitialRunTarget::Command(name) => Some(name.clone()),
-        _ => None,
-    };
+) {
     let state = Rc::new(DialogState::new(
         parent,
         current_file,
         sidebar_root,
         ScriptStateStore::default(),
-        Some((command_callbacks, initial_command)),
         Box::new(on_open_docs),
         Box::new(on_open_script),
         Box::new(on_output),
@@ -196,42 +114,15 @@ pub fn present_with_target(
         Box::new(on_pins_changed),
     ));
     state.wire_signals();
-    match target {
-        InitialRunTarget::ScriptPreset(script_path, preset_name) => {
-            state.saved_state.borrow_mut().selected_script =
-                Some(script_state::canonical_script_key(&script_path));
-            state.load_initial_scripts();
-            state.apply_preset(&preset_name);
-            state.page_stack.set_visible_child_name("scripts");
-        }
-        InitialRunTarget::Command(name) => {
-            state.load_initial_scripts();
-            if let Some(page) = &state.commands_page {
-                page.select_command(&name);
-            }
-            state.page_stack.set_visible_child_name("commands");
-        }
-        InitialRunTarget::Default => {
-            state.load_initial_scripts();
-            let last = CommandStateStore::default().load().last_page;
-            let page_name = match last {
-                RunDialogPage::Commands => "commands",
-                RunDialogPage::Scripts => "scripts",
-            };
-            state.page_stack.set_visible_child_name(page_name);
-        }
+    if let Some((script_path, preset_name)) = initial_preset {
+        state.saved_state.borrow_mut().selected_script =
+            Some(script_state::canonical_script_key(&script_path));
+        state.load_initial_scripts();
+        state.apply_preset(&preset_name);
+    } else {
+        state.load_initial_scripts();
     }
-    let handle = RunDialogHandle {
-        commands_page: state.commands_page.as_ref().map(Rc::downgrade),
-    };
-    state.sync_header_for_page();
     state.dialog.present(Some(parent));
-    if state.page_stack.visible_child_name().as_deref() == Some("commands")
-        && let Some(page) = &state.commands_page
-    {
-        page.focus_initial();
-    }
-    handle
 }
 
 /// Run a pinned `(script_path, preset_name)` immediately without opening the
@@ -407,7 +298,7 @@ pub fn run_pinned_preset(
             sandbox,
             output: effective_output,
         };
-        if effective_output == OutputMode::Stream {
+        if matches!(effective_output, OutputMode::Stream | OutputMode::None) {
             let (args, env) = scripts::build_invocation(&meta, &values, &context);
             on_stream(StreamingScriptLaunch {
                 script_path,
@@ -572,7 +463,6 @@ echo ok
         None,
         None,
         ScriptStateStore::at(state_path.clone()),
-        None,
         Box::new(|| {}),
         Box::new(|_| {}),
         Box::new(|_, _| {}),
@@ -735,7 +625,6 @@ echo ok
         None,
         None,
         ScriptStateStore::at(state_path),
-        None,
         Box::new(|| {}),
         Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
         Box::new(|_, _| {}),
@@ -1577,9 +1466,6 @@ struct DialogState {
     dialog: adw::Dialog,
     toolbar: adw::ToolbarView,
     toasts: adw::ToastOverlay,
-    page_stack: gtk::Stack,
-    commands_page: Option<Rc<commands_page::CommandsPage>>,
-    has_missing_bundled: Cell<bool>,
     browse_button: gtk::Button,
     install_bundled_button: gtk::MenuButton,
     guide_button: gtk::Button,
@@ -1699,7 +1585,6 @@ impl DialogState {
         current_file: Option<PathBuf>,
         sidebar_root: Option<PathBuf>,
         state_store: ScriptStateStore,
-        commands_init: Option<(CommandCallbacks, Option<String>)>,
         on_open_docs: OpenDocsCallback,
         on_open_script: OpenScriptCallback,
         on_output: OutputCallback,
@@ -1715,7 +1600,7 @@ impl DialogState {
         let initial_writable = saved_state.writable_dir.clone();
 
         let dialog = adw::Dialog::builder()
-            .title("Run Command or Script")
+            .title("Run Script")
             .content_width(820)
             .content_height(620)
             .build();
@@ -1742,12 +1627,7 @@ impl DialogState {
         run_button.add_css_class("suggested-action");
         run_button.set_sensitive(false);
 
-        let page_stack = gtk::Stack::new();
-        let switcher = gtk::StackSwitcher::new();
-        switcher.set_stack(Some(&page_stack));
-
         let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&switcher));
         header.pack_start(&browse_button);
         header.pack_start(&install_bundled_button);
         header.pack_end(&guide_button);
@@ -1902,25 +1782,10 @@ impl DialogState {
         body.append(&footer);
 
         let toasts = adw::ToastOverlay::new();
-        let commands_page = commands_init.map(|(callbacks, initial_command)| {
-            let page = Rc::new(commands_page::CommandsPage::new(
-                &dialog,
-                &toasts,
-                current_dir.clone(),
-                sidebar_root.clone(),
-                initial_command,
-                callbacks,
-            ));
-            header.pack_start(&page.new_button);
-            page_stack.add_titled(&page.root, Some("commands"), "Commands");
-            page
-        });
-        page_stack.add_titled(&body, Some("scripts"), "Scripts");
-        page_stack.set_visible_child_name("scripts");
 
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&page_stack));
+        toolbar.set_content(Some(&body));
 
         toasts.set_child(Some(&toolbar));
         dialog.set_child(Some(&toasts));
@@ -1929,9 +1794,6 @@ impl DialogState {
             dialog,
             toolbar,
             toasts,
-            page_stack,
-            commands_page,
-            has_missing_bundled: Cell::new(false),
             browse_button,
             install_bundled_button,
             guide_button,
@@ -2004,47 +1866,8 @@ impl DialogState {
         self.refresh_orphan_bar();
     }
 
-    fn sync_header_for_page(&self) {
-        let on_scripts = self.page_stack.visible_child_name().as_deref() == Some("scripts");
-        self.browse_button.set_visible(on_scripts);
-        self.guide_button.set_visible(on_scripts);
-        self.install_bundled_button
-            .set_visible(on_scripts && self.has_missing_bundled.get());
-        if let Some(page) = &self.commands_page {
-            page.new_button.set_visible(!on_scripts);
-        }
-    }
-
     fn wire_signals(self: &Rc<Self>) {
         self.install_keyboard_navigation();
-
-        {
-            let weak = Rc::downgrade(self);
-            self.page_stack
-                .connect_visible_child_name_notify(move |stack| {
-                    let Some(this) = weak.upgrade() else {
-                        return;
-                    };
-                    this.sync_header_for_page();
-                    if this.commands_page.is_some() {
-                        let next_page = match stack.visible_child_name().as_deref() {
-                            Some("commands") => RunDialogPage::Commands,
-                            _ => RunDialogPage::Scripts,
-                        };
-                        let store = CommandStateStore::default();
-                        let mut state = store.load();
-                        if state.last_page != next_page {
-                            state.last_page = next_page;
-                            let _ = store.save(&state);
-                        }
-                        if next_page == RunDialogPage::Commands
-                            && let Some(page) = &this.commands_page
-                        {
-                            page.focus_initial();
-                        }
-                    }
-                });
-        }
 
         // Sidebar selection.
         {
@@ -3141,10 +2964,7 @@ impl DialogState {
     fn update_install_bundled_visibility(&self) {
         let has_missing =
             !scripts::missing_bundled_scripts(&scripts::scripts_directory()).is_empty();
-        self.has_missing_bundled.set(has_missing);
-        let on_scripts = self.page_stack.visible_child_name().as_deref() == Some("scripts");
-        self.install_bundled_button
-            .set_visible(has_missing && on_scripts);
+        self.install_bundled_button.set_visible(has_missing);
     }
 
     fn populate_install_bundled_popover(self: &Rc<Self>, popover: &gtk::Popover) {
@@ -5387,22 +5207,6 @@ impl DialogState {
             return glib::Propagation::Proceed;
         }
 
-        if self.page_stack.visible_child_name().as_deref() == Some("commands") {
-            let mods = state
-                & (ModifierType::SHIFT_MASK
-                    | ModifierType::CONTROL_MASK
-                    | ModifierType::ALT_MASK
-                    | ModifierType::SUPER_MASK);
-            if mods == ModifierType::CONTROL_MASK
-                && matches!(key, Key::s | Key::S)
-                && let Some(page) = &self.commands_page
-                && page.handle_ctrl_s()
-            {
-                return glib::Propagation::Stop;
-            }
-            return glib::Propagation::Proceed;
-        }
-
         let mods = state
             & (ModifierType::SHIFT_MASK
                 | ModifierType::CONTROL_MASK
@@ -6986,7 +6790,7 @@ impl DialogState {
             sandbox,
             output: effective_output,
         };
-        if effective_output == OutputMode::Stream {
+        if matches!(effective_output, OutputMode::Stream | OutputMode::None) {
             let (args, env) = scripts::build_invocation(&meta, &form.values, &context);
             let preset_name = self.clean_active_preset();
             let display_name = preset_name.clone().unwrap_or_else(|| script.display_name());

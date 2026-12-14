@@ -729,7 +729,7 @@ mod tests {
             current_file: None,
             current_dir: None,
             sandbox: SandboxMode::ReadOnly,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         // By default inline_attachments is unchecked: paths and source options
         // are hidden and omitted from the invocation without losing saved drafts.
@@ -935,7 +935,7 @@ mod tests {
             current_file: None,
             current_dir: None,
             sandbox: SandboxMode::ReadOnly,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         let (args, env) = build_invocation(&meta, &valid.values, &context);
         assert_eq!(

@@ -210,60 +210,49 @@ impl SandboxMode {
 }
 
 /// How a script's output is presented: buffered stdout as an editable document
-/// (`Document`, the default), live streaming stdout/stderr into a read-only
-/// process tab (`Stream`), nothing (`None`, for side-effect-only scripts), or
-/// stderr only when stderr has content (`NoneUnlessStderr`).
+/// (`Buffered`, the default), live streaming stdout/stderr into a read-only
+/// process tab (`Stream`), or background execution with no tab opened
+/// automatically (`None`, offering to open a streaming stderr tab if stderr
+/// receives content).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputMode {
     #[default]
-    Document,
+    Buffered,
     Stream,
     None,
-    NoneUnlessStderr,
 }
 
 impl OutputMode {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "document" => Some(Self::Document),
+            "buffered" => Some(Self::Buffered),
             "stream" => Some(Self::Stream),
             "none" => Some(Self::None),
-            "none-unless-stderr" => Some(Self::NoneUnlessStderr),
             _ => None,
         }
     }
 
     pub fn as_env_str(&self) -> &'static str {
         match self {
-            Self::Document => "document",
+            Self::Buffered => "buffered",
             Self::Stream => "stream",
             Self::None => "none",
-            Self::NoneUnlessStderr => "none-unless-stderr",
         }
     }
 
-    /// Resolve the document a successful run opens, taking its text out of
-    /// `output`. `title` is called only when a document opens. Stdout is
-    /// discarded for `None` and `NoneUnlessStderr` before this is called, so
-    /// for the latter the document text is the captured stderr.
+    /// Resolve the editable document a successful `Buffered` run opens, taking
+    /// stdout out of `output`. `title` is called only when a document opens.
     pub fn take_document(
         &self,
         output: &mut ScriptOutput,
         title: impl FnOnce() -> String,
     ) -> Option<ScriptDocument> {
         match self {
-            Self::Document => Some(ScriptDocument {
+            Self::Buffered => Some(ScriptDocument {
                 title: title(),
                 text: std::mem::take(&mut output.stdout),
-                from_stderr: false,
             }),
             Self::Stream | Self::None => None,
-            Self::NoneUnlessStderr if has_stderr_content(&output.stderr) => Some(ScriptDocument {
-                title: title(),
-                text: std::mem::take(&mut output.stderr),
-                from_stderr: true,
-            }),
-            Self::NoneUnlessStderr => None,
         }
     }
 }
@@ -615,14 +604,12 @@ pub struct ScriptOutput {
     pub stderr: String,
 }
 
-/// A document resolved from a successful run, ready to open in a tab. For
-/// `from_stderr` documents the text is the captured stderr (stdout was
-/// discarded); otherwise it is stdout.
+/// A document resolved from a successful `Buffered` run, ready to open in an
+/// editable untitled tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptDocument {
     pub title: String,
     pub text: String,
-    pub from_stderr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -949,7 +936,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
             name: default_script_name(script_path),
             description: String::new(),
             sandbox: SandboxDefault::ReadOnly,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
             output_field: None,
             output_ext: "txt".to_string(),
             fields: Vec::new(),
@@ -1118,11 +1105,9 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         }
     };
     let output = match header_keys.get("output").map(String::as_str) {
-        None => OutputMode::Document,
+        None => OutputMode::Buffered,
         Some(raw) => OutputMode::parse(raw).ok_or_else(|| {
-            format!(
-                "invalid output value `{raw}` (expected document, stream, none, or none-unless-stderr)"
-            )
+            format!("invalid output value `{raw}` (expected buffered, stream, or none)")
         })?,
     };
     let output_field = header_keys
@@ -1304,7 +1289,7 @@ pub fn parse_metadata(text: &str, script_path: &Path) -> Result<ScriptMetadata, 
         for opt in &field.options {
             if OutputMode::parse(opt).is_none() {
                 return Err(format!(
-                    "`output_field` `{field_id}` has invalid option `{opt}` (expected document, stream, none, or none-unless-stderr)"
+                    "`output_field` `{field_id}` has invalid option `{opt}` (expected buffered, stream, or none)"
                 ));
             }
         }
@@ -1655,14 +1640,10 @@ pub fn run_script(
         });
     }
 
-    // Side-effect-only scripts discard stdout without opening a document, so
-    // its encoding does not matter; the 16 MiB capture cap above still applies.
-    // `NoneUnlessStderr` discards stdout the same way; whether its stderr
-    // opens as a document is resolved by the caller.
-    if matches!(
-        context.output,
-        OutputMode::Stream | OutputMode::None | OutputMode::NoneUnlessStderr
-    ) {
+    // Non-buffered scripts discard stdout without opening an editable
+    // document, so its encoding does not matter; the 16 MiB capture cap above
+    // still applies.
+    if matches!(context.output, OutputMode::Stream | OutputMode::None) {
         return Ok(ScriptOutput {
             stdout: String::new(),
             stderr,
@@ -1940,7 +1921,7 @@ print("ok")
         let meta = parse_metadata("#!/bin/sh\necho hi\n", Path::new("/tmp/hello.sh")).unwrap();
         assert_eq!(meta.name, "hello");
         assert_eq!(meta.sandbox, SandboxDefault::ReadOnly);
-        assert_eq!(meta.output, OutputMode::Document);
+        assert_eq!(meta.output, OutputMode::Buffered);
         assert_eq!(meta.output_ext, "txt");
         assert!(meta.fields.is_empty());
     }
@@ -2026,7 +2007,7 @@ print("ok")
             current_file: Some(PathBuf::from("/work/doc.md")),
             current_dir: Some(PathBuf::from("/work")),
             sandbox: SandboxMode::ReadOnly,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         let (args, env_vars) = build_invocation(&meta, &values, &ctx);
         assert_eq!(
@@ -2048,14 +2029,14 @@ print("ok")
         assert!(env_vars.contains(&("BASED_INPUT_VERBOSE".into(), "1".into())));
         assert!(env_vars.contains(&("BASED_CURRENT_FILE".into(), "/work/doc.md".into())));
         assert!(env_vars.contains(&("BASED_SANDBOX".into(), "read-only".into())));
-        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "document".into())));
+        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "buffered".into())));
 
-        let stderr_ctx = InvocationContext {
-            output: OutputMode::NoneUnlessStderr,
+        let stream_ctx = InvocationContext {
+            output: OutputMode::Stream,
             ..ctx.clone()
         };
-        let (_, env_vars) = build_invocation(&meta, &values, &stderr_ctx);
-        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "none-unless-stderr".into())));
+        let (_, env_vars) = build_invocation(&meta, &values, &stream_ctx);
+        assert!(env_vars.contains(&("BASED_OUTPUT".into(), "stream".into())));
     }
 
     #[test]
@@ -2070,7 +2051,7 @@ print("ok")
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         let res = run_script(
             &ok_script,
@@ -2129,7 +2110,7 @@ print("ok")
                 current_file: None,
                 current_dir: Some(dir.clone()),
                 sandbox: SandboxMode::ReadOnly,
-                output: OutputMode::Document,
+                output: OutputMode::Buffered,
             };
             let err = run_script(&write_script, &[], &[], &ro_ctx, &CancelHandle::new());
             assert!(err.is_err(), "read-only sandbox must block writes");
@@ -2139,7 +2120,7 @@ print("ok")
                 current_file: None,
                 current_dir: Some(dir.clone()),
                 sandbox: SandboxMode::WritableDir(dir.clone()),
-                output: OutputMode::Document,
+                output: OutputMode::Buffered,
             };
             run_script(&write_script, &[], &[], &rw_ctx, &CancelHandle::new()).unwrap();
             assert!(target.exists());
@@ -2168,81 +2149,55 @@ print("ok")
             parse_metadata(none, Path::new("cmd.sh")).unwrap().output,
             OutputMode::None
         );
-        let document = "# --- based-script ---\n# output = document\n# --- end-based-script ---\n";
+        let buffered = "# --- based-script ---\n# output = buffered\n# --- end-based-script ---\n";
         assert_eq!(
-            parse_metadata(document, Path::new("doc.sh"))
+            parse_metadata(buffered, Path::new("doc.sh"))
                 .unwrap()
                 .output,
-            OutputMode::Document
+            OutputMode::Buffered
         );
-        let stderr_doc =
-            "# --- based-script ---\n# output = none-unless-stderr\n# --- end-based-script ---\n";
+        assert_eq!(OutputMode::Buffered.as_env_str(), "buffered");
+        let stream = "# --- based-script ---\n# output = stream\n# --- end-based-script ---\n";
         assert_eq!(
-            parse_metadata(stderr_doc, Path::new("lint.sh"))
-                .unwrap()
-                .output,
-            OutputMode::NoneUnlessStderr
+            parse_metadata(stream, Path::new("tail.sh")).unwrap().output,
+            OutputMode::Stream
         );
-        assert_eq!(
-            OutputMode::NoneUnlessStderr.as_env_str(),
-            "none-unless-stderr"
-        );
+        assert_eq!(OutputMode::Stream.as_env_str(), "stream");
         let invalid = "# --- based-script ---\n# output = sideways\n# --- end-based-script ---\n";
         let err = parse_metadata(invalid, Path::new("bad.sh")).unwrap_err();
         assert!(err.contains("invalid output value `sideways`"), "{err}");
-        assert!(err.contains("none-unless-stderr"), "{err}");
+        assert!(err.contains("buffered, stream, or none"), "{err}");
     }
 
     #[test]
     fn take_document_resolves_each_output_mode() {
         let title = || "out-2026-01-01-000000.txt".to_string();
 
-        // Document mode takes stdout (even when empty) and leaves stderr.
+        // Buffered mode takes stdout (even when empty) and leaves stderr.
         let mut output = ScriptOutput {
             stdout: "body\n".into(),
             stderr: "note\n".into(),
         };
-        let document = OutputMode::Document
+        let document = OutputMode::Buffered
             .take_document(&mut output, title)
             .unwrap();
         assert_eq!(document.text, "body\n");
-        assert!(!document.from_stderr);
         assert_eq!(output.stdout, "");
         assert_eq!(output.stderr, "note\n");
 
-        // None never opens a document and leaves both streams untouched.
+        // Stream and None never open a buffered document.
         let mut output = ScriptOutput {
             stdout: String::new(),
             stderr: "note\n".into(),
         };
+        assert!(
+            OutputMode::Stream
+                .take_document(&mut output, title)
+                .is_none()
+        );
         assert!(OutputMode::None.take_document(&mut output, title).is_none());
         assert_eq!(output.stderr, "note\n");
 
-        // NoneUnlessStderr takes stderr only when it has content.
-        let mut output = ScriptOutput {
-            stdout: String::new(),
-            stderr: "warn\n".into(),
-        };
-        let document = OutputMode::NoneUnlessStderr
-            .take_document(&mut output, title)
-            .unwrap();
-        assert_eq!(document.text, "warn\n");
-        assert!(document.from_stderr);
-        assert_eq!(output.stderr, "");
-
-        for stderr in ["", "  \n\t\n"] {
-            let mut output = ScriptOutput {
-                stdout: String::new(),
-                stderr: stderr.into(),
-            };
-            assert!(
-                OutputMode::NoneUnlessStderr
-                    .take_document(&mut output, title)
-                    .is_none(),
-                "{stderr:?}"
-            );
-            assert_eq!(output.stderr, stderr);
-        }
         assert!(has_stderr_content(" \n x\n"));
         assert!(!has_stderr_content(" \n\t\n"));
     }
@@ -2265,14 +2220,7 @@ print("ok")
         assert_eq!(result.stdout, "");
         assert_eq!(result.stderr, "note\n");
 
-        // `NoneUnlessStderr` discards stdout the same way, preserving stderr
-        // for the caller to resolve into a document.
-        ctx.output = OutputMode::NoneUnlessStderr;
-        let result = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
-        assert_eq!(result.stdout, "");
-        assert_eq!(result.stderr, "note\n");
-
-        ctx.output = OutputMode::Document;
+        ctx.output = OutputMode::Buffered;
         assert_eq!(
             run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap_err(),
             ScriptRunError::ContainsNul
@@ -2322,7 +2270,7 @@ print("ok")
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         write_exec(&script, "#!/bin/sh\nsleep 5 &\nprintf 'complete\\n'\n");
         let start = std::time::Instant::now();
@@ -2682,7 +2630,7 @@ printf 'warn-line\n' >&2
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::Document,
+            output: OutputMode::Buffered,
         };
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
@@ -2724,11 +2672,8 @@ printf 'warn-line\n' >&2
             OutputMode::None
         );
         assert_eq!(
-            meta.effective_output(&[(
-                "output".into(),
-                FieldValue::Text("none-unless-stderr".into()),
-            )]),
-            OutputMode::NoneUnlessStderr
+            meta.effective_output(&[("output".into(), FieldValue::Text("buffered".into()))]),
+            OutputMode::Buffered
         );
         // Falls back to header `output` when field is absent.
         assert_eq!(meta.effective_output(&[]), OutputMode::Stream);
@@ -2761,7 +2706,7 @@ printf 'warn-line\n' >&2
             current_file: None,
             current_dir: Some(dir.clone()),
             sandbox: SandboxMode::None,
-            output: OutputMode::NoneUnlessStderr,
+            output: OutputMode::Buffered,
         };
         let output = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
         assert_eq!(output.stderr, "warning: plain text\n");

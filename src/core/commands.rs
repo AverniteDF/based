@@ -1,18 +1,14 @@
-//! Streaming shell command execution, ANSI/UTF-8 stream sanitization, and
+//! Streaming process execution, ANSI/UTF-8 stream sanitization, and
 //! bounded-log head trimming (no GTK).
 
-use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::process::{
-    SandboxBuildError, build_sandboxed_command, child_exited, kill_group, terminate_group,
-};
-use super::scripts::{CancelHandle, SandboxMode};
+use super::process::{child_exited, kill_group, terminate_group};
+use super::scripts::CancelHandle;
 
 /// Events emitted by a running streaming command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,62 +179,6 @@ pub fn trim_head_to_limit(text: &str, max_bytes: usize) -> Option<usize> {
         }
     }
     Some(cut)
-}
-
-/// Run a shell command via `sh -c` on the current thread (call from a dedicated
-/// worker thread), streaming merged stdout/stderr chunks to `on_event` until
-/// the process exits or `cancel` is triggered.
-pub fn run_streaming_command(
-    command: &str,
-    working_dir: Option<&Path>,
-    sandbox: &SandboxMode,
-    cancel: &CancelHandle,
-    mut on_event: impl FnMut(StreamEvent),
-) {
-    if cancel.is_cancelled() {
-        on_event(StreamEvent::Exited {
-            code: None,
-            signal: None,
-            stopped: true,
-        });
-        return;
-    }
-    if command.trim().is_empty() {
-        on_event(StreamEvent::Error("Command is empty.".into()));
-        return;
-    }
-    if let Some(dir) = working_dir
-        && !dir.is_dir()
-    {
-        on_event(StreamEvent::Error(format!(
-            "Working directory does not exist: {}",
-            dir.display()
-        )));
-        return;
-    }
-
-    let args = [OsString::from("-c"), OsString::from(command)];
-    let mut cmd = match build_sandboxed_command(OsStr::new("sh"), &args, sandbox) {
-        Ok(cmd) => cmd,
-        Err(SandboxBuildError::MissingSandboxTool) => {
-            on_event(StreamEvent::Error(
-                "Bubblewrap (bwrap) is not available for sandboxed execution.".into(),
-            ));
-            return;
-        }
-        Err(SandboxBuildError::InvalidWritableDir(dir)) => {
-            on_event(StreamEvent::Error(format!(
-                "Allowed writable folder does not exist: {}",
-                dir.display()
-            )));
-            return;
-        }
-    };
-
-    if let Some(dir) = working_dir {
-        cmd.current_dir(dir);
-    }
-    run_streaming_prepared(cmd, cancel, on_event);
 }
 
 /// Spawn and stream a pre-built `Command` on the current thread (call from a
@@ -468,27 +408,24 @@ mod tests {
         let mut out_text = String::new();
         let mut err_text = String::new();
         let mut exited = None;
-        run_streaming_command(
-            "printf 'out1\\n'; printf 'err1\\n' >&2; printf 'out2\\n'",
-            None,
-            &SandboxMode::None,
-            &cancel,
-            |ev| match ev {
-                StreamEvent::Chunk { text, is_stderr } => {
-                    if is_stderr {
-                        err_text.push_str(&text);
-                    } else {
-                        out_text.push_str(&text);
-                    }
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("printf 'out1\\n'; printf 'err1\\n' >&2; printf 'out2\\n'");
+        run_streaming_prepared(cmd, &cancel, |ev| match ev {
+            StreamEvent::Chunk { text, is_stderr } => {
+                if is_stderr {
+                    err_text.push_str(&text);
+                } else {
+                    out_text.push_str(&text);
                 }
-                StreamEvent::Exited {
-                    code,
-                    signal,
-                    stopped,
-                } => exited = Some((code, signal, stopped)),
-                StreamEvent::Error(e) => panic!("unexpected error: {e}"),
-            },
-        );
+            }
+            StreamEvent::Exited {
+                code,
+                signal,
+                stopped,
+            } => exited = Some((code, signal, stopped)),
+            StreamEvent::Error(e) => panic!("unexpected error: {e}"),
+        });
         assert!(out_text.contains("out1\n"));
         assert!(out_text.contains("out2\n"));
         assert!(err_text.contains("err1\n"));
@@ -505,19 +442,15 @@ mod tests {
         let exited_worker = exited.clone();
 
         let handle = thread::spawn(move || {
-            run_streaming_command(
-                "echo started; sleep 30",
-                None,
-                &SandboxMode::None,
-                &worker_cancel,
-                |ev| match ev {
-                    StreamEvent::Chunk { text, .. } => seen_worker.lock().unwrap().push_str(&text),
-                    StreamEvent::Exited { stopped, .. } => {
-                        *exited_worker.lock().unwrap() = Some(stopped);
-                    }
-                    StreamEvent::Error(e) => panic!("unexpected error: {e}"),
-                },
-            );
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg("echo started; sleep 30");
+            run_streaming_prepared(cmd, &worker_cancel, |ev| match ev {
+                StreamEvent::Chunk { text, .. } => seen_worker.lock().unwrap().push_str(&text),
+                StreamEvent::Exited { stopped, .. } => {
+                    *exited_worker.lock().unwrap() = Some(stopped);
+                }
+                StreamEvent::Error(e) => panic!("unexpected error: {e}"),
+            });
         });
 
         let start = Instant::now();

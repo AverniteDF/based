@@ -366,7 +366,7 @@ fn script_worker_completion_scenario(dir: &Path) {
                 current_file: None,
                 current_dir: Some(dir.to_path_buf()),
                 sandbox: SandboxMode::None,
-                output: OutputMode::Document,
+                output: OutputMode::Buffered,
             },
             move |completion| *done.borrow_mut() = Some(completion),
         );
@@ -377,7 +377,6 @@ fn script_worker_completion_scenario(dir: &Path) {
                 assert!(document.title.starts_with("smoke-script-"));
                 assert!(document.title.ends_with(".txt"));
                 assert_eq!(document.text, "script output");
-                assert!(!document.from_stderr);
                 assert_eq!(output.stdout, "");
             }
             (Some(expected), Err(ScriptRunError::NonZeroExit { code, .. })) => {
@@ -422,85 +421,6 @@ fn script_worker_completion_scenario(dir: &Path) {
             assert_eq!(output.stderr, "done note\n");
         }
         outcome => panic!("unexpected no-document outcome: {outcome:?}"),
-    }
-
-    // A `none-unless-stderr` script opens its stderr as the document only
-    // when stderr has content; stdout is discarded either way.
-    let stderr_doc_metadata = scripts::parse_metadata(
-        "#!/bin/sh\n# --- based-script ---\n# output = none-unless-stderr\n# --- end-based-script ---\n",
-        &path,
-    )
-    .unwrap();
-    assert_eq!(stderr_doc_metadata.output, OutputMode::NoneUnlessStderr);
-    for (body, expected_text) in [
-        (
-            "#!/bin/sh\nprintf 'a\\0b'\nprintf 'warn one\\nwarn two\\n' >&2\n",
-            Some("warn one\nwarn two\n"),
-        ),
-        (
-            "#!/bin/sh\nprintf 'discarded'\nprintf ' \\n\\t\\n' >&2\n",
-            None,
-        ),
-    ] {
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let result = Rc::new(std::cell::RefCell::new(None));
-        let done = result.clone();
-        run_for_smoke(
-            path.clone(),
-            &stderr_doc_metadata,
-            &[],
-            InvocationContext {
-                current_file: None,
-                current_dir: Some(dir.to_path_buf()),
-                sandbox: SandboxMode::None,
-                output: OutputMode::NoneUnlessStderr,
-            },
-            move |completion| *done.borrow_mut() = Some(completion),
-        );
-        wait_for(|| result.borrow().is_some());
-        match (expected_text, result.borrow_mut().take().unwrap()) {
-            (Some(text), Ok((Some(document), output))) => {
-                assert!(document.title.starts_with("smoke-script-"));
-                assert!(document.title.ends_with(".txt"));
-                assert_eq!(document.text, text);
-                assert!(document.from_stderr);
-                assert_eq!(output.stdout, "");
-                assert_eq!(output.stderr, "");
-            }
-            (None, Ok((None, output))) => {
-                assert_eq!(output.stdout, "");
-                assert!(output.stderr.trim().is_empty());
-            }
-            outcome => panic!("unexpected stderr-document outcome: {outcome:?}"),
-        }
-    }
-
-    // A failing `none-unless-stderr` script still errors instead of opening
-    // its stderr as a document.
-    std::fs::write(&path, "#!/bin/sh\nprintf 'bad\\n' >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let result = Rc::new(std::cell::RefCell::new(None));
-    let done = result.clone();
-    run_for_smoke(
-        path.clone(),
-        &stderr_doc_metadata,
-        &[],
-        InvocationContext {
-            current_file: None,
-            current_dir: Some(dir.to_path_buf()),
-            sandbox: SandboxMode::None,
-            output: OutputMode::NoneUnlessStderr,
-        },
-        move |completion| *done.borrow_mut() = Some(completion),
-    );
-    wait_for(|| result.borrow().is_some());
-    match result.borrow_mut().take().unwrap() {
-        Err(ScriptRunError::NonZeroExit { code, stderr }) => {
-            assert_eq!(code, Some(3));
-            assert_eq!(stderr, "bad\n");
-        }
-        outcome => panic!("unexpected stderr-document failure outcome: {outcome:?}"),
     }
 }
 
@@ -1307,19 +1227,41 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(window.active_tab().markdown_active());
 
     // A strictly read-only command-output tab behaves the same way,
-    // except that while the command runs its MODE field stays dimmed and
-    // insensitive (nothing to offer yet); a blocked edit shows the
-    // dedicated warning popover (parented outside the insensitive label,
-    // so its inert **Read Only** row stays undimmed). Markdown Preview is
-    // unavailable while it runs, then becomes available on the finished
-    // output like any other tab's.
-    window.launch_streaming_command(
-        Some("echo-test".to_string()),
-        "echo-test".to_string(),
-        "echo hi".to_string(),
-        None,
-        crate::core::scripts::SandboxMode::None,
-    );
+    // A streaming script (`output = stream`) opens a strictly read-only process
+    // tab whose MODE field stays dimmed and insensitive while running; a blocked
+    // edit shows the dedicated warning popover (parented outside the insensitive
+    // label, so its inert **Read Only** row stays undimmed). Markdown Preview is
+    // unavailable while it runs, then becomes available on the finished output
+    // like any other tab's, and rerunning the same preset reuses the tab and
+    // leaves preview.
+    let script_dir = test_dir();
+    let write_exec_script = |name: &str, body: &str| {
+        let p = script_dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    };
+    let echo_script = write_exec_script("echo-test.sh", "#!/bin/sh\necho hi\necho err-line >&2\n");
+    let echo_launch = crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: echo_script.clone(),
+        preset_name: Some("echo-test".to_string()),
+        display_name: "echo-test".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(script_dir.clone()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stream,
+        },
+    };
+    let tabs_before_stream = window.tab_view.n_pages();
+    window.launch_streaming_script(echo_launch.clone());
+    assert_eq!(window.tab_view.n_pages(), tabs_before_stream + 1);
     assert!(window.active_tab().is_process_tab());
     assert!(window.active_tab().flags.locked_read_only.get());
     let process_tab = window.active_tab();
@@ -1361,6 +1303,10 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // Once the process finishes, Markdown Preview becomes available and
     // the MODE field is sensitive again.
     wait_for(|| !process_tab.is_process_running());
+    let process_text = process_tab.current_text();
+    assert!(process_text.contains("hi"));
+    assert!(process_text.contains("err-line"));
+    assert!(process_text.contains("--- Exited (0) ---"));
     assert!(process_tab.markdown_eligible());
     assert!(preview_action.is_enabled());
     assert!(process_mode_label.is_sensitive());
@@ -1394,7 +1340,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     wait_for(|| !process_popover.is_visible());
 
     // The finished output previews like any document's, and rerunning
-    // the same saved command (which reuses this tab) leaves preview.
+    // the same preset (which reuses this tab) leaves preview.
     preview_action.change_state(&true.to_variant());
     assert!(process_tab.markdown_active());
     assert!(window.current_text().contains("hi"));
@@ -1402,172 +1348,120 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!process_tab.markdown_active());
     preview_action.change_state(&true.to_variant());
     assert!(process_tab.markdown_active());
-    window.launch_streaming_command(
-        Some("echo-test".to_string()),
-        "echo-test".to_string(),
-        "echo hi".to_string(),
-        None,
-        crate::core::scripts::SandboxMode::None,
-    );
+    window.launch_streaming_script(echo_launch);
+    assert_eq!(window.tab_view.n_pages(), tabs_before_stream + 1);
+    assert!(Rc::ptr_eq(&window.active_tab(), &process_tab));
     assert!(!process_tab.markdown_active());
     assert!(process_tab.is_process_running());
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 
-    // An open Run Command or Script dialog updates live when a running
-    // command finishes: the ▶ sidebar marker clears and the red Stop button
-    // reverts to the suggested Run button.
-    {
-        let cmd_state_path = store
-            .root()
-            .parent()
-            .unwrap_or_else(|| store.root())
-            .join("commands-smoke");
-        let cmd_store = crate::core::command_state::CommandStateStore::new(cmd_state_path);
-        let mut cmd_state = crate::core::command_state::CommandState::default();
-        cmd_state
-            .upsert(crate::core::command_state::CommandConfig::new(
-                "live-finish",
-                "sleep 0.2",
-            ))
-            .unwrap();
-        cmd_store.save(&cmd_state).unwrap();
-
-        window.launch_streaming_command(
-            Some("live-finish".to_string()),
-            "live-finish".to_string(),
-            "sleep 0.2".to_string(),
-            None,
-            crate::core::scripts::SandboxMode::None,
-        );
-        assert!(window.is_command_running("live-finish"));
-
-        let weak_running = Rc::downgrade(&window);
-        let weak_stop = Rc::downgrade(&window);
-        let callbacks = crate::ui::run_script_dialog::CommandCallbacks {
-            is_running: Rc::new(move |name| {
-                weak_running
-                    .upgrade()
-                    .is_some_and(|w| w.is_command_running(name))
-            }),
-            on_run: Rc::new(|_, _, _| {}),
-            on_stop: Rc::new(move |name| {
-                if let Some(w) = weak_stop.upgrade() {
-                    w.stop_command_by_name(name);
-                }
-            }),
-            on_pins_changed: Rc::new(|| {}),
-        };
-        let (cmd_dialog, handle) = crate::ui::run_script_dialog::RunDialogHandle::for_smoke_test(
-            &window.window,
-            cmd_store,
-            Some("live-finish".to_string()),
-            callbacks,
-        );
-        *window.run_dialog.borrow_mut() = Some(handle.clone());
-
-        assert_eq!(
-            handle.sidebar_label_for_test("live-finish").as_deref(),
-            Some("▶ live-finish")
-        );
-        let run_btn = handle.run_button_for_test().unwrap();
-        assert_eq!(run_btn.label().as_deref(), Some("Stop"));
-        assert!(run_btn.has_css_class("destructive-action"));
-        assert!(!run_btn.has_css_class("suggested-action"));
-
-        wait_for(|| !window.is_command_running("live-finish"));
-
-        assert_eq!(
-            handle.sidebar_label_for_test("live-finish").as_deref(),
-            Some("live-finish")
-        );
-        assert_eq!(run_btn.label().as_deref(), Some("Run"));
-        assert!(run_btn.has_css_class("suggested-action"));
-        assert!(!run_btn.has_css_class("destructive-action"));
-
-        cmd_dialog.close();
-        wait_for(|| !handle.refresh_running_commands());
-    }
-
-    // A "No output" command runs in the background without opening a tab.
-    // Zero exit completes silently (no toast); non-zero exit shows an error toast.
+    // An `output = none` script runs in the background without opening a tab.
+    // 1) Zero exit with no stderr completes silently (no toast, no tab).
+    let bg_ok_script = write_exec_script("bg-ok.sh", "#!/bin/sh\necho ignored-stdout\n");
     let tabs_before_bg = window.tab_view.n_pages();
     window.last_toast.replace(None);
-    window.launch_background_command(
-        Some("bg-ok".to_string()),
-        "bg-ok".to_string(),
-        "true".to_string(),
-        None,
-        crate::core::scripts::SandboxMode::None,
-    );
-    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
-    wait_for(|| !window.any_command_running());
-    assert!(window.last_toast.borrow().is_none());
-
-    window.launch_background_command(
-        Some("bg-fail".to_string()),
-        "bg-fail".to_string(),
-        "exit 7".to_string(),
-        None,
-        crate::core::scripts::SandboxMode::None,
-    );
-    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
-    wait_for(|| !window.any_command_running());
-    let fail_toast = window
-        .last_toast
-        .borrow()
-        .as_ref()
-        .and_then(|toast| toast.title())
-        .expect("error toast on non-zero no-output command");
-    assert!(
-        fail_toast.contains("exited with status 7"),
-        "unexpected toast: {fail_toast}"
-    );
-
-    // A streaming script (`output = stream`) opens a strictly read-only process
-    // tab, streams stdout/stderr, and reuses the tab for the same preset.
-    let script_dir = test_dir();
-    let stream_script = script_dir.join("demo.sh");
-    std::fs::write(
-        &stream_script,
-        "#!/bin/sh\necho from-script\necho err-line >&2\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stream_script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let tabs_before_stream_script = window.tab_view.n_pages();
-    let stream_launch = crate::ui::run_script_dialog::StreamingScriptLaunch {
-        script_path: stream_script.clone(),
-        preset_name: Some("Stream Preset".to_string()),
-        display_name: "Stream Preset".to_string(),
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: bg_ok_script,
+        preset_name: None,
+        display_name: "bg-ok".to_string(),
         args: Vec::new(),
         env: Vec::new(),
         context: crate::core::scripts::InvocationContext {
             current_file: None,
             current_dir: Some(script_dir.clone()),
             sandbox: crate::core::scripts::SandboxMode::None,
-            output: crate::core::scripts::OutputMode::Stream,
+            output: crate::core::scripts::OutputMode::None,
         },
-    };
-    window.launch_streaming_script(stream_launch.clone());
-    assert_eq!(window.tab_view.n_pages(), tabs_before_stream_script + 1);
-    let script_tab = window.active_tab();
-    assert!(script_tab.is_process_tab());
-    assert!(script_tab.flags.locked_read_only.get());
-    wait_for(|| !script_tab.is_process_running());
-    let script_text = script_tab.current_text();
-    assert!(script_text.contains("from-script"));
-    assert!(script_text.contains("err-line"));
-    assert!(script_text.contains("--- Exited (0) ---"));
+    });
+    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
+    wait_for(|| !window.any_streaming_script_running());
+    assert!(window.last_toast.borrow().is_none());
 
-    // Relaunching the same preset reuses the existing process tab.
-    window.launch_streaming_script(stream_launch);
-    assert_eq!(window.tab_view.n_pages(), tabs_before_stream_script + 1);
-    assert!(Rc::ptr_eq(&window.active_tab(), &script_tab));
-    wait_for(|| !script_tab.is_process_running());
+    // 2) Non-zero exit with stderr shows an error toast with "Show Output";
+    // clicking it opens a read-only process tab with the captured stderr.
+    let bg_fail_script = write_exec_script("bg-fail.sh", "#!/bin/sh\necho boom >&2\nexit 7\n");
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: bg_fail_script,
+        preset_name: None,
+        display_name: "bg-fail".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(script_dir.clone()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::None,
+        },
+    });
+    assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
+    wait_for(|| !window.any_streaming_script_running());
+    let fail_toast = window
+        .last_toast
+        .borrow()
+        .clone()
+        .expect("error toast on non-zero output=none script");
+    let fail_title = fail_toast.title().unwrap();
+    assert!(
+        fail_title.contains("exited with status 7"),
+        "unexpected toast: {fail_title}"
+    );
+    assert_eq!(fail_toast.button_label().as_deref(), Some("Show Output"));
+    fail_toast.emit_by_name::<()>("button-clicked", &[]);
+    assert_eq!(window.tab_view.n_pages(), tabs_before_bg + 1);
+    let fail_tab = window.active_tab();
+    assert!(fail_tab.is_process_tab());
+    assert!(!fail_tab.is_process_running());
+    let fail_text = fail_tab.current_text();
+    assert!(fail_text.contains("boom"));
+    assert!(fail_text.contains("--- Exited (7) ---"));
+
+    // 3) A still-running `output = none` script that writes to stderr shows a
+    // warning toast; clicking "Show Output" mid-run promotes it to a live
+    // streaming tab with both earlier and subsequent stderr.
+    let bg_live_script = write_exec_script(
+        "bg-live.sh",
+        "#!/bin/sh\necho first-err >&2\nsleep 0.25\necho second-err >&2\n",
+    );
+    let tabs_before_live = window.tab_view.n_pages();
+    window.last_toast.replace(None);
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: bg_live_script,
+        preset_name: None,
+        display_name: "bg-live".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(script_dir.clone()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::None,
+        },
+    });
+    assert_eq!(window.tab_view.n_pages(), tabs_before_live);
+    wait_for(|| window.last_toast.borrow().is_some());
+    let live_toast = window.last_toast.borrow().clone().unwrap();
+    assert!(
+        live_toast.title().unwrap().contains("wrote to stderr"),
+        "unexpected live stderr toast: {:?}",
+        live_toast.title()
+    );
+    assert_eq!(live_toast.button_label().as_deref(), Some("Show Output"));
+    live_toast.emit_by_name::<()>("button-clicked", &[]);
+    assert_eq!(window.tab_view.n_pages(), tabs_before_live + 1);
+    let live_tab = window.active_tab();
+    assert!(live_tab.is_process_tab());
+    wait_for(|| !live_tab.is_process_running());
+    let live_text = live_tab.current_text();
+    assert!(
+        live_text.contains("first-err"),
+        "missing first-err: {live_text}"
+    );
+    assert!(
+        live_text.contains("second-err"),
+        "missing second-err: {live_text}"
+    );
+    assert!(live_text.contains("--- Exited (0) ---"));
     let _ = std::fs::remove_dir_all(&script_dir);
 
     window.window.destroy();
@@ -11140,7 +11034,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         crate::core::scripts::ScriptDocument {
             title: "prompt-packer-2026-11-22-090000.md".to_string(),
             text: "hello world\nline2\n".to_string(),
-            from_stderr: false,
         },
         output,
     );
@@ -11173,7 +11066,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         crate::core::scripts::ScriptDocument {
             title: "tabbed-2026-11-22-090000.txt".to_string(),
             text: "col1\tcol2\n".to_string(),
-            from_stderr: false,
         },
         tabbed,
     );
@@ -11192,36 +11084,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(window.active_tab().untitled_name.borrow().is_none());
     assert_eq!(window.window.title().as_deref(), Some("script-saved.md"));
     assert!(!window.active_tab().flags.dirty.get());
-
-    // A stderr document (`none-unless-stderr`) shows the captured stderr and
-    // gets the generic toast instead of repeating its first line.
-    let stderr_output = crate::core::scripts::ScriptOutput {
-        stdout: String::new(),
-        stderr: String::new(),
-    };
-    window.open_script_output_tab(
-        crate::core::scripts::ScriptDocument {
-            title: "smoke-script-2026-11-22-090000.txt".to_string(),
-            text: "warning: one\nwarning: two\n".to_string(),
-            from_stderr: true,
-        },
-        stderr_output,
-    );
-    assert_eq!(window.tab_view.n_pages(), 3);
-    assert!(window.active_tab().flags.read_only.get());
-    assert!(!window.active_tab().flags.dirty.get());
-    assert!(!window.active_tab().editor_view.is_editable());
-    assert_eq!(window.current_text(), "warning: one\nwarning: two\n");
-    assert_eq!(
-        window
-            .last_toast
-            .borrow()
-            .as_ref()
-            .and_then(|toast| toast.title())
-            .map(|title| title.to_string())
-            .as_deref(),
-        Some("ℹ️  The script wrote to standard error")
-    );
     window.window.destroy();
 }
 

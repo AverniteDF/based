@@ -7,7 +7,6 @@
 pub mod appearance;
 pub mod baseline_store;
 pub mod behavior;
-pub mod command_state;
 pub mod commands;
 pub mod diff;
 pub mod document;

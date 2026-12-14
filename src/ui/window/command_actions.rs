@@ -1,6 +1,7 @@
-//! Live streaming shell command execution and strictly read-only process output
-//! tabs for `AppWindow`.
+//! Live streaming and background script execution (`output = stream` and
+//! `output = none`) and strictly read-only process output tabs for `AppWindow`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -10,30 +11,63 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::core::command_state::{CommandConfig, CommandOutput, CommandStateStore};
+use crate::core::MAX_OPEN_BYTES;
 use crate::core::commands::{self, StreamEvent};
 use crate::core::script_state::canonical_script_key;
-use crate::core::scripts::{self, CancelHandle, SandboxDefault, SandboxMode};
-use crate::ui::dialogs::{self, Response};
+use crate::core::scripts::{self, CancelHandle, OutputMode};
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
-use super::tab::{DocumentTab, ProcessKind, ProcessTabState, ProcessTextStyle, TabSortKey};
+use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
 
-/// A command running in the background (`no_output = true`) with no output tab.
-pub(super) struct BackgroundCommandRun {
+/// Shared live/finished state for an `output = none` background script run.
+struct BackgroundRunShared {
     id: u64,
-    saved_name: Option<String>,
-    display_name: String,
-    cancel: CancelHandle,
+    launch: StreamingScriptLaunch,
+    stderr_buf: String,
+    /// Once promoted to a process output tab (via the toast's "Show Output"
+    /// button), subsequent stderr chunks stream directly into this tab.
+    promoted_tab: Option<Rc<DocumentTab>>,
+    /// Terminal status line (`--- <status> ---`) once the process finishes.
+    finished_status: Option<String>,
+    /// Whether the "wrote to stderr" warning toast has already been shown.
+    stderr_toast_shown: bool,
+    cancel: Option<CancelHandle>,
     poll_source: Option<glib::SourceId>,
 }
 
-impl Drop for BackgroundCommandRun {
+/// A script running in the background (`output = none`) with no open output tab.
+pub(super) struct BackgroundScriptRun {
+    shared: Rc<RefCell<BackgroundRunShared>>,
+}
+
+impl BackgroundScriptRun {
+    fn id(&self) -> u64 {
+        self.shared.borrow().id
+    }
+
+    fn display_name(&self) -> String {
+        self.shared.borrow().launch.display_name.clone()
+    }
+
+    fn preset_key(&self) -> Option<(PathBuf, String)> {
+        let shared = self.shared.borrow();
+        shared
+            .launch
+            .preset_name
+            .as_ref()
+            .map(|preset| (shared.launch.script_path.clone(), preset.clone()))
+    }
+}
+
+impl Drop for BackgroundScriptRun {
     fn drop(&mut self) {
-        self.cancel.cancel();
-        if let Some(source) = self.poll_source.take() {
+        let mut shared = self.shared.borrow_mut();
+        if let Some(cancel) = shared.cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(source) = shared.poll_source.take() {
             source.remove();
         }
     }
@@ -75,77 +109,34 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn any_command_running(&self) -> bool {
+    pub(super) fn any_streaming_script_running(&self) -> bool {
         self.tabs
             .borrow()
             .iter()
             .any(|tab| tab.is_process_running())
-            || !self.running_bg_commands.borrow().is_empty()
-    }
-
-    pub(super) fn running_command_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .tabs
-            .borrow()
-            .iter()
-            .filter(|tab| tab.is_process_running())
-            .filter_map(|tab| tab.process_saved_name())
-            .collect();
-        for run in self.running_bg_commands.borrow().iter() {
-            let label = run
-                .saved_name
-                .clone()
-                .unwrap_or_else(|| run.display_name.clone());
-            if !names.contains(&label) {
-                names.push(label);
-            }
-        }
-        names
-    }
-
-    pub(super) fn is_command_running(&self, saved_name: &str) -> bool {
-        self.tabs.borrow().iter().any(|tab| {
-            tab.is_process_running() && tab.process_saved_name().as_deref() == Some(saved_name)
-        }) || self
-            .running_bg_commands
-            .borrow()
-            .iter()
-            .any(|run| run.saved_name.as_deref() == Some(saved_name))
-    }
-
-    pub(super) fn stop_command_by_name(&self, saved_name: &str) -> bool {
-        let target = self
-            .tabs
-            .borrow()
-            .iter()
-            .find(|tab| {
-                tab.is_process_running() && tab.process_saved_name().as_deref() == Some(saved_name)
-            })
-            .cloned();
-        if let Some(tab) = target {
-            self.stop_process_in_tab(&tab);
-            return true;
-        }
-        let mut stopped_bg = false;
-        for run in self.running_bg_commands.borrow().iter() {
-            if run.saved_name.as_deref() == Some(saved_name) || run.display_name == saved_name {
-                run.cancel.cancel();
-                stopped_bg = true;
-            }
-        }
-        if stopped_bg {
-            self.refresh_pinned_scripts();
-        }
-        stopped_bg
+            || !self.running_bg_scripts.borrow().is_empty()
     }
 
     pub(super) fn running_streaming_script_presets(&self) -> Vec<(PathBuf, String)> {
-        self.tabs
+        let mut keys: Vec<(PathBuf, String)> = self
+            .tabs
             .borrow()
             .iter()
             .filter(|tab| tab.is_process_running())
             .filter_map(|tab| tab.process_script_preset_key())
-            .collect()
+            .collect();
+        for run in self.running_bg_scripts.borrow().iter() {
+            if let Some(key) = run.preset_key() {
+                let canon = canonical_script_key(&key.0);
+                if !keys
+                    .iter()
+                    .any(|(p, name)| canonical_script_key(p) == canon && name == &key.1)
+                {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
     }
 
     pub(super) fn is_streaming_script_preset_running(
@@ -159,6 +150,9 @@ impl AppWindow {
                 && tab
                     .process_script_preset_key()
                     .is_some_and(|(p, name)| canonical_script_key(&p) == key && name == preset_name)
+        }) || self.running_bg_scripts.borrow().iter().any(|run| {
+            run.preset_key()
+                .is_some_and(|(p, name)| canonical_script_key(&p) == key && name == preset_name)
         })
     }
 
@@ -181,21 +175,34 @@ impl AppWindow {
             .cloned();
         if let Some(tab) = target {
             self.stop_process_in_tab(&tab);
-            true
-        } else {
-            false
+            return true;
         }
+        let mut stopped_bg = false;
+        for run in self.running_bg_scripts.borrow().iter() {
+            if run
+                .preset_key()
+                .is_some_and(|(p, name)| canonical_script_key(&p) == key && name == preset_name)
+                && let Some(cancel) = run.shared.borrow().cancel.as_ref()
+            {
+                cancel.cancel();
+                stopped_bg = true;
+            }
+        }
+        if stopped_bg {
+            self.refresh_pinned_scripts();
+        }
+        stopped_bg
     }
 
-    pub(super) fn first_running_bg_command_name(&self) -> Option<String> {
-        self.running_bg_commands
+    pub(super) fn first_running_bg_script_name(&self) -> Option<String> {
+        self.running_bg_scripts
             .borrow()
             .first()
-            .map(|run| run.display_name.clone())
+            .map(BackgroundScriptRun::display_name)
     }
 
-    pub(super) fn stop_all_background_commands(&self) {
-        self.running_bg_commands.borrow_mut().clear();
+    pub(super) fn stop_all_background_scripts(&self) {
+        self.running_bg_scripts.borrow_mut().clear();
         self.refresh_pinned_scripts();
     }
 
@@ -217,7 +224,7 @@ impl AppWindow {
     }
 
     fn rerun_process_in_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
-        let spec = {
+        let launch = {
             let proc = tab.process.borrow();
             let Some(proc) = proc.as_ref() else {
                 return;
@@ -225,303 +232,28 @@ impl AppWindow {
             if proc.running {
                 return;
             }
-            (proc.display_name.clone(), proc.kind.clone())
+            proc.launch.clone()
         };
-        self.start_process_in_tab(tab, spec.0, spec.1);
+        self.start_process_in_tab(tab, launch);
     }
 
-    /// Launch a saved command by name (used by the status-bar popover and
-    /// Run Command or Script dialog). Prompts before unsandboxed runs unless
-    /// the saved command is already trusted at its current hash.
-    pub(super) fn run_saved_command_by_name(self: &Rc<Self>, name: &str) {
-        let store = CommandStateStore::default();
-        let state = store.load();
-        let Some(cfg) = state.commands.get(name).cloned() else {
-            self.toast(ToastKind::Warning, "Saved command no longer exists");
-            self.refresh_pinned_scripts();
-            return;
-        };
-        let fallback_writable = state.writable_dir.clone();
-        self.launch_command_config(cfg, fallback_writable, true);
-    }
-
-    /// Launch a `CommandConfig` (saved or ad-hoc), resolving its working
-    /// directory and sandbox, and prompting for unsandboxed confirmation when
-    /// required.
-    pub(super) fn launch_command_config(
-        self: &Rc<Self>,
-        cfg: CommandConfig,
-        fallback_writable: Option<PathBuf>,
-        is_saved: bool,
-    ) {
-        if cfg.command.trim().is_empty() {
-            self.toast(ToastKind::Warning, "Command is empty");
-            return;
-        }
-        let sandbox = match cfg.sandbox {
-            SandboxDefault::ReadOnly => SandboxMode::ReadOnly,
-            SandboxDefault::WritableDir => {
-                let Some(dir) = cfg.writable_dir.clone().or(fallback_writable) else {
-                    self.toast(
-                        ToastKind::Warning,
-                        "Choose an allowed writable folder in Run Command or Script first",
-                    );
-                    return;
-                };
-                if !dir.is_dir() {
-                    self.toast(
-                        ToastKind::Warning,
-                        "Allowed writable folder no longer exists",
-                    );
-                    return;
-                }
-                SandboxMode::WritableDir(dir)
-            }
-            SandboxDefault::None => SandboxMode::None,
-        };
-
-        let working_dir = cfg
-            .working_dir
-            .clone()
-            .or_else(|| Some(self.default_folder()));
-        let saved_name = is_saved.then(|| cfg.name.clone());
-        let display_name = if cfg.name.trim().is_empty() {
-            "Command".to_string()
-        } else {
-            cfg.name.clone()
-        };
-
-        let output = cfg.output;
-
-        if sandbox == SandboxMode::None && !(is_saved && cfg.is_trusted_unsandboxed()) {
-            let this = self.clone();
-            let offer_trust = is_saved;
-            confirm_unsandboxed_command(&self.window, offer_trust, move |trusted| {
-                if trusted && let Some(ref name) = saved_name {
-                    let store = CommandStateStore::default();
-                    let mut state = store.load();
-                    if let Some(entry) = state.commands.get_mut(name) {
-                        entry.grant_trust();
-                        let _ = store.save(&state);
-                    }
-                }
-                match output {
-                    CommandOutput::None => this.launch_background_command(
-                        saved_name,
-                        display_name,
-                        cfg.command,
-                        working_dir,
-                        sandbox,
-                    ),
-                    CommandOutput::DocumentTab => this.launch_streaming_command(
-                        saved_name,
-                        display_name,
-                        cfg.command,
-                        working_dir,
-                        sandbox,
-                    ),
-                }
-            });
-            return;
-        }
-
-        match output {
-            CommandOutput::None => self.launch_background_command(
-                saved_name,
-                display_name,
-                cfg.command,
-                working_dir,
-                sandbox,
-            ),
-            CommandOutput::DocumentTab => self.launch_streaming_command(
-                saved_name,
-                display_name,
-                cfg.command,
-                working_dir,
-                sandbox,
-            ),
-        }
-    }
-
-    /// Run `command` in the background without opening an output tab. Shows
-    /// an error toast only on non-zero exit, signal, or spawn/runtime error.
-    pub(super) fn launch_background_command(
-        self: &Rc<Self>,
-        saved_name: Option<String>,
-        display_name: String,
-        command: String,
-        working_dir: Option<PathBuf>,
-        sandbox: SandboxMode,
-    ) {
-        if let Some(ref name) = saved_name
-            && self.is_command_running(name)
-        {
-            return;
-        }
-
-        let cancel = CancelHandle::new();
-        let worker_cancel = cancel.clone();
-        let worker_cmd = command;
-        let worker_dir = working_dir;
-        let worker_sandbox = sandbox;
-        let (sender, receiver) = mpsc::channel::<StreamEvent>();
-
-        let spawn_result = thread::Builder::new()
-            .name("based-bg-command".into())
-            .spawn(move || {
-                commands::run_streaming_command(
-                    &worker_cmd,
-                    worker_dir.as_deref(),
-                    &worker_sandbox,
-                    &worker_cancel,
-                    |event| {
-                        // Discard output chunks; only forward terminal status.
-                        if !matches!(event, StreamEvent::Chunk { .. }) {
-                            let _ = sender.send(event);
-                        }
-                    },
-                );
-            });
-
-        if let Err(err) = spawn_result {
-            self.toast(
-                ToastKind::Error,
-                &format!("“{display_name}” failed to start: {err}"),
-            );
-            return;
-        }
-
-        let run_id = self.next_bg_command_id.get();
-        self.next_bg_command_id.set(run_id.wrapping_add(1));
-
-        let weak_win = Rc::downgrade(self);
-        let toast_name = display_name.clone();
-        let poll_source = glib::timeout_add_local(Duration::from_millis(35), move || {
-            let Some(this) = weak_win.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let finished = match receiver.try_recv() {
-                Ok(StreamEvent::Chunk { .. }) => None,
-                Ok(StreamEvent::Exited {
-                    code,
-                    signal,
-                    stopped,
-                }) => {
-                    let error = if stopped || (code == Some(0) && signal.is_none()) {
-                        None
-                    } else if let Some(sig) = signal {
-                        Some(format!("“{toast_name}” terminated by signal {sig}"))
-                    } else if let Some(code) = code {
-                        Some(format!("“{toast_name}” exited with status {code}"))
-                    } else {
-                        Some(format!("“{toast_name}” exited abnormally"))
-                    };
-                    Some(error)
-                }
-                Ok(StreamEvent::Error(msg)) => Some(Some(format!("“{toast_name}” failed: {msg}"))),
-                Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Some(Some(format!("“{toast_name}” exited abnormally")))
-                }
-            };
-
-            if let Some(error_toast) = finished {
-                {
-                    let mut runs = this.running_bg_commands.borrow_mut();
-                    if let Some(pos) = runs.iter().position(|run| run.id == run_id) {
-                        // Clear poll_source before removing so Drop does not remove
-                        // the currently executing timeout source.
-                        runs[pos].poll_source = None;
-                        runs.remove(pos);
-                    }
-                }
-                this.refresh_pinned_scripts();
-                if let Some(msg) = error_toast {
-                    this.toast(ToastKind::Error, &msg);
-                }
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
-
-        self.running_bg_commands
-            .borrow_mut()
-            .push(BackgroundCommandRun {
-                id: run_id,
-                saved_name,
-                display_name,
-                cancel,
-                poll_source: Some(poll_source),
-            });
-        self.refresh_pinned_scripts();
-    }
-
-    /// Open (or reuse) a strictly read-only process output tab and stream
-    /// `command` into it.
-    pub(super) fn launch_streaming_command(
-        self: &Rc<Self>,
-        saved_name: Option<String>,
-        display_name: String,
-        command: String,
-        working_dir: Option<PathBuf>,
-        sandbox: SandboxMode,
-    ) {
-        let kind = ProcessKind::Command {
-            saved_name: saved_name.clone(),
-            command,
-            working_dir,
-            sandbox,
-        };
-        // Reuse an existing tab for the same saved command name.
-        if let Some(ref name) = saved_name
-            && let Some(existing) = self
-                .tabs
-                .borrow()
-                .iter()
-                .find(|tab| tab.process_saved_name().as_deref() == Some(name.as_str()))
-                .cloned()
-        {
-            self.tab_view.set_selected_page(existing.page());
-            if existing.is_process_running() {
-                existing.editor_view.grab_focus();
-                return;
-            }
-            self.start_process_in_tab(&existing, display_name, kind);
-            return;
-        }
-
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
-            _ => {
-                let sort_name = display_name.clone();
-                self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
-            }
-        };
-        self.tab_view.set_selected_page(tab.page());
-        self.start_process_in_tab(&tab, display_name, kind);
-    }
-
-    /// Open (or reuse, for a named preset) a strictly read-only process output
-    /// tab and stream a Run Script invocation (`output = stream`) into it.
+    /// Launch a `output = stream` or `output = none` Run Script invocation.
+    ///
+    /// - `OutputMode::Stream`: opens (or reuses, for a named preset) a strictly
+    ///   read-only process output tab and streams stdout/stderr live into it.
+    /// - `OutputMode::None`: runs silently in the background, discarding stdout
+    ///   and buffering stderr. If stderr receives non-whitespace output (or the
+    ///   script fails), shows a toast offering to open a live/finished stderr
+    ///   output tab.
     pub(super) fn launch_streaming_script(self: &Rc<Self>, launch: StreamingScriptLaunch) {
-        let StreamingScriptLaunch {
-            script_path,
-            preset_name,
-            display_name,
-            args,
-            env,
-            context,
-        } = launch;
-        let reuse_key = preset_name
+        if launch.context.output == OutputMode::None {
+            self.launch_background_script(launch);
+            return;
+        }
+        let reuse_key = launch
+            .preset_name
             .as_ref()
-            .map(|preset| (canonical_script_key(&script_path), preset.clone()));
-        let kind = ProcessKind::Script {
-            script_path,
-            preset_name,
-            args,
-            env,
-            context,
-        };
+            .map(|preset| (canonical_script_key(&launch.script_path), preset.clone()));
 
         if let Some((ref canon, ref preset)) = reuse_key
             && let Some(existing) = self
@@ -540,33 +272,29 @@ impl AppWindow {
                 existing.editor_view.grab_focus();
                 return;
             }
-            self.start_process_in_tab(&existing, display_name, kind);
+            self.start_process_in_tab(&existing, launch);
             return;
         }
 
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
-            _ => {
-                let sort_name = display_name.clone();
-                self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
-            }
-        };
+        let tab = self.acquire_process_tab(&launch.display_name);
         self.tab_view.set_selected_page(tab.page());
-        self.start_process_in_tab(&tab, display_name, kind);
+        self.start_process_in_tab(&tab, launch);
     }
 
-    fn start_process_in_tab(
-        self: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
-        display_name: String,
-        kind: ProcessKind,
-    ) {
-        // Starting (or rerunning) streams into the editor: leave any
-        // Markdown Preview of the previous finished output first.
+    fn acquire_process_tab(self: &Rc<Self>, display_name: &str) -> Rc<DocumentTab> {
+        match self.try_active_tab() {
+            Some(tab) if tab.is_empty_untitled() => tab,
+            _ => {
+                let sort_name = display_name.to_string();
+                self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
+            }
+        }
+    }
+
+    fn prepare_tab_for_process(&self, tab: &Rc<DocumentTab>) {
         if tab.markdown_active() {
             self.leave_markdown_preview_for(tab);
         }
-        // Stop any previous process on this tab and reset the buffer.
         let is_new_process_tab = tab.process.borrow().is_none();
         if let Some(mut old) = tab.process.borrow_mut().take() {
             old.stop_and_cleanup();
@@ -582,53 +310,341 @@ impl AppWindow {
             self.set_word_wrap_for(tab, false);
         }
         tab.sync_mode_menu();
+    }
+
+    fn launch_background_script(self: &Rc<Self>, launch: StreamingScriptLaunch) {
+        if let Some(ref preset) = launch.preset_name
+            && self.is_streaming_script_preset_running(&launch.script_path, preset)
+        {
+            return;
+        }
 
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
-        let worker_kind = kind.clone();
+        let worker_launch = launch.clone();
         let (sender, receiver) = mpsc::channel::<StreamEvent>();
 
-        let thread_name = match &kind {
-            ProcessKind::Command { .. } => "based-command",
-            ProcessKind::Script { .. } => "based-script-stream",
-        };
         let spawn_result = thread::Builder::new()
-            .name(thread_name.into())
-            .spawn(move || match worker_kind {
-                ProcessKind::Command {
-                    command,
-                    working_dir,
-                    sandbox,
-                    ..
-                } => {
-                    commands::run_streaming_command(
-                        &command,
-                        working_dir.as_deref(),
-                        &sandbox,
-                        &worker_cancel,
-                        |event| {
+            .name("based-script-bg".into())
+            .spawn(move || {
+                scripts::run_streaming_script(
+                    &worker_launch.script_path,
+                    &worker_launch.args,
+                    &worker_launch.env,
+                    &worker_launch.context,
+                    &worker_cancel,
+                    |event| {
+                        // Discard stdout chunks; forward stderr chunks and
+                        // terminal status events for lazy stderr logging.
+                        if !matches!(
+                            event,
+                            StreamEvent::Chunk {
+                                is_stderr: false,
+                                ..
+                            }
+                        ) {
                             let _ = sender.send(event);
-                        },
+                        }
+                    },
+                );
+            });
+
+        let display_name = launch.display_name.clone();
+        if let Err(err) = spawn_result {
+            self.toast(
+                ToastKind::Error,
+                &format!("“{display_name}” failed to start: {err}"),
+            );
+            return;
+        }
+
+        let run_id = self.next_bg_script_id.get();
+        self.next_bg_script_id.set(run_id.wrapping_add(1));
+
+        let shared = Rc::new(RefCell::new(BackgroundRunShared {
+            id: run_id,
+            launch,
+            stderr_buf: String::new(),
+            promoted_tab: None,
+            finished_status: None,
+            stderr_toast_shown: false,
+            cancel: Some(cancel),
+            poll_source: None,
+        }));
+
+        let weak_win = Rc::downgrade(self);
+        let poll_shared = Rc::clone(&shared);
+        let poll_source = glib::timeout_add_local(Duration::from_millis(35), move || {
+            let Some(this) = weak_win.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let mut stderr_chunk = String::new();
+            let mut finished: Option<(String, Option<String>)> = None;
+
+            loop {
+                match receiver.try_recv() {
+                    Ok(StreamEvent::Chunk { text, .. }) => {
+                        stderr_chunk.push_str(&text);
+                    }
+                    Ok(StreamEvent::Exited {
+                        code,
+                        signal,
+                        stopped,
+                    }) => {
+                        let status_line = StreamEvent::exit_summary(code, signal, stopped);
+                        let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
+                            None
+                        } else if let Some(sig) = signal {
+                            Some(format!("“{display_name}” terminated by signal {sig}"))
+                        } else if let Some(code) = code {
+                            Some(format!("“{display_name}” exited with status {code}"))
+                        } else {
+                            Some(format!("“{display_name}” exited abnormally"))
+                        };
+                        finished = Some((status_line, error_toast));
+                        break;
+                    }
+                    Ok(StreamEvent::Error(msg)) => {
+                        stderr_chunk.push_str(&format!("Error: {msg}\n"));
+                        finished = Some((
+                            "Failed".to_string(),
+                            Some(format!("“{display_name}” failed: {msg}")),
+                        ));
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        finished = Some((
+                            "Exited".to_string(),
+                            Some(format!("“{display_name}” exited abnormally")),
+                        ));
+                        break;
+                    }
+                }
+            }
+
+            let promoted_tab = poll_shared.borrow().promoted_tab.clone();
+            if let Some(tab) = promoted_tab {
+                if !stderr_chunk.is_empty() {
+                    tab.append_process_text(&stderr_chunk, ProcessTextStyle::Stderr);
+                }
+                if let Some((status_line, _)) = finished {
+                    append_status_line(&tab, &status_line);
+                    if let Some(proc) = tab.process.borrow_mut().as_mut() {
+                        proc.running = false;
+                        proc.cancel = None;
+                        proc.poll_source = None;
+                    }
+                    {
+                        let mut s = poll_shared.borrow_mut();
+                        s.finished_status = Some(status_line);
+                        s.cancel = None;
+                        s.poll_source = None;
+                    }
+                    tab.status.set_process_controls(true, false);
+                    this.sync_process_tab_chrome(&tab);
+                    this.refresh_pinned_scripts();
+                    return glib::ControlFlow::Break;
+                }
+                return glib::ControlFlow::Continue;
+            }
+
+            // Still running in the background (no output tab opened yet).
+            let mut show_warning_toast = false;
+            if !stderr_chunk.is_empty() {
+                let mut s = poll_shared.borrow_mut();
+                s.stderr_buf.push_str(&stderr_chunk);
+                if let Some(cut) =
+                    commands::trim_head_to_limit(&s.stderr_buf, MAX_OPEN_BYTES as usize)
+                {
+                    s.stderr_buf.drain(..cut);
+                }
+                if !s.stderr_toast_shown && scripts::has_stderr_content(&s.stderr_buf) {
+                    s.stderr_toast_shown = true;
+                    show_warning_toast = true;
+                }
+            }
+
+            if let Some((status_line, error_toast)) = finished {
+                let has_stderr = {
+                    let mut s = poll_shared.borrow_mut();
+                    s.finished_status = Some(status_line);
+                    s.cancel = None;
+                    // Clear poll_source before removing so Drop does not remove
+                    // the currently executing timeout source.
+                    s.poll_source = None;
+                    scripts::has_stderr_content(&s.stderr_buf)
+                };
+                {
+                    let mut runs = this.running_bg_scripts.borrow_mut();
+                    if let Some(pos) = runs.iter().position(|run| run.id() == run_id) {
+                        runs.remove(pos);
+                    }
+                }
+                this.refresh_pinned_scripts();
+                if let Some(msg) = error_toast {
+                    if has_stderr {
+                        this.show_stderr_toast(ToastKind::Error, &msg, Rc::clone(&poll_shared));
+                    } else {
+                        this.toast(ToastKind::Error, &msg);
+                    }
+                } else if show_warning_toast {
+                    this.show_stderr_toast(
+                        ToastKind::Warning,
+                        &format!("“{display_name}” wrote to stderr"),
+                        Rc::clone(&poll_shared),
                     );
                 }
-                ProcessKind::Script {
-                    script_path,
-                    args,
-                    env,
-                    context,
-                    ..
-                } => {
-                    scripts::run_streaming_script(
-                        &script_path,
-                        &args,
-                        &env,
-                        &context,
-                        &worker_cancel,
-                        |event| {
-                            let _ = sender.send(event);
-                        },
-                    );
+                return glib::ControlFlow::Break;
+            }
+
+            if show_warning_toast {
+                this.show_stderr_toast(
+                    ToastKind::Warning,
+                    &format!("“{display_name}” wrote to stderr"),
+                    Rc::clone(&poll_shared),
+                );
+            }
+            glib::ControlFlow::Continue
+        });
+
+        shared.borrow_mut().poll_source = Some(poll_source);
+        self.running_bg_scripts
+            .borrow_mut()
+            .push(BackgroundScriptRun { shared });
+        self.refresh_pinned_scripts();
+    }
+
+    fn show_stderr_toast(
+        self: &Rc<Self>,
+        kind: ToastKind,
+        message: &str,
+        shared: Rc<RefCell<BackgroundRunShared>>,
+    ) {
+        let toast = crate::ui::toast::new(kind, message);
+        toast.set_priority(adw::ToastPriority::High);
+        toast.set_timeout(10);
+        toast.set_button_label(Some("Show Output"));
+        let holder = Rc::new(RefCell::new(Some(shared)));
+        {
+            let weak_win = Rc::downgrade(self);
+            let holder = Rc::clone(&holder);
+            toast.connect_button_clicked(move |_| {
+                if let (Some(this), Some(shared)) = (weak_win.upgrade(), holder.borrow_mut().take())
+                {
+                    this.promote_background_script(&shared);
                 }
+            });
+        }
+        {
+            let holder = Rc::clone(&holder);
+            toast.connect_dismissed(move |_| {
+                holder.borrow_mut().take();
+            });
+        }
+        #[cfg(test)]
+        {
+            *self.last_toast.borrow_mut() = Some(toast.clone());
+        }
+        self.toast_overlay.add_toast(toast);
+    }
+
+    /// Open a read-only process output tab for a background (`output = none`)
+    /// script that wrote to stderr, seeding it with all buffered stderr and
+    /// streaming any further stderr live if the script is still running.
+    fn promote_background_script(self: &Rc<Self>, shared: &Rc<RefCell<BackgroundRunShared>>) {
+        if let Some(existing) = shared.borrow().promoted_tab.clone() {
+            self.tab_view.set_selected_page(existing.page());
+            existing.editor_view.grab_focus();
+            return;
+        }
+
+        let (run_id, launch, buffered_stderr, finished_status, cancel, poll_source) = {
+            let mut s = shared.borrow_mut();
+            (
+                s.id,
+                s.launch.clone(),
+                std::mem::take(&mut s.stderr_buf),
+                s.finished_status.clone(),
+                s.cancel.take(),
+                s.poll_source.take(),
+            )
+        };
+
+        // Remove from `running_bg_scripts` now that ownership of `cancel` and
+        // `poll_source` has been transferred to the tab's `ProcessTabState`.
+        {
+            let mut runs = self.running_bg_scripts.borrow_mut();
+            if let Some(pos) = runs.iter().position(|run| run.id() == run_id) {
+                runs.remove(pos);
+            }
+        }
+
+        // Reuse an existing finished tab for the same named preset if one exists.
+        let reuse_key = launch
+            .preset_name
+            .as_ref()
+            .map(|preset| (canonical_script_key(&launch.script_path), preset.clone()));
+        let tab = reuse_key
+            .and_then(|(canon, preset)| {
+                self.tabs
+                    .borrow()
+                    .iter()
+                    .find(|tab| {
+                        !tab.is_process_running()
+                            && tab.process_script_preset_key().is_some_and(|(p, name)| {
+                                canonical_script_key(&p) == canon && name == preset
+                            })
+                    })
+                    .cloned()
+            })
+            .unwrap_or_else(|| self.acquire_process_tab(&launch.display_name));
+
+        self.prepare_tab_for_process(&tab);
+        if !buffered_stderr.is_empty() {
+            tab.append_process_text(&buffered_stderr, ProcessTextStyle::Stderr);
+        }
+
+        let running = finished_status.is_none();
+        if let Some(ref status_line) = finished_status {
+            append_status_line(&tab, status_line);
+        }
+
+        *tab.process.borrow_mut() = Some(ProcessTabState {
+            launch,
+            running,
+            cancel,
+            poll_source,
+        });
+        shared.borrow_mut().promoted_tab = Some(tab.clone());
+        tab.status.set_process_controls(true, running);
+        self.tab_view.set_selected_page(tab.page());
+        self.sync_process_tab_chrome(&tab);
+        self.refresh_pinned_scripts();
+        tab.editor_view.grab_focus();
+    }
+
+    fn start_process_in_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>, launch: StreamingScriptLaunch) {
+        self.prepare_tab_for_process(tab);
+
+        let cancel = CancelHandle::new();
+        let worker_cancel = cancel.clone();
+        let worker_launch = launch.clone();
+        let (sender, receiver) = mpsc::channel::<StreamEvent>();
+
+        let spawn_result = thread::Builder::new()
+            .name("based-script-stream".into())
+            .spawn(move || {
+                scripts::run_streaming_script(
+                    &worker_launch.script_path,
+                    &worker_launch.args,
+                    &worker_launch.env,
+                    &worker_launch.context,
+                    &worker_cancel,
+                    |event| {
+                        let _ = sender.send(event);
+                    },
+                );
             });
 
         if let Err(err) = spawn_result {
@@ -638,8 +654,7 @@ impl AppWindow {
             );
             append_status_line(tab, "Failed to start");
             *tab.process.borrow_mut() = Some(ProcessTabState {
-                display_name,
-                kind,
+                launch,
                 running: false,
                 cancel: None,
                 poll_source: None,
@@ -728,8 +743,7 @@ impl AppWindow {
         });
 
         *tab.process.borrow_mut() = Some(ProcessTabState {
-            display_name,
-            kind,
+            launch,
             running: true,
             cancel: Some(cancel),
             poll_source: Some(poll_source),
@@ -765,34 +779,4 @@ fn append_status_line(tab: &DocumentTab, status: &str) {
         &format!("{prefix}--- {status} ---\n"),
         ProcessTextStyle::Status,
     );
-}
-
-/// Ask before an unsandboxed command run.
-pub(crate) fn confirm_unsandboxed_command(
-    parent: &impl glib::prelude::IsA<gtk::Widget>,
-    offer_trust: bool,
-    confirmed: impl FnOnce(bool) + 'static,
-) {
-    let dialog = dialogs::build(
-        "Run without a sandbox?",
-        "This command will run with your normal permissions and can read or change files. Only continue if you trust it.",
-        &[
-            Response::new("cancel", "Cancel"),
-            Response::destructive("run", "Run Without Sandbox"),
-        ],
-        "cancel",
-        "cancel",
-    );
-    let trust_check = offer_trust.then(|| {
-        let check = gtk::CheckButton::with_label("Don't ask again for this command");
-        check.add_css_class("based-labeled-check");
-        dialog.set_extra_child(Some(&check));
-        check
-    });
-    dialogs::choose(&dialog, parent, move |response| {
-        if response == "run" {
-            let trusted = trust_check.is_some_and(|check| check.is_active());
-            confirmed(trusted);
-        }
-    });
 }

@@ -889,11 +889,11 @@ impl AppWindow {
                 }
             }
         }
-        if let Some(name) = self.first_running_bg_command_name() {
+        if let Some(name) = self.first_running_bg_script_name() {
             let this = self.clone();
             dialogs::ask(
                 &self.window,
-                "Stop running command?",
+                "Stop running script?",
                 &format!("“{name}” is still running. Closing Based will stop the process."),
                 &[
                     Response::new("cancel", "Cancel"),
@@ -903,7 +903,7 @@ impl AppWindow {
                 "cancel",
                 move |response| {
                     if response == "stop" {
-                        this.stop_all_background_commands();
+                        this.stop_all_background_scripts();
                         this.continue_window_close();
                     } else {
                         this.cancel_close_for(CloseTarget::Window);

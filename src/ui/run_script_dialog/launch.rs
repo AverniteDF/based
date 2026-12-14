@@ -12,8 +12,8 @@ use crate::core::scripts::{
 };
 use crate::ui::dialogs::{self, Response};
 
-/// Resolved invocation for a script declaring `output = stream`, ready to
-/// stream into a read-only process output tab in `AppWindow`.
+/// Resolved invocation for a script declaring `output = stream` or `output = none`,
+/// handled by `AppWindow`'s streaming/background runner.
 #[derive(Clone, Debug)]
 pub struct StreamingScriptLaunch {
     pub script_path: PathBuf,
@@ -24,9 +24,7 @@ pub struct StreamingScriptLaunch {
     pub context: InvocationContext,
 }
 
-/// The document is `None` for `output = none` scripts (and for
-/// `none-unless-stderr` scripts whose stderr had no content), whose stdout
-/// is discarded instead of opening as a document.
+/// The document is `Some` for `output = buffered` scripts.
 pub(super) type ScriptCompletion = Result<(Option<ScriptDocument>, ScriptOutput), ScriptRunError>;
 
 pub(in crate::ui) fn run(

@@ -95,8 +95,8 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `name` | File name stem | Display name shown in the sidebar and form header |
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
-| `output` | `document` | `document` opens `stdout` as an editable document on success; `stream` streams `stdout` and `stderr` live into a strictly read-only process output tab; `none` discards `stdout` and opens nothing (for side-effect-only scripts); `none-unless-stderr` discards `stdout` but opens the captured `stderr` as a document on success when it has content |
-| `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`document`, `stream`, `none`, `none-unless-stderr`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
+| `output` | `buffered` | `buffered` opens `stdout` as an editable document on success; `stream` streams `stdout` and `stderr` live into a strictly read-only process output tab; `none` runs quietly in the background, discarding `stdout` and buffering `stderr` with a toast offering to open a streaming `stderr` tab if `stderr` receives content |
+| `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`buffered`, `stream`, `none`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
 | `output_ext` | `txt` | Extension for the timestamped output window title (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) and **Save As** initial name. ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
 
@@ -301,7 +301,7 @@ Every invocation receives:
 | `BASED_CURRENT_FILE` | Canonical absolute path of the invoking window's open file (omitted for untitled windows) |
 | `BASED_CURRENT_DIR` | Parent directory of `BASED_CURRENT_FILE` (omitted for untitled windows) |
 | `BASED_SANDBOX` | Active **Safety** mode: `read-only`, `writable-dir`, or `none` |
-| `BASED_OUTPUT` | Declared output mode: `document`, `stream`, `none`, or `none-unless-stderr` |
+| `BASED_OUTPUT` | Declared output mode: `buffered`, `stream`, or `none` |
 | `BASED_WRITABLE_DIR` | Path of the allowed writable directory (set only when `BASED_SANDBOX=writable-dir`) |
 
 If the invoking window has a saved file, the script's working directory (`cwd`)
@@ -363,27 +363,17 @@ They are not an isolation boundary for untrusted scripts.
   `--- Exited (N) ---` / `--- Stopped ---` line, and inline **Clear** /
   **Rerun** / **Stop** controls). `PYTHONUNBUFFERED=1` is set automatically.
   Named presets reuse their existing output tab on subsequent runs.
-- **`output = none` (instead of a document):** on exit status `0`,
-  `stdout` is discarded (its encoding is not validated) and no tab opens;
-  the first non-empty `stderr` line still shows as a summary toast. The
-  16 MiB capture cap still applies, so redirect verbose output to `stderr`
-  or `/dev/null` yourself. Failures behave as below.
-- **`output = none-unless-stderr`:** on exit status `0`, `stdout` is
-  discarded as for `output = none` (encoding not validated, 16 MiB cap
-  still applies). If the captured `stderr` has any non-whitespace content,
-  it opens as a read-only document with a timestamped title instead of a
-  summary toast, accompanied by the info toast
-  **The script wrote to standard error**; whitespace-only `stderr` opens
-  nothing and shows no toast. The read-only document is clean, so closing
-  it never prompts; **Save As** keeps a copy, and toggling **Read Only**
-  off in the status bar makes it editable. The `stderr` text is sanitized of
-  ANSI escape sequences, invalid UTF-8, and NUL bytes (and includes the
-  truncation marker past 256 KiB), and `output_ext` names this document. Emit on
-  `stderr` only detail the user
-  should read in full — redirect routine progress chatter to `stdout` or
-  `/dev/null` so clean runs stay tab-free. Failures behave as below (the
-  error dialog, not a document).
-- **`stdout` → editor tab (on exit status `0`, the default):**
+- **`output = none` (background run with lazy `stderr`):** closes the dialog
+  on launch and runs in the background (with a status-bar spinner, stop in the
+  launcher popover, and quit confirmation while running). `stdout` is discarded
+  immediately. `stderr` is buffered silently (up to 16 MiB with head-trimming,
+  ANSI-stripped and sanitized); if `stderr` receives non-whitespace content, a
+  warning toast offers a **Show Output** button that opens a strictly read-only
+  process output tab seeded with all captured `stderr` and streaming any new
+  `stderr` live if the script is still running. A non-zero exit shows an error
+  toast (also with **Show Output** when `stderr` is non-empty); a clean exit
+  with no `stderr` completes silently.
+- **`output = buffered` (`stdout` → editable tab on exit status `0`, the default):**
   - Must be valid UTF-8, contain no NUL bytes, and not exceed **16 MiB**
     (matching `based`'s document limit). Exceeding 16 MiB stops the script
     and reports an error.
@@ -399,13 +389,10 @@ They are not an isolation boundary for untrusted scripts.
 - **`stderr`:**
   - Captured up to **256 KiB** (further bytes are drained and truncated with
     `… (stderr truncated)` so the child never blocks on a full pipe).
-  - On exit status `0`, the **first non-empty line** of `stderr` (up to 140
-     characters) is shown as an info toast unless a
-     large-output warning takes precedence. Emit a concise one-line
-     summary on `stderr` if you want status feedback in the UI. Exception:
-     `output = none-unless-stderr` opens the `stderr` itself as a document
-     (with the generic **The script wrote to standard error** toast)
-     instead of summarizing its first line.
+  - On exit status `0` (for `output = buffered`), the **first non-empty line**
+    of `stderr` (up to 140 characters) is shown as an info toast unless a
+    large-output warning takes precedence. Emit a concise one-line summary on
+    `stderr` if you want status feedback in the UI.
   - On any non-zero exit status, the **Run Script** dialog stays open and shows
     an error dialog containing the exit code and captured `stderr` so the user
     can adjust inputs and retry.
@@ -498,9 +485,8 @@ See the ready-to-use scripts in `examples/scripts/`:
 - [`examples/scripts/run-command.sh`](../examples/scripts/run-command.sh) —
   runs a shell command typed into its monospace `command` field (`sh -c`) with
   an optional **Working Directory** (defaulting to the active folder) and an
-  **Output** selector wired via `output_field` (**Live Output Tab** → `stream`,
-  **Warnings Only (stderr)** → `none-unless-stderr`, or **None** → `none`,
-  defaulting to `stream`). Save each command worth reusing as a named preset
+  **Output** selector wired via `output_field` (**Stream** → `stream`,
+  **Buffered** → `buffered`, or **None** → `none`, defaulting to `stream`). Save each command worth reusing as a named preset
   (which remembers its command, working directory, output mode, and sandbox
   settings); the script defaults to `sandbox = none`, so the unsandboxed
   confirmation applies until a preset chooses a sandbox or the user trusts that

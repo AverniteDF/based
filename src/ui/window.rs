@@ -186,9 +186,8 @@ pub struct AppWindow {
     recent: RecentDocuments,
     running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
-    running_bg_commands: RefCell<Vec<command_actions::BackgroundCommandRun>>,
-    next_bg_command_id: Cell<u64>,
-    run_dialog: RefCell<Option<crate::ui::run_script_dialog::RunDialogHandle>>,
+    running_bg_scripts: RefCell<Vec<command_actions::BackgroundScriptRun>>,
+    next_bg_script_id: Cell<u64>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
 }
@@ -510,9 +509,8 @@ impl AppWindow {
             recent,
             running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
-            running_bg_commands: RefCell::new(Vec::new()),
-            next_bg_command_id: Cell::new(1),
-            run_dialog: RefCell::new(None),
+            running_bg_scripts: RefCell::new(Vec::new()),
+            next_bg_script_id: Cell::new(1),
             #[cfg(test)]
             last_toast: RefCell::new(None),
         });
@@ -1932,9 +1930,9 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn open_run_dialog(
+    pub(super) fn open_run_script_dialog(
         self: &Rc<Self>,
-        target: crate::ui::run_script_dialog::InitialRunTarget,
+        initial_preset: Option<(PathBuf, String)>,
     ) {
         let current_file = self.active_tab().doc.borrow().path().map(Path::to_path_buf);
         let sidebar_root = self.explorer.root_folder();
@@ -1943,38 +1941,11 @@ impl AppWindow {
         let weak_out = Rc::downgrade(self);
         let weak_stream = Rc::downgrade(self);
         let weak_pins = Rc::downgrade(self);
-        let weak_cmd_running = Rc::downgrade(self);
-        let weak_cmd_run = Rc::downgrade(self);
-        let weak_cmd_stop = Rc::downgrade(self);
-        let weak_cmd_pins = Rc::downgrade(self);
-        let command_callbacks = crate::ui::run_script_dialog::CommandCallbacks {
-            is_running: Rc::new(move |name| {
-                weak_cmd_running
-                    .upgrade()
-                    .is_some_and(|this| this.is_command_running(name))
-            }),
-            on_run: Rc::new(move |cfg, fallback_writable, is_saved| {
-                if let Some(this) = weak_cmd_run.upgrade() {
-                    this.launch_command_config(cfg, fallback_writable, is_saved);
-                }
-            }),
-            on_stop: Rc::new(move |name| {
-                if let Some(this) = weak_cmd_stop.upgrade() {
-                    this.stop_command_by_name(name);
-                }
-            }),
-            on_pins_changed: Rc::new(move || {
-                if let Some(this) = weak_cmd_pins.upgrade() {
-                    this.refresh_pinned_scripts();
-                }
-            }),
-        };
-        let handle = crate::ui::run_script_dialog::present_with_target(
+        crate::ui::run_script_dialog::present(
             &self.window,
             current_file,
             sidebar_root,
-            target,
-            command_callbacks,
+            initial_preset,
             move || {
                 if let Some(this) = weak_docs.upgrade() {
                     this.open_reference_tab("scripts.md", include_str!("../../docs/scripts.md"));
@@ -1986,11 +1957,10 @@ impl AppWindow {
                 }
             },
             move |document, output| {
-                if let Some(this) = weak_out.upgrade() {
-                    match document {
-                        Some(document) => this.open_script_output_tab(document, output),
-                        None => this.complete_no_document_script(output),
-                    }
+                if let Some(this) = weak_out.upgrade()
+                    && let Some(document) = document
+                {
+                    this.open_script_output_tab(document, output);
                 }
             },
             move |launch| {
@@ -2004,19 +1974,6 @@ impl AppWindow {
                 }
             },
         );
-        *self.run_dialog.borrow_mut() = Some(handle);
-    }
-
-    fn pinned_commands(&self) -> Vec<crate::core::command_state::CommandConfig> {
-        if !self.persist_settings {
-            return Vec::new();
-        }
-        crate::core::command_state::CommandStateStore::default()
-            .load()
-            .pinned_commands()
-            .into_iter()
-            .cloned()
-            .collect()
     }
 
     fn pinned_script_presets(&self) -> Vec<(PathBuf, String)> {
@@ -2033,32 +1990,18 @@ impl AppWindow {
 
     pub(super) fn refresh_pinned_scripts(&self) {
         let running =
-            !self.running_pinned_scripts.borrow().is_empty() || self.any_command_running();
-        let visible = running
-            || !self.pinned_script_presets().is_empty()
-            || !self.pinned_commands().is_empty();
+            !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
+        let visible = running || !self.pinned_script_presets().is_empty();
         for tab in self.tabs.borrow().iter() {
             tab.status.set_pinned_scripts_visible(visible);
             tab.status.set_pinned_scripts_running(running);
-        }
-        self.refresh_open_run_dialog();
-    }
-
-    fn refresh_open_run_dialog(&self) {
-        let handle = self.run_dialog.borrow().clone();
-        if let Some(handle) = handle
-            && !handle.refresh_running_commands()
-        {
-            self.run_dialog.borrow_mut().take();
         }
     }
 
     fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
         let running =
-            !self.running_pinned_scripts.borrow().is_empty() || self.any_command_running();
-        let visible = running
-            || !self.pinned_script_presets().is_empty()
-            || !self.pinned_commands().is_empty();
+            !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
+        let visible = running || !self.pinned_script_presets().is_empty();
         tab.status.set_pinned_scripts_visible(visible);
         tab.status.set_pinned_scripts_running(running);
     }
@@ -2113,17 +2056,6 @@ impl AppWindow {
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
-        let mut command_entries: Vec<(String, String)> = self
-            .pinned_commands()
-            .into_iter()
-            .map(|c| (c.name, c.command))
-            .collect();
-        for running_name in self.running_command_names() {
-            if !command_entries.iter().any(|(n, _)| n == &running_name) {
-                command_entries.push((running_name, String::new()));
-            }
-        }
-
         let mut script_entries = self.pinned_script_presets();
         for running_key in self.running_pinned_scripts.borrow().keys() {
             if !script_entries.contains(running_key) {
@@ -2139,7 +2071,7 @@ impl AppWindow {
                 script_entries.push(running_key);
             }
         }
-        if command_entries.is_empty() && script_entries.is_empty() {
+        if script_entries.is_empty() {
             self.refresh_pinned_scripts();
             return;
         }
@@ -2158,96 +2090,13 @@ impl AppWindow {
         content.set_margin_bottom(6);
         content.set_margin_start(6);
         content.set_margin_end(6);
-        let pinned_header = crate::ui::popover_header_label("Run Command or Script");
+        let pinned_header = crate::ui::popover_header_label("Run Script");
         pinned_header.set_margin_bottom(2);
         content.append(&pinned_header);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-        let both_kinds = !command_entries.is_empty() && !script_entries.is_empty();
-        let mut filterable_rows: Vec<(gtk::Button, String, String, bool)> =
-            Vec::with_capacity(command_entries.len() + script_entries.len());
-
-        for (cmd_name, cmd_preview) in command_entries {
-            let running = self.is_command_running(&cmd_name);
-            let row_btn = gtk::Button::new();
-            row_btn.add_css_class("flat");
-            row_btn.set_hexpand(true);
-            row_btn.set_halign(gtk::Align::Fill);
-
-            let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
-            let title_label = gtk::Label::new(Some(&cmd_name));
-            title_label.set_xalign(0.0);
-            title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            title_label.set_max_width_chars(36);
-            let attrs = gtk::pango::AttrList::new();
-            attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
-            title_label.set_attributes(Some(&attrs));
-            labels.append(&title_label);
-
-            let sub_text = cmd_preview
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or("Command");
-            let status = pinned_script_status(sub_text);
-            status.set_visible_child_name(if running { "running" } else { "idle" });
-            labels.append(&status);
-            row_btn.set_child(Some(&labels));
-
-            {
-                let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
-                let name = cmd_name.clone();
-                row_btn.connect_clicked(move |_| {
-                    let Some(this) = weak.upgrade() else {
-                        return;
-                    };
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
-                    }
-                    if this.is_command_running(&name) {
-                        this.stop_command_by_name(&name);
-                    } else {
-                        this.run_saved_command_by_name(&name);
-                    }
-                });
-            }
-            {
-                let weak = Rc::downgrade(self);
-                let pop_weak = popover.downgrade();
-                let name = cmd_name.clone();
-                let right_click = gtk::GestureClick::new();
-                right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
-                right_click.connect_released(move |gesture, _, _, _| {
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    if let Some(pop) = pop_weak.upgrade() {
-                        pop.popdown();
-                    }
-                    if let Some(this) = weak.upgrade() {
-                        this.open_run_dialog(
-                            crate::ui::run_script_dialog::InitialRunTarget::Command(name.clone()),
-                        );
-                    }
-                });
-                row_btn.add_controller(right_click);
-            }
-
-            filterable_rows.push((
-                row_btn.clone(),
-                cmd_name.to_lowercase(),
-                cmd_preview.to_lowercase(),
-                true,
-            ));
-            content.append(&row_btn);
-        }
-
-        let kind_separator = both_kinds.then(|| {
-            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-            sep.set_margin_top(4);
-            sep.set_margin_bottom(4);
-            content.append(&sep);
-            sep
-        });
+        let mut filterable_rows: Vec<(gtk::Button, String, String)> =
+            Vec::with_capacity(script_entries.len());
 
         for (script_path, preset_name) in script_entries {
             let key = (script_path.clone(), preset_name.clone());
@@ -2349,11 +2198,10 @@ impl AppWindow {
                             }
                         },
                         move |document, output| {
-                            if let Some(this) = weak_out.upgrade() {
-                                match document {
-                                    Some(document) => this.open_script_output_tab(document, output),
-                                    None => this.complete_no_document_script(output),
-                                }
+                            if let Some(this) = weak_out.upgrade()
+                                && let Some(document) = document
+                            {
+                                this.open_script_output_tab(document, output);
                             }
                         },
                         move |launch| {
@@ -2378,12 +2226,7 @@ impl AppWindow {
                         pop.popdown();
                     }
                     if let Some(this) = weak.upgrade() {
-                        this.open_run_dialog(
-                            crate::ui::run_script_dialog::InitialRunTarget::ScriptPreset(
-                                path.clone(),
-                                preset.clone(),
-                            ),
-                        );
+                        this.open_run_script_dialog(Some((path.clone(), preset.clone())));
                     }
                 });
                 row_btn.add_controller(right_click);
@@ -2393,7 +2236,6 @@ impl AppWindow {
                 row_btn.clone(),
                 preset_name.to_lowercase(),
                 script_name.to_lowercase(),
-                false,
             ));
 
             self.pinned_popover_rows.borrow_mut().insert(
@@ -2408,7 +2250,7 @@ impl AppWindow {
             content.append(&row_btn);
         }
 
-        let empty_label = gtk::Label::new(Some("No matching commands or scripts"));
+        let empty_label = gtk::Label::new(Some("No matching scripts"));
         empty_label.add_css_class("dim-label");
         empty_label.add_css_class("caption");
         empty_label.set_margin_top(6);
@@ -2428,35 +2270,26 @@ impl AppWindow {
             let empty = empty_label.clone();
             let content = content.clone();
             let min_width_floor = min_width_floor.clone();
-            let sep = kind_separator;
             filter_entry.connect_changed(move |entry| {
                 crate::ui::ratchet_min_width(&content, &min_width_floor);
                 let query = entry.text().trim().to_lowercase();
-                let mut any_cmd = false;
-                let mut any_script = false;
-                for (btn, primary_lower, secondary_lower, is_cmd) in rows.iter() {
+                let mut any_visible = false;
+                for (btn, primary_lower, secondary_lower) in rows.iter() {
                     let visible = query.is_empty()
                         || primary_lower.contains(&query)
                         || secondary_lower.contains(&query);
                     btn.set_visible(visible);
                     if visible {
-                        if *is_cmd {
-                            any_cmd = true;
-                        } else {
-                            any_script = true;
-                        }
+                        any_visible = true;
                     }
                 }
-                if let Some(sep) = &sep {
-                    sep.set_visible(any_cmd && any_script);
-                }
-                empty.set_visible(!any_cmd && !any_script);
+                empty.set_visible(!any_visible);
             });
         }
         {
             let rows = filterable_rows;
             filter_entry.connect_activate(move |_| {
-                if let Some((btn, _, _, _)) = rows.iter().find(|(btn, _, _, _)| btn.is_visible()) {
+                if let Some((btn, _, _)) = rows.iter().find(|(btn, _, _)| btn.is_visible()) {
                     btn.emit_clicked();
                 }
             });
@@ -2491,16 +2324,13 @@ impl AppWindow {
         popover.connect_closed(move |pop| {
             let running = if let Some(this) = weak.upgrade() {
                 this.pinned_popover_rows.borrow_mut().clear();
-                !this.running_pinned_scripts.borrow().is_empty() || this.any_command_running()
+                !this.running_pinned_scripts.borrow().is_empty()
+                    || this.any_streaming_script_running()
             } else {
                 false
             };
             if let Some(btn) = btn_weak.upgrade() {
-                btn.set_tooltip_text(Some(if running {
-                    "Running…"
-                } else {
-                    "Run command or script"
-                }));
+                btn.set_tooltip_text(Some(if running { "Running…" } else { "Run script" }));
             }
             let pop_weak = pop.downgrade();
             glib::idle_add_local_once(move || {
@@ -2567,14 +2397,8 @@ impl AppWindow {
         *tab.untitled_name.borrow_mut() = Some(document.title);
         self.clear_edit_for(tab);
         tab.set_editor_text(&document.text);
-        // Stderr documents are diagnostics, not authored output: open them
-        // read-only and clean so closing never prompts over text the user
-        // could not edit. Save As still keeps a copy, and Read Only can be
-        // toggled off from the status bar to edit.
-        tab.flags
-            .dirty
-            .set(!document.from_stderr && !document.text.is_empty());
-        self.set_read_only_for(tab, document.from_stderr);
+        tab.flags.dirty.set(!document.text.is_empty());
+        self.set_read_only_for(tab, false);
         tab.reset_cursor_to_top();
         tab.search_bar.set_search_mode(false);
         self.update_title_for(tab);
@@ -2583,11 +2407,7 @@ impl AppWindow {
         }
         self.update_status_for(tab);
         tab.editor_view.grab_focus();
-        if document.from_stderr {
-            // The document is the stderr itself; a generic toast explains why
-            // it opened without repeating its first line.
-            self.toast(ToastKind::Info, "The script wrote to standard error");
-        } else if large {
+        if large {
             self.toast(
                 ToastKind::Warning,
                 "Large output (>1 MiB): Diff Mode may be slow",
@@ -2748,18 +2568,8 @@ impl AppWindow {
         }
     }
 
-    /// Finish a script that opens no document (`output = none`, or
-    /// `none-unless-stderr` with no stderr content): only a stderr summary
-    /// is toasted, as for document output.
-    pub(super) fn complete_no_document_script(&self, output: ScriptOutput) {
-        if let Some(summary) = scripts::stderr_toast_summary(&output.stderr) {
-            self.toast(ToastKind::Info, &summary);
-        }
-    }
-
-    /// Show a script's resolved document (stdout, or stderr for
-    /// `none-unless-stderr` scripts): reuse the active tab if it is empty
-    /// and untitled, otherwise open a new tab.
+    /// Show a `Buffered` script's resolved stdout document: reuse the active
+    /// tab if it is empty and untitled, otherwise open a new tab.
     pub(super) fn open_script_output_tab(
         self: &Rc<Self>,
         document: ScriptDocument,
