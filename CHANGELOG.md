@@ -21,18 +21,21 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   - `output = none` runs quietly in the background, discarding `stdout` and
     buffering `stderr` silently (up to 16 MiB); if `stderr` receives content
     (or the script exits non-zero), a toast offers **Show Output** to open a
-    live or finished strictly read-only `stderr` output tab.
+    live or finished strictly read-only `stderr` output tab, and a transient
+    **View stderr** row stays available in the status-bar **Run Script**
+    popover (tinting the gear icon and spinner yellow until opened or
+    dismissed).
   - Graceful `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts,
-    and an updated bundled `run-command.sh` with a monospace command box,
-    optional working directory, and **Stream** / **Buffered** / **None** output
-    selection.
+    and an updated bundled `shell-command.sh` (renamed from `run-command.sh`)
+    with a monospace command box, optional working directory, and **Stream** /
+    **Buffered** / **None** output selection.
 
 ### Changed
 
 - Simplified **Run Script**'s `output` header enum to three modes — `buffered`
   (default, replacing `document`), `stream`, and `none` (replacing
   `none-unless-stderr` via the lazy `stderr` toast) — and retired the separate
-  **Commands** tab in favor of **Run Script** + `run-command.sh`.
+  **Commands** tab in favor of **Run Script** + `shell-command.sh`.
 - The status-bar **EOL Conversion** popover now omits no-op conversion choices,
   and the line-ending field is dimmed and disabled for read-only documents or
   documents with no line breaks.

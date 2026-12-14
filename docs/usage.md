@@ -1337,17 +1337,20 @@ to arm it (clicking the other delete item disarms the first, and closing the
 menu disarms it); clicking the armed item again performs the deletion.
 
 When at least one script preset is pinned (or while any pinned, streaming, or
-background script is running), a clickable gear icon (**Run script**)
-appears in the editor status bar (to the right of the whitespace indicator),
-swapping to an animated spinner while a script is running.
+background script is running, or unviewed `stderr` is pending), a clickable
+gear icon (**Run script**) appears in the editor status bar (to the right of
+the whitespace indicator), swapping to an animated spinner while a script is
+running and turning yellow while unviewed background `stderr` is waiting.
 Right-clicking it opens the **Run Script** dialog, just like `F9`.
-Left-clicking it opens a **RUN SCRIPT** popover listing all pinned
-(and active) script presets with a live **Filter** input at the
-bottom (press **Enter** to activate the first match or **Esc** to
-clear/dismiss). Left-clicking an idle row closes the popover and runs it
-immediately; clicking a running row stops/cancels it (showing yellow
-**Cancelling…** for buffered presets until they stop). Right-clicking any
-row opens that script preset in **Run Script**.
+Left-clicking it opens a **RUN SCRIPT** popover listing any transient
+**View stderr** rows (click a row to open its live or finished `stderr` output
+tab, or click its close button to dismiss it) followed by pinned (and active)
+script presets with a live **Filter** input at the bottom (press **Enter** to
+activate the first match or **Esc** to clear/dismiss). Left-clicking an idle
+preset row closes the popover and runs it immediately; clicking a running row
+stops/cancels it (showing yellow **Cancelling…** for buffered presets until
+they stop). Right-clicking any preset row opens that script preset in
+**Run Script**.
 
 ### Bundled scripts
 
@@ -1378,7 +1381,7 @@ The repository includes these example scripts under `examples/scripts/`:
   `.tar.xz`, or `.tar` archives of selected files and folders inside a chosen
   writable directory, with optional `strftime` / `{sec}` timestamping, glob
   exclusions, and the executed `tar` command recorded in the Markdown report.
-- `run-command.sh` — runs a shell command entered in its monospace **Command**
+- `shell-command.sh` — runs a shell command entered in its monospace **Command**
   field, with an optional **Working Directory** (defaulting to the active
   folder) and an **Output** selector (**Live Output Tab**, **Warnings Only
   (stderr)**, or **None**, defaulting to **Live Output Tab**). Save each
@@ -1555,9 +1558,11 @@ Only run scripts you trust.
   running). `stdout` is discarded; `stderr` is buffered silently (up to 16 MiB
   with head-trimming). If `stderr` receives non-whitespace content, a warning
   toast offers **Show Output** to open a strictly read-only process tab seeded
-  with all buffered `stderr` and streaming any subsequent `stderr` live. A
-  non-zero exit shows an error toast (also with **Show Output** if `stderr` is
-  non-empty); a clean exit with no `stderr` completes silently.
+  with all buffered `stderr` and streaming any subsequent `stderr` live; until
+  opened or dismissed, a transient **View stderr** row also stays available in
+  the status-bar **Run Script** popover and tints its gear icon/spinner yellow.
+  A non-zero exit shows an error toast (also with **Show Output** if `stderr`
+  is non-empty); a clean exit with no `stderr` completes silently.
 - Scripts declaring `output = buffered` (the default) buffer `stdout` until
   exit status 0 and open it in the active tab if it is empty and untitled, or
   in a new tab otherwise, with a timestamped unsaved title

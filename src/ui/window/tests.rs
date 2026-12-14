@@ -1396,6 +1396,12 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     });
     assert_eq!(window.tab_view.n_pages(), tabs_before_bg);
     wait_for(|| !window.any_streaming_script_running());
+    // Pending stderr makes the status-bar Run Script button visible and yellow
+    // until opened (via toast or popover) or dismissed.
+    assert!(window.has_pending_stderr());
+    let scripts_btn = window.active_tab().status.scripts_button().unwrap().clone();
+    assert!(scripts_btn.is_visible());
+    assert!(scripts_btn.has_css_class("warning"));
     let fail_toast = window
         .last_toast
         .borrow()
@@ -1408,6 +1414,8 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     );
     assert_eq!(fail_toast.button_label().as_deref(), Some("Show Output"));
     fail_toast.emit_by_name::<()>("button-clicked", &[]);
+    assert!(!window.has_pending_stderr());
+    assert!(!scripts_btn.has_css_class("warning"));
     assert_eq!(window.tab_view.n_pages(), tabs_before_bg + 1);
     let fail_tab = window.active_tab();
     assert!(fail_tab.is_process_tab());

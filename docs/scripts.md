@@ -482,7 +482,7 @@ See the ready-to-use scripts in `examples/scripts/`:
   a Bash + `tar` archive builder (`.tar.gz`, `.tar.xz`, `.tar`)
   demonstrating `sandbox = writable-dir` and `BASED_WRITABLE_DIR` with `paths`,
   `text`, `choice`, `bool`, `list`, and `dir` fields.
-- [`examples/scripts/run-command.sh`](../examples/scripts/run-command.sh) —
+- [`examples/scripts/shell-command.sh`](../examples/scripts/shell-command.sh) —
   runs a shell command typed into its monospace `command` field (`sh -c`) with
   an optional **Working Directory** (defaulting to the active folder) and an
   **Output** selector wired via `output_field` (**Stream** → `stream`,

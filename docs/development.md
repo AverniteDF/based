@@ -23,7 +23,6 @@ src/
   core/
     appearance.rs       validated, app-written content font preferences
     behavior.rs         editing, session restoration and scratchpad autosave preferences
-    commands.rs         streaming process runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline
@@ -63,6 +62,7 @@ src/
     pending.rs          PendingAction: actions that wait for a save;
                         ExternalCheck: what follows an external-change check
     process.rs          shared bubblewrap sandbox command builder and process-group helpers
+    process_stream.rs   streaming process runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
     recent.rs           bounded recent-document paths, line state and lazy
                         existence pruning
     relink.rs           ranking of baselines that could be linked
@@ -89,7 +89,6 @@ src/
       tab.rs            DocumentTab: per-tab editor, search bar, status bar,
                         document/baseline state and lazy DiffPage
       clipboard.rs      header Copy Selected Text button and focused-pane tracking
-      command_actions.rs live streaming and background script launch, tab reuse, Stop/Rerun/Clear controls
       editing.rs        insert filter for document line endings, Tab
                         key, indentation editing, trailing-whitespace find and trim,
                         EOL conversion, file insertion, word wrap, read-only state
@@ -107,6 +106,7 @@ src/
       tab_history.rs    tab-visit Back/Forward actions, mouse side buttons, and Alt-revealed overlay
       behavior.rs       apply Behavior and capture/restore the window layout
       scratchpad_actions.rs  scratchpad swatches, tab activation and autosave
+      script_actions.rs live streaming and background script launch, tab reuse, Stop/Rerun/Clear controls, pending stderr promotion
       flags.rs          DocumentFlags (dirty, read-only, close, external-change,
                         inserted line endings) and scoped loading guards
       flash.rs          FlashState: generation-guarded temporary label, copy-checkmark

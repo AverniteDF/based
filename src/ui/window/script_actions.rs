@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::core::MAX_OPEN_BYTES;
-use crate::core::commands::{self, StreamEvent};
+use crate::core::process_stream::{self, StreamEvent};
 use crate::core::script_state::canonical_script_key;
 use crate::core::scripts::{self, CancelHandle, OutputMode};
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
@@ -22,12 +22,13 @@ use super::AppWindow;
 use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
 
 /// Shared live/finished state for an `output = none` background script run.
-struct BackgroundRunShared {
+pub(super) struct BackgroundRunShared {
     id: u64,
     launch: StreamingScriptLaunch,
     stderr_buf: String,
     /// Once promoted to a process output tab (via the toast's "Show Output"
-    /// button), subsequent stderr chunks stream directly into this tab.
+    /// button or the popover's "View stderr" row), subsequent stderr chunks
+    /// stream directly into this tab.
     promoted_tab: Option<Rc<DocumentTab>>,
     /// Terminal status line (`--- <status> ---`) once the process finishes.
     finished_status: Option<String>,
@@ -35,6 +36,16 @@ struct BackgroundRunShared {
     stderr_toast_shown: bool,
     cancel: Option<CancelHandle>,
     poll_source: Option<glib::SourceId>,
+}
+
+impl BackgroundRunShared {
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(super) fn display_name(&self) -> String {
+        self.launch.display_name.clone()
+    }
 }
 
 /// A script running in the background (`output = none`) with no open output tab.
@@ -204,6 +215,48 @@ impl AppWindow {
     pub(super) fn stop_all_background_scripts(&self) {
         self.running_bg_scripts.borrow_mut().clear();
         self.refresh_pinned_scripts();
+    }
+
+    pub(super) fn has_pending_stderr(&self) -> bool {
+        !self.pending_stderr_runs.borrow().is_empty()
+    }
+
+    pub(super) fn register_pending_stderr(&self, shared: &Rc<RefCell<BackgroundRunShared>>) {
+        let id = shared.borrow().id;
+        {
+            let mut pending = self.pending_stderr_runs.borrow_mut();
+            if pending.iter().any(|entry| entry.borrow().id == id) {
+                return;
+            }
+            const MAX_PENDING_STDERR: usize = 10;
+            if pending.len() >= MAX_PENDING_STDERR {
+                if let Some(pos) = pending
+                    .iter()
+                    .position(|entry| entry.borrow().finished_status.is_some())
+                {
+                    pending.remove(pos);
+                } else {
+                    pending.remove(0);
+                }
+            }
+            pending.push(Rc::clone(shared));
+        }
+        self.refresh_pinned_scripts();
+    }
+
+    pub(super) fn dismiss_pending_stderr(&self, id: u64) {
+        let removed = {
+            let mut pending = self.pending_stderr_runs.borrow_mut();
+            if let Some(pos) = pending.iter().position(|entry| entry.borrow().id == id) {
+                pending.remove(pos);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.refresh_pinned_scripts();
+        }
     }
 
     pub(super) fn stop_process_in_tab(&self, tab: &DocumentTab) {
@@ -455,7 +508,7 @@ impl AppWindow {
                 let mut s = poll_shared.borrow_mut();
                 s.stderr_buf.push_str(&stderr_chunk);
                 if let Some(cut) =
-                    commands::trim_head_to_limit(&s.stderr_buf, MAX_OPEN_BYTES as usize)
+                    process_stream::trim_head_to_limit(&s.stderr_buf, MAX_OPEN_BYTES as usize)
                 {
                     s.stderr_buf.drain(..cut);
                 }
@@ -484,11 +537,13 @@ impl AppWindow {
                 this.refresh_pinned_scripts();
                 if let Some(msg) = error_toast {
                     if has_stderr {
+                        this.register_pending_stderr(&poll_shared);
                         this.show_stderr_toast(ToastKind::Error, &msg, Rc::clone(&poll_shared));
                     } else {
                         this.toast(ToastKind::Error, &msg);
                     }
                 } else if show_warning_toast {
+                    this.register_pending_stderr(&poll_shared);
                     this.show_stderr_toast(
                         ToastKind::Warning,
                         &format!("“{display_name}” wrote to stderr"),
@@ -499,6 +554,7 @@ impl AppWindow {
             }
 
             if show_warning_toast {
+                this.register_pending_stderr(&poll_shared);
                 this.show_stderr_toast(
                     ToastKind::Warning,
                     &format!("“{display_name}” wrote to stderr"),
@@ -552,7 +608,10 @@ impl AppWindow {
     /// Open a read-only process output tab for a background (`output = none`)
     /// script that wrote to stderr, seeding it with all buffered stderr and
     /// streaming any further stderr live if the script is still running.
-    fn promote_background_script(self: &Rc<Self>, shared: &Rc<RefCell<BackgroundRunShared>>) {
+    pub(super) fn promote_background_script(
+        self: &Rc<Self>,
+        shared: &Rc<RefCell<BackgroundRunShared>>,
+    ) {
         if let Some(existing) = shared.borrow().promoted_tab.clone() {
             self.tab_view.set_selected_page(existing.page());
             existing.editor_view.grab_focus();
@@ -571,8 +630,14 @@ impl AppWindow {
             )
         };
 
-        // Remove from `running_bg_scripts` now that ownership of `cancel` and
-        // `poll_source` has been transferred to the tab's `ProcessTabState`.
+        // Remove from `pending_stderr_runs` and `running_bg_scripts` now that
+        // the output tab is opening and owns `cancel` and `poll_source`.
+        {
+            let mut pending = self.pending_stderr_runs.borrow_mut();
+            if let Some(pos) = pending.iter().position(|entry| entry.borrow().id == run_id) {
+                pending.remove(pos);
+            }
+        }
         {
             let mut runs = self.running_bg_scripts.borrow_mut();
             if let Some(pos) = runs.iter().position(|run| run.id() == run_id) {

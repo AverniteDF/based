@@ -1,6 +1,6 @@
 #!/bin/sh
 # --- based-script ---
-# name = Run Command
+# name = Shell Command
 # description = Run a shell command with live streaming, buffered document, or silent background output
 # sandbox = none
 # output = stream

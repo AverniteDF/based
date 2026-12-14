@@ -17,10 +17,10 @@ use sourceview5::prelude::*;
 use crate::core::MAX_OPEN_BYTES;
 use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
-use crate::core::commands;
 use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
 use crate::core::indent::IndentStyle;
+use crate::core::process_stream;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::scripts::CancelHandle;
 use crate::core::session::DiffSession;
@@ -547,7 +547,7 @@ impl DocumentTab {
 
             let full = self.buffer_text();
             if let Some(cut_bytes) =
-                commands::trim_head_to_limit(full.as_str(), MAX_OPEN_BYTES as usize)
+                process_stream::trim_head_to_limit(full.as_str(), MAX_OPEN_BYTES as usize)
             {
                 let cut_chars = full.as_str()[..cut_bytes].chars().count() as i32;
                 let mut start = self.editor_buffer.start_iter();

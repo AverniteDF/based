@@ -782,6 +782,19 @@ impl StatusBar {
         }
     }
 
+    /// Tint the pinned-scripts gear icon or spinner yellow while unviewed
+    /// background `stderr` is waiting in the Run Script popover.
+    pub fn set_pinned_scripts_warning(&self, warning: bool) {
+        let Some(btn) = &self.scripts_button else {
+            return;
+        };
+        if warning {
+            btn.add_css_class("warning");
+        } else {
+            btn.remove_css_class("warning");
+        }
+    }
+
     /// Return the pinned-scripts button on an editor status bar, if present.
     pub fn scripts_button(&self) -> Option<&gtk::Button> {
         self.scripts_button.as_ref()

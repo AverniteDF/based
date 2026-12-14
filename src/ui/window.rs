@@ -20,7 +20,6 @@ macro_rules! weak_handler {
 
 mod behavior;
 mod clipboard;
-mod command_actions;
 mod diff_actions;
 mod editing;
 mod explorer_actions;
@@ -33,6 +32,7 @@ mod markdown_actions;
 mod menus;
 mod scratchpad_actions;
 pub(crate) use self::scratchpad_actions::swatch_icon;
+mod script_actions;
 mod search;
 mod status;
 mod tab;
@@ -186,7 +186,8 @@ pub struct AppWindow {
     recent: RecentDocuments,
     running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
-    running_bg_scripts: RefCell<Vec<command_actions::BackgroundScriptRun>>,
+    running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
+    pending_stderr_runs: RefCell<Vec<Rc<RefCell<script_actions::BackgroundRunShared>>>>,
     next_bg_script_id: Cell<u64>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
@@ -510,6 +511,7 @@ impl AppWindow {
             running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             running_bg_scripts: RefCell::new(Vec::new()),
+            pending_stderr_runs: RefCell::new(Vec::new()),
             next_bg_script_id: Cell::new(1),
             #[cfg(test)]
             last_toast: RefCell::new(None),
@@ -1991,19 +1993,23 @@ impl AppWindow {
     pub(super) fn refresh_pinned_scripts(&self) {
         let running =
             !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
-        let visible = running || !self.pinned_script_presets().is_empty();
+        let has_pending_stderr = self.has_pending_stderr();
+        let visible = running || has_pending_stderr || !self.pinned_script_presets().is_empty();
         for tab in self.tabs.borrow().iter() {
             tab.status.set_pinned_scripts_visible(visible);
             tab.status.set_pinned_scripts_running(running);
+            tab.status.set_pinned_scripts_warning(has_pending_stderr);
         }
     }
 
     fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
         let running =
             !self.running_pinned_scripts.borrow().is_empty() || self.any_streaming_script_running();
-        let visible = running || !self.pinned_script_presets().is_empty();
+        let has_pending_stderr = self.has_pending_stderr();
+        let visible = running || has_pending_stderr || !self.pinned_script_presets().is_empty();
         tab.status.set_pinned_scripts_visible(visible);
         tab.status.set_pinned_scripts_running(running);
+        tab.status.set_pinned_scripts_warning(has_pending_stderr);
     }
 
     fn sync_pinned_row(&self, key: &(PathBuf, String)) {
@@ -2056,6 +2062,8 @@ impl AppWindow {
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
+        let pending_stderr: Vec<Rc<RefCell<script_actions::BackgroundRunShared>>> =
+            self.pending_stderr_runs.borrow().clone();
         let mut script_entries = self.pinned_script_presets();
         for running_key in self.running_pinned_scripts.borrow().keys() {
             if !script_entries.contains(running_key) {
@@ -2071,7 +2079,7 @@ impl AppWindow {
                 script_entries.push(running_key);
             }
         }
-        if script_entries.is_empty() {
+        if pending_stderr.is_empty() && script_entries.is_empty() {
             self.refresh_pinned_scripts();
             return;
         }
@@ -2094,6 +2102,104 @@ impl AppWindow {
         pinned_header.set_margin_bottom(2);
         content.append(&pinned_header);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let has_scripts = !script_entries.is_empty();
+        let mut first_stderr_btn: Option<gtk::Button> = None;
+        let stderr_section_sep = (!pending_stderr.is_empty() && has_scripts).then(|| {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.set_margin_top(4);
+            sep.set_margin_bottom(4);
+            sep
+        });
+        let remaining_stderr = Rc::new(Cell::new(pending_stderr.len()));
+
+        for shared in pending_stderr {
+            let (run_id, display_name) = {
+                let s = shared.borrow();
+                (s.id(), s.display_name())
+            };
+            let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+
+            let row_btn = gtk::Button::new();
+            row_btn.add_css_class("flat");
+            row_btn.set_hexpand(true);
+            row_btn.set_halign(gtk::Align::Fill);
+
+            let labels = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let title_label = gtk::Label::new(Some(&display_name));
+            title_label.set_xalign(0.0);
+            title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title_label.set_max_width_chars(32);
+            let attrs = gtk::pango::AttrList::new();
+            attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+            title_label.set_attributes(Some(&attrs));
+            labels.append(&title_label);
+
+            let sub_label = gtk::Label::new(Some("View stderr"));
+            sub_label.set_xalign(0.0);
+            sub_label.add_css_class("caption");
+            sub_label.add_css_class("warning");
+            labels.append(&sub_label);
+
+            row_btn.set_child(Some(&labels));
+            if first_stderr_btn.is_none() {
+                first_stderr_btn = Some(row_btn.clone());
+            }
+
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let shared = Rc::clone(&shared);
+                row_btn.connect_clicked(move |_| {
+                    if let Some(pop) = pop_weak.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.promote_background_script(&shared);
+                    }
+                });
+            }
+
+            let dismiss_btn = gtk::Button::from_icon_name("window-close-symbolic");
+            dismiss_btn.add_css_class("flat");
+            dismiss_btn.add_css_class("circular");
+            dismiss_btn.set_valign(gtk::Align::Center);
+            {
+                let weak = Rc::downgrade(self);
+                let pop_weak = popover.downgrade();
+                let row_weak = row_box.downgrade();
+                let sep_weak = stderr_section_sep
+                    .as_ref()
+                    .map(glib::object::ObjectExt::downgrade);
+                let remaining = Rc::clone(&remaining_stderr);
+                dismiss_btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.dismiss_pending_stderr(run_id);
+                    }
+                    if let Some(row) = row_weak.upgrade() {
+                        row.set_visible(false);
+                    }
+                    let left = remaining.get().saturating_sub(1);
+                    remaining.set(left);
+                    if left == 0 {
+                        if let Some(sep) = sep_weak.as_ref().and_then(glib::WeakRef::upgrade) {
+                            sep.set_visible(false);
+                        }
+                        if !has_scripts && let Some(pop) = pop_weak.upgrade() {
+                            pop.popdown();
+                        }
+                    }
+                });
+            }
+
+            row_box.append(&row_btn);
+            row_box.append(&dismiss_btn);
+            content.append(&row_box);
+        }
+
+        if let Some(ref sep) = stderr_section_sep {
+            content.append(sep);
+        }
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =
             Vec::with_capacity(script_entries.len());
@@ -2261,6 +2367,7 @@ impl AppWindow {
         let filter_entry = gtk::Entry::new();
         filter_entry.set_placeholder_text(Some("Filter"));
         filter_entry.set_margin_top(4);
+        filter_entry.set_visible(has_scripts);
         content.append(&filter_entry);
 
         let filterable_rows = Rc::new(filterable_rows);
@@ -2340,12 +2447,19 @@ impl AppWindow {
             });
         });
         popover.popup();
-        let entry_weak = filter_entry.downgrade();
-        glib::idle_add_local_once(move || {
-            if let Some(entry) = entry_weak.upgrade() {
-                crate::ui::focus_popover_menu_item(&entry);
-            }
-        });
+        let focus_target: Option<gtk::Widget> = if has_scripts {
+            Some(filter_entry.upcast())
+        } else {
+            first_stderr_btn.map(glib::object::Cast::upcast)
+        };
+        if let Some(target) = focus_target {
+            let target_weak = target.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(widget) = target_weak.upgrade() {
+                    crate::ui::focus_popover_menu_item(&widget);
+                }
+            });
+        }
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {

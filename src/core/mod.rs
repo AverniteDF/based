@@ -7,7 +7,6 @@
 pub mod appearance;
 pub mod baseline_store;
 pub mod behavior;
-pub mod commands;
 pub mod diff;
 pub mod document;
 pub mod edit_history;
@@ -23,6 +22,7 @@ pub mod insert;
 pub mod markdown;
 pub mod pending;
 pub mod process;
+pub mod process_stream;
 pub mod recent;
 pub mod relink;
 pub mod rename;

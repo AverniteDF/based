@@ -16,13 +16,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::MAX_OPEN_BYTES;
-use super::commands::{StreamEvent, StreamSanitizer, run_streaming_prepared};
 use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
 pub use super::process::is_executable_file;
 use super::process::{
     SandboxBuildError, build_sandboxed_command, child_exited, find_in_path, kill_group,
     terminate_group,
 };
+use super::process_stream::{StreamEvent, StreamSanitizer, run_streaming_prepared};
 
 /// A bundled example script embedded in the binary so it can be restored or
 /// reinstalled from Run Script even when the source repository is absent.
@@ -57,8 +57,8 @@ pub const BUNDLED_SCRIPTS: &[BundledScript] = &[
         bytes: include_bytes!("../../examples/scripts/prompt-packer.py"),
     },
     BundledScript {
-        filename: "run-command.sh",
-        bytes: include_bytes!("../../examples/scripts/run-command.sh"),
+        filename: "shell-command.sh",
+        bytes: include_bytes!("../../examples/scripts/shell-command.sh"),
     },
 ];
 
@@ -2667,9 +2667,9 @@ printf 'warn-line\n' >&2
 
     #[test]
     fn output_field_and_monospace_parse_validate_and_resolve() {
-        let bundled = bundled_script(OsStr::new("run-command.sh")).unwrap();
+        let bundled = bundled_script(OsStr::new("shell-command.sh")).unwrap();
         let source = std::str::from_utf8(bundled.bytes).unwrap();
-        let meta = parse_metadata(source, Path::new("run-command.sh")).unwrap();
+        let meta = parse_metadata(source, Path::new("shell-command.sh")).unwrap();
         assert_eq!(meta.output, OutputMode::Stream);
         assert_eq!(meta.output_field.as_deref(), Some("output"));
         assert!(meta.fields[0].monospace);
