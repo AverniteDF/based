@@ -260,7 +260,6 @@ impl AppWindow {
             pending.push(Rc::clone(shared));
         }
         self.refresh_pinned_scripts();
-        self.sync_open_pending_stderr_popover(shared);
     }
 
     pub(super) fn dismiss_pending_stderr(&self, id: u64) {

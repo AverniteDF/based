@@ -188,7 +188,6 @@ pub struct AppWindow {
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
     pending_stderr_runs: RefCell<Vec<Rc<RefCell<script_actions::BackgroundRunShared>>>>,
-    pending_stderr_popover: RefCell<Option<PendingStderrPopover>>,
     next_bg_script_id: Cell<u64>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
@@ -202,15 +201,6 @@ struct PinnedScriptRun {
 struct PinnedRowWidgets {
     row_btn: gtk::Button,
     status: gtk::Stack,
-}
-
-struct PendingStderrPopover {
-    popover: gtk::Popover,
-    list_box: gtk::Box,
-    separator: Option<gtk::Separator>,
-    has_scripts: bool,
-    remaining: Rc<Cell<usize>>,
-    shown_ids: Vec<u64>,
 }
 
 fn pinned_script_status(script_name: &str) -> gtk::Stack {
@@ -522,7 +512,6 @@ impl AppWindow {
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             running_bg_scripts: RefCell::new(Vec::new()),
             pending_stderr_runs: RefCell::new(Vec::new()),
-            pending_stderr_popover: RefCell::new(None),
             next_bg_script_id: Cell::new(1),
             #[cfg(test)]
             last_toast: RefCell::new(None),
@@ -2129,10 +2118,8 @@ impl AppWindow {
 
         let remaining_stderr = Rc::new(Cell::new(pending_stderr.len()));
         let mut first_stderr_btn: Option<gtk::Button> = None;
-        let mut shown_ids = Vec::with_capacity(pending_stderr.len());
 
         for shared in pending_stderr {
-            shown_ids.push(shared.borrow().id());
             let row_btn = self.append_pending_stderr_row(
                 &popover,
                 &stderr_box,
@@ -2145,15 +2132,6 @@ impl AppWindow {
                 first_stderr_btn = Some(row_btn);
             }
         }
-
-        *self.pending_stderr_popover.borrow_mut() = Some(PendingStderrPopover {
-            popover: popover.clone(),
-            list_box: stderr_box,
-            separator: stderr_section_sep,
-            has_scripts,
-            remaining: remaining_stderr,
-            shown_ids,
-        });
 
         let mut filterable_rows: Vec<(gtk::Button, String, String)> =
             Vec::with_capacity(script_entries.len());
@@ -2385,7 +2363,6 @@ impl AppWindow {
         popover.connect_closed(move |pop| {
             let running = if let Some(this) = weak.upgrade() {
                 this.pinned_popover_rows.borrow_mut().clear();
-                this.pending_stderr_popover.borrow_mut().take();
                 !this.running_pinned_scripts.borrow().is_empty()
                     || this.any_streaming_script_running()
             } else {
@@ -2512,43 +2489,6 @@ impl AppWindow {
         row_box.append(&dismiss_btn);
         list_box.append(&row_box);
         row_btn
-    }
-
-    fn sync_open_pending_stderr_popover(
-        self: &Rc<Self>,
-        shared: &Rc<RefCell<script_actions::BackgroundRunShared>>,
-    ) {
-        let run_id = shared.borrow().id();
-        let target = {
-            let mut slot = self.pending_stderr_popover.borrow_mut();
-            let Some(pop) = slot.as_mut() else {
-                return;
-            };
-            if pop.shown_ids.contains(&run_id) {
-                return;
-            }
-            pop.shown_ids.push(run_id);
-            pop.remaining.set(pop.remaining.get() + 1);
-            (
-                pop.popover.clone(),
-                pop.list_box.clone(),
-                pop.separator.clone(),
-                pop.has_scripts,
-                Rc::clone(&pop.remaining),
-            )
-        };
-        let (popover, list_box, separator, has_scripts, remaining) = target;
-        self.append_pending_stderr_row(
-            &popover,
-            &list_box,
-            separator.as_ref(),
-            &remaining,
-            has_scripts,
-            Rc::clone(shared),
-        );
-        if let Some(sep) = separator {
-            sep.set_visible(true);
-        }
     }
 
     fn toast(&self, kind: ToastKind, message: &str) {
