@@ -5257,10 +5257,22 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     }
     window.refresh_pinned_scripts();
     window.open_pinned_scripts_popover(gear);
-    let (pop_row_btn, pop_status) = {
+    let refresh_btn = window
+        .open_pinned_popover
+        .borrow()
+        .as_ref()
+        .expect("open popover tracked")
+        .refresh_btn
+        .clone();
+    assert_eq!(refresh_btn.opacity(), 0.0);
+    assert!(!refresh_btn.is_sensitive());
+    assert!(!refresh_btn.is_focusable());
+    let pop_status = {
         let rows = window.pinned_popover_rows.borrow();
-        let row = rows.get(&key).expect("running row present in popover");
-        (row.row_btn.clone(), row.status.clone())
+        rows.get(&key)
+            .expect("running row present in popover")
+            .status
+            .clone()
     };
     assert_eq!(pop_status.visible_child_name().as_deref(), Some("running"));
     window.finish_pinned_script(&key, false);
@@ -5269,9 +5281,59 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         Some("running"),
         "row must stay visually frozen while popover remains open"
     );
+    assert_eq!(
+        refresh_btn.opacity(),
+        1.0,
+        "refresh icon must appear once live state diverges from open popover"
+    );
+    assert!(refresh_btn.is_sensitive());
+    assert!(refresh_btn.is_focusable());
+
+    // Clicking the header refresh icon rebuilds the popover in place and clears
+    // the stale indicator without closing the popover.
+    refresh_btn.emit_clicked();
+    {
+        let rows = window.pinned_popover_rows.borrow();
+        assert!(
+            !rows.contains_key(&key),
+            "finished unpinned script must be removed after in-place refresh"
+        );
+        assert!(rows.contains_key(&other_key));
+    }
+    let refreshed_btn = window
+        .open_pinned_popover
+        .borrow()
+        .as_ref()
+        .expect("popover must stay open after in-place refresh")
+        .refresh_btn
+        .clone();
+    assert_eq!(refreshed_btn.opacity(), 0.0);
+    assert!(!refreshed_btn.is_sensitive());
+
+    // Finish the remaining script while open (with a third placeholder keeping
+    // the gear visible) and verify clicking its frozen Running… row dismisses
+    // the popover without falling through to run_pinned_preset.
+    let third_key = (PathBuf::from("/test/third.py"), "Third".to_string());
+    window.running_pinned_scripts.borrow_mut().insert(
+        third_key.clone(),
+        super::PinnedScriptRun {
+            cancel: crate::core::scripts::CancelHandle::new(),
+            cancelling_since: None,
+        },
+    );
+    let other_row_btn = window
+        .pinned_popover_rows
+        .borrow()
+        .get(&other_key)
+        .expect("other running row present")
+        .row_btn
+        .clone();
+    window.finish_pinned_script(&other_key, false);
+    assert_eq!(refreshed_btn.opacity(), 1.0);
     window.last_toast.borrow_mut().take();
-    pop_row_btn.emit_clicked();
+    other_row_btn.emit_clicked();
     wait_for(|| window.pinned_popover_rows.borrow().is_empty());
+    assert!(window.open_pinned_popover.borrow().is_none());
     assert!(
         window.last_toast.borrow().is_none(),
         "clicking a finished Running… row must not fall through to run_pinned_preset"
@@ -5279,7 +5341,7 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     window
         .running_pinned_scripts
         .borrow_mut()
-        .remove(&other_key);
+        .remove(&third_key);
     window.refresh_pinned_scripts();
 
     // Exercise the same action as F9 without reading or writing the user's

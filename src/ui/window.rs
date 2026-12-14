@@ -186,6 +186,7 @@ pub struct AppWindow {
     recent: RecentDocuments,
     running_pinned_scripts: RefCell<std::collections::HashMap<(PathBuf, String), PinnedScriptRun>>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
+    open_pinned_popover: RefCell<Option<OpenPinnedPopover>>,
     running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
     pending_stderr_runs: RefCell<Vec<Rc<RefCell<script_actions::BackgroundRunShared>>>>,
     next_bg_script_id: Cell<u64>,
@@ -201,6 +202,19 @@ struct PinnedScriptRun {
 struct PinnedRowWidgets {
     row_btn: gtk::Button,
     status: gtk::Stack,
+}
+
+struct OpenPinnedPopover {
+    refresh_btn: gtk::Button,
+    shown_stderr_ids: Vec<u64>,
+    shown_scripts: Vec<(PathBuf, String)>,
+}
+
+fn set_popover_refresh_active(btn: &gtk::Button, active: bool) {
+    btn.set_opacity(if active { 1.0 } else { 0.0 });
+    btn.set_sensitive(active);
+    btn.set_can_target(active);
+    btn.set_focusable(active);
 }
 
 fn pinned_script_status(script_name: &str) -> gtk::Stack {
@@ -510,6 +524,7 @@ impl AppWindow {
             recent,
             running_pinned_scripts: RefCell::new(std::collections::HashMap::new()),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
+            open_pinned_popover: RefCell::new(None),
             running_bg_scripts: RefCell::new(Vec::new()),
             pending_stderr_runs: RefCell::new(Vec::new()),
             next_bg_script_id: Cell::new(1),
@@ -2000,6 +2015,7 @@ impl AppWindow {
             tab.status.set_pinned_scripts_running(running);
             tab.status.set_pinned_scripts_warning(has_pending_stderr);
         }
+        self.sync_open_pinned_popover_refresh();
     }
 
     fn refresh_pinned_scripts_for(&self, tab: &DocumentTab) {
@@ -2012,33 +2028,109 @@ impl AppWindow {
         tab.status.set_pinned_scripts_warning(has_pending_stderr);
     }
 
-    fn sync_pinned_row(&self, key: &(PathBuf, String)) {
-        let rows = self.pinned_popover_rows.borrow();
-        let Some(row) = rows.get(key) else {
-            return;
-        };
+    fn collect_pinned_popover_scripts(&self) -> Vec<(PathBuf, String)> {
+        let mut script_entries = self.pinned_script_presets();
+        let mut running_buffered: Vec<(PathBuf, String)> = self
+            .running_pinned_scripts
+            .borrow()
+            .keys()
+            .cloned()
+            .collect();
+        running_buffered.sort();
+        for running_key in running_buffered {
+            if !script_entries.contains(&running_key) {
+                script_entries.push(running_key);
+            }
+        }
+        for running_key in self.running_streaming_script_presets() {
+            let canon = crate::core::script_state::canonical_script_key(&running_key.0);
+            if !script_entries.iter().any(|(p, name)| {
+                crate::core::script_state::canonical_script_key(p) == canon
+                    && name == &running_key.1
+            }) {
+                script_entries.push(running_key);
+            }
+        }
+        script_entries
+    }
+
+    fn live_pinned_row_state(&self, key: &(PathBuf, String)) -> &'static str {
         let runs = self.running_pinned_scripts.borrow();
-        let state = match runs.get(key) {
+        match runs.get(key) {
             Some(run) if run.cancelling_since.is_some() => "cancelling",
             Some(_) => "running",
             None if self.is_streaming_script_preset_running(&key.0, &key.1) => "running",
             None => "idle",
+        }
+    }
+
+    fn is_open_pinned_popover_stale(&self, open: &OpenPinnedPopover) -> bool {
+        let live_stderr_ids: Vec<u64> = self
+            .pending_stderr_runs
+            .borrow()
+            .iter()
+            .map(|entry| entry.borrow().id())
+            .collect();
+        if open.shown_stderr_ids != live_stderr_ids {
+            return true;
+        }
+        let live_scripts = self.collect_pinned_popover_scripts();
+        if open.shown_scripts != live_scripts {
+            return true;
+        }
+        let rows = self.pinned_popover_rows.borrow();
+        for key in &open.shown_scripts {
+            let displayed = rows
+                .get(key)
+                .and_then(|row| row.status.visible_child_name());
+            if displayed.as_deref() != Some(self.live_pinned_row_state(key)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn sync_open_pinned_popover_refresh(&self) {
+        let (refresh_btn, stale) = {
+            let open = self.open_pinned_popover.borrow();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            (
+                open.refresh_btn.clone(),
+                self.is_open_pinned_popover_stale(open),
+            )
         };
-        // Keep a row that was already showing "Running…" visually frozen while
-        // the popover stays open so it cannot silently flip into a launch row
-        // right before the user clicks to stop it. Explicit cancellation
-        // ("cancelling" -> "idle") still transitions normally.
-        if state == "idle" && row.status.visible_child_name().as_deref() == Some("running") {
-            return;
-        }
-        row.status.set_visible_child_name(state);
-        let cancelling = state == "cancelling";
-        if cancelling {
-            row.row_btn.add_css_class("based-script-cancelling");
-        } else {
-            row.row_btn.remove_css_class("based-script-cancelling");
-        }
-        row.row_btn.set_sensitive(!cancelling);
+        set_popover_refresh_active(&refresh_btn, stale);
+    }
+
+    fn sync_pinned_row(&self, key: &(PathBuf, String)) {
+        let updated = {
+            let rows = self.pinned_popover_rows.borrow();
+            let Some(row) = rows.get(key) else {
+                return;
+            };
+            let state = self.live_pinned_row_state(key);
+            // Keep a row that was already showing "Running…" visually frozen while
+            // the popover stays open so it cannot silently flip into a launch row
+            // right before the user clicks to stop it. Explicit cancellation
+            // ("cancelling" -> "idle") still transitions normally.
+            if state == "idle" && row.status.visible_child_name().as_deref() == Some("running") {
+                false
+            } else {
+                row.status.set_visible_child_name(state);
+                let cancelling = state == "cancelling";
+                if cancelling {
+                    row.row_btn.add_css_class("based-script-cancelling");
+                } else {
+                    row.row_btn.remove_css_class("based-script-cancelling");
+                }
+                row.row_btn.set_sensitive(!cancelling);
+                true
+            }
+        };
+        let _ = updated;
+        self.sync_open_pinned_popover_refresh();
     }
 
     fn finish_pinned_script(self: &Rc<Self>, key: &(PathBuf, String), preview: bool) {
@@ -2069,45 +2161,88 @@ impl AppWindow {
     }
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
-        let pending_stderr: Vec<Rc<RefCell<script_actions::BackgroundRunShared>>> =
-            self.pending_stderr_runs.borrow().clone();
-        let mut script_entries = self.pinned_script_presets();
-        for running_key in self.running_pinned_scripts.borrow().keys() {
-            if !script_entries.contains(running_key) {
-                script_entries.push(running_key.clone());
-            }
-        }
-        for running_key in self.running_streaming_script_presets() {
-            let canon = crate::core::script_state::canonical_script_key(&running_key.0);
-            if !script_entries.iter().any(|(p, name)| {
-                crate::core::script_state::canonical_script_key(p) == canon
-                    && name == &running_key.1
-            }) {
-                script_entries.push(running_key);
-            }
-        }
-        if pending_stderr.is_empty() && script_entries.is_empty() {
-            self.refresh_pinned_scripts();
-            return;
-        }
-
-        self.pinned_popover_rows.borrow_mut().clear();
-
-        button.set_tooltip_text(None);
         let popover = gtk::Popover::new();
         popover.add_css_class("based-trim-popover");
         popover.add_css_class("based-pinned-popover");
         popover.set_parent(button);
         popover.set_autohide(true);
 
+        if !self.populate_pinned_scripts_popover(&popover, "") {
+            popover.unparent();
+            self.refresh_pinned_scripts();
+            return;
+        }
+
+        button.set_tooltip_text(None);
+        Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
+        let btn_weak = button.downgrade();
+        let weak = Rc::downgrade(self);
+        popover.connect_closed(move |pop| {
+            let running = if let Some(this) = weak.upgrade() {
+                this.pinned_popover_rows.borrow_mut().clear();
+                this.open_pinned_popover.borrow_mut().take();
+                !this.running_pinned_scripts.borrow().is_empty()
+                    || this.any_streaming_script_running()
+            } else {
+                false
+            };
+            if let Some(btn) = btn_weak.upgrade() {
+                btn.set_tooltip_text(Some(if running { "Running…" } else { "Run script" }));
+            }
+            let pop_weak = pop.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.unparent();
+                }
+            });
+        });
+        popover.popup();
+    }
+
+    fn populate_pinned_scripts_popover(
+        self: &Rc<Self>,
+        popover: &gtk::Popover,
+        initial_filter: &str,
+    ) -> bool {
+        let pending_stderr: Vec<Rc<RefCell<script_actions::BackgroundRunShared>>> =
+            self.pending_stderr_runs.borrow().clone();
+        let script_entries = self.collect_pinned_popover_scripts();
+        if pending_stderr.is_empty() && script_entries.is_empty() {
+            self.pinned_popover_rows.borrow_mut().clear();
+            self.open_pinned_popover.borrow_mut().take();
+            return false;
+        }
+
+        self.pinned_popover_rows.borrow_mut().clear();
+        self.open_pinned_popover.borrow_mut().take();
+        let shown_stderr_ids: Vec<u64> = pending_stderr
+            .iter()
+            .map(|entry| entry.borrow().id())
+            .collect();
+        let shown_scripts = script_entries.clone();
+
         let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
         content.set_margin_top(6);
         content.set_margin_bottom(6);
         content.set_margin_start(6);
         content.set_margin_end(6);
+
+        let header_overlay = gtk::Overlay::new();
         let pinned_header = crate::ui::popover_header_label("Run Script");
         pinned_header.set_margin_bottom(2);
-        content.append(&pinned_header);
+        let refresh_icon = gtk::Image::from_icon_name("view-refresh-symbolic");
+        refresh_icon.set_pixel_size(12);
+        let refresh_btn = gtk::Button::new();
+        refresh_btn.set_child(Some(&refresh_icon));
+        refresh_btn.add_css_class("flat");
+        refresh_btn.add_css_class("circular");
+        refresh_btn.add_css_class("based-popover-refresh");
+        refresh_btn.set_halign(gtk::Align::End);
+        refresh_btn.set_valign(gtk::Align::Center);
+        set_popover_refresh_active(&refresh_btn, false);
+        header_overlay.set_child(Some(&pinned_header));
+        header_overlay.add_overlay(&refresh_btn);
+        content.append(&header_overlay);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let has_scripts = !script_entries.is_empty();
@@ -2128,7 +2263,7 @@ impl AppWindow {
 
         for shared in pending_stderr {
             let row_btn = self.append_pending_stderr_row(
-                &popover,
+                popover,
                 &stderr_box,
                 stderr_section_sep.as_ref(),
                 &remaining_stderr,
@@ -2377,30 +2512,36 @@ impl AppWindow {
             filter_entry.add_controller(keys);
         }
 
-        crate::ui::clear_initial_popover_prelight(&content);
-        popover.set_child(Some(&content));
-        Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
-        let btn_weak = button.downgrade();
-        let weak = Rc::downgrade(self);
-        popover.connect_closed(move |pop| {
-            let running = if let Some(this) = weak.upgrade() {
-                this.pinned_popover_rows.borrow_mut().clear();
-                !this.running_pinned_scripts.borrow().is_empty()
-                    || this.any_streaming_script_running()
-            } else {
-                false
-            };
-            if let Some(btn) = btn_weak.upgrade() {
-                btn.set_tooltip_text(Some(if running { "Running…" } else { "Run script" }));
-            }
-            let pop_weak = pop.downgrade();
-            glib::idle_add_local_once(move || {
-                if let Some(pop) = pop_weak.upgrade() {
-                    pop.unparent();
+        if has_scripts && !initial_filter.is_empty() {
+            filter_entry.set_text(initial_filter);
+        }
+
+        {
+            let weak = Rc::downgrade(self);
+            let pop_weak = popover.downgrade();
+            let entry_weak = filter_entry.downgrade();
+            refresh_btn.connect_clicked(move |_| {
+                let (Some(this), Some(pop)) = (weak.upgrade(), pop_weak.upgrade()) else {
+                    return;
+                };
+                let filter_text = entry_weak
+                    .upgrade()
+                    .map(|e| e.text().to_string())
+                    .unwrap_or_default();
+                if !this.populate_pinned_scripts_popover(&pop, &filter_text) {
+                    pop.popdown();
                 }
             });
+        }
+
+        *self.open_pinned_popover.borrow_mut() = Some(OpenPinnedPopover {
+            refresh_btn,
+            shown_stderr_ids,
+            shown_scripts,
         });
-        popover.popup();
+
+        crate::ui::clear_initial_popover_prelight(&content);
+        popover.set_child(Some(&content));
         let focus_target: Option<gtk::Widget> = if has_scripts {
             Some(filter_entry.upcast())
         } else {
@@ -2411,9 +2552,13 @@ impl AppWindow {
             glib::idle_add_local_once(move || {
                 if let Some(widget) = target_weak.upgrade() {
                     crate::ui::focus_popover_menu_item(&widget);
+                    if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+                        entry.set_position(-1);
+                    }
                 }
             });
         }
+        true
     }
 
     fn append_pending_stderr_row(
@@ -2489,6 +2634,9 @@ impl AppWindow {
             let remaining = Rc::clone(remaining_stderr);
             dismiss_btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
+                    if let Some(open) = this.open_pinned_popover.borrow_mut().as_mut() {
+                        open.shown_stderr_ids.retain(|id| *id != run_id);
+                    }
                     this.dismiss_pending_stderr(run_id);
                 }
                 if let Some(row) = row_weak.upgrade() {

@@ -1351,7 +1351,10 @@ preset row closes the popover and runs it immediately; clicking a running row
 stops/cancels it (showing yellow **Cancelling…** for buffered presets until
 they stop). If a running script finishes on its own while the popover is still
 open, its row stays visually unchanged and clicking it simply closes the
-popover without starting a new run. Right-clicking any preset row opens that
+popover without starting a new run. Whenever live script or pending `stderr`
+state diverges from what the open popover is showing, a refresh icon appears
+in the **RUN SCRIPT** header; clicking it rebuilds the popover in place
+(preserving any filter text). Right-clicking any preset row opens that
 script preset in **Run Script**.
 
 ### Bundled scripts
