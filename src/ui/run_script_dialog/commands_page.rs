@@ -42,6 +42,7 @@ struct CommandsPageState {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     sidebar_list: gtk::ListBox,
+    sidebar_labels: RefCell<Vec<(String, gtk::Label)>>,
     name_entry: gtk::Entry,
     command_view: gtk::TextView,
     command_buffer: gtk::TextBuffer,
@@ -78,7 +79,26 @@ impl CommandsPage {
         initial_command: Option<String>,
         callbacks: CommandCallbacks,
     ) -> Self {
-        let store = CommandStateStore::default();
+        Self::new_with_store(
+            dialog,
+            toasts,
+            CommandStateStore::default(),
+            current_dir,
+            sidebar_root,
+            initial_command,
+            callbacks,
+        )
+    }
+
+    pub(super) fn new_with_store(
+        dialog: &adw::Dialog,
+        toasts: &adw::ToastOverlay,
+        store: CommandStateStore,
+        current_dir: Option<PathBuf>,
+        sidebar_root: Option<PathBuf>,
+        initial_command: Option<String>,
+        callbacks: CommandCallbacks,
+    ) -> Self {
         let saved = store.load();
         let bwrap_ok = scripts::bwrap_available();
 
@@ -247,6 +267,7 @@ impl CommandsPage {
             dialog: dialog.clone(),
             toasts: toasts.clone(),
             sidebar_list,
+            sidebar_labels: RefCell::new(Vec::new()),
             name_entry,
             command_view,
             command_buffer,
@@ -309,6 +330,25 @@ impl CommandsPage {
     pub(super) fn handle_ctrl_s(&self) -> bool {
         self.state.save_current();
         true
+    }
+
+    pub(super) fn refresh_running_state(&self) {
+        self.state.refresh_running_state();
+    }
+
+    #[cfg(test)]
+    pub(super) fn sidebar_label_for_test(&self, name: &str) -> Option<String> {
+        self.state
+            .sidebar_labels
+            .borrow()
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, label)| label.text().to_string())
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_button_for_test(&self) -> gtk::Button {
+        self.state.run_button.clone()
     }
 }
 
@@ -525,6 +565,7 @@ impl CommandsPageState {
 
     fn rebuild_sidebar(self: &Rc<Self>) {
         self.rebuilding.set(true);
+        self.sidebar_labels.borrow_mut().clear();
         while let Some(child) = self.sidebar_list.first_child() {
             self.sidebar_list.remove(&child);
         }
@@ -556,6 +597,7 @@ impl CommandsPageState {
             label.set_hexpand(true);
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             hbox.append(&label);
+            self.sidebar_labels.borrow_mut().push((name.clone(), label));
 
             let pin_btn = gtk::Button::from_icon_name("view-pin-symbolic");
             pin_btn.add_css_class("flat");
@@ -787,6 +829,21 @@ impl CommandsPageState {
             && existing.output == draft.output
     }
 
+    fn refresh_running_state(&self) {
+        for (name, label) in self.sidebar_labels.borrow().iter() {
+            let running = (self.callbacks.is_running)(name);
+            let title = if running {
+                format!("▶ {name}")
+            } else {
+                name.clone()
+            };
+            if label.text().as_str() != title {
+                label.set_text(&title);
+            }
+        }
+        self.sync_buttons();
+    }
+
     fn sync_buttons(&self) {
         let loaded = self.loaded_name.borrow().clone();
         let has_cmd = !self.form_command_text().trim().is_empty();
@@ -903,8 +960,7 @@ impl CommandsPageState {
             && (self.callbacks.is_running)(&loaded)
         {
             (self.callbacks.on_stop)(&loaded);
-            self.rebuild_sidebar();
-            self.sync_buttons();
+            self.refresh_running_state();
             return;
         }
 

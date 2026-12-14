@@ -1414,6 +1414,81 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 
+    // An open Run Command or Script dialog updates live when a running
+    // command finishes: the ▶ sidebar marker clears and the red Stop button
+    // reverts to the suggested Run button.
+    {
+        let cmd_state_path = store
+            .root()
+            .parent()
+            .unwrap_or_else(|| store.root())
+            .join("commands-smoke");
+        let cmd_store = crate::core::command_state::CommandStateStore::new(cmd_state_path);
+        let mut cmd_state = crate::core::command_state::CommandState::default();
+        cmd_state
+            .upsert(crate::core::command_state::CommandConfig::new(
+                "live-finish",
+                "sleep 0.2",
+            ))
+            .unwrap();
+        cmd_store.save(&cmd_state).unwrap();
+
+        window.launch_streaming_command(
+            Some("live-finish".to_string()),
+            "live-finish".to_string(),
+            "sleep 0.2".to_string(),
+            None,
+            crate::core::scripts::SandboxMode::None,
+        );
+        assert!(window.is_command_running("live-finish"));
+
+        let weak_running = Rc::downgrade(&window);
+        let weak_stop = Rc::downgrade(&window);
+        let callbacks = crate::ui::run_script_dialog::CommandCallbacks {
+            is_running: Rc::new(move |name| {
+                weak_running
+                    .upgrade()
+                    .is_some_and(|w| w.is_command_running(name))
+            }),
+            on_run: Rc::new(|_, _, _| {}),
+            on_stop: Rc::new(move |name| {
+                if let Some(w) = weak_stop.upgrade() {
+                    w.stop_command_by_name(name);
+                }
+            }),
+            on_pins_changed: Rc::new(|| {}),
+        };
+        let (cmd_dialog, handle) = crate::ui::run_script_dialog::RunDialogHandle::for_smoke_test(
+            &window.window,
+            cmd_store,
+            Some("live-finish".to_string()),
+            callbacks,
+        );
+        *window.run_dialog.borrow_mut() = Some(handle.clone());
+
+        assert_eq!(
+            handle.sidebar_label_for_test("live-finish").as_deref(),
+            Some("▶ live-finish")
+        );
+        let run_btn = handle.run_button_for_test().unwrap();
+        assert_eq!(run_btn.label().as_deref(), Some("Stop"));
+        assert!(run_btn.has_css_class("destructive-action"));
+        assert!(!run_btn.has_css_class("suggested-action"));
+
+        wait_for(|| !window.is_command_running("live-finish"));
+
+        assert_eq!(
+            handle.sidebar_label_for_test("live-finish").as_deref(),
+            Some("live-finish")
+        );
+        assert_eq!(run_btn.label().as_deref(), Some("Run"));
+        assert!(run_btn.has_css_class("suggested-action"));
+        assert!(!run_btn.has_css_class("destructive-action"));
+
+        cmd_dialog.close();
+        wait_for(|| !handle.refresh_running_commands());
+    }
+
     // A "No output" command runs in the background without opening a tab.
     // Zero exit completes silently (no toast); non-zero exit shows an error toast.
     let tabs_before_bg = window.tab_view.n_pages();

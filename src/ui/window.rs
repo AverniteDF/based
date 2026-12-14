@@ -188,6 +188,7 @@ pub struct AppWindow {
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     running_bg_commands: RefCell<Vec<command_actions::BackgroundCommandRun>>,
     next_bg_command_id: Cell<u64>,
+    run_dialog: RefCell<Option<crate::ui::run_script_dialog::RunDialogHandle>>,
     #[cfg(test)]
     last_toast: RefCell<Option<adw::Toast>>,
 }
@@ -511,6 +512,7 @@ impl AppWindow {
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             running_bg_commands: RefCell::new(Vec::new()),
             next_bg_command_id: Cell::new(1),
+            run_dialog: RefCell::new(None),
             #[cfg(test)]
             last_toast: RefCell::new(None),
         });
@@ -1967,7 +1969,7 @@ impl AppWindow {
                 }
             }),
         };
-        crate::ui::run_script_dialog::present_with_target(
+        let handle = crate::ui::run_script_dialog::present_with_target(
             &self.window,
             current_file,
             sidebar_root,
@@ -2002,6 +2004,7 @@ impl AppWindow {
                 }
             },
         );
+        *self.run_dialog.borrow_mut() = Some(handle);
     }
 
     fn pinned_commands(&self) -> Vec<crate::core::command_state::CommandConfig> {
@@ -2037,6 +2040,16 @@ impl AppWindow {
         for tab in self.tabs.borrow().iter() {
             tab.status.set_pinned_scripts_visible(visible);
             tab.status.set_pinned_scripts_running(running);
+        }
+        self.refresh_open_run_dialog();
+    }
+
+    fn refresh_open_run_dialog(&self) {
+        let handle = self.run_dialog.borrow().clone();
+        if let Some(handle) = handle
+            && !handle.refresh_running_commands()
+        {
+            self.run_dialog.borrow_mut().take();
         }
     }
 

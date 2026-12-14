@@ -99,6 +99,72 @@ pub enum InitialRunTarget {
     ScriptPreset(PathBuf, String),
 }
 
+/// Weak handle to an open **Run Command or Script** dialog for pushing live
+/// state updates without keeping the dialog alive after it closes.
+#[derive(Clone)]
+pub struct RunDialogHandle {
+    commands_page: Option<std::rc::Weak<commands_page::CommandsPage>>,
+}
+
+impl RunDialogHandle {
+    /// Refresh the Commands page's running indicators and Run/Stop button.
+    /// Returns `false` if the dialog has already closed.
+    pub fn refresh_running_commands(&self) -> bool {
+        let Some(page) = self.commands_page.as_ref().and_then(std::rc::Weak::upgrade) else {
+            return false;
+        };
+        page.refresh_running_state();
+        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_smoke_test(
+        parent: &adw::ApplicationWindow,
+        store: CommandStateStore,
+        initial_command: Option<String>,
+        callbacks: CommandCallbacks,
+    ) -> (adw::Dialog, Self) {
+        let dialog = adw::Dialog::builder().content_width(600).build();
+        let toasts = adw::ToastOverlay::new();
+        let page = Rc::new(commands_page::CommandsPage::new_with_store(
+            &dialog,
+            &toasts,
+            store,
+            None,
+            None,
+            initial_command,
+            callbacks,
+        ));
+        toasts.set_child(Some(&page.root));
+        dialog.set_child(Some(&toasts));
+        let handle = Self {
+            commands_page: Some(Rc::downgrade(&page)),
+        };
+        let keep_alive = Cell::new(Some(page));
+        dialog.connect_closed(move |_| {
+            let _ = keep_alive.take();
+        });
+        dialog.present(Some(parent));
+        (dialog, handle)
+    }
+
+    #[cfg(test)]
+    pub(super) fn sidebar_label_for_test(&self, name: &str) -> Option<String> {
+        self.commands_page
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+            .and_then(|page| page.sidebar_label_for_test(name))
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_button_for_test(&self) -> Option<gtk::Button> {
+        self.commands_page
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+            .map(|page| page.run_button_for_test())
+    }
+}
+
 /// Present the Run Command or Script dialog over `parent`.
 #[allow(clippy::too_many_arguments)]
 pub fn present_with_target(
@@ -112,7 +178,7 @@ pub fn present_with_target(
     on_output: impl Fn(Option<ScriptDocument>, ScriptOutput) + 'static,
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
     on_pins_changed: impl Fn() + 'static,
-) {
+) -> RunDialogHandle {
     let initial_command = match &target {
         InitialRunTarget::Command(name) => Some(name.clone()),
         _ => None,
@@ -155,6 +221,9 @@ pub fn present_with_target(
             state.page_stack.set_visible_child_name(page_name);
         }
     }
+    let handle = RunDialogHandle {
+        commands_page: state.commands_page.as_ref().map(Rc::downgrade),
+    };
     state.sync_header_for_page();
     state.dialog.present(Some(parent));
     if state.page_stack.visible_child_name().as_deref() == Some("commands")
@@ -162,6 +231,7 @@ pub fn present_with_target(
     {
         page.focus_initial();
     }
+    handle
 }
 
 /// Run a pinned `(script_path, preset_name)` immediately without opening the

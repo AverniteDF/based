@@ -53,6 +53,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Update the open **Run Command or Script** dialog when a running command
+  finishes (or stops), clearing its `▶` sidebar indicator and reverting the
+  **Stop** button back to **Run**.
 - Strip ANSI escape sequences from captured `stderr` in buffered **Run Script**
   runs (including `output = none-unless-stderr` documents, summary toasts, and
   non-zero exit error dialogs) so terminal color codes no longer appear as raw
