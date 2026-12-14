@@ -1654,7 +1654,15 @@ pub fn run_script(
         return Err(ScriptRunError::ContainsNul);
     }
 
-    let stdout = String::from_utf8(out.bytes).map_err(|_| ScriptRunError::InvalidUtf8)?;
+    let raw_stdout = String::from_utf8(out.bytes).map_err(|_| ScriptRunError::InvalidUtf8)?;
+    let stdout = if raw_stdout.contains('\x1b') {
+        let mut out_sanitizer = StreamSanitizer::new();
+        let mut clean = out_sanitizer.push(raw_stdout.as_bytes());
+        clean.push_str(&out_sanitizer.flush());
+        clean
+    } else {
+        raw_stdout
+    };
     Ok(ScriptOutput { stdout, stderr })
 }
 
@@ -2695,12 +2703,12 @@ printf 'warn-line\n' >&2
     }
 
     #[test]
-    fn strips_ansi_escapes_from_buffered_stderr() {
-        let dir = temp_dir("stderr-ansi");
-        let script = dir.join("warn.sh");
+    fn strips_ansi_escapes_from_buffered_stdout_and_stderr() {
+        let dir = temp_dir("buffered-ansi");
+        let script = dir.join("color.sh");
         write_exec(
             &script,
-            "#!/bin/sh\nprintf '\\033[31mwarning\\033[0m: plain text\\n' >&2\n",
+            "#!/bin/sh\nprintf '\\033[32m[21:23:45] stdout #01:\\033[0m heartbeat ok\\t!\\n'\nprintf '\\033[31mwarning\\033[0m: plain text\\n' >&2\n",
         );
         let ctx = InvocationContext {
             current_file: None,
@@ -2709,6 +2717,7 @@ printf 'warn-line\n' >&2
             output: OutputMode::Buffered,
         };
         let output = run_script(&script, &[], &[], &ctx, &CancelHandle::new()).unwrap();
+        assert_eq!(output.stdout, "[21:23:45] stdout #01: heartbeat ok\t!\n");
         assert_eq!(output.stderr, "warning: plain text\n");
 
         fs::remove_dir_all(dir).unwrap();

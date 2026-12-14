@@ -46,9 +46,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- Strip ANSI escape sequences from captured `stderr` in buffered **Run Script**
-  runs (including summary toasts and non-zero exit error dialogs) so terminal
-  color codes no longer appear as raw escape characters.
+- Strip ANSI escape sequences from captured `stdout` and `stderr` in buffered
+  **Run Script** runs (output documents, summary toasts, and non-zero exit
+  error dialogs) so terminal color codes no longer appear as raw escape
+  characters.
 
 ## [1.0.0] - 2026-12-12
 
