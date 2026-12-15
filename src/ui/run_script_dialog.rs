@@ -1158,6 +1158,42 @@ echo ok
         assert!(state.scripts.borrow().is_empty());
         assert!(state.selected_index.get().is_none());
     }
+    // A script with a metadata header error shows a warning icon + tooltip
+    // instead of a `(header error)` parenthetical on its filename.
+    let broken_script = scripts_dir.join("broken.sh");
+    fs::write(
+        &broken_script,
+        "#!/bin/sh\n# --- based-script ---\n# unknown_key = oops\n# --- end-based-script ---\n",
+    )
+    .unwrap();
+    fs::set_permissions(&broken_script, fs::Permissions::from_mode(0o755)).unwrap();
+    state.load_scripts_from(&scripts_dir);
+    let broken_idx = state
+        .scripts
+        .borrow()
+        .iter()
+        .position(|s| s.path == broken_script)
+        .expect("broken script loaded");
+    let broken_row = state.sidebar_list.row_at_index(broken_idx as i32).unwrap();
+    let broken_file_row = broken_row.child().unwrap().last_child().unwrap();
+    let broken_subtitle = broken_file_row
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(broken_subtitle.text(), "broken.sh");
+    let broken_icon = broken_file_row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Image>()
+        .unwrap();
+    assert_eq!(
+        broken_icon.icon_name().as_deref(),
+        Some("dialog-warning-symbolic")
+    );
+    assert!(broken_icon.has_css_class("script-header-error"));
+    assert_eq!(broken_icon.tooltip_text().as_deref(), Some("Header error"));
+
     state.dialog.close();
     let _ = fs::remove_dir_all(&temp_root);
     move || weak.upgrade().is_none()
@@ -1953,11 +1989,7 @@ impl DialogState {
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
             title.add_css_class("heading");
 
-            let subtitle_text = if script.metadata.is_err() {
-                format!("{} (header error)", script.file_name())
-            } else {
-                script.file_name()
-            };
+            let subtitle_text = script.file_name();
             let subtitle = gtk::Label::new(Some(&subtitle_text));
             subtitle.set_xalign(0.0);
             subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1999,6 +2031,17 @@ impl DialogState {
             dependency.set_visible(!script.missing_dependencies.is_empty());
             file_row.append(&dependency);
             self.dependency_markers.borrow_mut().push(dependency);
+            if script.metadata.is_err() {
+                let warning = gtk::Image::builder()
+                    .icon_name("dialog-warning-symbolic")
+                    .pixel_size(12)
+                    .margin_start(4)
+                    .valign(gtk::Align::Center)
+                    .build();
+                warning.add_css_class("script-header-error");
+                warning.set_tooltip_text(Some("Header error"));
+                file_row.append(&warning);
+            }
             row.append(&title);
             row.append(&file_row);
 

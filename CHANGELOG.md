@@ -56,6 +56,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   file opened from disk is unaffected.
 - Idle process tabs now display a monochrome gear prefix (`⚙︎`) in the tab bar
   when not running (switching to `▶` while running).
+- Scripts with invalid metadata headers in the **Run Script** sidebar now show
+  a yellow warning icon with a **Header error** tooltip beside their filename
+  instead of appending `(header error)` to the filename.
 
 ### Fixed
 

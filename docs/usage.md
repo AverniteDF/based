@@ -1264,7 +1264,9 @@ or edited scripts appear immediately without restarting. Click **Browse…** in
 the dialog header to pick a script elsewhere on disk. A red square beside the
 filename marks a non-executable script; a yellow dot marks an executable
 script that isn't installed. Hover over the marker to see the script's status.
-Non-executable scripts also show a warning in the right-hand pane.
+Non-executable scripts also show a warning in the right-hand pane. A yellow
+warning icon with the tooltip **Header error** marks a script whose metadata
+header is invalid; selecting it shows the error in the right-hand pane.
 A thick red ring with the tooltip **Missing dependency** marks a script
 that requires a file Based can't read or find. The right-hand pane names the
 missing files in red and disables **Run**. Pinned presets are also blocked.

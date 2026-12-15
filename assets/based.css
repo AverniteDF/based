@@ -253,7 +253,8 @@ popover.based-trim-popover > contents {
 
 .status-bar .trailing-dot.trailing-dirty,
 .whitespace-find-glyph.trailing-dirty,
-.script-uninstalled {
+.script-uninstalled,
+.script-header-error {
     color: #f5c211;
 }
 
