@@ -54,6 +54,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   edit still shows the read-only warning with its entry as an inert, hint-less
   label, and **Save As** still saves an ordinary editable copy. A `scripts.md`
   file opened from disk is unaffected.
+- Idle process tabs now display a monochrome gear prefix (`⚙︎`) in the tab bar
+  when not running (switching to `▶` while running).
 
 ### Fixed
 

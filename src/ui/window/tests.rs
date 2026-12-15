@@ -1191,6 +1191,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_mode_label = process_popover.parent().unwrap();
     assert!(!process_mode_label.is_sensitive());
     assert!(process_tab.is_process_running());
+    assert_eq!(process_tab.page().title().as_str(), "▶  echo-test");
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
@@ -1224,6 +1225,10 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // Once the process finishes, Markdown Preview becomes available and
     // the MODE field is sensitive again.
     wait_for(|| !process_tab.is_process_running());
+    assert_eq!(
+        process_tab.page().title().as_str(),
+        "\u{2699}\u{FE0E}  echo-test"
+    );
     let process_text = process_tab.current_text();
     assert!(process_text.contains("hi"));
     assert!(process_text.contains("err-line"));
@@ -1274,6 +1279,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(Rc::ptr_eq(&window.active_tab(), &process_tab));
     assert!(!process_tab.markdown_active());
     assert!(process_tab.is_process_running());
+    assert_eq!(process_tab.page().title().as_str(), "▶  echo-test");
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 

@@ -31,7 +31,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   highlighted with the theme's `based:accent` tint. A `●` prefix marks unsaved
   document text, and `▲` marks accepted review changes awaiting **Confirm**.
   If both apply, the tab shows `▲ ●` before its name. Saving the document
-  clears the dot but leaves the triangle.
+  clears the dot but leaves the triangle. Process tabs show `▶` while running
+  and `⚙︎` when idle.
   Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button — or **Alt+right-clicking** or pressing
   **Alt+Menu** in the active tab's editor, Markdown Preview, or Diff Mode view

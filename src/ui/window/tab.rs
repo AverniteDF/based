@@ -678,7 +678,11 @@ impl DocumentTab {
             return;
         }
         if let Some(proc) = self.process.borrow().as_ref() {
-            let prefix = if proc.running { "▶  " } else { "" };
+            let prefix = if proc.running {
+                "▶  "
+            } else {
+                "\u{2699}\u{FE0E}  "
+            };
             page.set_title(&format!("{prefix}{}", proc.launch.display_name));
             page.set_tooltip(&proc.tooltip());
             return;
