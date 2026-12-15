@@ -145,8 +145,6 @@ impl AppWindow {
         add_action(window, this, "about", |this| {
             about_dialog::present(&this.window)
         });
-        add_action(window, this, "copy-file-name", |this| this.copy_file_name());
-        add_action(window, this, "copy-full-path", |this| this.copy_full_path());
         add_action(window, this, "copy-tab-file-name", |this| {
             this.copy_tab_file_name()
         });
@@ -264,19 +262,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     menu
 }
 
-fn build_copy_path_menu(file_name_action: &str, full_path_action: &str) -> gio::Menu {
-    let menu = gio::Menu::new();
-    menu.append(Some("Copy file name"), Some(file_name_action));
-    menu.append(Some("Copy full path"), Some(full_path_action));
-    menu
-}
-
-/// Context menu for the header document title.
-pub(super) fn build_title_menu() -> gio::Menu {
-    build_copy_path_menu("win.copy-file-name", "win.copy-full-path")
-}
-
-/// Context menu for a tab header in the tab bar.
+/// Context menu for a tab header in the tab bar (and the header title).
 pub(super) fn build_tab_menu(
     has_path: bool,
     close_label: Option<&str>,
@@ -938,32 +924,6 @@ pub(super) fn install_accels(app: &adw::Application) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn title_menu_offers_copy_actions() {
-        let attribute = |menu: &gio::MenuModel, index: i32, name: &str| {
-            menu.item_attribute_value(index, name, None)
-                .and_then(|value| value.get::<String>())
-        };
-        let menu = build_title_menu();
-        assert_eq!(menu.n_items(), 2);
-        assert_eq!(
-            attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Copy file name")
-        );
-        assert_eq!(
-            attribute(menu.upcast_ref(), 0, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.copy-file-name")
-        );
-        assert_eq!(
-            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-            Some("Copy full path")
-        );
-        assert_eq!(
-            attribute(menu.upcast_ref(), 1, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-            Some("win.copy-full-path")
-        );
-    }
 
     #[test]
     fn context_menu_orders_insert_edit_and_trim_actions() {

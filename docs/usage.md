@@ -34,9 +34,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   clears the dot but leaves the triangle. Process tabs show `▶` while running
   and `⚙︎` when idle.
   Hovering a saved tab shows its full path; right-clicking anywhere in
-  a tab header except its close button — or **Alt+right-clicking** or pressing
+  a tab header except its close button, right-clicking the document title in
+  the header bar, or **Alt+right-clicking** or pressing
   **Alt+Menu** in the active tab's editor, Markdown Preview, or Diff Mode view
-  (anchored at the pointer or caret) — opens a menu with **Copy file
+  (anchored at the pointer or caret) opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
   button's checkmark with no toast), then **Close other saved tabs** (shown
   only if another file-backed tab has no unsaved edits or uncommitted review
@@ -60,8 +61,11 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Home**/**End**, **Enter**/**Space** to activate the focused item, and
   **Esc** to dismiss.
   The menu hides the clicked
-  tab's tooltip while open and returns focus to the active document when
-  closed (a sole untitled tab has no tooltip or menu). **Ctrl+W** closes only
+  tab's tooltip and the header title tooltip while open and returns focus to
+  the active document when closed (a sole untitled tab has no tooltip or menu).
+  On startup, when tabs are restored or opened from the command line, the tab
+  bar automatically scrolls so the active tab header is visible. **Ctrl+W**
+  closes only
   the active tab (prompting if dirty or reviewing); closing the sole remaining
   tab clears it in place to a fresh empty untitled tab without tab-bar
   transition flicker. **Ctrl+Q** or
@@ -660,11 +664,13 @@ notes for details and workarounds.
   file-backed documents, the home-shortened directory path (ending with a
   slash) is shown as a compact subtitle below the name in the header bar.
   Hovering the title shows the full path; the tooltip is hidden while the
-  right-click menu is showing. Right-clicking it offers **Copy file name** and
-  **Copy full path**; untitled documents have no tooltip and both actions are
-  disabled. Closing the menu with Esc, a click outside, or either copy action
-  returns focus to the editor. Both copy actions briefly flash the copy
-  button's checkmark and show no toast.
+  tab context menu is showing. Right-clicking the title opens the same tab
+  header context menu for the active tab (with **Copy file name**, **Copy full
+  path**, **Close other saved tabs**, **Open folder in sidebar**, and the
+  overflow tab switcher when applicable); untitled documents have no tooltip
+  and a sole untitled tab has no menu. Closing the menu with Esc, a click
+  outside, or either copy action returns focus to the editor. Both copy actions
+  briefly flash the copy button's checkmark and show no toast.
 - Closing a window with unsaved text prompts to save, discard or cancel. For an
   untitled document the prompt's save action reads **Save As** and opens the file
   chooser. A new

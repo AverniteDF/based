@@ -285,6 +285,7 @@ fn tab_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     title_menu_scenario(app, dir, store);
     tab_menu_scenario(app, dir, store);
     tab_switcher_scenario(app, dir, store);
+    startup_tab_bar_scroll_scenario(app, dir, store);
     tab_history_scenario(app, dir, store);
     sort_tabs_alphabetically_scenario(app, dir, store);
     quit_sequential_tabs_scenario(app, dir, store);
@@ -1625,9 +1626,10 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
     );
     assert!(!window.active_tab().flags.dirty.get());
 
-    // Copying the title path uses the same checkmark feedback and no toast.
+    // Copying the tab/title path uses the same checkmark feedback and no toast.
     window.last_toast.take();
-    window.copy_file_name();
+    window.tab_popover_tab_id.set(Some(window.active_tab().id));
+    window.copy_tab_file_name();
     assert_eq!(copy.icon_name().as_deref(), Some("object-select-symbolic"));
     assert_eq!(clipboard_text(&window), "clipboard.txt");
     assert!(window.last_toast.borrow().is_none());
@@ -3830,7 +3832,17 @@ fn tab_open_and_new_scenario(app: &adw::Application, dir: &Path, store: &Baselin
 fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     let path = dir.join("title-menu.md");
     std::fs::write(&path, "title\n").unwrap();
+    let other_path = dir.join("title-menu-other.md");
+    std::fs::write(&other_path, "other\n").unwrap();
     let window = AppWindow::with_store(app, store.clone());
+
+    // A sole untitled tab has no title tooltip or menu.
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(window.title_label.tooltip_text().is_none());
+    assert!(!window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    assert!(!window.tab_popover.is_visible());
+
     AppWindow::open_path(&window, &path);
     let canonical = path.canonicalize().unwrap();
     let canonical_text = canonical.display().to_string();
@@ -3840,11 +3852,10 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
         Some(canonical_text.as_str())
     );
 
-    // The full-path tooltip is suppressed while the copy menu is showing.
-    // Dismissing the menu also returns focus to the editor.
-    window.window.present();
-    gtk::test_widget_wait_for_draw(&window.window);
-    window.title_popover.set_autohide(false);
+    // Right-clicking the header title opens the full tab header context menu
+    // for the active tab, suppresses the title tooltip while showing, and
+    // returns focus to the editor on dismissal.
+    window.tab_popover.set_autohide(false);
     let editor_focused = || {
         gtk::prelude::GtkWindowExt::focus(&window.window)
             == Some(
@@ -3858,46 +3869,49 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     window.active_tab().editor_view.grab_focus();
     assert!(editor_focused());
     window.window.set_focus_visible(false);
-    crate::ui::popup_menu_popover(&window.title_popover, None);
-    wait_for(|| window.title_popover.is_visible());
-    assert!(window.title_popover.has_css_class("based-menu-popover"));
+    assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    wait_for(|| window.tab_popover.is_visible());
+    assert!(window.tab_popover.has_css_class("based-menu-popover"));
+    assert_eq!(
+        window.tab_popover_tab_id.get(),
+        Some(window.active_tab().id)
+    );
     let copy_file_name =
-        context_menu_model_button(window.title_popover.upcast_ref(), "Copy file name").unwrap();
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy file name").unwrap();
     let copy_full_path =
-        context_menu_model_button(window.title_popover.upcast_ref(), "Copy full path").unwrap();
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy full path").unwrap();
+    assert!(
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Open folder in sidebar")
+            .is_some()
+    );
     assert!(copy_file_name.is_focus());
     assert!(window.window.gets_focus_visible());
-    let title_keys =
-        named_key_controller(window.title_popover.upcast_ref(), "based-title-menu-keys");
-    assert!(title_keys.emit_by_name::<bool>(
+    let tab_keys = named_key_controller(window.tab_popover.upcast_ref(), "based-tab-menu-keys");
+    assert!(tab_keys.emit_by_name::<bool>(
         "key-pressed",
         &[&gdk::Key::Down, &0u32, &gdk::ModifierType::empty()],
     ));
     assert!(copy_full_path.is_focus());
     assert!(window.title_label.tooltip_text().is_none());
-    window.title_popover.popdown();
-    wait_for(|| !window.title_popover.is_visible());
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
     wait_for(editor_focused);
     assert_eq!(
         window.title_label.tooltip_text().as_deref(),
         Some(canonical_text.as_str())
     );
 
-    for name in ["copy-file-name", "copy-full-path"] {
-        assert!(window.window.lookup_action(name).unwrap().is_enabled());
-    }
-
     window.active_tab().editor_view.grab_focus();
     window.last_toast.take();
-    window.title_popover.popup();
-    wait_for(|| window.title_popover.is_visible());
+    assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    wait_for(|| window.tab_popover.is_visible());
     window
         .window
-        .lookup_action("copy-file-name")
+        .lookup_action("copy-tab-file-name")
         .unwrap()
         .activate(None);
-    window.title_popover.popdown();
-    wait_for(|| !window.title_popover.is_visible());
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
     wait_for(editor_focused);
     let copied = gtk::glib::MainContext::default()
         .block_on(window.window.clipboard().read_text_future())
@@ -3911,15 +3925,15 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
 
     window.active_tab().editor_view.grab_focus();
     window.last_toast.take();
-    window.title_popover.popup();
-    wait_for(|| window.title_popover.is_visible());
+    assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    wait_for(|| window.tab_popover.is_visible());
     window
         .window
-        .lookup_action("copy-full-path")
+        .lookup_action("copy-tab-full-path")
         .unwrap()
         .activate(None);
-    window.title_popover.popdown();
-    wait_for(|| !window.title_popover.is_visible());
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
     wait_for(editor_focused);
     let copied = gtk::glib::MainContext::default()
         .block_on(window.window.clipboard().read_text_future())
@@ -3931,14 +3945,65 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
         "copying the full path must not show a toast"
     );
 
-    // Untitled documents have no title tooltip or copy actions.
+    // With another clean saved tab open, an untitled active tab still opens
+    // the tab context menu from the title bar with "Close other saved tabs".
+    AppWindow::open_path(&window, &other_path);
     window.window.lookup_action("new").unwrap().activate(None);
     assert!(window.active_tab().doc.borrow().path().is_none());
     assert!(window.title_label.tooltip_text().is_none());
     assert_eq!(window.title_label.label().as_str(), "Untitled");
-    for name in ["copy-file-name", "copy-full-path"] {
-        assert!(!window.window.lookup_action(name).unwrap().is_enabled());
+    assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    wait_for(|| window.tab_popover.is_visible());
+    assert!(context_menu_model_button(window.tab_popover.upcast_ref(), "Copy file name").is_none());
+    assert!(
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Close other saved tabs")
+            .is_some()
+    );
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+
+    window.window.destroy();
+}
+
+fn startup_tab_bar_scroll_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    // Open enough tabs before presenting the window so the tab bar overflows,
+    // mirroring session restoration or opening many files at startup.
+    for i in 0..20 {
+        let path = dir.join(format!("startup-scroll-tab-{i:02}.md"));
+        std::fs::write(&path, format!("tab {i}\n")).unwrap();
+        AppWindow::open_path(&window, &path);
     }
+    let last_page = window.tab_view.nth_page(window.tab_view.n_pages() - 1);
+    window.tab_view.set_selected_page(&last_page);
+
+    window.window.present();
+    window.schedule_scroll_active_tab_into_view();
+    gtk::test_widget_wait_for_draw(&window.window);
+
+    wait_for(|| {
+        if !window.tab_bar.is_overflowing() {
+            return false;
+        }
+        let Some(tab_widget) = super::find_tab_widget(window.tab_bar.upcast_ref(), &last_page)
+        else {
+            return false;
+        };
+        let Some(scrolled) =
+            super::find_ancestor_scrolled_window(&tab_widget, window.tab_bar.upcast_ref())
+        else {
+            return false;
+        };
+        let Some(bounds) = tab_widget.compute_bounds(&scrolled) else {
+            return false;
+        };
+        let visible_width = scrolled.width() as f32;
+        visible_width > 0.0
+            && bounds.width() > 0.0
+            && scrolled.hadjustment().value() > 0.0
+            && bounds.x() >= -1.0
+            && bounds.x() + bounds.width() <= visible_width + 1.0
+    });
 
     window.window.destroy();
 }
@@ -4601,7 +4666,7 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     let expected_diff_pt = window
         .tab_view
         .compute_point(
-            &window.tab_area,
+            &window.toolbar_view,
             &gtk::graphene::Point::new(diff_x as f32, diff_y as f32),
         )
         .unwrap();

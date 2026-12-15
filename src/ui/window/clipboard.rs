@@ -139,14 +139,6 @@ impl AppWindow {
         });
     }
 
-    pub(super) fn copy_file_name(self: &Rc<Self>) {
-        self.copy_file_name_for(&self.active_tab());
-    }
-
-    pub(super) fn copy_full_path(self: &Rc<Self>) {
-        self.copy_full_path_for(&self.active_tab());
-    }
-
     pub(super) fn copy_tab_file_name(self: &Rc<Self>) {
         if let Some(tab) = self
             .tab_popover_tab_id

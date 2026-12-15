@@ -132,11 +132,11 @@ pub(super) fn initialize(app: &adw::Application) {
 
 pub struct AppWindow {
     window: adw::ApplicationWindow,
+    toolbar_view: adw::ToolbarView,
     read_only_warning_shield: gtk::Box,
     toast_overlay: adw::ToastOverlay,
     explorer: Rc<ExplorerPanel>,
     paned: gtk::Paned,
-    tab_area: gtk::Box,
     tab_bar: adw::TabBar,
     tab_view: adw::TabView,
     tab_history_overlay: tab_history::TabHistoryOverlay,
@@ -161,7 +161,6 @@ pub struct AppWindow {
     title_box: gtk::Box,
     title_label: gtk::Label,
     subtitle_label: gtk::Label,
-    title_popover: gtk::PopoverMenu,
     flash: flash::FlashState,
     copy_flash: flash::FlashState,
     focus_action_chosen: Rc<Cell<bool>>,
@@ -284,17 +283,6 @@ impl AppWindow {
         title_box.append(&title_label);
         title_box.append(&subtitle_label);
         header.set_title_widget(Some(&title_box));
-        let title_popover = gtk::PopoverMenu::from_model(Some(&menus::build_title_menu()));
-        title_popover.set_parent(&title_box);
-        crate::ui::install_popover_menu_navigation(&title_popover, Some("based-title-menu-keys"));
-        {
-            let popover = title_popover.clone();
-            title_box.connect_destroy(move |_| {
-                if popover.parent().is_some() {
-                    popover.unparent();
-                }
-            });
-        }
 
         let new_button = gtk::Button::from_icon_name("document-new-symbolic");
         new_button.set_tooltip_text(Some("New File (Ctrl+N)"));
@@ -349,16 +337,7 @@ impl AppWindow {
         tab_area.set_vexpand(true);
         let tab_popover =
             gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
-        tab_popover.set_parent(&tab_area);
         crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
-        {
-            let popover = tab_popover.clone();
-            tab_area.connect_destroy(move |_| {
-                if popover.parent().is_some() {
-                    popover.unparent();
-                }
-            });
-        }
 
         let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
         let recent_folders = if persist_settings {
@@ -435,6 +414,15 @@ impl AppWindow {
         let toolbar_view = adw::ToolbarView::new();
         toolbar_view.add_top_bar(&header);
         toolbar_view.set_content(Some(&toast_overlay));
+        tab_popover.set_parent(&toolbar_view);
+        {
+            let popover = tab_popover.clone();
+            toolbar_view.connect_destroy(move |_| {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        }
 
         // Transparent, non-focusable shield covering the entire window while
         // the non-modal Read Only warning popover is visible: absorbs pointer
@@ -459,11 +447,11 @@ impl AppWindow {
             .unwrap_or_default();
         let this = Rc::new(Self {
             window: window.clone(),
+            toolbar_view,
             read_only_warning_shield: read_only_warning_shield.clone(),
             toast_overlay,
             explorer,
             paned,
-            tab_area: tab_area.clone(),
             tab_bar,
             tab_view,
             tab_history_overlay,
@@ -488,7 +476,6 @@ impl AppWindow {
             title_box: title_box.clone(),
             title_label: title_label.clone(),
             subtitle_label: subtitle_label.clone(),
-            title_popover: title_popover.clone(),
             flash: flash::FlashState::default(),
             copy_flash: flash::FlashState::default(),
             focus_action_chosen: Rc::new(Cell::new(false)),
@@ -539,7 +526,6 @@ impl AppWindow {
         popovers.push(this.explorer.search_popover.clone());
         popovers.push(this.explorer.trash_popover.clone());
         popovers.push(this.open_popover.clone().upcast::<gtk::Popover>());
-        popovers.push(this.title_popover.clone().upcast::<gtk::Popover>());
         popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
         Self::connect_transient_focus(&this, popovers);
 
@@ -1316,14 +1302,8 @@ impl AppWindow {
         self.open_popover.popup();
     }
 
-    /// Right-clicking the document title opens the copy menu for saved files.
+    /// Right-clicking the document title opens the active tab's full context menu.
     fn connect_title_menu(this: &Rc<Self>) {
-        let weak = Rc::downgrade(this);
-        this.title_popover.connect_visible_notify(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.update_title_tooltip();
-            }
-        });
         let gesture = gtk::GestureClick::new();
         gesture.set_button(3);
         gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1332,30 +1312,24 @@ impl AppWindow {
             let Some(this) = weak.upgrade() else {
                 return;
             };
-            if this.active_tab().doc.borrow().path().is_none() {
-                return;
+            if this.open_active_tab_menu_at_title_point(x, y) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
             }
-            if this.title_popover.is_visible() {
-                this.title_popover.popdown();
-                return;
-            }
-            let rect = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
-            this.title_popover.set_pointing_to(Some(&rect));
-            crate::ui::popup_menu_popover(&this.title_popover, None);
-            gesture.set_state(gtk::EventSequenceState::Claimed);
         });
         this.title_box.add_controller(gesture);
     }
 
     /// Right-clicking a tab header (outside its close button),
+    /// right-clicking the header document title,
     /// Alt+right-clicking in the active tab's editor/preview/diff view, or
     /// pressing Alt+Menu while a document view has keyboard focus opens the tab
-    /// header context menu and suppresses the tab's tooltip while open.
+    /// header context menu and suppresses the tab and title tooltips while open.
     fn connect_tab_menu(this: &Rc<Self>) {
         let weak = Rc::downgrade(this);
         this.tab_popover.connect_visible_notify(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.sync_tab_popover_tooltip();
+                this.update_title_tooltip();
             }
         });
         let gesture = gtk::GestureClick::new();
@@ -1517,12 +1491,27 @@ impl AppWindow {
         let (ax, ay) = self
             .tab_bar
             .compute_point(
-                &self.tab_area,
+                &self.toolbar_view,
                 &gtk::graphene::Point::new(x as f32, y as f32),
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((x as i32, y as i32));
         self.open_tab_menu_for_rect(tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
+    }
+
+    pub(super) fn open_active_tab_menu_at_title_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        let (ax, ay) = self
+            .title_box
+            .compute_point(
+                &self.toolbar_view,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((x as i32, y as i32));
+        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
     }
 
     pub(super) fn open_active_tab_menu_at_view_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
@@ -1535,7 +1524,7 @@ impl AppWindow {
         let (ax, ay) = self
             .tab_view
             .compute_point(
-                &self.tab_area,
+                &self.toolbar_view,
                 &gtk::graphene::Point::new(x as f32, y as f32),
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
@@ -1584,7 +1573,7 @@ impl AppWindow {
         let cy = wy.clamp(min_y, max_y.max(min_y));
         let (ax, ay) = view
             .compute_point(
-                &self.tab_area,
+                &self.toolbar_view,
                 &gtk::graphene::Point::new(cx as f32, cy as f32),
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
@@ -1935,11 +1924,6 @@ impl AppWindow {
         self.window
             .set_title(Some(&title_text(&name, marker, is_ro)));
         self.explorer.set_active_file(path.as_deref());
-
-        let has_path = path.is_some();
-        for name in ["copy-file-name", "copy-full-path"] {
-            self.set_action_enabled(name, has_path);
-        }
     }
 
     pub(super) fn lookup_simple_action(&self, name: &str) -> Option<gio::SimpleAction> {
@@ -1955,7 +1939,7 @@ impl AppWindow {
     }
 
     fn update_title_tooltip(&self) {
-        let tooltip = if self.title_popover.is_visible() {
+        let tooltip = if self.tab_popover.is_visible() {
             None
         } else {
             self.try_active_tab().and_then(|tab| {
@@ -3066,12 +3050,92 @@ impl AppWindow {
         self.ensure_diff_page(&tab)
     }
 
+    /// Ensure the active tab's header is scrolled into view inside `tab_bar`.
+    /// Returns `true` once the tab bar has a usable allocation and the active
+    /// tab is within the visible strip (or does not need scrolling).
+    pub(super) fn scroll_active_tab_into_view(&self) -> bool {
+        let Some(page) = self.tab_view.selected_page() else {
+            return true;
+        };
+        let Some(tab_widget) = find_tab_widget(self.tab_bar.upcast_ref(), &page) else {
+            return false;
+        };
+        let Some(scrolled) = find_ancestor_scrolled_window(&tab_widget, self.tab_bar.upcast_ref())
+        else {
+            return true;
+        };
+        let visible_width = f64::from(scrolled.width());
+        if visible_width <= 0.0 {
+            return false;
+        }
+        let Some(bounds) = tab_widget.compute_bounds(&scrolled) else {
+            return false;
+        };
+        if bounds.width() <= 0.0 {
+            return false;
+        }
+        let left = f64::from(bounds.x());
+        let right = left + f64::from(bounds.width());
+        let adj = scrolled.hadjustment();
+        let lower = adj.lower();
+        let max_value = (adj.upper() - adj.page_size()).max(lower);
+        if left < 0.0 {
+            if max_value <= lower {
+                return false;
+            }
+            adj.set_value((adj.value() + left).clamp(lower, max_value));
+        } else if right > visible_width {
+            if max_value <= lower {
+                return false;
+            }
+            adj.set_value((adj.value() + (right - visible_width)).clamp(lower, max_value));
+        }
+        true
+    }
+
+    /// Scroll the active tab header into view once the tab bar finishes its
+    /// initial layout after window presentation.
+    pub(super) fn schedule_scroll_active_tab_into_view(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let remaining = Cell::new(30u8);
+        self.tab_bar.add_tick_callback(move |_, _| {
+            let Some(this) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let left = remaining.get();
+            if this.scroll_active_tab_into_view() || left == 0 {
+                return glib::ControlFlow::Break;
+            }
+            remaining.set(left - 1);
+            glib::ControlFlow::Continue
+        });
+    }
+
     #[cfg(test)]
     fn diff(&self) -> Rc<crate::ui::diff_page::DiffPage> {
         self.active_tab()
             .diff_page()
             .expect("DiffPage is lazily created on Diff Mode entry")
     }
+}
+
+/// Find the nearest ancestor `gtk::ScrolledWindow` of `widget`, stopping at
+/// `stop_at`.
+fn find_ancestor_scrolled_window(
+    widget: &gtk::Widget,
+    stop_at: &gtk::Widget,
+) -> Option<gtk::ScrolledWindow> {
+    let mut current = widget.parent();
+    while let Some(parent) = current {
+        if let Ok(scrolled) = parent.clone().downcast::<gtk::ScrolledWindow>() {
+            return Some(scrolled);
+        }
+        if parent == *stop_at {
+            break;
+        }
+        current = parent.parent();
+    }
+    None
 }
 
 /// Find the internal `AdwTab` widget in `tab_bar` corresponding to `page`.
@@ -3198,6 +3262,7 @@ fn ensure_window(app: &adw::Application, explicit_folder: bool) -> Rc<AppWindow>
 pub fn activate_window(app: &adw::Application) {
     let window = ensure_window(app, false);
     window.window.present();
+    window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();
 }
 
@@ -3214,6 +3279,7 @@ pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
         }
     }
     window.window.present();
+    window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();
 }
 

@@ -75,8 +75,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   including `entry ↔ Browse…` and `row ↔ hide button`, `Home`/`End` outside
   text entries, and `Delete` to hide a focused recent entry).
 
+- Right-clicking the document title in the header bar now opens the active
+  tab's full tab header context menu (**Copy file name**, **Copy full path**,
+  **Close other saved tabs**, **Open folder in sidebar**, and the overflow tab
+  switcher when applicable) instead of only the two copy actions.
+
 ### Fixed
 
+- On startup, the tab bar now automatically scrolls after initial layout so the
+  active tab header is visible when many tabs are restored or opened from the
+  command line.
 - New script output tabs now sort alphabetically by their display name (when
   alphabetical tab sorting is enabled) and are inserted, titled, and selected
   without mid-setup reordering so the tab bar scrolls smoothly to them without
