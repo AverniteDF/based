@@ -138,6 +138,7 @@ pub struct AppWindow {
     explorer: Rc<ExplorerPanel>,
     paned: gtk::Paned,
     tab_bar: adw::TabBar,
+    tab_scroll_animation: RefCell<Option<adw::TimedAnimation>>,
     tab_view: adw::TabView,
     tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
@@ -453,6 +454,7 @@ impl AppWindow {
             explorer,
             paned,
             tab_bar,
+            tab_scroll_animation: RefCell::new(None),
             tab_view,
             tab_history_overlay,
             tab_popover: tab_popover.clone(),
@@ -3053,7 +3055,7 @@ impl AppWindow {
     /// Ensure the active tab's header is scrolled into view inside `tab_bar`.
     /// Returns `true` once the tab bar has a usable allocation and the active
     /// tab is within the visible strip (or does not need scrolling).
-    pub(super) fn scroll_active_tab_into_view(&self) -> bool {
+    pub(super) fn scroll_active_tab_into_view(&self, animate: bool) -> bool {
         let Some(page) = self.tab_view.selected_page() else {
             return true;
         };
@@ -3079,16 +3081,39 @@ impl AppWindow {
         let adj = scrolled.hadjustment();
         let lower = adj.lower();
         let max_value = (adj.upper() - adj.page_size()).max(lower);
-        if left < 0.0 {
+        let current = adj.value();
+        let target = if left < 0.0 {
             if max_value <= lower {
                 return false;
             }
-            adj.set_value((adj.value() + left).clamp(lower, max_value));
+            (current + left).clamp(lower, max_value)
         } else if right > visible_width {
             if max_value <= lower {
                 return false;
             }
-            adj.set_value((adj.value() + (right - visible_width)).clamp(lower, max_value));
+            (current + (right - visible_width)).clamp(lower, max_value)
+        } else {
+            return true;
+        };
+        if let Some(prev) = self.tab_scroll_animation.borrow_mut().take() {
+            prev.pause();
+        }
+        if animate && (target - current).abs() > 0.5 {
+            let target_adj = adj.clone();
+            let animation = adw::TimedAnimation::new(
+                &scrolled,
+                current,
+                target,
+                200,
+                adw::CallbackAnimationTarget::new(move |value| {
+                    target_adj.set_value(value);
+                }),
+            );
+            animation.set_easing(adw::Easing::EaseOutCubic);
+            animation.play();
+            self.tab_scroll_animation.replace(Some(animation));
+        } else {
+            adj.set_value(target);
         }
         true
     }
@@ -3103,7 +3128,7 @@ impl AppWindow {
                 return glib::ControlFlow::Break;
             };
             let left = remaining.get();
-            if this.scroll_active_tab_into_view() || left == 0 {
+            if this.scroll_active_tab_into_view(false) || left == 0 {
                 return glib::ControlFlow::Break;
             }
             remaining.set(left - 1);

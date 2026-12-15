@@ -94,7 +94,7 @@ impl AppWindow {
         self.tab_popover.popdown();
         if let Some(tab) = self.tab_by_id(id) {
             if self.tab_view.selected_page().as_ref() == Some(tab.page()) {
-                self.scroll_active_tab_into_view();
+                self.scroll_active_tab_into_view(true);
             } else {
                 self.tab_view.set_selected_page(tab.page());
             }
