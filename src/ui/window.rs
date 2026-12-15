@@ -209,16 +209,6 @@ fn set_popover_refresh_active(btn: &gtk::Button, active: bool) {
     btn.set_focusable(active);
 }
 
-fn widget_is_focused(widget: &gtk::Widget) -> bool {
-    if widget.is_focus() {
-        return true;
-    }
-    widget
-        .downcast_ref::<gtk::Entry>()
-        .and_then(|e| e.delegate())
-        .is_some_and(|d| d.is_focus())
-}
-
 fn pinned_script_status(script_name: &str) -> gtk::Stack {
     let status = gtk::Stack::new();
     status.set_hhomogeneous(false);
@@ -1219,6 +1209,54 @@ impl AppWindow {
         }
         *this.open_location_row.borrow_mut() = Some(row);
 
+        {
+            let weak = Rc::downgrade(this);
+            let nav_keys = gtk::EventControllerKey::new();
+            nav_keys.set_name(Some("based-open-popover-nav"));
+            nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            nav_keys.connect_key_pressed(move |_, key, _, modifiers| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
+                    return glib::Propagation::Proceed;
+                }
+                if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
+                    let target = this
+                        .open_recent_rows
+                        .borrow()
+                        .iter()
+                        .find(|row| row.open.is_focus() || row.trash.is_focus())
+                        .map(|row| row.trash.clone());
+                    if let Some(trash) = target {
+                        trash.emit_clicked();
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
+                if let Some(loc) = this.open_location_row.borrow().as_ref() {
+                    rows.push(vec![
+                        loc.entry.clone().upcast(),
+                        loc.browse.clone().upcast(),
+                    ]);
+                }
+                for row in this.open_recent_rows.borrow().iter() {
+                    rows.push(vec![row.open.clone().upcast(), row.trash.clone().upcast()]);
+                }
+                if let Some(scratchpads) = this.open_scratchpad_row.get() {
+                    for swatch in
+                        std::iter::successors(scratchpads.first_child(), |w| w.next_sibling())
+                            .filter(|w| w.get_visible() && w.is_sensitive())
+                    {
+                        rows.push(vec![swatch]);
+                    }
+                }
+                crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
+            });
+            this.open_popover.add_controller(nav_keys);
+        }
+
         let weak = Rc::downgrade(this);
         this.open_button.connect_clicked(move |_| {
             let Some(this) = weak.upgrade() else {
@@ -1737,11 +1775,11 @@ impl AppWindow {
         let focus = index.min(rows.len().saturating_sub(1));
         if let Some(row) = rows.get(focus).cloned() {
             glib::idle_add_local_once(move || {
-                row.open.grab_focus();
+                crate::ui::focus_popover_menu_item(&row.open);
             });
         } else if let Some(location) = self.open_location_row.borrow().clone() {
             glib::idle_add_local_once(move || {
-                let _ = location.entry.child_focus(gtk::DirectionType::TabForward);
+                crate::ui::focus_popover_menu_item(&location.entry);
             });
         }
     }
@@ -2432,24 +2470,6 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 }
 
-                enum Nav {
-                    Up,
-                    Down,
-                    Left,
-                    Right,
-                    Home,
-                    End,
-                }
-                let nav = match key {
-                    gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => Nav::Up,
-                    gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => Nav::Down,
-                    gtk::gdk::Key::Left | gtk::gdk::Key::KP_Left => Nav::Left,
-                    gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => Nav::Right,
-                    gtk::gdk::Key::Home | gtk::gdk::Key::KP_Home => Nav::Home,
-                    gtk::gdk::Key::End | gtk::gdk::Key::KP_End => Nav::End,
-                    _ => return glib::Propagation::Proceed,
-                };
-
                 let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
                 if refresh_btn.is_sensitive() && refresh_btn.is_focusable() {
                     rows.push(vec![refresh_btn.clone().upcast()]);
@@ -2467,79 +2487,7 @@ impl AppWindow {
                 if filter_entry.get_visible() {
                     rows.push(vec![filter_entry.clone().upcast()]);
                 }
-                if rows.is_empty() {
-                    return glib::Propagation::Proceed;
-                }
-
-                let current = rows
-                    .iter()
-                    .enumerate()
-                    .find_map(|(r, row)| row.iter().position(widget_is_focused).map(|c| (r, c)));
-
-                let in_filter = current
-                    .is_some_and(|(r, c)| rows[r][c] == *filter_entry.upcast_ref::<gtk::Widget>());
-                if in_filter {
-                    match nav {
-                        Nav::Home | Nav::End => return glib::Propagation::Proceed,
-                        Nav::Left => {
-                            if filter_entry.selection_bounds().is_some()
-                                || filter_entry.position() > 0
-                            {
-                                return glib::Propagation::Proceed;
-                            }
-                        }
-                        Nav::Right => {
-                            let len = filter_entry.text().chars().count() as i32;
-                            if filter_entry.selection_bounds().is_some()
-                                || filter_entry.position() < len
-                            {
-                                return glib::Propagation::Proceed;
-                            }
-                        }
-                        Nav::Up | Nav::Down => {}
-                    }
-                }
-
-                let (target, enter_from_right) = match nav {
-                    Nav::Home => (&rows[0][0], false),
-                    Nav::End => (&rows[rows.len() - 1][0], true),
-                    Nav::Up => {
-                        let prev = match current {
-                            Some((0, _)) | None => rows.len() - 1,
-                            Some((r, _)) => r - 1,
-                        };
-                        (&rows[prev][0], true)
-                    }
-                    Nav::Down => {
-                        let next = match current {
-                            Some((r, _)) => (r + 1) % rows.len(),
-                            None => 0,
-                        };
-                        (&rows[next][0], false)
-                    }
-                    Nav::Left => match current {
-                        Some((r, c)) if c > 0 => (&rows[r][c - 1], true),
-                        Some((0, _)) | None => {
-                            let last = &rows[rows.len() - 1];
-                            (&last[last.len() - 1], true)
-                        }
-                        Some((r, _)) => {
-                            let prev = &rows[r - 1];
-                            (&prev[prev.len() - 1], true)
-                        }
-                    },
-                    Nav::Right => match current {
-                        Some((r, c)) if c + 1 < rows[r].len() => (&rows[r][c + 1], false),
-                        Some((r, _)) => (&rows[(r + 1) % rows.len()][0], false),
-                        None => (&rows[0][0], false),
-                    },
-                };
-
-                crate::ui::focus_popover_menu_item(target);
-                if let Some(entry) = target.downcast_ref::<gtk::Entry>() {
-                    entry.set_position(if enter_from_right { -1 } else { 0 });
-                }
-                glib::Propagation::Stop
+                crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
             });
             content.add_controller(nav_keys);
         }

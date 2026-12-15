@@ -410,44 +410,6 @@ pub(super) fn build_open_location_row() -> OpenLocationRow {
     browse.add_css_class("flat");
     browse.add_css_class("based-browse-button");
 
-    let entry_keys = gtk::EventControllerKey::new();
-    entry_keys.set_name(Some("based-open-location-entry-keys"));
-    entry_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    {
-        let browse = browse.downgrade();
-        let entry_ref = entry.downgrade();
-        entry_keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gtk::gdk::Key::Right
-                && !modifiers.intersects(gtk::accelerator_get_default_mod_mask())
-                && let (Some(entry), Some(browse)) = (entry_ref.upgrade(), browse.upgrade())
-                && entry.text().is_empty()
-            {
-                browse.grab_focus();
-                return gtk::glib::Propagation::Stop;
-            }
-            gtk::glib::Propagation::Proceed
-        });
-    }
-    entry.add_controller(entry_keys);
-
-    let browse_keys = gtk::EventControllerKey::new();
-    browse_keys.set_name(Some("based-open-location-browse-keys"));
-    browse_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    {
-        let entry_ref = entry.downgrade();
-        browse_keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gtk::gdk::Key::Left
-                && !modifiers.intersects(gtk::accelerator_get_default_mod_mask())
-                && let Some(entry) = entry_ref.upgrade()
-            {
-                let _ = entry.child_focus(gtk::DirectionType::TabForward);
-                return gtk::glib::Propagation::Stop;
-            }
-            gtk::glib::Propagation::Proceed
-        });
-    }
-    browse.add_controller(browse_keys);
-
     root.append(&entry);
     root.append(&browse);
     OpenLocationRow {

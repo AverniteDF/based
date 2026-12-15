@@ -1548,6 +1548,13 @@ impl ExplorerPanel {
     }
 
     fn rebuild_folder_popover(self: &Rc<Self>) -> Option<gtk::Entry> {
+        self.rebuild_folder_popover_with_focus(None)
+    }
+
+    fn rebuild_folder_popover_with_focus(
+        self: &Rc<Self>,
+        focus_recent: Option<usize>,
+    ) -> Option<gtk::Entry> {
         let root = self.root_folder.borrow().clone()?;
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.set_size_request(POPOVER_MIN_WIDTH, -1);
@@ -1567,11 +1574,16 @@ impl ExplorerPanel {
                 on_select(target);
             });
         }
+        let breadcrumb_buttons: Vec<gtk::Widget> =
+            std::iter::successors(breadcrumbs_box.first_child(), |w| w.next_sibling())
+                .filter(|w| w.is::<gtk::Button>() && w.get_visible() && w.is_sensitive())
+                .collect();
         content.append(&breadcrumbs_box);
 
         let subdirs: Vec<ExplorerEntry> = explorer::list_directory(&root, self.show_hidden.get())
             .map(|listing| listing.entries.into_iter().filter(|e| e.is_dir).collect())
             .unwrap_or_default();
+        let mut subdir_buttons: Vec<gtk::Widget> = Vec::new();
         if !subdirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
@@ -1603,6 +1615,7 @@ impl ExplorerPanel {
                         on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
                     });
                 }
+                subdir_buttons.push(button.clone().upcast());
                 subdirs_box.append(&button);
             }
 
@@ -1645,6 +1658,10 @@ impl ExplorerPanel {
             .first_child()
             .and_then(|w| w.downcast::<gtk::Entry>().ok())
             .expect("location row starts with path entry");
+        let browse_btn = location_row
+            .last_child()
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .expect("location row ends with browse button");
         content.append(&location_row);
 
         let recent_dirs: Vec<PathBuf> = self
@@ -1654,12 +1671,13 @@ impl ExplorerPanel {
             .into_iter()
             .filter(|dir| dir != &root)
             .collect();
+        let mut recent_rows: Vec<(gtk::Button, gtk::Button)> = Vec::new();
         if !recent_dirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let home = glib::home_dir();
             let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            for dir in recent_dirs {
-                let (row, open_btn) = build_recent_folder_row(
+            for (index, dir) in recent_dirs.into_iter().enumerate() {
+                let (row, open_btn, remove_btn) = build_recent_folder_row(
                     &dir,
                     &home,
                     {
@@ -1677,7 +1695,7 @@ impl ExplorerPanel {
                         move || {
                             if let Some(this) = weak.upgrade() {
                                 this.recent_folders.borrow().remove(&target);
-                                let _ = this.rebuild_folder_popover();
+                                let _ = this.rebuild_folder_popover_with_focus(Some(index));
                             }
                         }
                     },
@@ -1689,9 +1707,49 @@ impl ExplorerPanel {
                         on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
                     });
                 }
+                recent_rows.push((open_btn, remove_btn));
                 recent_list.append(&row);
             }
             content.append(&recent_list);
+        }
+
+        {
+            let recent_rows_nav = recent_rows.clone();
+            let path_entry_nav = path_entry.clone();
+            let nav_keys = gtk::EventControllerKey::new();
+            nav_keys.set_name(Some("based-folder-popover-nav"));
+            nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            nav_keys.connect_key_pressed(move |_, key, _, modifiers| {
+                if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
+                    return glib::Propagation::Proceed;
+                }
+                if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
+                    if let Some((_, remove_btn)) = recent_rows_nav
+                        .iter()
+                        .find(|(open, remove)| open.is_focus() || remove.is_focus())
+                    {
+                        remove_btn.emit_clicked();
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
+                if !breadcrumb_buttons.is_empty() {
+                    rows.push(breadcrumb_buttons.clone());
+                }
+                if !subdir_buttons.is_empty() {
+                    rows.push(subdir_buttons.clone());
+                }
+                rows.push(vec![
+                    path_entry_nav.clone().upcast(),
+                    browse_btn.clone().upcast(),
+                ]);
+                for (open, remove) in &recent_rows_nav {
+                    rows.push(vec![open.clone().upcast(), remove.clone().upcast()]);
+                }
+                crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
+            });
+            content.add_controller(nav_keys);
         }
 
         let clamp = adw::Clamp::new();
@@ -1699,6 +1757,16 @@ impl ExplorerPanel {
         clamp.set_tightening_threshold(POPOVER_MAX_WIDTH);
         clamp.set_child(Some(&content));
         self.folder_popover.set_child(Some(&clamp));
+
+        if let Some(index) = focus_recent {
+            let target: gtk::Widget = recent_rows
+                .get(index.min(recent_rows.len().saturating_sub(1)))
+                .map(|(open, _)| open.clone().upcast())
+                .unwrap_or_else(|| path_entry.clone().upcast());
+            glib::idle_add_local_once(move || {
+                crate::ui::focus_popover_menu_item(&target);
+            });
+        }
         Some(path_entry)
     }
 
@@ -1784,12 +1852,60 @@ impl ExplorerPanel {
             .first_child()
             .and_then(|w| w.downcast::<gtk::Entry>().ok())
             .expect("location row starts with path entry");
+        let browse_btn = location_row
+            .last_child()
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .expect("location row ends with browse button");
         content.append(&location_row);
 
         let toasts = adw::ToastOverlay::new();
         let recent_container = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        populate_recent_folders_dialog_list(self, &dialog, &toasts, &recent_container);
+        let recent_rows: Rc<RefCell<Vec<(gtk::Button, gtk::Button)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        populate_recent_folders_dialog_list(
+            self,
+            &dialog,
+            &toasts,
+            &recent_container,
+            &path_entry,
+            &recent_rows,
+            None,
+        );
         content.append(&recent_container);
+
+        {
+            let recent_rows_nav = Rc::clone(&recent_rows);
+            let path_entry_nav = path_entry.clone();
+            let nav_keys = gtk::EventControllerKey::new();
+            nav_keys.set_name(Some("based-recent-folders-dialog-nav"));
+            nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            nav_keys.connect_key_pressed(move |_, key, _, modifiers| {
+                if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
+                    return glib::Propagation::Proceed;
+                }
+                if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
+                    let target = recent_rows_nav
+                        .borrow()
+                        .iter()
+                        .find(|(open, remove)| open.is_focus() || remove.is_focus())
+                        .map(|(_, remove)| remove.clone());
+                    if let Some(remove_btn) = target {
+                        remove_btn.emit_clicked();
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                let mut rows: Vec<Vec<gtk::Widget>> = vec![vec![
+                    path_entry_nav.clone().upcast(),
+                    browse_btn.clone().upcast(),
+                ]];
+                for (open, remove) in recent_rows_nav.borrow().iter() {
+                    rows.push(vec![open.clone().upcast(), remove.clone().upcast()]);
+                }
+                crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
+            });
+            content.add_controller(nav_keys);
+        }
 
         let toolbar_view = adw::ToolbarView::new();
         toolbar_view.add_top_bar(&adw::HeaderBar::new());
@@ -4597,7 +4713,7 @@ fn build_recent_folder_row(
     home: &Path,
     on_open: impl Fn() + 'static,
     on_remove: impl Fn() + 'static,
-) -> (gtk::Overlay, gtk::Button) {
+) -> (gtk::Overlay, gtk::Button, gtk::Button) {
     let row = gtk::Overlay::new();
     row.add_css_class("based-overlay-row");
     row.set_hexpand(true);
@@ -4653,7 +4769,7 @@ fn build_recent_folder_row(
 
     row.set_child(Some(&open_btn));
     row.add_overlay(&remove_btn);
-    (row, open_btn)
+    (row, open_btn, remove_btn)
 }
 
 fn populate_recent_folders_dialog_list(
@@ -4661,18 +4777,28 @@ fn populate_recent_folders_dialog_list(
     dialog: &adw::Dialog,
     toasts: &adw::ToastOverlay,
     container: &gtk::Box,
+    path_entry: &gtk::Entry,
+    recent_rows: &Rc<RefCell<Vec<(gtk::Button, gtk::Button)>>>,
+    focus_recent: Option<usize>,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
+    recent_rows.borrow_mut().clear();
     let recent_dirs = panel.recent_folders.borrow().pruned_directories();
     if recent_dirs.is_empty() {
+        if focus_recent.is_some() {
+            let entry = path_entry.clone();
+            glib::idle_add_local_once(move || {
+                crate::ui::focus_popover_menu_item(&entry);
+            });
+        }
         return;
     }
     container.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let home = glib::home_dir();
     let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    for dir in recent_dirs {
+    for (index, dir) in recent_dirs.into_iter().enumerate() {
         let dialog_weak = dialog.downgrade();
         let on_select = panel.on_select_folder.clone();
         let target_open = dir.clone();
@@ -4680,9 +4806,11 @@ fn populate_recent_folders_dialog_list(
         let dialog_weak_rm = dialog.downgrade();
         let toasts_weak_rm = toasts.downgrade();
         let container_weak = container.downgrade();
+        let entry_weak_rm = path_entry.downgrade();
+        let rows_rm = Rc::clone(recent_rows);
         let target_rm = dir.clone();
         let toasts_weak_copy = toasts.downgrade();
-        let (row, open_btn) = build_recent_folder_row(
+        let (row, open_btn, remove_btn) = build_recent_folder_row(
             &dir,
             &home,
             move || {
@@ -4692,14 +4820,23 @@ fn populate_recent_folders_dialog_list(
                 on_select(&target_open);
             },
             move || {
-                if let (Some(panel), Some(dialog), Some(toasts), Some(container)) = (
+                if let (Some(panel), Some(dialog), Some(toasts), Some(container), Some(entry)) = (
                     panel_weak.upgrade(),
                     dialog_weak_rm.upgrade(),
                     toasts_weak_rm.upgrade(),
                     container_weak.upgrade(),
+                    entry_weak_rm.upgrade(),
                 ) {
                     panel.recent_folders.borrow().remove(&target_rm);
-                    populate_recent_folders_dialog_list(&panel, &dialog, &toasts, &container);
+                    populate_recent_folders_dialog_list(
+                        &panel,
+                        &dialog,
+                        &toasts,
+                        &container,
+                        &entry,
+                        &rows_rm,
+                        Some(index),
+                    );
                 }
             },
         );
@@ -4713,6 +4850,7 @@ fn populate_recent_folders_dialog_list(
                 toasts.add_toast(t);
             }
         });
+        recent_rows.borrow_mut().push((open_btn, remove_btn));
         recent_list.append(&row);
     }
     let scroller = gtk::ScrolledWindow::new();
@@ -4721,4 +4859,15 @@ fn populate_recent_folders_dialog_list(
     scroller.set_max_content_height(360);
     scroller.set_child(Some(&recent_list));
     container.append(&scroller);
+
+    if let Some(index) = focus_recent {
+        let rows = recent_rows.borrow();
+        let target: gtk::Widget = rows
+            .get(index.min(rows.len().saturating_sub(1)))
+            .map(|(open, _)| open.clone().upcast())
+            .unwrap_or_else(|| path_entry.clone().upcast());
+        glib::idle_add_local_once(move || {
+            crate::ui::focus_popover_menu_item(&target);
+        });
+    }
 }

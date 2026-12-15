@@ -63,6 +63,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   folder popover, and the **Open Folder** (`Ctrl+B`) recent-folders dialog now
   use the same circular overlaid button style as the **Run Script** popover's
   `stderr` rows.
+- Improved keyboard navigation in the **Open File** popover, the File
+  Explorer's folder popover, and the **Open Folder** (`Ctrl+B`) recent-folders
+  dialog (`Up`/`Down` wrapping across rows, `Left`/`Right` stepping within rows
+  including `entry ↔ Browse…` and `row ↔ hide button`, `Home`/`End` outside
+  text entries, and `Delete` to hide a focused recent entry).
 
 ### Fixed
 

@@ -4847,40 +4847,48 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         gtk::prelude::GtkWindowExt::focus(&window.window)
             .is_some_and(|focus| &focus == widget || focus.is_ancestor(widget))
     };
-    let entry_keys = named_key_controller(row.entry.upcast_ref(), "based-open-location-entry-keys");
-    let browse_keys =
-        named_key_controller(row.browse.upcast_ref(), "based-open-location-browse-keys");
+    let open_nav = named_key_controller(window.open_popover.upcast_ref(), "based-open-popover-nav");
+    let press_open_nav = |key: gtk::gdk::Key| {
+        open_nav.emit_by_name::<bool>(
+            "key-pressed",
+            &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
+        )
+    };
 
     // An empty field treats Right as focus navigation; Left returns from Browse.
-    assert!(entry_keys.emit_by_name::<bool>(
-        "key-pressed",
-        &[
-            &gtk::gdk::Key::Right,
-            &0u32,
-            &gtk::gdk::ModifierType::empty()
-        ],
-    ));
+    assert!(press_open_nav(gtk::gdk::Key::Right));
     assert!(focused(row.browse.upcast_ref()));
-    assert!(browse_keys.emit_by_name::<bool>(
-        "key-pressed",
-        &[
-            &gtk::gdk::Key::Left,
-            &0u32,
-            &gtk::gdk::ModifierType::empty()
-        ],
-    ));
+    assert!(press_open_nav(gtk::gdk::Key::Left));
     assert!(focused(row.entry.upcast_ref()));
 
-    // With text, Right is left to the entry so it moves the caret.
+    // With text and caret before the end, Right is left to the entry so it moves
+    // the caret; once the caret reaches the end, Right moves to Browse.
     row.entry.set_text("open-location-target.md");
-    assert!(!entry_keys.emit_by_name::<bool>(
-        "key-pressed",
-        &[
-            &gtk::gdk::Key::Right,
-            &0u32,
-            &gtk::gdk::ModifierType::empty()
-        ],
-    ));
+    row.entry.set_position(0);
+    assert!(!press_open_nav(gtk::gdk::Key::Right));
+    assert!(focused(row.entry.upcast_ref()));
+    row.entry.set_position(-1);
+    assert!(press_open_nav(gtk::gdk::Key::Right));
+    assert!(focused(row.browse.upcast_ref()));
+    assert!(press_open_nav(gtk::gdk::Key::Left));
+    assert!(focused(row.entry.upcast_ref()));
+
+    // Down/Up and Left/Right both cycle through the scratchpad swatches,
+    // matching the tab header context menu.
+    let scratchpads = window.open_scratchpad_row.get().unwrap();
+    let first_swatch = scratchpads.first_child().unwrap();
+    let second_swatch = first_swatch.next_sibling().unwrap();
+    assert!(press_open_nav(gtk::gdk::Key::Down));
+    assert!(focused(&first_swatch));
+    assert!(press_open_nav(gtk::gdk::Key::Down));
+    assert!(focused(&second_swatch));
+    assert!(press_open_nav(gtk::gdk::Key::Up));
+    assert!(focused(&first_swatch));
+    assert!(press_open_nav(gtk::gdk::Key::Right));
+    assert!(focused(&second_swatch));
+    assert!(press_open_nav(gtk::gdk::Key::Left));
+    assert!(focused(&first_swatch));
+    assert!(press_open_nav(gtk::gdk::Key::Up));
     assert!(focused(row.entry.upcast_ref()));
 
     row.entry.emit_by_name::<()>("activate", &[]);
@@ -5806,6 +5814,35 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
         rows[0].root.last_child().as_ref(),
         Some(rows[0].trash.upcast_ref::<gtk::Widget>())
     );
+    // Delete on a focused recent row hides it via its overlay button.
+    let open_nav = named_key_controller(window.open_popover.upcast_ref(), "based-open-popover-nav");
+    assert!(open_nav.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Down,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    assert!(rows[0].open.is_focus());
+    assert!(open_nav.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Right,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    assert!(rows[0].trash.is_focus());
+    assert!(open_nav.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Left,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    assert!(rows[0].open.is_focus());
     window.open_popover.popdown();
     assert_eq!(
         window.open_button.tooltip_text().as_deref(),
@@ -6544,6 +6581,38 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         Some("view-conceal-symbolic")
     );
     assert!(recent_hide.has_css_class("circular"));
+
+    // Keyboard navigation works in the Ctrl+B recent-folders dialog: Down moves
+    // from the path entry to the first recent folder, Right to its hide button,
+    // and Up wraps back to the path entry.
+    let dialog_nav = widgets(&dialog_root)
+        .into_iter()
+        .find_map(|w| {
+            let ctrls = w.observe_controllers();
+            (0..ctrls.n_items())
+                .filter_map(|i| ctrls.item(i))
+                .filter_map(|o| o.downcast::<gtk::EventControllerKey>().ok())
+                .find(|c| c.name().as_deref() == Some("based-recent-folders-dialog-nav"))
+        })
+        .expect("recent-folders dialog nav controller");
+    let press_dialog_nav = |key: gtk::gdk::Key| {
+        dialog_nav.emit_by_name::<bool>(
+            "key-pressed",
+            &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
+        )
+    };
+    let dialog_entry = widgets(&dialog_root)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Entry>().ok())
+        .expect("recent-folders dialog path entry");
+    wait_for(|| crate::ui::widget_is_focused(dialog_entry.upcast_ref()));
+    assert!(press_dialog_nav(gtk::gdk::Key::Down));
+    assert!(recent_btn.is_focus());
+    assert!(press_dialog_nav(gtk::gdk::Key::Right));
+    assert!(recent_hide.is_focus());
+    assert!(press_dialog_nav(gtk::gdk::Key::Left));
+    assert!(recent_btn.is_focus());
+
     recent_btn.emit_clicked();
     assert!(recent_window.explorer.root.is_visible());
     assert_eq!(

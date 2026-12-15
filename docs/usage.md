@@ -80,7 +80,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   clickable horizontal path breadcrumbs,
   clickable child subdirectories (right-clicking any breadcrumb segment, child
   subdirectory, or recent folder copies its full path), a path entry with **Browse…** (`Shift+Ctrl+O`),
-  and up to ten recent folders with per-entry remove buttons). Right-clicking
+  and up to ten recent folders with per-entry remove buttons). Both this popover
+  and the **Open Folder** (`Ctrl+B`) dialog support keyboard navigation with
+  **Up**/**Down** (wrapping across sections and rows), **Left**/**Right** (stepping
+  within rows such as breadcrumbs, subdirectories, `entry ↔ Browse…`, and
+  `recent folder ↔ hide button`), **Home**/**End** outside the path entry, and
+  **Delete** on a focused recent folder row to hide it. Right-clicking
   the current-folder button opens a context menu with **Copy folder name**,
   **Copy full path**, and **Open in Terminal** for that folder. Closing this
   menu returns keyboard focus to the previously focused work area.
@@ -231,8 +236,10 @@ notes for details and workarounds.
   opens the chooser at that location. A missing or unreadable path
   flashes the field red for a second and keeps the menu open so you can try
   again; content errors (invalid UTF-8, NUL byte, too large) show a dialog.
-  With the path field empty, Right moves focus to **Browse…**; Left returns
-  to the field. The
+  **Up**/**Down** wrap across the path row, recent files, and scratchpad
+  swatches; **Left**/**Right** step within a row (leaving the path field at its
+  start/end edges), **Home**/**End** jump to the first/last row outside the path
+  field, and **Delete** hides a focused recent entry. The
   button's **Open File (Ctrl+O)** tooltip is hidden while this menu is showing.
   Each recent entry shows the file name in bold on
   the first line and its directory path in smaller, dimmed text below, ending

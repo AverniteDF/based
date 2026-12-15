@@ -851,6 +851,126 @@ pub(crate) fn focus_popover_menu_item(item: &impl gtk::prelude::IsA<gtk::Widget>
     }
 }
 
+/// Return whether `widget` (or a `gtk::Entry`'s inner text delegate) currently
+/// holds keyboard focus.
+pub(crate) fn widget_is_focused(widget: &gtk::Widget) -> bool {
+    use gtk::prelude::*;
+
+    if widget.is_focus() {
+        return true;
+    }
+    widget
+        .downcast_ref::<gtk::Entry>()
+        .and_then(|e| e.delegate())
+        .is_some_and(|d| d.is_focus())
+}
+
+/// Handle unmodified `Up`/`Down`/`Left`/`Right`/`Home`/`End` navigation across
+/// a 2D list of focusable rows in a popover or dialog.
+///
+/// - `Up`/`Down` step between rows (wrapping top/bottom), landing on the first
+///   item of the target row.
+/// - `Left`/`Right` step horizontally within a row, wrapping into the
+///   previous/next row at the edges.
+/// - `Home`/`End` jump to the first/last row (skipped inside a `gtk::Entry`).
+/// - Inside a `gtk::Entry`, `Left` leaves only at caret position 0 with no
+///   selection, and `Right` leaves only at the end of text with no selection.
+pub(crate) fn handle_row_grid_navigation(
+    rows: &[Vec<gtk::Widget>],
+    key: gtk::gdk::Key,
+    modifiers: gtk::gdk::ModifierType,
+) -> gtk::glib::Propagation {
+    use gtk::prelude::*;
+
+    if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) || rows.is_empty() {
+        return gtk::glib::Propagation::Proceed;
+    }
+
+    enum Nav {
+        Up,
+        Down,
+        Left,
+        Right,
+        Home,
+        End,
+    }
+    let nav = match key {
+        gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => Nav::Up,
+        gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => Nav::Down,
+        gtk::gdk::Key::Left | gtk::gdk::Key::KP_Left => Nav::Left,
+        gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => Nav::Right,
+        gtk::gdk::Key::Home | gtk::gdk::Key::KP_Home => Nav::Home,
+        gtk::gdk::Key::End | gtk::gdk::Key::KP_End => Nav::End,
+        _ => return gtk::glib::Propagation::Proceed,
+    };
+
+    let current = rows
+        .iter()
+        .enumerate()
+        .find_map(|(r, row)| row.iter().position(widget_is_focused).map(|c| (r, c)));
+
+    if let Some((r, c)) = current
+        && let Some(entry) = rows[r][c].downcast_ref::<gtk::Entry>()
+    {
+        match nav {
+            Nav::Home | Nav::End => return gtk::glib::Propagation::Proceed,
+            Nav::Left => {
+                if entry.selection_bounds().is_some() || entry.position() > 0 {
+                    return gtk::glib::Propagation::Proceed;
+                }
+            }
+            Nav::Right => {
+                let len = entry.text().chars().count() as i32;
+                if entry.selection_bounds().is_some() || entry.position() < len {
+                    return gtk::glib::Propagation::Proceed;
+                }
+            }
+            Nav::Up | Nav::Down => {}
+        }
+    }
+
+    let (target, enter_from_right) = match nav {
+        Nav::Home => (&rows[0][0], false),
+        Nav::End => (&rows[rows.len() - 1][0], true),
+        Nav::Up => {
+            let prev = match current {
+                Some((0, _)) | None => rows.len() - 1,
+                Some((r, _)) => r - 1,
+            };
+            (&rows[prev][0], true)
+        }
+        Nav::Down => {
+            let next = match current {
+                Some((r, _)) => (r + 1) % rows.len(),
+                None => 0,
+            };
+            (&rows[next][0], false)
+        }
+        Nav::Left => match current {
+            Some((r, c)) if c > 0 => (&rows[r][c - 1], true),
+            Some((0, _)) | None => {
+                let last = &rows[rows.len() - 1];
+                (&last[last.len() - 1], true)
+            }
+            Some((r, _)) => {
+                let prev = &rows[r - 1];
+                (&prev[prev.len() - 1], true)
+            }
+        },
+        Nav::Right => match current {
+            Some((r, c)) if c + 1 < rows[r].len() => (&rows[r][c + 1], false),
+            Some((r, _)) => (&rows[(r + 1) % rows.len()][0], false),
+            None => (&rows[0][0], false),
+        },
+    };
+
+    focus_popover_menu_item(target);
+    if let Some(entry) = target.downcast_ref::<gtk::Entry>() {
+        entry.set_position(if enter_from_right { -1 } else { 0 });
+    }
+    gtk::glib::Propagation::Stop
+}
+
 fn find_popover_stack(widget: &gtk::Widget) -> Option<gtk::Stack> {
     use gtk::prelude::*;
 
