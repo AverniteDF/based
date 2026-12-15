@@ -18,8 +18,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     UTF-8/NUL sanitization, smart tail-following auto-scroll, 16 MiB
     head-trimming, dimmed trailing `--- Exited (N) ---` / `--- Stopped ---`
     status line, inline **Clear** / **Rerun** / **Stop** status-bar controls,
-    tab reuse for named presets, status-bar stop support, **Save As** with
-    optional `output_ext`, and **Markdown Preview** once finished).
+    tab reuse for named presets, status-bar stop support, **Save As** disabled
+    while running and pre-filled with a start-time timestamped filename
+    (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) that turns the tab into an editable file
+    on disk, and **Markdown Preview** once finished).
   - `output = stdout` streams `stdout` live into a strictly read-only process
     output tab (omitting `--- Exited (0) ---` so the tab stays pure `stdout`)
     while buffering `stderr` live and surfacing it via a **Show Output** toast

@@ -107,6 +107,7 @@ const TAG_PROCESS_STATUS: &str = "based-process-status";
 /// Live or finished streaming script attached to a strictly read-only output tab.
 pub(super) struct ProcessTabState {
     pub(super) launch: StreamingScriptLaunch,
+    pub(super) started_at: String,
     pub(super) is_stderr_view: bool,
     pub(super) running: bool,
     pub(super) cancel: Option<CancelHandle>,
@@ -514,6 +515,17 @@ impl DocumentTab {
             .borrow()
             .as_ref()
             .is_some_and(|proc| proc.is_stderr_view)
+    }
+
+    pub(super) fn process_save_filename(&self) -> Option<String> {
+        let ext = self.process_save_ext();
+        let proc = self.process.borrow();
+        let proc = proc.as_ref()?;
+        Some(crate::core::scripts::format_output_filename(
+            &proc.launch.script_path,
+            &ext,
+            &proc.started_at,
+        ))
     }
 
     pub(super) fn process_save_ext(&self) -> String {

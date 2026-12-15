@@ -1552,7 +1552,11 @@ Only run scripts you trust.
   group (escalating to `SIGKILL` after 500 ms). A background process cannot
   keep the run waiting indefinitely just by holding an output pipe open.
   Closing a running tab or quitting while a script is running asks before
-  stopping its process group.
+  stopping its process group. **Save As** (`Ctrl+Shift+S` and the header
+  button) is disabled while a script is running; once finished or stopped, it
+  pre-fills a start-time timestamped filename (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`)
+  and, when saved, detaches the tab from the script into an ordinary editable
+  file on disk.
 - Scripts declaring `output = mixed` (the default) stream merged `stdout` and
   `stderr` continuously into a strictly read-only process output tab — with
   bold `stderr`, ANSI stripping, UTF-8/NUL sanitization, smart tail-following

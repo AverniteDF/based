@@ -356,7 +356,11 @@ They are not an isolation boundary for untrusted scripts.
   Clicking **Stop** (or stopping from the status-bar launcher) sends `SIGTERM`
   to the script process group and escalates to `SIGKILL` after 500 ms. A
   background process that holds an output pipe open does not delay completion
-  indefinitely; keep output-producing jobs in the foreground.
+  indefinitely; keep output-producing jobs in the foreground. **Save As** is
+  disabled while a script is running; once finished or stopped, it pre-fills
+  `<stem>-YYYY-MM-DD-HHMMSS.<ext>` (using the script's start time and
+  `output_ext` if declared) and turns the tab into an ordinary editable file on
+  disk.
 - **`output = mixed` (default — merged live output tab):** streams `stdout` and
   `stderr` continuously into a strictly read-only process tab (with bold
   `stderr`, ANSI stripping, UTF-8/NUL sanitization, smart tail-following

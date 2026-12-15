@@ -601,6 +601,30 @@ pub fn default_script_name(path: &Path) -> String {
         .unwrap_or_else(|| "script".to_string())
 }
 
+/// Format a timestamped filename (`<stem>-<timestamp>.<ext>`) for Save As on a
+/// process output tab.
+pub fn format_output_filename(script_path: &Path, output_ext: &str, timestamp: &str) -> String {
+    let raw_stem = default_script_name(script_path);
+    let stem: String = raw_stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let stem = stem.trim_matches('-');
+    let stem = if stem.is_empty() { "script" } else { stem };
+    let ext = output_ext.trim_start_matches('.');
+    if ext.is_empty() {
+        format!("{stem}-{timestamp}")
+    } else {
+        format!("{stem}-{timestamp}.{ext}")
+    }
+}
+
 /// Whether stderr has any non-whitespace content.
 pub fn has_stderr_content(stderr: &str) -> bool {
     stderr.lines().any(|line| !line.trim().is_empty())

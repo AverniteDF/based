@@ -11197,10 +11197,20 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     });
     assert_eq!(window.tab_view.n_pages(), 1);
     let stdout_tab = window.active_tab();
+    assert_eq!(window.diff_button.label().as_deref(), Some(SAVE_AS_LABEL));
+    assert!(!window.diff_button.is_sensitive());
     wait_for(|| !stdout_tab.is_process_running());
+    assert!(window.diff_button.is_sensitive());
     assert!(stdout_tab.flags.locked_read_only.get());
     assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
     assert_eq!(stdout_tab.process_save_ext(), "md");
+    let suggested_name = stdout_tab
+        .process_save_filename()
+        .expect("timestamped save filename");
+    assert!(
+        suggested_name.starts_with("stdout-with-warn-") && suggested_name.ends_with(".md"),
+        "unexpected suggested save filename: {suggested_name}"
+    );
     assert!(window.has_pending_stderr());
     assert_eq!(
         window
@@ -11245,6 +11255,22 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     window.tab_view.close_page(stderr_tab.page());
     assert_eq!(window.tab_view.n_pages(), 1);
     assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
+
+    // Save As on a finished process tab writes the file, detaches from the
+    // script, unlocks editing, and turns the header button into Create Baseline.
+    let saved = dir.join("script-saved.md");
+    window.save_as_path(&saved, None);
+    assert!(!stdout_tab.is_process_tab());
+    assert!(!stdout_tab.flags.locked_read_only.get());
+    assert!(!stdout_tab.flags.read_only.get());
+    assert!(!stdout_tab.flags.dirty.get());
+    assert!(stdout_tab.editor_view.is_editable());
+    assert_eq!(window.window.title().as_deref(), Some("script-saved.md"));
+    assert_eq!(window.diff_button.label().as_deref(), Some(CREATE_LABEL));
+    assert_eq!(
+        std::fs::read_to_string(&saved).unwrap(),
+        "hello world\nline2\n"
+    );
 
     // Clean `output = stdout` script with no stderr opens a new tab (since the
     // first is occupied) and leaves no pending stderr.

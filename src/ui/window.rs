@@ -1759,12 +1759,9 @@ impl AppWindow {
         let diff_active = tab.diff_active();
         let is_scratchpad = tab.scratchpad.get().is_some();
         let suggested = !is_scratchpad && save_as_suggested(has_path);
-        self.diff_button.set_sensitive(review_enabled(
-            has_path,
-            has_baseline,
-            differs,
-            diff_active,
-        ));
+        let sensitive = !tab.is_process_running()
+            && review_enabled(has_path, has_baseline, differs, diff_active);
+        self.diff_button.set_sensitive(sensitive);
 
         if suggested {
             self.diff_button.remove_css_class("flat");

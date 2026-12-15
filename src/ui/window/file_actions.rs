@@ -41,11 +41,12 @@ impl AppWindow {
             .as_ref()
             .is_some_and(|tab| tab.scratchpad.get().is_some());
         let is_process = tab.as_ref().is_some_and(|tab| tab.is_process_tab());
+        let process_running = tab.as_ref().is_some_and(|tab| tab.is_process_running());
         let has_path = tab
             .as_ref()
             .is_some_and(|tab| tab.doc.borrow().path().is_some());
         self.set_action_enabled("save", !is_process);
-        self.set_action_enabled("save-as", enabled);
+        self.set_action_enabled("save-as", enabled && !process_running);
         self.set_action_enabled("rename", enabled && !is_scratchpad && !is_process);
         self.set_action_enabled(
             "reload",
@@ -521,12 +522,11 @@ impl AppWindow {
         tab: &Rc<DocumentTab>,
         then: Option<PendingAction>,
     ) {
-        if tab.diff_active() {
+        if tab.diff_active() || tab.is_process_running() {
             return;
         }
 
         let scratchpad = tab.scratchpad.get();
-        let is_process = tab.is_process_tab();
         let initial_name = tab
             .doc
             .borrow()
@@ -535,16 +535,7 @@ impl AppWindow {
             .and_then(|name| name.to_str())
             .map(ToOwned::to_owned)
             .or_else(|| scratchpad.map(|pad| format!("{}.txt", pad.name())))
-            .or_else(|| {
-                is_process.then(|| {
-                    let safe: String = tab
-                        .display_name()
-                        .chars()
-                        .map(|c| if c == '/' || c.is_control() { '-' } else { c })
-                        .collect();
-                    format!("{safe}.{}", tab.process_save_ext())
-                })
-            })
+            .or_else(|| tab.process_save_filename())
             .or_else(|| tab.untitled_name.borrow().clone())
             .unwrap_or_else(|| "untitled.md".to_string());
 
@@ -554,7 +545,7 @@ impl AppWindow {
             .path()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .or_else(|| self.explorer.root_folder());
-        let title = if scratchpad.is_some() || is_process {
+        let title = if scratchpad.is_some() {
             SAVE_COPY_LABEL
         } else {
             "Save As"
@@ -593,7 +584,7 @@ impl AppWindow {
         destination: &fsutil::SaveTarget,
         then: Option<PendingAction>,
     ) {
-        if tab.diff_active() {
+        if tab.diff_active() || tab.is_process_running() {
             return;
         }
 
@@ -622,7 +613,7 @@ impl AppWindow {
             return;
         }
 
-        if tab.scratchpad.get().is_some() || tab.is_process_tab() {
+        if tab.scratchpad.get().is_some() {
             match Document::new().save_to(destination, tab.current_text()) {
                 Ok(()) => {
                     self.refresh_explorer_if_affected(None, Some(canonical));
@@ -639,16 +630,36 @@ impl AppWindow {
             self.save_then_for(tab, then);
             return;
         }
+        let was_process = tab.is_process_tab();
         match self.persist_for(tab, Some(destination)) {
             Ok(()) => {
                 *tab.untitled_name.borrow_mut() = None;
-                // Saving a strictly read-only reference tab to a file makes
-                // it an ordinary document: drop the lock so the saved copy
-                // can be edited, instead of staying locked forever.
-                if tab.flags.locked_read_only.get() {
+                // Saving a strictly read-only reference or process output tab
+                // to a file turns it into an ordinary editable document.
+                if was_process {
+                    tab.clear_process_state();
+                    let (start, end) = tab.editor_buffer.bounds();
+                    tab.editor_buffer.remove_all_tags(&start, &end);
+                    let text = tab.current_text();
+                    tab.doc
+                        .borrow_mut()
+                        .set_line_ending(crate::core::textstats::detect_line_ending(&text));
+                    self.clear_edit_for(tab);
+                    self.refresh_pinned_scripts();
+                }
+                if was_process || tab.flags.locked_read_only.get() {
                     tab.flags.locked_read_only.set(false);
                     self.set_read_only_for(tab, false);
                     tab.sync_mode_menu();
+                    tab.update_tab_page();
+                    self.update_title_for(tab);
+                    self.update_status_for(tab);
+                    if self.is_active_tab(tab) {
+                        self.update_diff_button();
+                        self.sync_editing_actions_for(tab);
+                        self.sync_markdown_action();
+                        self.update_search_actions();
+                    }
                 }
                 self.refresh_explorer_if_affected(
                     previous.as_deref(),

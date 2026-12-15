@@ -26,6 +26,7 @@ use super::tab::{DocumentTab, ProcessTabState, ProcessTextStyle, TabSortKey};
 pub(super) struct BackgroundRunShared {
     id: u64,
     launch: StreamingScriptLaunch,
+    started_at: String,
     /// True when this stderr tracker is the sidecar of an `output = stdout`
     /// tab (whose own tab owns Stop/Rerun, so the promoted stderr tab hides
     /// Stop/Rerun and does not own the child process).
@@ -76,6 +77,7 @@ impl BackgroundRunShared {
                     output: OutputMode::Stderr,
                 },
             },
+            started_at: "2026-01-01-120000".to_string(),
             is_separate_stderr: false,
             stderr_buf: "err\n".to_string(),
             promoted_tab: None,
@@ -113,6 +115,7 @@ impl BackgroundScriptRun {
                         output: OutputMode::Stderr,
                     },
                 },
+                started_at: "2026-01-01-120000".to_string(),
                 is_separate_stderr: false,
                 stderr_buf: String::new(),
                 promoted_tab: None,
@@ -512,9 +515,11 @@ impl AppWindow {
         let run_id = self.next_bg_script_id.get();
         self.next_bg_script_id.set(run_id.wrapping_add(1));
 
+        let started_at = current_start_timestamp();
         let shared = Rc::new(RefCell::new(BackgroundRunShared {
             id: run_id,
             launch,
+            started_at,
             is_separate_stderr: false,
             stderr_buf: String::new(),
             promoted_tab: None,
@@ -720,6 +725,7 @@ impl AppWindow {
         let (
             run_id,
             launch,
+            started_at,
             is_separate_stderr,
             buffered_stderr,
             finished_status,
@@ -730,6 +736,7 @@ impl AppWindow {
             (
                 s.id,
                 s.launch.clone(),
+                s.started_at.clone(),
                 s.is_separate_stderr,
                 std::mem::take(&mut s.stderr_buf),
                 s.finished_status.clone(),
@@ -788,6 +795,7 @@ impl AppWindow {
         let show_stop = running && !is_separate_stderr;
         *tab.process.borrow_mut() = Some(ProcessTabState {
             launch,
+            started_at,
             is_stderr_view: true,
             running: running && !is_separate_stderr,
             cancel,
@@ -804,6 +812,7 @@ impl AppWindow {
     fn start_process_in_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>, launch: StreamingScriptLaunch) {
         self.prepare_tab_for_process(tab);
 
+        let started_at = current_start_timestamp();
         let separate_stderr = launch.context.output == OutputMode::Stdout;
         let display_name = launch.display_name.clone();
         let stderr_shared = separate_stderr.then(|| {
@@ -812,6 +821,7 @@ impl AppWindow {
             Rc::new(RefCell::new(BackgroundRunShared {
                 id: run_id,
                 launch: launch.clone(),
+                started_at: started_at.clone(),
                 is_separate_stderr: true,
                 stderr_buf: String::new(),
                 promoted_tab: None,
@@ -858,6 +868,7 @@ impl AppWindow {
             }
             *tab.process.borrow_mut() = Some(ProcessTabState {
                 launch,
+                started_at,
                 is_stderr_view: false,
                 running: false,
                 cancel: None,
@@ -1041,6 +1052,7 @@ impl AppWindow {
 
         *tab.process.borrow_mut() = Some(ProcessTabState {
             launch,
+            started_at,
             is_stderr_view: false,
             running: true,
             cancel: Some(cancel),
@@ -1063,6 +1075,14 @@ impl AppWindow {
             self.update_search_actions();
         }
     }
+}
+
+fn current_start_timestamp() -> String {
+    glib::DateTime::now_local()
+        .ok()
+        .and_then(|dt| dt.format("%Y-%m-%d-%H%M%S").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "output".to_string())
 }
 
 /// Append a dimmed `--- <status> ---` line at the end of a process output tab.
