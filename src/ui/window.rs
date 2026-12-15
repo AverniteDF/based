@@ -1066,6 +1066,19 @@ impl AppWindow {
                 this.open_folder_dialog();
             }
         });
+        add_action(&this.window, this, "recent-folders-dialog", |this| {
+            this.clear_alt_held_ui();
+            if this.window.visible_dialog().is_some() {
+                return;
+            }
+            if this.open_popover.is_visible() {
+                this.open_popover.popdown();
+            }
+            if this.explorer.folder_popover.is_visible() {
+                this.explorer.folder_popover.popdown();
+            }
+            this.open_recent_folders_dialog();
+        });
         add_action(&this.window, this, "close-explorer", |this| {
             this.set_explorer_visible(false);
         });
@@ -1120,6 +1133,7 @@ impl AppWindow {
             .try_active_tab()
             .and_then(|t| t.canonical_path())
             .and_then(|p| p.parent().map(Path::to_path_buf))
+            .or_else(|| self.explorer.root_folder())
             .unwrap_or_else(glib::home_dir);
         let weak = Rc::downgrade(self);
         let dialog = self
@@ -1132,7 +1146,7 @@ impl AppWindow {
         let weak = Rc::downgrade(self);
         dialog.connect_closed(move |_| {
             if let Some(this) = weak.upgrade()
-                && !this.explorer.root.is_visible()
+                && this.window.visible_dialog().is_none()
             {
                 this.restore_content_focus();
             }

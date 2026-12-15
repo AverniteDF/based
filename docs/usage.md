@@ -67,7 +67,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   transition flicker. **Ctrl+Q** or
   closing the window steps sequentially through each dirty tab or tab with
   uncommitted accepted review changes.
-- **Folder Sidebar (`Ctrl+B` / `Alt+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
+- **Folder Sidebar (`Ctrl+B` / `Alt+B` / `Ctrl+Alt+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
   **Main Menu → Folder Sidebar** before a folder has been chosen opens an **Open
   Folder** dialog with a path entry, **Browse…**, and remembered recent folders
@@ -76,7 +76,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   folder is set, it toggles the sidebar open and closed directly. Pressing
   **Alt+B** toggles the Folder popover (revealing the sidebar first if a folder
   is already set, or falling back to **Ctrl+B**'s dialog/chooser when no folder
-  is set yet). The sidebar
+  is set yet). Pressing **Ctrl+Alt+B** opens the **Open Folder** dialog
+  directly at any time (filtering out the currently open root folder from its
+  recent list). The sidebar
   has a top bar aligned with the tab bar containing a full-width current folder
   button showing the folder name with a trailing `/` (with a tooltip showing the
   full folder name only when ellipsized; clicking it opens a popover with

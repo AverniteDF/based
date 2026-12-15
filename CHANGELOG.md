@@ -36,9 +36,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     with a monospace command box, optional working directory, and **Mixed** /
     **Stdout** / **Stderr** output selection.
 - Added **`Alt+O`** to toggle the **Open File** popover (updating the header
-  button tooltip to `Open File (Alt+O)`) and **`Alt+B`** to toggle the File
+  button tooltip to `Open File (Alt+O)`), **`Alt+B`** to toggle the File
   Explorer's **Folder** popover (revealing the sidebar first when a folder is
-  already set, or opening the **Open Folder** dialog/chooser when none is set).
+  already set, or opening the **Open Folder** dialog/chooser when none is set),
+  and **`Ctrl+Alt+B`** to open the **Open Folder** dialog directly at any time
+  (filtering out the currently open root folder from its recent list).
 
 ### Changed
 

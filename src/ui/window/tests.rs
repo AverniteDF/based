@@ -149,6 +149,11 @@ fn gtk_window_smoke() {
         ["<Alt>b"]
     );
     assert_eq!(
+        app.accels_for_action("win.recent-folders-dialog")
+            .as_slice(),
+        ["<Control><Alt>b"]
+    );
+    assert_eq!(
         app.accels_for_action("win.word-wrap").as_slice(),
         ["<Alt>z", "<Alt>w"]
     );
@@ -6645,6 +6650,22 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     wait_for(|| recent_window.explorer.folder_popover.is_visible());
     folder_menu_action.activate(None);
     assert!(!recent_window.explorer.folder_popover.is_visible());
+
+    // Ctrl+Alt+B (`win.recent-folders-dialog`) force-opens the Open Folder
+    // dialog even when a folder is already set, filtering out the current root.
+    let recent_dialog_action = recent_window
+        .window
+        .lookup_action("recent-folders-dialog")
+        .unwrap();
+    recent_dialog_action.activate(None);
+    let forced_dialog = recent_window
+        .window
+        .visible_dialog()
+        .expect("Ctrl+Alt+B opens recent folders dialog");
+    let forced_root = forced_dialog.child().unwrap();
+    assert!(find_widget_with_class(&forced_root, "explorer-recent-folder-button").is_none());
+    forced_dialog.close();
+    wait_for(|| recent_window.window.visible_dialog().is_none());
 
     recent_window.window.destroy();
 }

@@ -4793,7 +4793,14 @@ fn populate_recent_folders_dialog_list(
         container.remove(&child);
     }
     recent_rows.borrow_mut().clear();
-    let recent_dirs = panel.recent_folders.borrow().pruned_directories();
+    let current_root = panel.root_folder();
+    let recent_dirs: Vec<PathBuf> = panel
+        .recent_folders
+        .borrow()
+        .pruned_directories()
+        .into_iter()
+        .filter(|dir| current_root.as_ref() != Some(dir))
+        .collect();
     if recent_dirs.is_empty() {
         if focus_recent.is_some() {
             let entry = path_entry.clone();

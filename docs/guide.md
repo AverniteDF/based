@@ -144,6 +144,7 @@ runner.
 | `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
+| `Ctrl+Alt+B` | Open Folder dialog (path entry, Browse…, and recent folders) |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |
 | `Alt+R` | Toggle Read Only |

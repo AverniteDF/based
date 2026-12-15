@@ -897,6 +897,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.open-folder", &["<Ctrl><Shift>o"]);
     app.set_accels_for_action("win.toggle-explorer", &["<Ctrl>b"]);
     app.set_accels_for_action("win.folder-menu", &["<Alt>b"]);
+    app.set_accels_for_action("win.recent-folders-dialog", &["<Ctrl><Alt>b"]);
     app.set_accels_for_action("win.save", &["<Ctrl>s"]);
     app.set_accels_for_action("win.save-as", &["<Ctrl><Shift>s"]);
     app.set_accels_for_action("win.rename", &["F2"]);
