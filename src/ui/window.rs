@@ -302,7 +302,7 @@ impl AppWindow {
         header.pack_start(&new_button);
 
         let open_button = gtk::Button::from_icon_name("document-open-symbolic");
-        open_button.set_tooltip_text(Some("Open File (Ctrl+O)"));
+        open_button.set_tooltip_text(Some("Open File (Alt+O)"));
         open_button.add_css_class("flat");
         let open_popover = gtk::PopoverMenu::from_model(None::<&gio::Menu>);
         open_popover.set_parent(&open_button);
@@ -1048,6 +1048,24 @@ impl AppWindow {
         add_action(&this.window, this, "open-folder", |this| {
             this.open_folder_dialog();
         });
+        add_action(&this.window, this, "folder-menu", |this| {
+            this.clear_alt_held_ui();
+            if this.explorer.has_folder() {
+                if this.explorer.root.is_visible() {
+                    this.explorer.toggle_folder_popover();
+                } else {
+                    this.set_explorer_visible(true);
+                    let explorer = Rc::clone(&this.explorer);
+                    glib::idle_add_local_once(move || {
+                        explorer.toggle_folder_popover();
+                    });
+                }
+            } else if !this.explorer.existing_recent_folders().is_empty() {
+                this.open_recent_folders_dialog();
+            } else {
+                this.open_folder_dialog();
+            }
+        });
         add_action(&this.window, this, "close-explorer", |this| {
             this.set_explorer_visible(false);
         });
@@ -1257,23 +1275,31 @@ impl AppWindow {
             this.open_popover.add_controller(nav_keys);
         }
 
+        add_action(&this.window, this, "open-menu", |this| {
+            this.toggle_open_popover();
+        });
+
         let weak = Rc::downgrade(this);
         this.open_button.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if this.open_popover.is_visible() {
-                this.open_popover.popdown();
-                return;
+            if let Some(this) = weak.upgrade() {
+                this.toggle_open_popover();
             }
-            let entries = this.recent.pruned_entries();
-            this.fill_open_menu(&entries);
-            if let Some(row) = this.open_location_row.borrow().as_ref() {
-                row.entry.set_text("");
-                row.clear_error();
-            }
-            this.open_popover.popup();
         });
+    }
+
+    fn toggle_open_popover(self: &Rc<Self>) {
+        self.clear_alt_held_ui();
+        if self.open_popover.is_visible() {
+            self.open_popover.popdown();
+            return;
+        }
+        let entries = self.recent.pruned_entries();
+        self.fill_open_menu(&entries);
+        if let Some(row) = self.open_location_row.borrow().as_ref() {
+            row.entry.set_text("");
+            row.clear_error();
+        }
+        self.open_popover.popup();
     }
 
     /// Right-clicking the document title opens the copy menu for saved files.

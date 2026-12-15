@@ -141,6 +141,14 @@ fn gtk_window_smoke() {
     app.register(None::<&gio::Cancellable>).unwrap();
 
     assert_eq!(
+        app.accels_for_action("win.open-menu").as_slice(),
+        ["<Alt>o"]
+    );
+    assert_eq!(
+        app.accels_for_action("win.folder-menu").as_slice(),
+        ["<Alt>b"]
+    );
+    assert_eq!(
         app.accels_for_action("win.word-wrap").as_slice(),
         ["<Alt>z", "<Alt>w"]
     );
@@ -5741,7 +5749,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
     // button's shortcut tooltip is suppressed while the menu is showing.
     assert_eq!(
         window.open_button.tooltip_text().as_deref(),
-        Some("Open File (Ctrl+O)")
+        Some("Open File (Alt+O)")
     );
     window.open_button.emit_clicked();
     assert!(window.open_popover.is_visible());
@@ -5846,7 +5854,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
     window.open_popover.popdown();
     assert_eq!(
         window.open_button.tooltip_text().as_deref(),
-        Some("Open File (Ctrl+O)")
+        Some("Open File (Alt+O)")
     );
 
     // Reopening the menu replaces the custom rows instead of reusing stale
@@ -5859,13 +5867,20 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
     window.open_popover.popdown();
     assert_eq!(
         window.open_button.tooltip_text().as_deref(),
-        Some("Open File (Ctrl+O)")
+        Some("Open File (Alt+O)")
     );
 
     // Clicking a two-line recent row goes through the normal open flow and
     // moves the path to the front of the list.
     let first_row = rows[1].open.clone();
     first_row.emit_clicked();
+
+    // Alt+O (`win.open-menu`) toggles the Open File popover open and closed.
+    let open_menu_action = window.window.lookup_action("open-menu").unwrap();
+    open_menu_action.activate(None);
+    assert!(window.open_popover.is_visible());
+    open_menu_action.activate(None);
+    assert!(!window.open_popover.is_visible());
     assert_eq!(
         window.active_tab().doc.borrow().path(),
         Some(first.as_path())
@@ -6619,6 +6634,17 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         recent_window.explorer.folder_button_text(),
         "explorer-root/"
     );
+
+    // Alt+B (`win.folder-menu`) reveals the hidden sidebar and toggles the
+    // Folder popover when a folder is already set.
+    recent_window.set_explorer_visible(false);
+    assert!(!recent_window.explorer.root.is_visible());
+    let folder_menu_action = recent_window.window.lookup_action("folder-menu").unwrap();
+    folder_menu_action.activate(None);
+    assert!(recent_window.explorer.root.is_visible());
+    wait_for(|| recent_window.explorer.folder_popover.is_visible());
+    folder_menu_action.activate(None);
+    assert!(!recent_window.explorer.folder_popover.is_visible());
 
     recent_window.window.destroy();
 }

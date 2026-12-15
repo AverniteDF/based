@@ -58,7 +58,7 @@ impl AppWindow {
 
     /// The Open button keeps its shortcut tooltip while its menu is not showing.
     pub(super) fn update_open_tooltip(&self) {
-        let tooltip = (!self.open_popover.is_visible()).then_some("Open File (Ctrl+O)");
+        let tooltip = (!self.open_popover.is_visible()).then_some("Open File (Alt+O)");
         self.open_button.set_tooltip_text(tooltip);
     }
 

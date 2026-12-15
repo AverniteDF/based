@@ -124,6 +124,7 @@ runner.
 | --- | --- |
 | `Ctrl+N` | New File |
 | `Ctrl+O` | Open File |
+| `Alt+O` | Toggle Open File menu |
 | `Ctrl+Shift+O` | Open Folder in Sidebar |
 | `Ctrl+S` | Save |
 | `Ctrl+Shift+S` | Save As (or Save a Copy for scratchpads) |
@@ -142,6 +143,7 @@ runner.
 | `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
 | `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
 | `Ctrl+B` | Toggle Folder Sidebar |
+| `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |
 | `Alt+R` | Toggle Read Only |

@@ -35,6 +35,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     and an updated bundled `shell-command.sh` (renamed from `run-command.sh`)
     with a monospace command box, optional working directory, and **Mixed** /
     **Stdout** / **Stderr** output selection.
+- Added **`Alt+O`** to toggle the **Open File** popover (updating the header
+  button tooltip to `Open File (Alt+O)`) and **`Alt+B`** to toggle the File
+  Explorer's **Folder** popover (revealing the sidebar first when a folder is
+  already set, or opening the **Open Folder** dialog/chooser when none is set).
 
 ### Changed
 

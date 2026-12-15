@@ -1535,6 +1535,14 @@ impl ExplorerPanel {
         }
     }
 
+    pub(crate) fn toggle_folder_popover(self: &Rc<Self>) {
+        if self.folder_popover.is_visible() {
+            self.folder_popover.popdown();
+        } else {
+            self.open_folder_popover();
+        }
+    }
+
     fn open_folder_popover(self: &Rc<Self>) {
         if let Some(entry) = self.rebuild_folder_popover() {
             self.folder_popover.popup();

@@ -67,13 +67,16 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   transition flicker. **Ctrl+Q** or
   closing the window steps sequentially through each dirty tab or tab with
   uncommitted accepted review changes.
-- **Folder Sidebar (`Ctrl+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
+- **Folder Sidebar (`Ctrl+B` / `Alt+B` / `Shift+Ctrl+O`):** A collapsible folder-scoped
   sidebar, hidden until a folder is opened. Pressing **Ctrl+B** or choosing
   **Main Menu → Folder Sidebar** before a folder has been chosen opens an **Open
   Folder** dialog with a path entry, **Browse…**, and remembered recent folders
    when any remembered folders still exist on disk, or opens the built-in folder
   chooser directly otherwise (cancelling leaves the sidebar closed); once a
-  folder is set, it toggles the sidebar open and closed directly. The sidebar
+  folder is set, it toggles the sidebar open and closed directly. Pressing
+  **Alt+B** toggles the Folder popover (revealing the sidebar first if a folder
+  is already set, or falling back to **Ctrl+B**'s dialog/chooser when no folder
+  is set yet). The sidebar
   has a top bar aligned with the tab bar containing a full-width current folder
   button showing the folder name with a trailing `/` (with a tooltip showing the
   full folder name only when ellipsized; clicking it opens a popover with
@@ -226,9 +229,9 @@ open in the foreground without keyboard focus on Baguette-based ChromeOS. This
 is a platform-wide issue; click the window to focus it. See the development
 notes for details and workarounds.
 
-- Open files with **Ctrl+O** or the header-bar **Open File** button. **Ctrl+O**
-  shows the chooser directly. The header-bar
-  button always opens a menu: its first row has a path field and a **Browse…**
+- Open files with **Ctrl+O**, **Alt+O**, or the header-bar **Open File** button. **Ctrl+O**
+  shows the chooser directly. **Alt+O** and the header-bar
+  button toggle a menu: its first row has a path field and a **Browse…**
   button, followed by up to ten recently opened file paths, newest first. Type
   an absolute path or `~/...`, or a path relative to the current document's
   folder (falling back to the open Folder Sidebar root, then home), and press
@@ -240,7 +243,7 @@ notes for details and workarounds.
   swatches; **Left**/**Right** step within a row (leaving the path field at its
   start/end edges), **Home**/**End** jump to the first/last row outside the path
   field, and **Delete** hides a focused recent entry. The
-  button's **Open File (Ctrl+O)** tooltip is hidden while this menu is showing.
+  button's **Open File (Alt+O)** tooltip is hidden while this menu is showing.
   Each recent entry shows the file name in bold on
   the first line and its directory path in smaller, dimmed text below, ending
   with a slash; if either line is ellipsized, hovering shows the full path as a
