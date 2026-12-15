@@ -105,17 +105,28 @@ fn document_button(
     duplicate: Option<usize>,
     home: &Path,
 ) -> gtk::Button {
-    let mut title = tab.page().title().to_string();
     let mut directory = None;
+    let mut duplicate_suffix = None;
     if let Some(number) = duplicate {
         if let Some(parent) = path.and_then(Path::parent) {
             directory = Some(display_directory(parent, home));
         } else {
-            title = format!("{title} ({number})");
+            duplicate_suffix = Some(format!(" ({number})"));
         }
     }
 
-    let title = tab_label(&title);
+    let title = tab_label("");
+    let binding = tab
+        .page()
+        .bind_property("title", &title, "label")
+        .sync_create();
+    if let Some(suffix) = duplicate_suffix {
+        binding
+            .transform_to(move |_, value: String| Some(format!("{value}{suffix}")))
+            .build();
+    } else {
+        binding.build();
+    }
     let button = gtk::Button::new();
     if let Some(directory) = directory {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 2);

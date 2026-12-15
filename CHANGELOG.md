@@ -62,6 +62,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The tab header context menu's overflow tab list now updates tab titles live
+  while open (for example, changing a process tab's `▶` icon to `⚙︎` when a
+  running script finishes).
 - Clicking a **Running…** row in the status-bar **Run Script** popover after
   the script has already finished while the popover remained open now closes
   the popover instead of starting a new run (and running rows stay visually

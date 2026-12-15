@@ -4143,6 +4143,22 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &BaselineSto
     assert!(alpha.activate());
     wait_for(|| !window.tab_popover.is_visible() && window.active_tab().id == alpha_right.id);
     assert!(z.flags.dirty.get());
+
+    // Tab title updates (such as a running process tab finishing) reflect
+    // immediately in an already-open tab header menu.
+    let section = show_switcher();
+    let z_button = buttons(&section.first_child().unwrap())
+        .into_iter()
+        .find(|button| target(button) == z.id)
+        .unwrap();
+    let z_label = z_button.child().and_downcast::<gtk::Label>().unwrap();
+    z.page().set_title("▶  live-job");
+    assert_eq!(z_label.text(), "▶  live-job");
+    z.page().set_title("\u{2699}\u{FE0E}  live-job");
+    assert_eq!(z_label.text(), "\u{2699}\u{FE0E}  live-job");
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+
     window.window.destroy();
 }
 
