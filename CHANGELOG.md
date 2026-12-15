@@ -85,6 +85,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The **Run Script** dialog's header **Install** button now appears when no
+  scripts are found and bundled scripts are missing (for example, on a fresh or
+  empty `~/.local/share/based` directory).
 - On startup, the tab bar now automatically scrolls after initial layout so the
   active tab header is visible when many tabs are restored or opened from the
   command line.

@@ -1158,6 +1158,23 @@ echo ok
         assert!(state.scripts.borrow().is_empty());
         assert!(state.selected_index.get().is_none());
     }
+    // Rebuilding an empty sidebar must still refresh the header Install button
+    // visibility so missing bundled scripts can be installed when 0 scripts exist.
+    {
+        let saved_scripts = std::mem::take(&mut *state.scripts.borrow_mut());
+        let expected_install_visible =
+            !scripts::missing_bundled_scripts(&scripts::scripts_directory()).is_empty();
+        state
+            .install_bundled_button
+            .set_visible(!expected_install_visible);
+        state.rebuild_sidebar(None);
+        assert_eq!(
+            state.install_bundled_button.is_visible(),
+            expected_install_visible
+        );
+        *state.scripts.borrow_mut() = saved_scripts;
+    }
+
     // A script with a metadata header error shows a warning icon + tooltip
     // instead of a `(header error)` parenthetical on its filename.
     let broken_script = scripts_dir.join("broken.sh");
@@ -1972,6 +1989,7 @@ impl DialogState {
             drop(scripts);
             self.rebuilding_sidebar.set(false);
             self.select_script(None);
+            self.update_install_bundled_visibility();
             return;
         }
 
