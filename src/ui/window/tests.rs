@@ -11450,33 +11450,16 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         "unexpected suggested save filename: {suggested_name}"
     );
     // `output = stdout` does not enqueue popover stderr rows; its stderr lives
-    // behind the tab's own Log toggle button (yellow due to the unflagged warning).
+    // behind the tab's own Log toggle button (yellow due to the unflagged warning),
+    // and no toast is shown because this tab is already active.
     assert!(!window.has_pending_stderr());
     let controls = stdout_tab.status.process_controls().unwrap();
     assert!(!controls.clear_button.get_visible());
     assert!(controls.log_button.get_visible());
     assert!(!controls.log_button.is_active());
     assert!(controls.log_button.has_css_class("based-scripts-warning"));
-    assert_eq!(
-        window
-            .last_toast
-            .borrow()
-            .as_ref()
-            .and_then(|toast| toast.title())
-            .map(|title| title.to_string())
-            .as_deref(),
-        Some("⚠️  “LLM Prompt Packer” wrote to stderr")
-    );
-    assert_eq!(
-        window
-            .last_toast
-            .borrow()
-            .as_ref()
-            .and_then(|toast| toast.button_label())
-            .map(|label| label.to_string())
-            .as_deref(),
-        Some("Show Log")
-    );
+    assert!(!controls.log_button.has_css_class("based-scripts-error"));
+    assert!(window.last_toast.borrow().is_none());
 
     // Toggling Log switches to the inline log view, strips `[log] ` prefixes,
     // appends `--- Exited (0) ---`, disables Save As and Markdown Preview, and
@@ -11590,6 +11573,100 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(!clean_controls.clear_button.get_visible());
     assert_eq!(clean_tab.current_text(), "col1\tcol2\n");
     assert_eq!(clean_tab.process_save_ext(), "txt");
+
+    // Non-zero exit on the active tab with empty stdout and stderr content
+    // turns Log red, suppresses the toast, and auto-opens Log view.
+    *window.last_toast.borrow_mut() = None;
+    let fail_script = dir.join("stdout-fail.sh");
+    std::fs::write(
+        &fail_script,
+        "#!/bin/sh\nprintf 'Error: boom\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fail_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: fail_script,
+        preset_name: None,
+        display_name: "Failing Tool".to_string(),
+        output_ext: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.to_path_buf()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stdout,
+        },
+    });
+    let fail_tab = window.active_tab();
+    wait_for(|| !fail_tab.is_process_running());
+    assert!(window.last_toast.borrow().is_none());
+    assert!(fail_tab.process_log_active());
+    let fail_controls = fail_tab.status.process_controls().unwrap();
+    assert!(fail_controls.log_button.get_visible());
+    assert!(
+        fail_controls
+            .log_button
+            .has_css_class("based-scripts-error")
+    );
+    assert!(
+        !fail_controls
+            .log_button
+            .has_css_class("based-scripts-warning")
+    );
+    assert!(
+        fail_tab
+            .process_log_text()
+            .contains("Error: boom\n--- Exited (1) ---")
+    );
+
+    // Background `output = stdout` tab writing unflagged stderr shows the
+    // warning toast with "Show Log".
+    *window.last_toast.borrow_mut() = None;
+    let bg_warn_script = dir.join("stdout-bg-warn.sh");
+    std::fs::write(
+        &bg_warn_script,
+        "#!/bin/sh\nsleep 0.15\nprintf 'bg warning\\n' >&2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bg_warn_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: bg_warn_script,
+        preset_name: None,
+        display_name: "Bg Warn".to_string(),
+        output_ext: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.to_path_buf()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stdout,
+        },
+    });
+    let bg_tab = window.active_tab();
+    window.tab_view.set_selected_page(clean_tab.page());
+    wait_for(|| !bg_tab.is_process_running());
+    assert_eq!(
+        window
+            .last_toast
+            .borrow()
+            .as_ref()
+            .and_then(|toast| toast.title())
+            .map(|title| title.to_string())
+            .as_deref(),
+        Some("⚠️  “Bg Warn” wrote to stderr")
+    );
+    assert_eq!(
+        window
+            .last_toast
+            .borrow()
+            .as_ref()
+            .and_then(|toast| toast.button_label())
+            .map(|label| label.to_string())
+            .as_deref(),
+        Some("Show Log")
+    );
     window.window.destroy();
 }
 

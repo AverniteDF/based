@@ -30,7 +30,7 @@ use crate::ui::gutter_selection;
 use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
-use crate::ui::status_bar::{EditMode, StatusBar};
+use crate::ui::status_bar::{EditMode, ProcessLogSeverity, StatusBar};
 use crate::ui::theme;
 
 use super::{flags, history, menus, search, status};
@@ -162,7 +162,7 @@ pub(super) struct ProcessTabState {
     pub(super) is_stderr_view: bool,
     pub(super) running: bool,
     pub(super) has_log: bool,
-    pub(super) log_has_warning: bool,
+    pub(super) log_severity: ProcessLogSeverity,
     pub(super) cancel: Option<CancelHandle>,
     pub(super) poll_source: Option<glib::SourceId>,
 }
@@ -663,7 +663,8 @@ impl DocumentTab {
         }
         self.clear_process_log();
         self.flags.locked_read_only.set(false);
-        self.status.set_process_log_state(false, false, false);
+        self.status
+            .set_process_log_state(false, false, ProcessLogSeverity::Normal);
         self.status.set_process_controls(false, false, false, false);
         self.status.set_locked_read_only(false);
     }

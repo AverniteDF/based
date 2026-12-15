@@ -88,10 +88,14 @@ searchentry.based-search-no-match:focus-within {
     -gtk-icon-size: 14px;
 }
 
-/* Tint only the gear/spinner foreground yellow without overriding
+/* Tint only the gear/spinner or Log button foreground without overriding
    `--accent-color` (which keeps the keyboard focus outline standard blue). */
 .status-bar button.status-bar-button.based-scripts-warning {
     color: var(--warning-color);
+}
+
+.status-bar button.status-bar-button.based-scripts-error {
+    color: var(--error-color);
 }
 
 .status-bar button.diffs-clean-button:hover,

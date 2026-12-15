@@ -95,7 +95,7 @@ Header keys appear before the first `[field.<id>]` section. All are optional:
 | `name` | File name stem | Display name shown in the sidebar and form header |
 | `description` | *(empty)* | Short description shown under the script title |
 | `sandbox` | `read-only` | Initial sandbox mode: `read-only`, `writable-dir`, or `none` (user overrides, field drafts, and named per-script presets are remembered across sessions in `$XDG_DATA_HOME/based/script-state` via the **Presets** menu) |
-| `output` | `mixed` | `mixed` streams `stdout` and bold `stderr` together into a strictly read-only process output tab; `stdout` streams `stdout` cleanly into a read-only tab (omitting the trailing exit line) while streaming `stderr` behind an inline **Log** toggle (lines starting with `[log]` stay quiet; unflagged lines tint **Log** yellow and show a warning toast); `stderr` runs in the background, discarding `stdout` and surfacing unflagged `stderr` lazily via **Show Output** / **View stderr** |
+| `output` | `mixed` | `mixed` streams `stdout` and bold `stderr` together into a strictly read-only process output tab; `stdout` streams `stdout` cleanly into a read-only tab (omitting the trailing exit line) while streaming `stderr` behind an inline **Log** toggle (lines starting with `[log]` stay neutral; unflagged lines tint **Log** yellow, non-zero exits tint **Log** red, and **Show Log** toasts appear only when the tab is in the background); `stderr` runs in the background, discarding `stdout` and surfacing unflagged `stderr` lazily via **Show Output** / **View stderr** |
 | `output_field` | *(none)* | Optional ID of a `choice` field whose options are valid `output` values (`mixed`, `stdout`, `stderr`); overrides `output` per run and per preset (falls back to `output` if the field is hidden or disabled) |
 | `output_ext` | *(none)* | Optional file extension for **Save As** on the script's output tab (for example `md`; defaults to `txt` for `stdout` tabs and `log` otherwise). ASCII alphanumeric, up to 16 characters (leading `.` stripped) |
 | `form_version` | `1` | Form syntax version. Only `1` is supported. |
@@ -376,13 +376,15 @@ They are not an isolation boundary for untrusted scripts.
   trailing `--- Exited (N) ---` line when finished; **Save As** and **Markdown
   Preview** are disabled while **Log** view is active). Lines written to
   `stderr` starting with `[log]` at column 0 (stripping `[log]` plus one
-  optional following space) appear in normal weight and do not trigger a
-  warning toast or yellow tint, making `[log]` ideal for routine summaries and
-  progress notes. Any unflagged non-whitespace `stderr` line renders in bold,
-  tints the **Log** button yellow (persistently), and shows a warning toast
-  with **Show Log** (which focuses the tab and toggles **Log** on). Non-zero
-  exits also tint **Log** yellow and show an error toast (with **Show Log**
-  when the log is non-empty).
+  optional following space) appear in normal weight and keep **Log** neutral
+  without showing a toast, making `[log]` ideal for routine summaries and
+  progress notes. Any unflagged non-whitespace `stderr` line renders in bold
+  and tints **Log** yellow (persistently). Non-zero exits tint **Log** red; on
+  the active tab, if `stdout` is empty and log content is present, **Log** opens
+  automatically (silent non-zero exits with no log content still show a plain
+  error toast). **Show Log** warning/error toasts appear only when the script's
+  tab is in the background, clicking through to focus the tab and toggle **Log**
+  on.
 - **`output = stderr` (background run with lazy `stderr`):** runs quietly in
   the background (with the status-bar spinner, stop in the launcher popover,
   and quit confirmation while running). `stdout` is discarded immediately;

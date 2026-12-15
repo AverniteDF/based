@@ -428,6 +428,15 @@ impl EditMode {
     }
 }
 
+/// Visual severity tint of the inline **Log** toggle button on `output = stdout` tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ProcessLogSeverity {
+    #[default]
+    Normal,
+    Warning,
+    Error,
+}
+
 /// Compact inline process controls placed directly to the left of the
 /// **Run command or script** gear icon on strictly read-only command output tabs.
 pub(crate) struct ProcessStatusControls {
@@ -873,18 +882,34 @@ impl StatusBar {
     }
 
     /// Update the `Log` toggle button for an `output = stdout` tab.
-    pub(crate) fn set_process_log_state(&self, visible: bool, active: bool, warning: bool) {
+    pub(crate) fn set_process_log_state(
+        &self,
+        visible: bool,
+        active: bool,
+        severity: ProcessLogSeverity,
+    ) {
         if let Some(controls) = &self.process_controls {
             controls.log_button.set_visible(visible);
             if controls.log_button.is_active() != active {
                 controls.log_button.set_active(active);
             }
-            if warning {
-                controls.log_button.add_css_class("based-scripts-warning");
-            } else {
-                controls
-                    .log_button
-                    .remove_css_class("based-scripts-warning");
+            match severity {
+                ProcessLogSeverity::Normal => {
+                    controls
+                        .log_button
+                        .remove_css_class("based-scripts-warning");
+                    controls.log_button.remove_css_class("based-scripts-error");
+                }
+                ProcessLogSeverity::Warning => {
+                    controls.log_button.add_css_class("based-scripts-warning");
+                    controls.log_button.remove_css_class("based-scripts-error");
+                }
+                ProcessLogSeverity::Error => {
+                    controls
+                        .log_button
+                        .remove_css_class("based-scripts-warning");
+                    controls.log_button.add_css_class("based-scripts-error");
+                }
             }
             controls.sync_separator();
         }

@@ -16,6 +16,7 @@ use crate::core::process_stream::{self, StderrLineClassifier, StreamEvent};
 use crate::core::script_state::canonical_script_key;
 use crate::core::scripts::{self, CancelHandle, OutputMode};
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
+use crate::ui::status_bar::ProcessLogSeverity;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
@@ -254,13 +255,15 @@ impl AppWindow {
             self.leave_markdown_preview_for(tab);
         }
         tab.set_process_log_active(active);
-        let (has_log, log_has_warning) = tab
+        let (has_log, log_severity) = tab
             .process
             .borrow()
             .as_ref()
-            .map_or((false, false), |p| (p.has_log, p.log_has_warning));
+            .map_or((false, ProcessLogSeverity::Normal), |p| {
+                (p.has_log, p.log_severity)
+            });
         tab.status
-            .set_process_log_state(has_log, active, log_has_warning);
+            .set_process_log_state(has_log, active, log_severity);
         self.sync_process_tab_chrome(tab);
         if self.is_active_tab(tab) {
             if active {
@@ -523,7 +526,8 @@ impl AppWindow {
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
         *tab.untitled_name.borrow_mut() = None;
         tab.clear_process_log();
-        tab.status.set_process_log_state(false, false, false);
+        tab.status
+            .set_process_log_state(false, false, ProcessLogSeverity::Normal);
         tab.set_editor_text("");
         tab.reset_cursor_to_top();
         tab.flags.dirty.set(false);
@@ -910,7 +914,7 @@ impl AppWindow {
             is_stderr_view: true,
             running,
             has_log: false,
-            log_has_warning: false,
+            log_severity: ProcessLogSeverity::Normal,
             cancel,
             poll_source,
         });
@@ -953,7 +957,7 @@ impl AppWindow {
 
         if let Err(err) = spawn_result {
             let mut has_log = false;
-            let mut log_has_warning = false;
+            let mut log_severity = ProcessLogSeverity::Normal;
             if separate_stderr {
                 tab.append_process_log_text(
                     &format!("Error: could not spawn worker thread: {err}\n"),
@@ -961,12 +965,7 @@ impl AppWindow {
                 );
                 append_log_status_line(tab, "Failed to start");
                 has_log = true;
-                log_has_warning = true;
-                self.show_tab_log_toast(
-                    ToastKind::Error,
-                    &format!("“{display_name}” failed to start: {err}"),
-                    tab,
-                );
+                log_severity = ProcessLogSeverity::Error;
             } else {
                 tab.append_process_text(
                     &format!("Error: could not spawn worker thread: {err}\n"),
@@ -980,17 +979,21 @@ impl AppWindow {
                 is_stderr_view: false,
                 running: false,
                 has_log,
-                log_has_warning,
+                log_severity,
                 cancel: None,
                 poll_source: None,
             });
             tab.status
                 .set_process_controls(true, false, true, show_clear);
             tab.status
-                .set_process_log_state(has_log, false, log_has_warning);
+                .set_process_log_state(has_log, false, log_severity);
             self.update_title_for(tab);
             self.tab_view.set_selected_page(tab.page());
-            self.sync_process_tab_chrome(tab);
+            if separate_stderr {
+                self.set_process_log_view_for(tab, true);
+            } else {
+                self.sync_process_tab_chrome(tab);
+            }
             return;
         }
 
@@ -1119,58 +1122,68 @@ impl AppWindow {
                     tab.append_process_log_text(&text, style);
                 }
 
-                let (has_log, log_has_warning) = {
+                let is_error_exit = finished
+                    .as_ref()
+                    .is_some_and(|(_, err_toast)| err_toast.is_some());
+                let (has_log, log_severity) = {
                     let mut proc_ref = tab.process.borrow_mut();
                     if let Some(proc) = proc_ref.as_mut() {
                         if appended_log {
                             proc.has_log = true;
                         }
-                        if has_new_warning
-                            || finished
-                                .as_ref()
-                                .is_some_and(|(_, err_toast)| err_toast.is_some())
+                        if is_error_exit {
+                            proc.log_severity = ProcessLogSeverity::Error;
+                        } else if has_new_warning && proc.log_severity == ProcessLogSeverity::Normal
                         {
-                            proc.log_has_warning = true;
+                            proc.log_severity = ProcessLogSeverity::Warning;
                         }
-                        (proc.has_log, proc.log_has_warning)
+                        (proc.has_log, proc.log_severity)
                     } else {
-                        (false, false)
+                        (false, ProcessLogSeverity::Normal)
                     }
                 };
 
                 if has_log {
-                    tab.status.set_process_log_state(
-                        true,
-                        tab.process_log_active(),
-                        log_has_warning,
-                    );
+                    tab.status
+                        .set_process_log_state(true, tab.process_log_active(), log_severity);
                 }
 
+                let is_active = this.is_active_tab(&tab);
                 if let Some((ref status_text, ref error_toast)) = finished {
                     if has_log {
                         append_log_status_line(&tab, status_text);
                     }
                     if let Some(msg) = error_toast {
                         if has_log {
-                            this.show_tab_log_toast(ToastKind::Error, msg, &tab);
+                            if is_active {
+                                if tab.editor_buffer.char_count() == 0 {
+                                    this.set_process_log_view_for(&tab, true);
+                                }
+                            } else {
+                                this.show_tab_log_toast(ToastKind::Error, msg, &tab);
+                            }
                         } else {
                             this.toast(ToastKind::Error, msg);
                         }
                     } else if has_new_warning && !stderr_toast_shown {
                         stderr_toast_shown = true;
+                        if !is_active {
+                            this.show_tab_log_toast(
+                                ToastKind::Warning,
+                                &format!("“{display_name}” wrote to stderr"),
+                                &tab,
+                            );
+                        }
+                    }
+                } else if has_new_warning && !stderr_toast_shown {
+                    stderr_toast_shown = true;
+                    if !is_active {
                         this.show_tab_log_toast(
                             ToastKind::Warning,
                             &format!("“{display_name}” wrote to stderr"),
                             &tab,
                         );
                     }
-                } else if has_new_warning && !stderr_toast_shown {
-                    stderr_toast_shown = true;
-                    this.show_tab_log_toast(
-                        ToastKind::Warning,
-                        &format!("“{display_name}” wrote to stderr"),
-                        &tab,
-                    );
                 }
             }
 
@@ -1198,13 +1211,14 @@ impl AppWindow {
             is_stderr_view: false,
             running: true,
             has_log: false,
-            log_has_warning: false,
+            log_severity: ProcessLogSeverity::Normal,
             cancel: Some(cancel),
             poll_source: Some(poll_source),
         });
         tab.status
             .set_process_controls(true, true, true, show_clear);
-        tab.status.set_process_log_state(false, false, false);
+        tab.status
+            .set_process_log_state(false, false, ProcessLogSeverity::Normal);
         self.update_title_for(tab);
         self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(tab);
