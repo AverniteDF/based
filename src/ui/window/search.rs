@@ -463,7 +463,7 @@ impl AppWindow {
             return;
         };
         let markdown_active = tab.markdown_active();
-        let in_editor = !tab.diff_active() && !markdown_active;
+        let in_editor = !tab.diff_active() && !markdown_active && !tab.process_log_active();
         let editable = in_editor && !tab.flags.read_only.get();
         let has_query = !tab.search_entry.text().is_empty();
         let has_matches = has_query && tab.search_controls.context.occurrences_count() != 0;

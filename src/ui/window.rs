@@ -1829,6 +1829,7 @@ impl AppWindow {
         let is_scratchpad = tab.scratchpad.get().is_some();
         let suggested = !is_scratchpad && save_as_suggested(has_path);
         let sensitive = !tab.is_process_running()
+            && !tab.process_log_active()
             && review_enabled(has_path, has_baseline, differs, diff_active);
         self.diff_button.set_sensitive(sensitive);
 

@@ -202,6 +202,11 @@ impl AppWindow {
                 return;
             };
             md.view.clone()
+        } else if tab.process_log_active() {
+            let Some(log) = tab.process_log_view() else {
+                return;
+            };
+            log.view.clone()
         } else {
             tab.editor_view.clone()
         };

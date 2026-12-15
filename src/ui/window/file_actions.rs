@@ -42,11 +42,15 @@ impl AppWindow {
             .is_some_and(|tab| tab.scratchpad.get().is_some());
         let is_process = tab.as_ref().is_some_and(|tab| tab.is_process_tab());
         let process_running = tab.as_ref().is_some_and(|tab| tab.is_process_running());
+        let process_log_active = tab.as_ref().is_some_and(|tab| tab.process_log_active());
         let has_path = tab
             .as_ref()
             .is_some_and(|tab| tab.doc.borrow().path().is_some());
         self.set_action_enabled("save", !is_process);
-        self.set_action_enabled("save-as", enabled && !process_running);
+        self.set_action_enabled(
+            "save-as",
+            enabled && !process_running && !process_log_active,
+        );
         self.set_action_enabled("rename", enabled && !is_scratchpad && !is_process);
         self.set_action_enabled(
             "reload",

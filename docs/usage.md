@@ -1593,16 +1593,21 @@ Only run scripts you trust.
   read-only process output tab, omitting the trailing `--- Exited (0) ---` line
   so the buffer stays pure `stdout` for copying, **Save As** (using
   `output_ext` if declared, or `.txt`), and **Markdown Preview**. In parallel,
-  `stderr` is buffered silently (up to 16 MiB with head-trimming): as soon as
-  `stderr` receives non-whitespace content, a warning toast offers **Show
-  Output** and a transient **View stderr** row stays available in the
-  status-bar **Run Script** popover (tinting its gear icon/spinner yellow) to
-  open a separate strictly read-only `stderr` tab. Non-zero exits show an error
-  toast (with **Show Output** if `stderr` is non-empty).
+  `stderr` streams into an inline read-only **Log** view toggled by a **Log**
+  button in that tab's status bar (up to 16 MiB with head-trimming and a dimmed
+  trailing `--- Exited (N) ---` status line; **Save As** and **Markdown
+  Preview** are disabled while **Log** view is active). Lines on `stderr`
+  beginning with `[log]` render in normal weight (with `[log]` stripped) and
+  keep **Log** neutral without showing a toast; unflagged non-whitespace
+  `stderr` lines render in bold, tint the **Log** button yellow, and show a
+  warning toast with **Show Log** (which focuses the tab and toggles **Log**
+  on). Non-zero exits also tint **Log** yellow and show an error toast (with
+  **Show Log** when log content is present).
 - Scripts declaring `output = stderr` run quietly in the background (with the
   status-bar spinner and quit confirmation while running). `stdout` is
   discarded; `stderr` is buffered silently (up to 16 MiB with head-trimming)
-  and surfaced via the same **Show Output** toast and **View stderr** popover
-  row as `output = stdout`. A non-zero exit shows an error toast (also with
-  **Show Output** if `stderr` is non-empty); a clean exit with no `stderr`
-  completes silently.
+  and surfaced via a **Show Output** toast and a transient **View stderr** row
+  in the status-bar **Run Script** popover (tinting its gear icon/spinner
+  yellow). Lines starting with `[log]` do not trigger the warning toast. A
+  non-zero exit shows an error toast (also with **Show Output** if `stderr` is
+  non-empty); a clean exit with no unflagged `stderr` completes silently.

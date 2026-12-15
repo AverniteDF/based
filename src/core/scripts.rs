@@ -201,9 +201,9 @@ impl SandboxMode {
 
 /// How a script's streamed `stdout` and `stderr` are presented: merged into a
 /// read-only process tab (`Mixed`, the default), `stdout` streamed cleanly into
-/// a read-only tab with `stderr` surfaced lazily via **Show Output** / **View
-/// stderr** (`Stdout`), or `stdout` discarded in the background with `stderr`
-/// surfaced lazily (`Stderr`).
+/// a read-only tab with `stderr` streamed behind an inline **Log** toggle
+/// (`Stdout`), or `stdout` discarded in the background with `stderr` surfaced
+/// lazily via **Show Output** / **View stderr** (`Stderr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputMode {
     #[default]

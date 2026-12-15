@@ -104,12 +104,65 @@ pub(super) enum ProcessTextStyle {
 const TAG_PROCESS_STDERR: &str = "based-process-stderr";
 const TAG_PROCESS_STATUS: &str = "based-process-status";
 
+/// Lazily instantiated strictly read-only log view for an `output = stdout`
+/// process tab, shown inside `editor_content_stack` when the user toggles
+/// **Log**.
+pub(super) struct ProcessLogView {
+    pub(super) scroller: gtk::ScrolledWindow,
+    pub(super) view: sourceview5::View,
+    pub(super) buffer: sourceview5::Buffer,
+    _line_numbers: Rc<LineNumberRenderer>,
+}
+
+impl ProcessLogView {
+    fn new() -> Rc<Self> {
+        let buffer = make_editor_buffer();
+        let view = sourceview5::View::with_buffer(&buffer);
+        view.set_editable(false);
+        view.set_cursor_visible(true);
+        view.set_monospace(true);
+        view.set_wrap_mode(gtk::WrapMode::WordChar);
+        theme::apply_content_view(&view);
+        install_process_output_tags(&buffer, &view);
+        let line_numbers = LineNumberRenderer::install_for_editor(&view, &buffer);
+        gutter_selection::install_line_selection(&view);
+        view.set_highlight_current_line(theme::appearance().highlight_current_line());
+        theme::apply_editor_margins(&view);
+        {
+            let weak_view = view.downgrade();
+            theme::on_appearance(move || {
+                let Some(view) = weak_view.upgrade() else {
+                    return false;
+                };
+                theme::apply_editor_margins(&view);
+                view.set_highlight_current_line(theme::appearance().highlight_current_line());
+                true
+            });
+        }
+
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&view));
+        scroller.set_hexpand(true);
+        scroller.set_vexpand(true);
+        scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+
+        Rc::new(Self {
+            scroller,
+            view,
+            buffer,
+            _line_numbers: line_numbers,
+        })
+    }
+}
+
 /// Live or finished streaming script attached to a strictly read-only output tab.
 pub(super) struct ProcessTabState {
     pub(super) launch: StreamingScriptLaunch,
     pub(super) started_at: String,
     pub(super) is_stderr_view: bool,
     pub(super) running: bool,
+    pub(super) has_log: bool,
+    pub(super) log_has_warning: bool,
     pub(super) cancel: Option<CancelHandle>,
     pub(super) poll_source: Option<glib::SourceId>,
 }
@@ -146,10 +199,13 @@ pub(super) struct DocumentTab {
     page: OnceCell<adw::TabPage>,
     pub(super) stack: gtk::Stack,
     pub(super) editor_page: gtk::Box,
+    pub(super) editor_content_stack: gtk::Stack,
     pub(super) editor_scroller: gtk::ScrolledWindow,
     pub(super) editor_view: sourceview5::View,
     pub(super) editor_buffer: sourceview5::Buffer,
     pub(super) process: RefCell<Option<ProcessTabState>>,
+    /// Lazily instantiated read-only `Log` view for `output = stdout` tabs.
+    pub(super) process_log: RefCell<Option<Rc<ProcessLogView>>>,
     pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
     /// Custom right-click context menu parented to `editor_page`.
     pub(super) editor_context_menu: gtk::PopoverMenu,
@@ -242,9 +298,16 @@ impl DocumentTab {
 
         let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);
 
+        let editor_content_stack = gtk::Stack::new();
+        editor_content_stack.set_transition_type(gtk::StackTransitionType::None);
+        editor_content_stack.add_named(&editor_scroller, Some("editor"));
+        editor_content_stack.set_visible_child_name("editor");
+        editor_content_stack.set_hexpand(true);
+        editor_content_stack.set_vexpand(true);
+
         let editor_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         editor_page.append(&search_bar);
-        editor_page.append(&editor_scroller);
+        editor_page.append(&editor_content_stack);
         editor_page.append(&status.root);
         editor_page.set_hexpand(true);
         editor_page.set_vexpand(true);
@@ -393,10 +456,12 @@ impl DocumentTab {
             page: OnceCell::new(),
             stack,
             editor_page,
+            editor_content_stack,
             editor_scroller,
             editor_view,
             editor_buffer,
             process: RefCell::new(None),
+            process_log: RefCell::new(None),
             _editor_line_numbers: editor_line_numbers,
             editor_context_menu,
             wrap_width_row,
@@ -470,7 +535,52 @@ impl DocumentTab {
     /// other document — including commands whose primary output is
     /// Markdown — so preview is available again.
     pub(super) fn markdown_eligible(&self) -> bool {
-        !self.diff_active() && !self.is_process_running()
+        !self.diff_active() && !self.is_process_running() && !self.process_log_active()
+    }
+
+    pub(super) fn process_log_active(&self) -> bool {
+        self.editor_content_stack.visible_child_name().as_deref() == Some("log")
+    }
+
+    pub(super) fn process_log_view(&self) -> Option<Rc<ProcessLogView>> {
+        self.process_log.borrow().clone()
+    }
+
+    pub(super) fn ensure_process_log_view(&self) -> Rc<ProcessLogView> {
+        if let Some(existing) = self.process_log.borrow().clone() {
+            return existing;
+        }
+        let log_view = ProcessLogView::new();
+        self.editor_content_stack
+            .add_named(&log_view.scroller, Some("log"));
+        *self.process_log.borrow_mut() = Some(Rc::clone(&log_view));
+        log_view
+    }
+
+    pub(super) fn set_process_log_active(&self, active: bool) {
+        if active {
+            let _ = self.ensure_process_log_view();
+            self.search_bar.set_search_mode(false);
+            self.editor_content_stack.set_visible_child_name("log");
+        } else {
+            self.editor_content_stack.set_visible_child_name("editor");
+        }
+    }
+
+    pub(super) fn clear_process_log(&self) {
+        self.editor_content_stack.set_visible_child_name("editor");
+        if let Some(log) = self.process_log.borrow().as_ref() {
+            log.buffer.set_text("");
+        }
+    }
+
+    pub(super) fn process_log_text(&self) -> String {
+        let Some(log) = self.process_log.borrow().as_ref().cloned() else {
+            return String::new();
+        };
+        let start = log.buffer.start_iter();
+        let end = log.buffer.end_iter();
+        log.buffer.text(&start, &end, true).to_string()
     }
 
     /// Sync this tab's status-bar mode popover rows to its Markdown
@@ -551,8 +661,10 @@ impl DocumentTab {
         if let Some(mut proc) = self.process.borrow_mut().take() {
             proc.stop_and_cleanup();
         }
+        self.clear_process_log();
         self.flags.locked_read_only.set(false);
-        self.status.set_process_controls(false, false, false);
+        self.status.set_process_log_state(false, false, false);
+        self.status.set_process_controls(false, false, false, false);
         self.status.set_locked_read_only(false);
     }
 
@@ -568,42 +680,29 @@ impl DocumentTab {
         let at_bottom = vadj.value() + vadj.page_size() >= vadj.upper() - 24.0;
 
         self.flags.with_programmatic_load(|| {
-            let start_offset = self.editor_buffer.char_count();
-            let mut end = self.editor_buffer.end_iter();
-            self.editor_buffer.insert(&mut end, chunk);
-
-            let tag_name = match style {
-                ProcessTextStyle::Stdout => None,
-                ProcessTextStyle::Stderr => Some(TAG_PROCESS_STDERR),
-                ProcessTextStyle::Status => Some(TAG_PROCESS_STATUS),
-            };
-            if let Some(tag_name) = tag_name {
-                let start_iter = self.editor_buffer.iter_at_offset(start_offset);
-                let end_iter = self.editor_buffer.end_iter();
-                self.editor_buffer
-                    .apply_tag_by_name(tag_name, &start_iter, &end_iter);
-            }
-
-            let full = self.buffer_text();
-            if let Some(cut_bytes) =
-                process_stream::trim_head_to_limit(full.as_str(), MAX_OPEN_BYTES as usize)
-            {
-                let cut_chars = full.as_str()[..cut_bytes].chars().count() as i32;
-                let mut start = self.editor_buffer.start_iter();
-                let mut cut_iter = self.editor_buffer.iter_at_offset(cut_chars);
-                self.editor_buffer.delete(&mut start, &mut cut_iter);
-            }
+            append_styled_buffer_text(&self.editor_buffer, chunk, style);
         });
 
         if at_bottom {
-            let weak_view = self.editor_view.downgrade();
-            let weak_buf = self.editor_buffer.downgrade();
-            glib::idle_add_local_once(move || {
-                if let (Some(view), Some(buf)) = (weak_view.upgrade(), weak_buf.upgrade()) {
-                    let mut end = buf.end_iter();
-                    view.scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
-                }
-            });
+            scroll_view_to_end(&self.editor_view, &self.editor_buffer);
+        }
+    }
+
+    /// Append live `stderr` / `[log]` output to this tab's lazy read-only
+    /// `Log` view, applying display-only tags, 16 MiB head-trimming, and
+    /// tail-following scroll.
+    pub(super) fn append_process_log_text(&self, chunk: &str, style: ProcessTextStyle) {
+        if chunk.is_empty() {
+            return;
+        }
+        let log = self.ensure_process_log_view();
+        let vadj = log.scroller.vadjustment();
+        let at_bottom = vadj.value() + vadj.page_size() >= vadj.upper() - 24.0;
+
+        append_styled_buffer_text(&log.buffer, chunk, style);
+
+        if at_bottom {
+            scroll_view_to_end(&log.view, &log.buffer);
         }
     }
 
@@ -1029,4 +1128,44 @@ fn apply_dimmed_status_color(tag: &gtk::TextTag, view: &sourceview5::View) {
     let mut color = view.color();
     color.set_alpha(0.55);
     tag.set_foreground_rgba(Some(&color));
+}
+
+fn append_styled_buffer_text(buffer: &sourceview5::Buffer, chunk: &str, style: ProcessTextStyle) {
+    let start_offset = buffer.char_count();
+    let mut end = buffer.end_iter();
+    buffer.insert(&mut end, chunk);
+
+    let tag_name = match style {
+        ProcessTextStyle::Stdout => None,
+        ProcessTextStyle::Stderr => Some(TAG_PROCESS_STDERR),
+        ProcessTextStyle::Status => Some(TAG_PROCESS_STATUS),
+    };
+    if let Some(tag_name) = tag_name {
+        let start_iter = buffer.iter_at_offset(start_offset);
+        let end_iter = buffer.end_iter();
+        buffer.apply_tag_by_name(tag_name, &start_iter, &end_iter);
+    }
+
+    let start = buffer.start_iter();
+    let end = buffer.end_iter();
+    let full = buffer.text(&start, &end, true);
+    if let Some(cut_bytes) =
+        process_stream::trim_head_to_limit(full.as_str(), MAX_OPEN_BYTES as usize)
+    {
+        let cut_chars = full.as_str()[..cut_bytes].chars().count() as i32;
+        let mut start = buffer.start_iter();
+        let mut cut_iter = buffer.iter_at_offset(cut_chars);
+        buffer.delete(&mut start, &mut cut_iter);
+    }
+}
+
+fn scroll_view_to_end(view: &sourceview5::View, buffer: &sourceview5::Buffer) {
+    let weak_view = view.downgrade();
+    let weak_buf = buffer.downgrade();
+    glib::idle_add_local_once(move || {
+        if let (Some(view), Some(buf)) = (weak_view.upgrade(), weak_buf.upgrade()) {
+            let mut end = buf.end_iter();
+            view.scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
+        }
+    });
 }

@@ -24,10 +24,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     on disk, and **Markdown Preview** once finished).
   - `output = stdout` streams `stdout` live into a strictly read-only process
     output tab (omitting `--- Exited (0) ---` so the tab stays pure `stdout`)
-    while buffering `stderr` live and surfacing it via a **Show Output** toast
-    and a transient **View stderr** row in the status-bar **Run Script**
-    popover (tinting the gear icon/spinner yellow until opened or dismissed).
+    while streaming `stderr` behind an inline **Log** toggle button in the
+    tab's status bar (`[log]`-prefixed lines appear neutrally without a toast;
+    unflagged lines and non-zero exits tint **Log** yellow and offer a **Show
+    Log** toast; **Save As** and **Markdown Preview** are disabled while **Log**
+    view is active).
   - `output = stderr` runs quietly in the background, discarding `stdout` and
+    surfacing unflagged `stderr` via a **Show Output** toast and a transient
+    **View stderr** row in the status-bar **Run Script** popover (tinting the
+    gear icon/spinner yellow until opened or dismissed).
     surfacing `stderr` live via the same **Show Output** toast and **View
     stderr** popover row (completing silently on a clean exit with no
     `stderr`).

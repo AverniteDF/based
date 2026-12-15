@@ -11408,13 +11408,13 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
 
     // An empty, untitled tab is reused in place for `output = stdout` streaming;
     // stdout stays clean (no trailing `--- Exited (0) ---`), `output_ext` feeds
-    // Save As, and stderr is surfaced lazily via Show Output / View stderr.
+    // Save As, and stderr streams behind the tab's inline Log toggle button.
     let window = AppWindow::with_store(app, store.clone());
     assert_eq!(window.tab_view.n_pages(), 1);
     let script = dir.join("stdout-with-warn.sh");
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf 'hello world\\nline2\\n'\nprintf 'Warning: skipped binary file\\nDetails (1):\\n  - bin.dat\\n' >&2\n",
+        "#!/bin/sh\nprintf 'hello world\\nline2\\n'\nprintf '[log] Processed 2 attachments\\nWarning: skipped binary file\\n[log]   - bin.dat\\n' >&2\n",
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -11449,7 +11449,14 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         suggested_name.starts_with("stdout-with-warn-") && suggested_name.ends_with(".md"),
         "unexpected suggested save filename: {suggested_name}"
     );
-    assert!(window.has_pending_stderr());
+    // `output = stdout` does not enqueue popover stderr rows; its stderr lives
+    // behind the tab's own Log toggle button (yellow due to the unflagged warning).
+    assert!(!window.has_pending_stderr());
+    let controls = stdout_tab.status.process_controls().unwrap();
+    assert!(!controls.clear_button.get_visible());
+    assert!(controls.log_button.get_visible());
+    assert!(!controls.log_button.is_active());
+    assert!(controls.log_button.has_css_class("based-scripts-warning"));
     assert_eq!(
         window
             .last_toast
@@ -11468,37 +11475,39 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             .and_then(|toast| toast.button_label())
             .map(|label| label.to_string())
             .as_deref(),
-        Some("Show Output")
+        Some("Show Log")
     );
 
-    // Promoting the separate stderr entry opens a second read-only tab without
-    // overwriting the stdout tab, with Rerun/Stop hidden and Exited (0) appended.
-    let pending = window.pending_stderr_runs.borrow()[0].clone();
-    window.promote_background_script(&pending);
-    assert!(!window.has_pending_stderr());
-    assert_eq!(window.tab_view.n_pages(), 2);
-    let stderr_tab = window.active_tab();
-    assert!(!Rc::ptr_eq(&stderr_tab, &stdout_tab));
-    assert!(stderr_tab.is_process_stderr_view());
-    assert_eq!(stderr_tab.process_save_ext(), "log");
+    // Toggling Log switches to the inline log view, strips `[log] ` prefixes,
+    // appends `--- Exited (0) ---`, disables Save As and Markdown Preview, and
+    // keeps the yellow warning tint even after viewing.
+    controls.log_button.set_active(true);
+    assert!(stdout_tab.process_log_active());
+    assert!(!window.diff_button.is_sensitive());
+    assert!(!stdout_tab.markdown_eligible());
+    let log_text = stdout_tab.process_log_text();
     assert!(
-        stderr_tab
-            .current_text()
-            .contains("Warning: skipped binary file\nDetails (1):\n  - bin.dat\n")
+        log_text.contains("Processed 2 attachments\nWarning: skipped binary file\n  - bin.dat\n"),
+        "unexpected log text: {log_text:?}"
     );
-    assert!(stderr_tab.current_text().contains("--- Exited (0) ---"));
-    let controls = stderr_tab.status.process_controls().unwrap();
-    assert!(!controls.rerun_button.is_visible());
-    assert!(!controls.stop_button.is_visible());
-    window.tab_view.close_page(stderr_tab.page());
-    assert_eq!(window.tab_view.n_pages(), 1);
+    assert!(log_text.contains("--- Exited (0) ---"));
+    assert!(controls.log_button.has_css_class("based-scripts-warning"));
+
+    // Toggling Log back off restores stdout, Save As, and Markdown Preview,
+    // while keeping Log yellow.
+    controls.log_button.set_active(false);
+    assert!(!stdout_tab.process_log_active());
+    assert!(window.diff_button.is_sensitive());
+    assert!(stdout_tab.markdown_eligible());
+    assert!(controls.log_button.has_css_class("based-scripts-warning"));
     assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
 
     // Save As on a finished process tab writes the file, detaches from the
-    // script, unlocks editing, and turns the header button into Create Baseline.
+    // script, unlocks editing, hides Log, and turns the header button into Create Baseline.
     let saved = dir.join("script-saved.md");
     window.save_as_path(&saved, None);
     assert!(!stdout_tab.is_process_tab());
+    assert!(!controls.log_button.get_visible());
     assert!(!stdout_tab.flags.locked_read_only.get());
     assert!(!stdout_tab.flags.read_only.get());
     assert!(!stdout_tab.flags.dirty.get());
@@ -11510,8 +11519,51 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
         "hello world\nline2\n"
     );
 
-    // Clean `output = stdout` script with no stderr opens a new tab (since the
-    // first is occupied) and leaves no pending stderr.
+    // `output = stdout` script with ONLY `[log]` stderr lines on exit 0 shows a
+    // neutral (non-yellow) Log button and no warning toast.
+    *window.last_toast.borrow_mut() = None;
+    let log_only_script = dir.join("stdout-log-only.sh");
+    std::fs::write(
+        &log_only_script,
+        "#!/bin/sh\nprintf 'doc body\\n'\nprintf '[log] Processed 78 attachments\\n[log] (1 detail)\\n' >&2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&log_only_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: log_only_script,
+        preset_name: None,
+        display_name: "Prompt Packer".to_string(),
+        output_ext: Some("md".to_string()),
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(dir.to_path_buf()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Stdout,
+        },
+    });
+    assert_eq!(window.tab_view.n_pages(), 2);
+    let log_only_tab = window.active_tab();
+    wait_for(|| !log_only_tab.is_process_running());
+    assert!(!window.has_pending_stderr());
+    assert!(window.last_toast.borrow().is_none());
+    let log_controls = log_only_tab.status.process_controls().unwrap();
+    assert!(log_controls.log_button.get_visible());
+    assert!(
+        !log_controls
+            .log_button
+            .has_css_class("based-scripts-warning")
+    );
+    assert!(!log_controls.clear_button.get_visible());
+    assert_eq!(log_only_tab.current_text(), "doc body\n");
+    assert!(
+        log_only_tab
+            .process_log_text()
+            .contains("Processed 78 attachments\n(1 detail)\n--- Exited (0) ---")
+    );
+
+    // Clean `output = stdout` script with no stderr leaves Log hidden.
     let clean_script = dir.join("stdout-clean.sh");
     std::fs::write(&clean_script, "#!/bin/sh\nprintf 'col1\\tcol2\\n'\n").unwrap();
     std::fs::set_permissions(&clean_script, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -11529,10 +11581,13 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             output: crate::core::scripts::OutputMode::Stdout,
         },
     });
-    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.tab_view.n_pages(), 3);
     let clean_tab = window.active_tab();
     wait_for(|| !clean_tab.is_process_running());
     assert!(!window.has_pending_stderr());
+    let clean_controls = clean_tab.status.process_controls().unwrap();
+    assert!(!clean_controls.log_button.get_visible());
+    assert!(!clean_controls.clear_button.get_visible());
     assert_eq!(clean_tab.current_text(), "col1\tcol2\n");
     assert_eq!(clean_tab.process_save_ext(), "txt");
     window.window.destroy();

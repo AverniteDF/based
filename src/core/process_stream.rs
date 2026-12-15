@@ -41,6 +41,105 @@ impl StreamEvent {
     }
 }
 
+/// A classified chunk of `stderr` output produced by [`StderrLineClassifier`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StderrLine {
+    /// Sanitized text ready for display (with any leading `[log]` prefix and
+    /// one optional following space already stripped when `is_log` is `true`).
+    pub text: String,
+    /// `true` when the line began with `[log]` at column 0 (informational log
+    /// line rather than a warning/error diagnostic).
+    pub is_log: bool,
+}
+
+const LOG_PREFIX: &str = "[log]";
+const MAX_PENDING_LINE_BYTES: usize = 64 * 1024;
+
+/// Stateful line-based classifier for `stderr` streams.
+///
+/// Buffers incomplete lines across arbitrary read chunk boundaries so a
+/// `[log]` prefix split across chunks is still recognized. Lines starting with
+/// `[log]` at column 0 are emitted with `is_log = true` and the `[log]` prefix
+/// (plus one optional following space) stripped; all other lines are emitted
+/// verbatim with `is_log = false`.
+#[derive(Default)]
+pub struct StderrLineClassifier {
+    pending: String,
+    /// When a very long line exceeds `MAX_PENDING_LINE_BYTES` without a
+    /// newline, we flush what we have and remember its classification for the
+    /// remainder of that line until `\n`.
+    continued_is_log: Option<bool>,
+}
+
+impl StderrLineClassifier {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed a sanitized `stderr` chunk and return any complete classified lines.
+    pub fn push(&mut self, chunk: &str) -> Vec<StderrLine> {
+        let mut out = Vec::new();
+        if chunk.is_empty() {
+            return out;
+        }
+        self.pending.push_str(chunk);
+
+        while let Some(nl) = self.pending.find('\n') {
+            let line = self.pending.drain(..=nl).collect::<String>();
+            if let Some(is_log) = self.continued_is_log.take() {
+                out.push(StderrLine { text: line, is_log });
+            } else {
+                out.push(classify_line(line));
+            }
+        }
+
+        if self.pending.len() >= MAX_PENDING_LINE_BYTES {
+            let chunk = std::mem::take(&mut self.pending);
+            if let Some(is_log) = self.continued_is_log {
+                out.push(StderrLine {
+                    text: chunk,
+                    is_log,
+                });
+            } else {
+                let classified = classify_line(chunk);
+                self.continued_is_log = Some(classified.is_log);
+                out.push(classified);
+            }
+        }
+
+        out
+    }
+
+    /// Flush any trailing unterminated line at EOF.
+    pub fn flush(&mut self) -> Option<StderrLine> {
+        if self.pending.is_empty() {
+            self.continued_is_log = None;
+            return None;
+        }
+        let line = std::mem::take(&mut self.pending);
+        if let Some(is_log) = self.continued_is_log.take() {
+            Some(StderrLine { text: line, is_log })
+        } else {
+            Some(classify_line(line))
+        }
+    }
+}
+
+fn classify_line(line: String) -> StderrLine {
+    if let Some(rest) = line.strip_prefix(LOG_PREFIX) {
+        let stripped = rest.strip_prefix(' ').unwrap_or(rest);
+        StderrLine {
+            text: stripped.to_string(),
+            is_log: true,
+        }
+    } else {
+        StderrLine {
+            text: line,
+            is_log: false,
+        }
+    }
+}
+
 /// Stateful sanitizer that decodes streaming bytes into valid UTF-8, replaces
 /// NUL bytes with U+FFFD, and strips ANSI escape sequences (CSI, OSC, and
 /// two-byte escapes) even when split across `read()` boundaries.
@@ -464,5 +563,62 @@ mod tests {
         cancel.cancel();
         handle.join().unwrap();
         assert_eq!(*exited.lock().unwrap(), Some(true));
+    }
+
+    #[test]
+    fn classifier_recognizes_log_prefix_across_chunks_and_preserves_indentation() {
+        let mut clf = StderrLineClassifier::new();
+        assert!(clf.push("[lo").is_empty());
+        let lines = clf.push("g] Processed 78 attachments\n[log]   - indented\n[log]no-space\n[log]\nWarning: big\n[LOG] uppercase\n [log] leading space");
+        assert_eq!(
+            lines,
+            vec![
+                StderrLine {
+                    text: "Processed 78 attachments\n".into(),
+                    is_log: true,
+                },
+                StderrLine {
+                    text: "  - indented\n".into(),
+                    is_log: true,
+                },
+                StderrLine {
+                    text: "no-space\n".into(),
+                    is_log: true,
+                },
+                StderrLine {
+                    text: "\n".into(),
+                    is_log: true,
+                },
+                StderrLine {
+                    text: "Warning: big\n".into(),
+                    is_log: false,
+                },
+                StderrLine {
+                    text: "[LOG] uppercase\n".into(),
+                    is_log: false,
+                },
+            ]
+        );
+        assert_eq!(
+            clf.flush(),
+            Some(StderrLine {
+                text: " [log] leading space".into(),
+                is_log: false,
+            })
+        );
+        assert_eq!(clf.flush(), None);
+    }
+
+    #[test]
+    fn classifier_flushes_trailing_log_line_without_newline() {
+        let mut clf = StderrLineClassifier::new();
+        assert!(clf.push("[log] done").is_empty());
+        assert_eq!(
+            clf.flush(),
+            Some(StderrLine {
+                text: "done".into(),
+                is_log: true,
+            })
+        );
     }
 }

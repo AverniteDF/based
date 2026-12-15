@@ -601,6 +601,12 @@ impl AppWindow {
                     md.view.grab_focus();
                 }
             }
+        } else if tab.process_log_active() {
+            if let Some(log) = tab.process_log_view()
+                && !within(log.scroller.upcast_ref())
+            {
+                log.view.grab_focus();
+            }
         } else if tab.search_bar.is_search_mode() {
             if !within(tab.search_bar.upcast_ref()) {
                 tab.search_entry.grab_focus();

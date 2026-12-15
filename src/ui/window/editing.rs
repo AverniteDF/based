@@ -331,7 +331,7 @@ impl AppWindow {
     /// Sync window-level word-wrap, read-only and edit actions to `tab`.
     pub(super) fn sync_editing_actions_for(&self, tab: &DocumentTab) {
         tab.sync_editor_history_actions();
-        let in_editor = !tab.diff_active() && !tab.markdown_active();
+        let in_editor = !tab.diff_active() && !tab.markdown_active() && !tab.process_log_active();
         let read_only = tab.flags.read_only.get();
         let locked_read_only = tab.flags.locked_read_only.get();
         if let Some(action) = self.lookup_simple_action("word-wrap") {

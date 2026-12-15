@@ -432,7 +432,9 @@ impl EditMode {
 /// **Run command or script** gear icon on strictly read-only command output tabs.
 pub(crate) struct ProcessStatusControls {
     root: gtk::Box,
+    pub(crate) log_button: gtk::ToggleButton,
     pub(crate) clear_button: gtk::Button,
+    left_sep: gtk::Separator,
     pub(crate) rerun_button: gtk::Button,
     pub(crate) stop_button: gtk::Button,
 }
@@ -443,21 +445,39 @@ impl ProcessStatusControls {
         root.set_valign(gtk::Align::Center);
         root.set_visible(false);
 
+        let log_button = gtk::ToggleButton::with_label("Log");
+        log_button.add_css_class("flat");
+        log_button.add_css_class("status-bar-button");
+        log_button.set_focus_on_click(false);
+        log_button.set_valign(gtk::Align::Center);
+        log_button.set_cursor_from_name(Some("pointer"));
+        log_button.set_visible(false);
+
         let clear_button = Self::action_button("Clear", false);
+        let left_sep = separator();
         let rerun_button = Self::action_button("Rerun", false);
         let stop_button = Self::action_button("Stop", true);
 
+        root.append(&log_button);
         root.append(&clear_button);
-        root.append(&separator());
+        root.append(&left_sep);
         root.append(&rerun_button);
         root.append(&stop_button);
 
         Self {
             root,
+            log_button,
             clear_button,
+            left_sep,
             rerun_button,
             stop_button,
         }
+    }
+
+    fn sync_separator(&self) {
+        let has_left = self.log_button.get_visible() || self.clear_button.get_visible();
+        let has_right = self.rerun_button.get_visible() || self.stop_button.get_visible();
+        self.left_sep.set_visible(has_left && has_right);
     }
 
     fn action_button(label: &str, destructive: bool) -> gtk::Button {
@@ -497,7 +517,11 @@ pub struct StatusBar {
     baseline_diff: Option<gtk::Label>,
     baseline_diff_spacer: Option<gtk::Label>,
     whitespace: Option<WhitespaceIndicator>,
-    /// Editor bar only: inline Clear / Rerun / Stop buttons grouped with
+    /// Editor bar only: container grouping `process_controls` and
+    /// `scripts_button`, hidden when neither is visible so `root`'s box
+    /// spacing does not add an extra gap before the line-ending field.
+    run_group: Option<gtk::Box>,
+    /// Editor bar only: inline Log / Clear / Rerun / Stop buttons grouped with
     /// `scripts_button` on process output tabs.
     process_controls: Option<ProcessStatusControls>,
     process_scripts_separator: Option<gtk::Separator>,
@@ -559,6 +583,7 @@ impl StatusBar {
             baseline_diff,
             baseline_diff_spacer,
             whitespace,
+            run_group,
             process_controls,
             process_scripts_separator,
         ) = if editor {
@@ -584,6 +609,7 @@ impl StatusBar {
 
             let run_group = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             run_group.set_valign(gtk::Align::Center);
+            run_group.set_visible(false);
 
             let process_controls = ProcessStatusControls::new();
             run_group.append(&process_controls.root);
@@ -616,11 +642,12 @@ impl StatusBar {
                 Some(diff),
                 Some(diff_spacer),
                 Some(whitespace),
+                Some(run_group),
                 Some(process_controls),
                 Some(proc_scripts_sep),
             )
         } else {
-            (None, None, None, None, None, None, None, None, None)
+            (None, None, None, None, None, None, None, None, None, None)
         };
 
         let ending = field("");
@@ -654,6 +681,7 @@ impl StatusBar {
             baseline_diff,
             baseline_diff_spacer,
             whitespace,
+            run_group,
             process_controls,
             process_scripts_separator,
             alt_held: Cell::new(false),
@@ -742,16 +770,20 @@ impl StatusBar {
         let scripts_visible = self
             .scripts_button
             .as_ref()
-            .is_some_and(|btn| btn.is_visible());
+            .is_some_and(|btn| btn.get_visible());
         let process_visible = self
             .process_controls
             .as_ref()
-            .is_some_and(|c| c.root.is_visible());
+            .is_some_and(|c| c.root.get_visible());
+        let any_visible = scripts_visible || process_visible;
+        if let Some(group) = &self.run_group {
+            group.set_visible(any_visible);
+        }
         if let Some(sep) = &self.process_scripts_separator {
             sep.set_visible(scripts_visible && process_visible);
         }
         if let Some(sep) = &self.scripts_separator {
-            sep.set_visible(scripts_visible || process_visible);
+            sep.set_visible(any_visible);
         }
     }
 
@@ -808,14 +840,22 @@ impl StatusBar {
     /// Show or hide the inline process controls grouped to the left of the
     /// **Run command or script** button, hiding the whitespace indicator on
     /// process tabs.
-    pub(crate) fn set_process_controls(&self, visible: bool, running: bool, can_rerun: bool) {
+    pub(crate) fn set_process_controls(
+        &self,
+        visible: bool,
+        running: bool,
+        can_rerun: bool,
+        show_clear: bool,
+    ) {
         if let Some(controls) = &self.process_controls {
             controls.root.set_visible(visible);
+            controls.clear_button.set_visible(show_clear);
             controls.stop_button.set_visible(running);
             controls.stop_button.set_sensitive(running);
             let show_rerun = !running && can_rerun;
             controls.rerun_button.set_visible(show_rerun);
             controls.rerun_button.set_sensitive(show_rerun);
+            controls.sync_separator();
         }
         if let Some(ws) = &self.whitespace
             && visible
@@ -830,6 +870,24 @@ impl StatusBar {
             sep.set_visible(!visible);
         }
         self.sync_run_group_separator();
+    }
+
+    /// Update the `Log` toggle button for an `output = stdout` tab.
+    pub(crate) fn set_process_log_state(&self, visible: bool, active: bool, warning: bool) {
+        if let Some(controls) = &self.process_controls {
+            controls.log_button.set_visible(visible);
+            if controls.log_button.is_active() != active {
+                controls.log_button.set_active(active);
+            }
+            if warning {
+                controls.log_button.add_css_class("based-scripts-warning");
+            } else {
+                controls
+                    .log_button
+                    .remove_css_class("based-scripts-warning");
+            }
+            controls.sync_separator();
+        }
     }
 
     pub(crate) fn set_process_stop_sensitive(&self, sensitive: bool) {

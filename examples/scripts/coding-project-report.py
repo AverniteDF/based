@@ -407,11 +407,12 @@ def main():
 
     if not args.inline_attachments:
         print(prompt)
-        if not args.quiet and not os.environ.get("BASED_OUTPUT"):
+        if not args.quiet:
             chars = len(prompt)
             tokens = (chars + 2) // 4
+            prefix = "[log] " if os.environ.get("BASED_OUTPUT") else ""
             print(
-                f"Generated review prompt · {chars:,} characters (~{format_count(tokens)} tokens)",
+                f"{prefix}Generated review prompt · {chars:,} characters (~{format_count(tokens)} tokens)",
                 file=sys.stderr,
             )
         return

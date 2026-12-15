@@ -640,26 +640,33 @@ def report_rows(col, budget, max_files):
 class Console(object):
     COLORS = {'ok': '32', 'warn': '33', 'error': '31'}
 
-    def __init__(self, quiet, color):
+    def __init__(self, quiet, color, based_log=False):
         self.quiet = quiet
         self.color = color
+        self.based_log = based_log
 
     def _paint(self, text, kind):
         if self.color and kind in self.COLORS:
             return '\033[%sm%s\033[0m' % (self.COLORS[kind], text)
         return text
 
-    def status(self, text, kind=''):
+    def _prefix(self, text, is_log):
+        if self.based_log and is_log:
+            return '[log] ' + text
+        return text
+
+    def status(self, text, kind='', is_log=True):
         if not self.quiet:
-            print(self._paint(text, kind), file=sys.stderr)
+            print(self._prefix(self._paint(text, kind), is_log), file=sys.stderr)
 
     def error(self, text):
         print(self._paint('Error: ' + text, 'error'), file=sys.stderr)
 
     def details(self, rows):
-        print('Details (%d):' % len(rows), file=sys.stderr)
+        print(self._prefix('Details (%d):' % len(rows), True), file=sys.stderr)
         for path, reason in rows:
-            print('  - %s - %s' % (path, reason) if path else '  - %s' % reason, file=sys.stderr)
+            line = '  - %s - %s' % (path, reason) if path else '  - %s' % reason
+            print(self._prefix(line, True), file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -746,8 +753,9 @@ def main(argv=None):
     if args.max_files < 1:
         parser.error('--max-files must be at least 1')
 
+    in_based = bool(os.environ.get('BASED_OUTPUT'))
     use_color = sys.stderr.isatty() and not args.no_color and 'NO_COLOR' not in os.environ
-    console = Console(args.quiet, use_color)
+    console = Console(args.quiet, use_color, based_log=in_based)
 
     try:
         output, summary, kind, rows, n_warnings = run(args, console)
@@ -774,19 +782,21 @@ def main(argv=None):
         os.dup2(devnull, sys.stdout.fileno())
 
     # Status (stderr) ----------------------------------------------------------
-    # Under Based, stay silent on a clean run so stderr is reserved for
-    # warnings or explicit verbose output.
-    in_based = bool(os.environ.get('BASED_OUTPUT'))
-    if not in_based or rows or args.verbose:
-        console.status(summary, kind)
-        if args.verbose:
-            if rows:
-                console.details(rows)
-        elif rows:
-            # Always surface the important warnings; the rest is behind -v
-            for _, reason in rows[:n_warnings]:
-                console.status('Warning: ' + reason, 'warn')
-            console.status('(%d detail%s - run with -v to list)' % (len(rows), '' if len(rows) == 1 else 's'))
+    # Under Based, routine status/details are prefixed with `[log] ` so they
+    # populate the tab's Log view without triggering a stderr warning; real
+    # warnings are left unprefixed so they highlight the Log button and toast.
+    console.status(summary, kind, is_log=True)
+    if args.verbose:
+        if rows:
+            console.details(rows)
+    elif rows:
+        # Always surface the important warnings; the rest is behind -v
+        for _, reason in rows[:n_warnings]:
+            console.status('Warning: ' + reason, 'warn', is_log=False)
+        console.status(
+            '(%d detail%s - run with -v to list)' % (len(rows), '' if len(rows) == 1 else 's'),
+            is_log=True,
+        )
 
     return 0
 
