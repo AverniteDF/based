@@ -250,7 +250,7 @@ notes for details and workarounds.
   tooltip. Directories under your home folder are shortened to `~/...`; the
   stored paths stay absolute. Right-clicking a recent entry copies its full path
   to the clipboard without closing the menu. Each entry has a right-aligned hide
-  icon (an eye with a slash); clicking it removes just that entry immediately,
+  icon (`×`); clicking it removes just that entry immediately,
   without confirmation. Choosing the rest of the entry opens the file.
   Based opens files in tabs, reusing the active tab only if it is an untouched,
   empty untitled document. Opening another file leaves the current draft or

@@ -491,7 +491,7 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
         });
     }
 
-    let trash = gtk::Button::from_icon_name("view-conceal-symbolic");
+    let trash = gtk::Button::from_icon_name("window-close-symbolic");
     trash.add_css_class("flat");
     trash.add_css_class("circular");
     trash.set_halign(gtk::Align::End);

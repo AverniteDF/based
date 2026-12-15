@@ -5811,7 +5811,7 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
     assert!(directory_label.has_css_class("caption"));
     assert_eq!(
         rows[0].trash.icon_name().as_deref(),
-        Some("view-conceal-symbolic")
+        Some("window-close-symbolic")
     );
     assert!(rows[0].trash.has_css_class("circular"));
     assert_eq!(
@@ -6593,7 +6593,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .expect("recent folder hide button");
     assert_eq!(
         recent_hide.icon_name().as_deref(),
-        Some("view-conceal-symbolic")
+        Some("window-close-symbolic")
     );
     assert!(recent_hide.has_css_class("circular"));
 

@@ -4766,7 +4766,7 @@ fn build_recent_folder_row(
     open_btn.set_child(Some(&labels));
     open_btn.connect_clicked(move |_| on_open());
 
-    let remove_btn = gtk::Button::from_icon_name("view-conceal-symbolic");
+    let remove_btn = gtk::Button::from_icon_name("window-close-symbolic");
     remove_btn.add_css_class("flat");
     remove_btn.add_css_class("circular");
     remove_btn.set_halign(gtk::Align::End);
