@@ -93,7 +93,11 @@ impl AppWindow {
     pub(super) fn select_tab_from_menu(&self, id: u64) {
         self.tab_popover.popdown();
         if let Some(tab) = self.tab_by_id(id) {
-            self.tab_view.set_selected_page(tab.page());
+            if self.tab_view.selected_page().as_ref() == Some(tab.page()) {
+                self.scroll_active_tab_into_view();
+            } else {
+                self.tab_view.set_selected_page(tab.page());
+            }
         }
         self.restore_content_focus();
     }

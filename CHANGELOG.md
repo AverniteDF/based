@@ -75,6 +75,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   including `entry ↔ Browse…` and `row ↔ hide button`, `Home`/`End` outside
   text entries, and `Delete` to hide a focused recent entry).
 
+- Choosing the already-active tab in the tab header context menu's overflow tab
+  switcher now scrolls the tab bar to reveal its header when scrolled
+  off-screen.
 - Right-clicking the document title in the header bar now opens the active
   tab's full tab header context menu (**Copy file name**, **Copy full path**,
   **Close other saved tabs**, **Open folder in sidebar**, and the overflow tab

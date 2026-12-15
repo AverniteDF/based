@@ -3981,7 +3981,7 @@ fn startup_tab_bar_scroll_scenario(app: &adw::Application, dir: &Path, store: &B
     window.schedule_scroll_active_tab_into_view();
     gtk::test_widget_wait_for_draw(&window.window);
 
-    wait_for(|| {
+    let active_tab_visible = || {
         if !window.tab_bar.is_overflowing() {
             return false;
         }
@@ -4003,7 +4003,24 @@ fn startup_tab_bar_scroll_scenario(app: &adw::Application, dir: &Path, store: &B
             && scrolled.hadjustment().value() > 0.0
             && bounds.x() >= -1.0
             && bounds.x() + bounds.width() <= visible_width + 1.0
+    };
+    wait_for(active_tab_visible);
+
+    // Scroll the tab bar back to the far left so the active tab is off-screen,
+    // then choose the active tab from the tab switcher menu and verify it
+    // scrolls back into view.
+    let tab_widget = super::find_tab_widget(window.tab_bar.upcast_ref(), &last_page).unwrap();
+    let scrolled =
+        super::find_ancestor_scrolled_window(&tab_widget, window.tab_bar.upcast_ref()).unwrap();
+    scrolled.hadjustment().set_value(0.0);
+    wait_for(|| {
+        tab_widget
+            .compute_bounds(&scrolled)
+            .is_some_and(|b| b.x() + b.width() > scrolled.width() as f32 + 1.0)
     });
+    let active_id = window.active_tab().id;
+    window.select_tab_from_menu(active_id);
+    wait_for(active_tab_visible);
 
     window.window.destroy();
 }

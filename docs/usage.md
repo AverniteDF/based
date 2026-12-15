@@ -53,8 +53,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   show their folders on a smaller, dimmer second line. Open scratchpads share a
   full-width swatch row below a divider.
   The theme-accent highlight is 60% opaque on a tab row and fully opaque on
-  a scratchpad swatch. Choose a row or swatch to switch to that tab, or
-  right-click a file-backed row to copy its full path without switching tabs.
+  a scratchpad swatch. Choose a row or swatch to switch to that tab (or, if it
+  is already active and scrolled off-screen, scroll the tab bar to reveal it),
+  or right-click a file-backed row to copy its full path without switching
+  tabs.
   A toast says **Copied full path**. The menu visibly focuses its first
   enabled item when opened and supports keyboard navigation with
   **Up**/**Down** or **Left**/**Right** (wrapping at the ends),
