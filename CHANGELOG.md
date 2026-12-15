@@ -77,6 +77,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- New script output tabs now sort alphabetically by their display name (when
+  alphabetical tab sorting is enabled) and are inserted, titled, and selected
+  without mid-setup reordering so the tab bar scrolls smoothly to them without
+  jostling.
 - The tab header context menu's overflow tab list now updates tab titles live
   while open (for example, changing a process tab's `▶` icon to `⚙︎` when a
   running script finishes).

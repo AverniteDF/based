@@ -431,7 +431,6 @@ impl AppWindow {
         }
 
         let tab = self.acquire_process_tab(&launch.display_name);
-        self.tab_view.set_selected_page(tab.page());
         self.start_process_in_tab(&tab, launch);
     }
 
@@ -459,7 +458,8 @@ impl AppWindow {
         tab.reset_cursor_to_top();
         tab.flags.dirty.set(false);
         tab.flags.locked_read_only.set(true);
-        self.set_read_only_for(tab, true);
+        tab.flags.read_only.set(true);
+        tab.editor_view.set_editable(false);
         if is_new_process_tab {
             self.set_word_wrap_for(tab, false);
         }
@@ -803,6 +803,7 @@ impl AppWindow {
         });
         shared.borrow_mut().promoted_tab = Some(tab.clone());
         tab.status.set_process_controls(true, show_stop, can_rerun);
+        self.update_title_for(&tab);
         self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(&tab);
         self.refresh_pinned_scripts();
@@ -875,6 +876,8 @@ impl AppWindow {
                 poll_source: None,
             });
             tab.status.set_process_controls(true, false, true);
+            self.update_title_for(tab);
+            self.tab_view.set_selected_page(tab.page());
             self.sync_process_tab_chrome(tab);
             return;
         }
@@ -1059,6 +1062,8 @@ impl AppWindow {
             poll_source: Some(poll_source),
         });
         tab.status.set_process_controls(true, true, true);
+        self.update_title_for(tab);
+        self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(tab);
         self.refresh_pinned_scripts();
         tab.editor_view.grab_focus();

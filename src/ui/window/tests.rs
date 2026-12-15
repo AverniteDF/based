@@ -12079,6 +12079,44 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
         "sort-tabs-smoke/middle.txt".to_string()
     );
 
+    // Launching a streaming script also inserts its output tab directly at its
+    // alphabetical slot without triggering page-reordered jostling, and stays
+    // there once the script finishes.
+    let job_script = sort_dir.join("beta-job.sh");
+    std::fs::write(&job_script, "#!/bin/sh\necho ok\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&job_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let proc_reorders = Rc::new(std::cell::Cell::new(0usize));
+    let proc_reorders_cb = proc_reorders.clone();
+    let proc_reorder_handler = window.tab_view.connect_page_reordered(move |_, _, _| {
+        proc_reorders_cb.set(proc_reorders_cb.get() + 1);
+    });
+    window.launch_streaming_script(crate::ui::run_script_dialog::StreamingScriptLaunch {
+        script_path: job_script,
+        preset_name: None,
+        display_name: "Beta Job".to_string(),
+        output_ext: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        context: crate::core::scripts::InvocationContext {
+            current_file: None,
+            current_dir: Some(sort_dir.clone()),
+            sandbox: crate::core::scripts::SandboxMode::None,
+            output: crate::core::scripts::OutputMode::Mixed,
+        },
+    });
+    let proc_tab = window.active_tab();
+    assert!(proc_tab.is_process_tab());
+    wait_for(|| !proc_tab.is_process_running());
+    window.tab_view.disconnect(proc_reorder_handler);
+    assert_eq!(proc_reorders.get(), 0);
+    // "Beta Job" sorts between "Alpha.txt" (index 3) and "beta.txt" (index 5).
+    assert_eq!(window.tab_view.page_position(proc_tab.page()), 4);
+    assert_eq!(proc_tab.display_name(), "Beta Job");
+
     // Disabling re-enables reorder shortcuts and permits manual reordering.
     sort_switch.set_active(false);
     assert!(!window.behavior.get().sort_tabs_alphabetically);

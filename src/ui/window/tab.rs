@@ -658,6 +658,9 @@ impl DocumentTab {
         if let Some(pad) = self.scratchpad.get() {
             return TabSortKey::Scratchpad(pad);
         }
+        if let Some(proc) = self.process.borrow().as_ref() {
+            return TabSortKey::for_name(&proc.launch.display_name, self.id);
+        }
         if let Some(path) = self.doc.borrow().path() {
             return TabSortKey::for_path(path, self.id);
         }
