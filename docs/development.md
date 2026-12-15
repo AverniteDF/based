@@ -333,9 +333,9 @@ It also covers the external-change overwrite
 prompt on save, Quit across dirty, accepted-review
 and clean windows, Esc and window-close review-discard confirmations,
 recent-menu ordering, lazy pruning, open-recent and per-entry removal, the
-document title tooltip and copy menu (including tooltip suppression while the
-menu is open and focus restoration after dismissing it or choosing either copy
-action), the Diff Mode path and timestamp headers,
+document title tooltip and tab context menu (including tooltip suppression while
+the menu is open and focus restoration after dismissing it or choosing either
+copy action), the Diff Mode path and timestamp headers,
 New/Open availability and disabled Save As/Rename actions in Diff
 Mode, duplicate-path redirection to the owning tab, active-tab reload
 confirmation and identical-content detection, the Open menu's tooltip

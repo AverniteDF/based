@@ -310,7 +310,7 @@ notes for details and workarounds.
   inspection pane with no selection says the same warning without selecting
   anything. After content reaches the clipboard the copy icon briefly becomes a
   checkmark for about one second; this covers the button, Ctrl+C, the
-  right-click Copy, and the title menu's **Copy file name** / **Copy full
+  right-click Copy, and the tab context menu's **Copy file name** / **Copy full
   path**. A warning leaves the icon unchanged. Review highlighting alone is not
   a text selection. In the editor native Ctrl+C is unchanged and shows no
   toast; Diff Mode panes intercept the copy signal only to leave out
