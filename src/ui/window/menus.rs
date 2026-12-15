@@ -462,7 +462,7 @@ pub(super) fn build_open_location_row() -> OpenLocationRow {
 /// and its trailing hide/remove button.
 #[derive(Clone)]
 pub(super) struct RecentRow {
-    pub root: gtk::Box,
+    pub root: gtk::Overlay,
     pub open: gtk::Button,
     pub trash: gtk::Button,
 }
@@ -471,7 +471,8 @@ pub(super) struct RecentRow {
 /// directory path. The directory is middle-ellipsized so a deep path cannot
 /// widen the whole menu. The remove button fills the trailing edge.
 pub(super) fn build_recent_row(path: &Path) -> RecentRow {
-    let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let root = gtk::Overlay::new();
+    root.add_css_class("based-overlay-row");
     root.set_hexpand(true);
 
     let open = gtk::Button::new();
@@ -491,6 +492,9 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     content.set_hexpand(true);
+    // Reserve room for the overlaid circular hide button so text never runs
+    // underneath it.
+    content.set_margin_end(30);
 
     let name_label = gtk::Label::new(Some(&name));
     name_label.set_xalign(0.0);
@@ -527,11 +531,14 @@ pub(super) fn build_recent_row(path: &Path) -> RecentRow {
 
     let trash = gtk::Button::from_icon_name("view-conceal-symbolic");
     trash.add_css_class("flat");
+    trash.add_css_class("circular");
+    trash.set_halign(gtk::Align::End);
     trash.set_valign(gtk::Align::Center);
+    trash.set_margin_end(4);
     trash.set_focus_on_click(false);
 
-    root.append(&open);
-    root.append(&trash);
+    root.set_child(Some(&open));
+    root.add_overlay(&trash);
     RecentRow { root, open, trash }
 }
 

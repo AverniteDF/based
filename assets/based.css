@@ -601,6 +601,12 @@ button.based-tab-menu-check-row label {
     background-color: alpha(currentColor, 0.10);
 }
 
+/* Keep the underlying row button highlighted when hovering an overlaid
+   circular action button (matching libadwaita's flat button hover tint). */
+.based-overlay-row:hover > button.flat:first-child:not(:active) {
+    background-color: alpha(currentColor, 0.07);
+}
+
 .based-wrap-width-row.based-wrap-width-pressed {
     background-color: alpha(currentColor, 0.16);
 }

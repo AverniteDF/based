@@ -5797,6 +5797,11 @@ fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
         rows[0].trash.icon_name().as_deref(),
         Some("view-conceal-symbolic")
     );
+    assert!(rows[0].trash.has_css_class("circular"));
+    assert_eq!(
+        rows[0].root.child().as_ref(),
+        Some(rows[0].open.upcast_ref::<gtk::Widget>())
+    );
     assert_eq!(
         rows[0].root.last_child().as_ref(),
         Some(rows[0].trash.upcast_ref::<gtk::Widget>())
@@ -6526,6 +6531,19 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
+    let recent_overlay = recent_btn
+        .parent()
+        .and_downcast::<gtk::Overlay>()
+        .expect("recent folder row is an overlay");
+    let recent_hide = recent_overlay
+        .last_child()
+        .and_downcast::<gtk::Button>()
+        .expect("recent folder hide button");
+    assert_eq!(
+        recent_hide.icon_name().as_deref(),
+        Some("view-conceal-symbolic")
+    );
+    assert!(recent_hide.has_css_class("circular"));
     recent_btn.emit_clicked();
     assert!(recent_window.explorer.root.is_visible());
     assert_eq!(

@@ -59,6 +59,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Scripts with invalid metadata headers in the **Run Script** sidebar now show
   a yellow warning icon with a **Header error** tooltip beside their filename
   instead of appending `(header error)` to the filename.
+- Recent-item hide buttons in the **Open File** popover, the File Explorer's
+  folder popover, and the **Open Folder** (`Ctrl+B`) recent-folders dialog now
+  use the same circular overlaid button style as the **Run Script** popover's
+  `stderr` rows.
 
 ### Fixed
 

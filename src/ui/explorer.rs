@@ -4597,8 +4597,9 @@ fn build_recent_folder_row(
     home: &Path,
     on_open: impl Fn() + 'static,
     on_remove: impl Fn() + 'static,
-) -> (gtk::Box, gtk::Button) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+) -> (gtk::Overlay, gtk::Button) {
+    let row = gtk::Overlay::new();
+    row.add_css_class("based-overlay-row");
     row.set_hexpand(true);
 
     let open_btn = gtk::Button::new();
@@ -4610,6 +4611,9 @@ fn build_recent_folder_row(
 
     let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
     labels.set_hexpand(true);
+    // Reserve room for the overlaid circular hide button so text never runs
+    // underneath it.
+    labels.set_margin_end(30);
 
     let name = explorer::folder_display_name(dir);
     let name_label = gtk::Label::new(Some(&name));
@@ -4640,12 +4644,15 @@ fn build_recent_folder_row(
 
     let remove_btn = gtk::Button::from_icon_name("view-conceal-symbolic");
     remove_btn.add_css_class("flat");
+    remove_btn.add_css_class("circular");
+    remove_btn.set_halign(gtk::Align::End);
     remove_btn.set_valign(gtk::Align::Center);
+    remove_btn.set_margin_end(4);
     remove_btn.set_focus_on_click(false);
     remove_btn.connect_clicked(move |_| on_remove());
 
-    row.append(&open_btn);
-    row.append(&remove_btn);
+    row.set_child(Some(&open_btn));
+    row.add_overlay(&remove_btn);
     (row, open_btn)
 }
 

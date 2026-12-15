@@ -2607,6 +2607,7 @@ impl AppWindow {
             (s.id(), s.display_name(), s.stderr_time())
         };
         let row_overlay = gtk::Overlay::new();
+        row_overlay.add_css_class("based-overlay-row");
 
         let row_btn = gtk::Button::new();
         row_btn.add_css_class("flat");
