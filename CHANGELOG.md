@@ -27,7 +27,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     output tab (omitting `--- Exited (0) ---` so the tab stays pure `stdout`)
     while streaming `stderr` behind an inline **Log** symbolic icon toggle
     button in the tab's status bar (with a read-only context menu offering
-    **Clear Log** while running; `[log]`-prefixed lines appear neutrally
+    **Clear Log** via `Ctrl+Delete` while running; `[log]`-prefixed lines appear neutrally
     without a toast;
     unflagged lines tint **Log** yellow and non-zero exits tint **Log** red,
     showing a brief exit-status popover above **Log** on the active tab,

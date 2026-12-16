@@ -1350,8 +1350,10 @@ pub(crate) fn popup_menu_popover(
 /// standard popover keyboard navigation and focus conventions.
 /// Build a minimal read-only context menu (**Copy**, **Select All**, and an
 /// optional second section with one extra action such as **Clear Output** or
-/// **Clear Log**).
-pub(crate) fn build_readonly_context_menu(extra: Option<(&str, &str)>) -> gtk::gio::Menu {
+/// **Clear Log**, with an optional accelerator hint).
+pub(crate) fn build_readonly_context_menu(
+    extra: Option<(&str, &str, Option<&str>)>,
+) -> gtk::gio::Menu {
     use gtk::prelude::ToVariant;
 
     let menu = gtk::gio::Menu::new();
@@ -1364,9 +1366,13 @@ pub(crate) fn build_readonly_context_menu(extra: Option<(&str, &str)>) -> gtk::g
     main.append_item(&select_all_item);
     menu.append_section(None, &main);
 
-    if let Some((label, action)) = extra {
+    if let Some((label, action, accel)) = extra {
         let extra_section = gtk::gio::Menu::new();
-        extra_section.append(Some(label), Some(action));
+        let item = gtk::gio::MenuItem::new(Some(label), Some(action));
+        if let Some(accel) = accel {
+            item.set_attribute_value("accel", Some(&accel.to_variant()));
+        }
+        extra_section.append_item(&item);
         menu.append_section(None, &extra_section);
     }
 
@@ -1379,42 +1385,56 @@ pub(crate) fn install_readonly_view_context_menu(
     view: &sourceview5::View,
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
 ) -> gtk::PopoverMenu {
-    install_readonly_view_context_menu_inner(view, parent, None)
+    let (base, _) = install_readonly_view_context_menu_inner(view, parent, None);
+    base
 }
 
 /// Install a minimal read-only context menu (**Copy**, **Select All**) plus a
-/// conditional **Clear** row shown only while `is_clear_visible()` returns true
-/// (and enabled while the buffer is non-empty).
+/// separate static 3-item popover containing a conditional **Clear** row shown
+/// only while `is_clear_visible()` returns true (and enabled while the buffer
+/// is non-empty). Using two prebuilt popovers avoids GTK4's menu-model swap
+/// measurement glitch on first popup. When `clear_ctrl_delete` is true,
+/// `Ctrl+Delete` triggers `on_clear` directly while `is_clear_visible()` is
+/// true and the buffer is non-empty.
 pub(crate) fn install_readonly_view_context_menu_with_clear(
     view: &sourceview5::View,
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
     clear_label: &'static str,
+    clear_ctrl_delete: bool,
     is_clear_visible: impl Fn() -> bool + 'static,
     on_clear: impl Fn() + 'static,
-) -> gtk::PopoverMenu {
-    install_readonly_view_context_menu_inner(
+) -> [gtk::PopoverMenu; 2] {
+    let (base, clear) = install_readonly_view_context_menu_inner(
         view,
         parent,
-        Some((clear_label, Box::new(is_clear_visible), Box::new(on_clear))),
-    )
+        Some(ReadonlyClearSpec {
+            label: clear_label,
+            ctrl_delete: clear_ctrl_delete,
+            is_visible: Box::new(is_clear_visible),
+            on_clear: Box::new(on_clear),
+        }),
+    );
+    [base, clear.expect("clear popover built")]
 }
 
-type ReadonlyClearSpec = (&'static str, Box<dyn Fn() -> bool>, Box<dyn Fn()>);
+struct ReadonlyClearSpec {
+    label: &'static str,
+    ctrl_delete: bool,
+    is_visible: Box<dyn Fn() -> bool>,
+    on_clear: Box<dyn Fn()>,
+}
 
 fn install_readonly_view_context_menu_inner(
     view: &sourceview5::View,
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
     clear: Option<ReadonlyClearSpec>,
-) -> gtk::PopoverMenu {
+) -> (gtk::PopoverMenu, Option<gtk::PopoverMenu>) {
     use gtk::prelude::*;
     use gtk::{gdk, gio, glib};
-    use std::cell::Cell;
     use std::rc::Rc;
 
     // Drop GtkSourceView's built-in "Change Case" extra menu.
     view.set_extra_menu(None::<&gio::MenuModel>);
-
-    let menu = build_readonly_context_menu(None);
 
     let actions = gio::SimpleActionGroup::new();
     for (name, target) in [
@@ -1431,32 +1451,55 @@ fn install_readonly_view_context_menu_inner(
         actions.add_action(&action);
     }
 
-    let clear_spec = clear.map(|(label, is_visible, on_clear)| {
-        let action = gio::SimpleAction::new("clear", None);
-        action.connect_activate(move |_, _| on_clear());
-        actions.add_action(&action);
-        (label, Rc::new(is_visible), Rc::new(Cell::new(false)))
-    });
-
-    let popover = gtk::PopoverMenu::from_model(Some(&menu));
-    popover.insert_action_group("ctx", Some(&actions));
-    popover.set_has_arrow(false);
-    popover.set_halign(gtk::Align::Start);
-    popover.set_parent(parent.as_ref());
-    install_popover_menu_navigation(&popover, Some("based-readonly-menu-keys"));
-    {
+    let make_popover = |menu: &gio::Menu| {
+        let popover = gtk::PopoverMenu::from_model(Some(menu));
+        popover.insert_action_group("ctx", Some(&actions));
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(parent.as_ref());
+        install_popover_menu_navigation(&popover, Some("based-readonly-menu-keys"));
         let pop = popover.clone();
         parent.as_ref().connect_destroy(move |_| {
             if pop.parent().is_some() {
                 pop.unparent();
             }
         });
-    }
+        popover
+    };
 
-    let sync_actions = {
+    let base_popover = make_popover(&build_readonly_context_menu(None));
+
+    let clear_state = clear.map(|spec| {
+        let on_clear = Rc::new(spec.on_clear);
+        let action = gio::SimpleAction::new("clear", None);
+        {
+            let on_clear = on_clear.clone();
+            action.connect_activate(move |_, _| on_clear());
+        }
+        actions.add_action(&action);
+        let accel = spec.ctrl_delete.then_some("<Control>Delete");
+        let clear_popover = make_popover(&build_readonly_context_menu(Some((
+            spec.label,
+            "ctx.clear",
+            accel,
+        ))));
+        (
+            clear_popover,
+            Rc::new(spec.is_visible),
+            on_clear,
+            spec.ctrl_delete,
+        )
+    });
+
+    let clear_popover_out = clear_state.as_ref().map(|(pop, _, _, _)| pop.clone());
+
+    let sync_and_pick = {
         let actions = actions.clone();
-        let popover = popover.clone();
-        move |view: &sourceview5::View| {
+        let base_popover = base_popover.clone();
+        let clear_picker = clear_state
+            .as_ref()
+            .map(|(pop, is_visible, _, _)| (pop.clone(), is_visible.clone()));
+        move |view: &sourceview5::View| -> gtk::PopoverMenu {
             let buffer = view.buffer();
             let has_selection = buffer.has_selection();
             let all_selected = buffer
@@ -1471,20 +1514,19 @@ fn install_readonly_view_context_menu_inner(
                     action.set_enabled(enabled);
                 }
             }
-            if let Some((label, is_visible, was_visible)) = &clear_spec {
+            if let Some((clear_pop, is_visible)) = &clear_picker {
                 let show_clear = is_visible();
-                if was_visible.replace(show_clear) != show_clear {
-                    popover.set_menu_model(Some(&build_readonly_context_menu(
-                        show_clear.then_some((*label, "ctx.clear")),
-                    )));
-                }
                 if let Some(action) = actions
                     .lookup_action("clear")
                     .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
                 {
                     action.set_enabled(show_clear && buffer.char_count() > 0);
                 }
+                if show_clear {
+                    return clear_pop.clone();
+                }
             }
+            base_popover.clone()
         }
     };
 
@@ -1494,8 +1536,7 @@ fn install_readonly_view_context_menu_inner(
         right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak_view = view.downgrade();
         let weak_parent = parent.as_ref().downgrade();
-        let pop = popover.clone();
-        let sync = sync_actions.clone();
+        let sync = sync_and_pick.clone();
         right_click.connect_pressed(move |gesture, _, x, y| {
             let mods = gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
             if mods.contains(gdk::ModifierType::ALT_MASK) {
@@ -1506,7 +1547,7 @@ fn install_readonly_view_context_menu_inner(
             };
             gesture.set_state(gtk::EventSequenceState::Claimed);
             view.grab_focus();
-            sync(&view);
+            let pop = sync(&view);
             let (px, py) = view
                 .compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32))
                 .map(|p| (p.x().round() as i32, p.y().round() as i32))
@@ -1524,16 +1565,32 @@ fn install_readonly_view_context_menu_inner(
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak_view = view.downgrade();
         let weak_parent = parent.as_ref().downgrade();
-        let pop = popover.clone();
-        let sync = sync_actions;
+        let sync = sync_and_pick;
+        let ctrl_del = clear_state.and_then(|(_, is_visible, on_clear, enabled)| {
+            enabled.then_some((is_visible, on_clear))
+        });
         keys.connect_key_pressed(move |_, key, _, state| {
+            let mods = state & gtk::accelerator_get_default_mod_mask();
+            if mods == gdk::ModifierType::CONTROL_MASK
+                && matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete)
+                && let Some((is_visible, on_clear)) = &ctrl_del
+            {
+                if is_visible()
+                    && weak_view
+                        .upgrade()
+                        .is_some_and(|view| view.buffer().char_count() > 0)
+                {
+                    on_clear();
+                }
+                return glib::Propagation::Stop;
+            }
             if !is_context_menu_key(key, state) {
                 return glib::Propagation::Proceed;
             }
             let (Some(view), Some(parent)) = (weak_view.upgrade(), weak_parent.upgrade()) else {
                 return glib::Propagation::Proceed;
             };
-            sync(&view);
+            let pop = sync(&view);
             let buffer = view.buffer();
             let iter = buffer.iter_at_mark(&buffer.get_insert());
             let loc = view.iter_location(&iter);
@@ -1564,7 +1621,7 @@ fn install_readonly_view_context_menu_inner(
         view.add_controller(keys);
     }
 
-    popover
+    (base_popover, clear_popover_out)
 }
 
 pub fn initialize(app: &adw::Application) {

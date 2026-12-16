@@ -112,7 +112,7 @@ pub(super) struct ProcessLogView {
     pub(super) view: sourceview5::View,
     pub(super) buffer: sourceview5::Buffer,
     pub(super) search_context: sourceview5::SearchContext,
-    pub(super) context_menu: OnceCell<gtk::PopoverMenu>,
+    pub(super) context_menus: OnceCell<[gtk::PopoverMenu; 2]>,
     pub(super) signals_connected: Cell<bool>,
     _line_numbers: Rc<LineNumberRenderer>,
 }
@@ -156,7 +156,7 @@ impl ProcessLogView {
             view,
             buffer,
             search_context,
-            context_menu: OnceCell::new(),
+            context_menus: OnceCell::new(),
             signals_connected: Cell::new(false),
             _line_numbers: line_numbers,
         })
@@ -1017,9 +1017,9 @@ impl DocumentTab {
                 ContextMenuMode::EditorSingleLine => menus::build_context_menu(false),
                 ContextMenuMode::EditorMultiLine => menus::build_context_menu(true),
                 ContextMenuMode::ProcessReadOnly => crate::ui::build_readonly_context_menu(None),
-                ContextMenuMode::ProcessClearable => {
-                    crate::ui::build_readonly_context_menu(Some(("Clear Output", "ctx.clear")))
-                }
+                ContextMenuMode::ProcessClearable => crate::ui::build_readonly_context_menu(Some(
+                    ("Clear Output", "ctx.clear", None),
+                )),
             };
             self.editor_context_menu.set_menu_model(Some(&model));
             if next_mode.is_editor() {

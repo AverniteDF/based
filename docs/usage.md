@@ -1598,7 +1598,8 @@ Only run scripts you trust.
   `stderr` streams into an inline read-only **Log** view toggled by a **Log**
   document-icon button in that tab's status bar (up to 16 MiB with head-trimming,
   a dimmed trailing `--- Exited (N) ---` status line, and a clean read-only
-  context menu with **Copy**, **Select All**, and **Clear Log** while running;
+  context menu with **Copy**, **Select All**, and **Clear Log** (`Ctrl+Delete`)
+  while running;
   **Save As** and **Markdown Preview** are disabled while **Log** view is
   active). Lines on
   `stderr` beginning with `[log]` render in normal weight (with `[log]`

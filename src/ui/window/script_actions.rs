@@ -296,10 +296,11 @@ impl AppWindow {
             let weak = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(tab);
             let weak_tab_visible = Rc::downgrade(tab);
-            let context_menu = crate::ui::install_readonly_view_context_menu_with_clear(
+            let context_menus = crate::ui::install_readonly_view_context_menu_with_clear(
                 &log.view,
                 &log.scroller,
                 "Clear Log",
+                true,
                 move || {
                     weak_tab_visible
                         .upgrade()
@@ -315,12 +316,14 @@ impl AppWindow {
                     }
                 },
             );
-            Self::connect_popover_focus(
-                self,
-                context_menu.upcast_ref(),
-                self.focus_action_chosen.clone(),
-            );
-            let _ = log.context_menu.set(context_menu);
+            for popover in &context_menus {
+                Self::connect_popover_focus(
+                    self,
+                    popover.upcast_ref(),
+                    self.focus_action_chosen.clone(),
+                );
+            }
+            let _ = log.context_menus.set(context_menus);
         }
         {
             let weak = Rc::downgrade(self);

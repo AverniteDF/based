@@ -11551,7 +11551,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     stdout_tab.search_entry.set_text("skipped");
     let log_view = stdout_tab.process_log_view().unwrap();
     assert!(log_view.view.extra_menu().is_none());
-    assert!(log_view.context_menu.get().is_some());
+    assert!(log_view.context_menus.get().is_some());
     wait_for(|| log_view.search_context.occurrences_count() == 1);
     assert!(stdout_tab.search_controls.match_count.text().contains("1"));
 
