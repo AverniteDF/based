@@ -1348,23 +1348,73 @@ pub(crate) fn popup_menu_popover(
 /// Preview) with a minimal **Copy** / **Select All** popover that removes
 /// GtkSourceView's built-in **Change Case** submenu and follows Based's
 /// standard popover keyboard navigation and focus conventions.
+/// Build a minimal read-only context menu (**Copy**, **Select All**, and an
+/// optional second section with one extra action such as **Clear Output** or
+/// **Clear Log**).
+pub(crate) fn build_readonly_context_menu(extra: Option<(&str, &str)>) -> gtk::gio::Menu {
+    use gtk::prelude::ToVariant;
+
+    let menu = gtk::gio::Menu::new();
+    let main = gtk::gio::Menu::new();
+    let copy_item = gtk::gio::MenuItem::new(Some("Copy"), Some("ctx.copy"));
+    copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
+    main.append_item(&copy_item);
+    let select_all_item = gtk::gio::MenuItem::new(Some("Select All"), Some("ctx.select-all"));
+    select_all_item.set_attribute_value("accel", Some(&"<Control>a".to_variant()));
+    main.append_item(&select_all_item);
+    menu.append_section(None, &main);
+
+    if let Some((label, action)) = extra {
+        let extra_section = gtk::gio::Menu::new();
+        extra_section.append(Some(label), Some(action));
+        menu.append_section(None, &extra_section);
+    }
+
+    menu
+}
+
+/// Install a minimal read-only context menu (**Copy**, **Select All**) on a
+/// read-only `sourceview5::View`, replacing GTK's default menu.
 pub(crate) fn install_readonly_view_context_menu(
     view: &sourceview5::View,
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
 ) -> gtk::PopoverMenu {
+    install_readonly_view_context_menu_inner(view, parent, None)
+}
+
+/// Install a minimal read-only context menu (**Copy**, **Select All**) plus a
+/// conditional **Clear** row shown only while `is_clear_visible()` returns true
+/// (and enabled while the buffer is non-empty).
+pub(crate) fn install_readonly_view_context_menu_with_clear(
+    view: &sourceview5::View,
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    clear_label: &'static str,
+    is_clear_visible: impl Fn() -> bool + 'static,
+    on_clear: impl Fn() + 'static,
+) -> gtk::PopoverMenu {
+    install_readonly_view_context_menu_inner(
+        view,
+        parent,
+        Some((clear_label, Box::new(is_clear_visible), Box::new(on_clear))),
+    )
+}
+
+type ReadonlyClearSpec = (&'static str, Box<dyn Fn() -> bool>, Box<dyn Fn()>);
+
+fn install_readonly_view_context_menu_inner(
+    view: &sourceview5::View,
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    clear: Option<ReadonlyClearSpec>,
+) -> gtk::PopoverMenu {
     use gtk::prelude::*;
     use gtk::{gdk, gio, glib};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     // Drop GtkSourceView's built-in "Change Case" extra menu.
     view.set_extra_menu(None::<&gio::MenuModel>);
 
-    let menu = gio::Menu::new();
-    let copy_item = gio::MenuItem::new(Some("Copy"), Some("ctx.copy"));
-    copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
-    menu.append_item(&copy_item);
-    let select_all_item = gio::MenuItem::new(Some("Select All"), Some("ctx.select-all"));
-    select_all_item.set_attribute_value("accel", Some(&"<Control>a".to_variant()));
-    menu.append_item(&select_all_item);
+    let menu = build_readonly_context_menu(None);
 
     let actions = gio::SimpleActionGroup::new();
     for (name, target) in [
@@ -1380,6 +1430,13 @@ pub(crate) fn install_readonly_view_context_menu(
         });
         actions.add_action(&action);
     }
+
+    let clear_spec = clear.map(|(label, is_visible, on_clear)| {
+        let action = gio::SimpleAction::new("clear", None);
+        action.connect_activate(move |_, _| on_clear());
+        actions.add_action(&action);
+        (label, Rc::new(is_visible), Rc::new(Cell::new(false)))
+    });
 
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
     popover.insert_action_group("ctx", Some(&actions));
@@ -1398,6 +1455,7 @@ pub(crate) fn install_readonly_view_context_menu(
 
     let sync_actions = {
         let actions = actions.clone();
+        let popover = popover.clone();
         move |view: &sourceview5::View| {
             let buffer = view.buffer();
             let has_selection = buffer.has_selection();
@@ -1411,6 +1469,20 @@ pub(crate) fn install_readonly_view_context_menu(
                     .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
                 {
                     action.set_enabled(enabled);
+                }
+            }
+            if let Some((label, is_visible, was_visible)) = &clear_spec {
+                let show_clear = is_visible();
+                if was_visible.replace(show_clear) != show_clear {
+                    popover.set_menu_model(Some(&build_readonly_context_menu(
+                        show_clear.then_some((*label, "ctx.clear")),
+                    )));
+                }
+                if let Some(action) = actions
+                    .lookup_action("clear")
+                    .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+                {
+                    action.set_enabled(show_clear && buffer.char_count() > 0);
                 }
             }
         }

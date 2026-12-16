@@ -14,8 +14,6 @@ use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextSta
 const ENCODING_LABEL: &str = "UTF-8";
 pub(crate) const PROCESS_LOG_ICON_NAME: &str = "based-log-symbolic";
 const PROCESS_LOG_SVG: &str = include_str!("../../assets/based-log-symbolic.svg");
-const PROCESS_CLEAR_ICON_NAME: &str = "based-clear-broom-symbolic";
-const PROCESS_CLEAR_SVG: &str = include_str!("../../assets/based-clear-broom-symbolic.svg");
 const PROCESS_STOP_ICON_NAME: &str = "action-unavailable-symbolic";
 const PROCESS_RERUN_ICON_NAME: &str = "view-refresh-symbolic";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
@@ -568,7 +566,6 @@ pub(crate) struct ProcessStatusControls {
     root: gtk::Box,
     pub(crate) log_button: gtk::ToggleButton,
     log_error_popover: ProcessLogErrorPopover,
-    pub(crate) clear_button: gtk::Button,
     left_sep: gtk::Separator,
     pub(crate) rerun_button: gtk::Button,
     pub(crate) stop_button: gtk::Button,
@@ -577,7 +574,6 @@ pub(crate) struct ProcessStatusControls {
 impl ProcessStatusControls {
     fn new() -> Self {
         crate::ui::ensure_symbolic_icon(PROCESS_LOG_ICON_NAME, PROCESS_LOG_SVG);
-        crate::ui::ensure_symbolic_icon(PROCESS_CLEAR_ICON_NAME, PROCESS_CLEAR_SVG);
 
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         root.set_valign(gtk::Align::Center);
@@ -593,13 +589,11 @@ impl ProcessStatusControls {
         log_button.set_visible(false);
         let log_error_popover = ProcessLogErrorPopover::new(&log_button);
 
-        let clear_button = Self::action_button(PROCESS_CLEAR_ICON_NAME, false);
         let left_sep = separator();
         let rerun_button = Self::action_button(PROCESS_RERUN_ICON_NAME, false);
         let stop_button = Self::action_button(PROCESS_STOP_ICON_NAME, true);
 
         root.append(&log_button);
-        root.append(&clear_button);
         root.append(&left_sep);
         root.append(&rerun_button);
         root.append(&stop_button);
@@ -608,7 +602,6 @@ impl ProcessStatusControls {
             root,
             log_button,
             log_error_popover,
-            clear_button,
             left_sep,
             rerun_button,
             stop_button,
@@ -616,7 +609,7 @@ impl ProcessStatusControls {
     }
 
     fn sync_separator(&self) {
-        let has_left = self.log_button.get_visible() || self.clear_button.get_visible();
+        let has_left = self.log_button.get_visible();
         let has_right = self.rerun_button.get_visible() || self.stop_button.get_visible();
         self.left_sep.set_visible(has_left && has_right);
     }
@@ -986,16 +979,9 @@ impl StatusBar {
     /// Show or hide the inline process controls grouped to the left of the
     /// **Run command or script** button, hiding the whitespace indicator on
     /// process tabs.
-    pub(crate) fn set_process_controls(
-        &self,
-        visible: bool,
-        running: bool,
-        can_rerun: bool,
-        show_clear: bool,
-    ) {
+    pub(crate) fn set_process_controls(&self, visible: bool, running: bool, can_rerun: bool) {
         if let Some(controls) = &self.process_controls {
             controls.root.set_visible(visible);
-            controls.clear_button.set_visible(show_clear && running);
             controls.stop_button.set_visible(running);
             controls.stop_button.set_sensitive(running);
             let show_rerun = !running && can_rerun;

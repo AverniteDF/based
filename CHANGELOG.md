@@ -17,8 +17,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     into a strictly read-only process output tab (with ANSI stripping,
     UTF-8/NUL sanitization, smart tail-following auto-scroll, 16 MiB
     head-trimming, dimmed trailing `--- Exited (N) ---` / `--- Stopped ---`
-    status line, inline **Clear** / **Rerun** / **Stop** symbolic icon
-    controls in the status bar,
+    status line, inline **Rerun** / **Stop** symbolic icon controls in the
+    status bar, read-only context menu with **Clear Output** while running,
     tab reuse for named presets, status-bar stop support, **Save As** disabled
     while running and pre-filled with a start-time timestamped filename
     (`<stem>-YYYY-MM-DD-HHMMSS.<ext>`) that turns the tab into an editable file
@@ -26,7 +26,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   - `output = stdout` streams `stdout` live into a strictly read-only process
     output tab (omitting `--- Exited (0) ---` so the tab stays pure `stdout`)
     while streaming `stderr` behind an inline **Log** symbolic icon toggle
-    button in the tab's status bar (`[log]`-prefixed lines appear neutrally
+    button in the tab's status bar (with a read-only context menu offering
+    **Clear Log** while running; `[log]`-prefixed lines appear neutrally
     without a toast;
     unflagged lines tint **Log** yellow and non-zero exits tint **Log** red,
     showing a brief exit-status popover above **Log** on the active tab,

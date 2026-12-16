@@ -1215,14 +1215,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
             .as_deref(),
         Some("media-playback-start-symbolic")
     );
-    assert!(
-        process_tab
-            .status
-            .process_controls()
-            .unwrap()
-            .clear_button
-            .get_visible()
-    );
+    assert!(process_tab.can_clear_process_output());
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
@@ -1266,14 +1259,18 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
             .as_deref(),
         Some("emblem-system-symbolic")
     );
+    assert!(!process_tab.can_clear_process_output());
+    process_tab.popup_context_menu(None);
+    wait_for(|| process_tab.editor_context_menu.is_visible());
     assert!(
-        !process_tab
-            .status
-            .process_controls()
-            .unwrap()
-            .clear_button
-            .get_visible()
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
     );
+    assert!(
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear Output")
+            .is_none()
+    );
+    process_tab.editor_context_menu.popdown();
+    wait_for(|| !process_tab.editor_context_menu.is_visible());
     let process_text = process_tab.current_text();
     assert!(process_text.contains("hi"));
     assert!(process_text.contains("err-line"));
@@ -1334,15 +1331,22 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
             .as_deref(),
         Some("media-playback-start-symbolic")
     );
-    assert!(
-        process_tab
-            .status
-            .process_controls()
-            .unwrap()
-            .clear_button
-            .get_visible()
-    );
+    assert!(process_tab.can_clear_process_output());
     assert!(!process_tab.markdown_eligible());
+    process_tab.popup_context_menu(None);
+    wait_for(|| process_tab.editor_context_menu.is_visible());
+    assert!(
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
+    );
+    assert!(
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear Output")
+            .is_some()
+    );
+    assert!(
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Paste").is_none()
+    );
+    process_tab.editor_context_menu.popdown();
+    wait_for(|| !process_tab.editor_context_menu.is_visible());
     wait_for(|| !process_tab.is_process_running());
 
     // An `output = stderr` script runs in the background without opening a tab.
@@ -11502,7 +11506,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     // and no toast is shown because this tab is already active.
     assert!(!window.has_pending_stderr());
     let controls = stdout_tab.status.process_controls().unwrap();
-    assert!(!controls.clear_button.get_visible());
     assert!(controls.log_button.get_visible());
     assert!(!controls.log_button.is_active());
     assert!(controls.log_button.has_css_class("based-scripts-warning"));
@@ -11547,6 +11550,8 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(stdout_tab.search_bar.is_search_mode());
     stdout_tab.search_entry.set_text("skipped");
     let log_view = stdout_tab.process_log_view().unwrap();
+    assert!(log_view.view.extra_menu().is_none());
+    assert!(log_view.context_menu.get().is_some());
     wait_for(|| log_view.search_context.occurrences_count() == 1);
     assert!(stdout_tab.search_controls.match_count.text().contains("1"));
 
@@ -11624,7 +11629,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             .log_button
             .has_css_class("based-scripts-warning")
     );
-    assert!(!log_controls.clear_button.get_visible());
     assert_eq!(log_only_tab.current_text(), "doc body\n");
     assert!(
         log_only_tab
@@ -11656,7 +11660,6 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(!window.has_pending_stderr());
     let clean_controls = clean_tab.status.process_controls().unwrap();
     assert!(!clean_controls.log_button.get_visible());
-    assert!(!clean_controls.clear_button.get_visible());
     assert_eq!(clean_tab.current_text(), "col1\tcol2\n");
     assert_eq!(clean_tab.process_save_ext(), "txt");
 

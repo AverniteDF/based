@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use crate::core::MAX_OPEN_BYTES;
 use crate::core::process_stream::{self, StderrLineClassifier, StreamEvent};
@@ -203,7 +203,7 @@ impl Drop for BackgroundScriptRun {
 }
 
 impl AppWindow {
-    /// Wire the Log, Clear, Rerun, and Stop buttons in `tab`'s status bar.
+    /// Wire the Log, Rerun, and Stop buttons in `tab`'s status bar.
     pub(super) fn connect_process_bar_signals(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         let Some(controls) = tab.status.process_controls() else {
             return;
@@ -237,14 +237,18 @@ impl AppWindow {
             });
         }
         {
+            let clear_action = gio::SimpleAction::new("clear", None);
             let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
-            controls.clear_button.connect_clicked(move |_| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+            clear_action.connect_activate(move |_, _| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                    && tab.can_clear_process_output()
+                {
                     tab.set_editor_text("");
                     this.update_status_for(&tab);
                 }
             });
+            tab.editor_context_actions.add_action(&clear_action);
         }
     }
 
@@ -288,6 +292,55 @@ impl AppWindow {
             return;
         }
         super::search::sync_search_match_style(&log.search_context);
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            let weak_tab_visible = Rc::downgrade(tab);
+            let context_menu = crate::ui::install_readonly_view_context_menu_with_clear(
+                &log.view,
+                &log.scroller,
+                "Clear Log",
+                move || {
+                    weak_tab_visible
+                        .upgrade()
+                        .is_some_and(|t| t.is_process_running())
+                },
+                move || {
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                        && tab.is_process_running()
+                        && let Some(log) = tab.process_log_view()
+                    {
+                        log.buffer.set_text("");
+                        this.update_status_for(&tab);
+                    }
+                },
+            );
+            Self::connect_popover_focus(
+                self,
+                context_menu.upcast_ref(),
+                self.focus_action_chosen.clone(),
+            );
+            let _ = log.context_menu.set(context_menu);
+        }
+        {
+            let weak = Rc::downgrade(self);
+            log.view.connect_copy_clipboard(move |view| {
+                if view.buffer().has_selection()
+                    && let Some(this) = weak.upgrade()
+                {
+                    this.flash_copy_button();
+                }
+            });
+            let focus = gtk::EventControllerFocus::new();
+            let weak_tab = Rc::downgrade(tab);
+            let source = log.view.downgrade();
+            focus.connect_enter(move |_| {
+                if let (Some(tab), Some(source)) = (weak_tab.upgrade(), source.upgrade()) {
+                    tab.last_copy_view.set(Some(&source));
+                }
+            });
+            log.view.add_controller(focus);
+        }
         {
             let weak = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(tab);
@@ -768,7 +821,7 @@ impl AppWindow {
                         s.cancel = None;
                         s.poll_source = None;
                     }
-                    tab.status.set_process_controls(true, false, true, true);
+                    tab.status.set_process_controls(true, false, true);
                     this.sync_process_tab_chrome(&tab);
                     this.refresh_pinned_scripts();
                     return glib::ControlFlow::Break;
@@ -982,7 +1035,7 @@ impl AppWindow {
             poll_source,
         });
         shared.borrow_mut().promoted_tab = Some(tab.clone());
-        tab.status.set_process_controls(true, running, true, true);
+        tab.status.set_process_controls(true, running, true);
         self.update_title_for(&tab);
         self.tab_view.set_selected_page(tab.page());
         self.sync_process_tab_chrome(&tab);
@@ -995,7 +1048,6 @@ impl AppWindow {
 
         let started_at = current_start_timestamp();
         let separate_stderr = launch.context.output == OutputMode::Stdout;
-        let show_clear = !separate_stderr;
         let display_name = launch.display_name.clone();
 
         let cancel = CancelHandle::new();
@@ -1046,8 +1098,7 @@ impl AppWindow {
                 cancel: None,
                 poll_source: None,
             });
-            tab.status
-                .set_process_controls(true, false, true, show_clear);
+            tab.status.set_process_controls(true, false, true);
             tab.status
                 .set_process_log_state(has_log, false, log_severity);
             self.update_title_for(tab);
@@ -1267,8 +1318,7 @@ impl AppWindow {
                     proc.cancel = None;
                     proc.poll_source = None;
                 }
-                tab.status
-                    .set_process_controls(true, false, true, show_clear);
+                tab.status.set_process_controls(true, false, true);
                 this.sync_process_tab_chrome(&tab);
                 this.refresh_pinned_scripts();
                 return glib::ControlFlow::Break;
@@ -1286,8 +1336,7 @@ impl AppWindow {
             cancel: Some(cancel),
             poll_source: Some(poll_source),
         });
-        tab.status
-            .set_process_controls(true, true, true, show_clear);
+        tab.status.set_process_controls(true, true, true);
         tab.status
             .set_process_log_state(false, false, ProcessLogSeverity::Normal);
         self.update_title_for(tab);

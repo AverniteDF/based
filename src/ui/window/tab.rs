@@ -112,6 +112,7 @@ pub(super) struct ProcessLogView {
     pub(super) view: sourceview5::View,
     pub(super) buffer: sourceview5::Buffer,
     pub(super) search_context: sourceview5::SearchContext,
+    pub(super) context_menu: OnceCell<gtk::PopoverMenu>,
     pub(super) signals_connected: Cell<bool>,
     _line_numbers: Rc<LineNumberRenderer>,
 }
@@ -155,9 +156,24 @@ impl ProcessLogView {
             view,
             buffer,
             search_context,
+            context_menu: OnceCell::new(),
             signals_connected: Cell::new(false),
             _line_numbers: line_numbers,
         })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContextMenuMode {
+    EditorSingleLine,
+    EditorMultiLine,
+    ProcessReadOnly,
+    ProcessClearable,
+}
+
+impl ContextMenuMode {
+    fn is_editor(self) -> bool {
+        matches!(self, Self::EditorSingleLine | Self::EditorMultiLine)
     }
 }
 
@@ -228,8 +244,8 @@ pub(super) struct DocumentTab {
     /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
     pub(super) editor_wrap_menu: gtk::PopoverMenu,
     pub(super) wrap_menu_width_row: menus::WrapWidthRow,
-    editor_context_actions: gio::SimpleActionGroup,
-    context_menu_multiline: Cell<bool>,
+    pub(super) editor_context_actions: gio::SimpleActionGroup,
+    context_menu_mode: Cell<ContextMenuMode>,
     format_menu_multiline: Cell<bool>,
     pub(super) status: StatusBar,
     pub(super) status_state: status::StatusState,
@@ -479,7 +495,7 @@ impl DocumentTab {
             editor_wrap_menu,
             wrap_menu_width_row,
             editor_context_actions,
-            context_menu_multiline: Cell::new(false),
+            context_menu_mode: Cell::new(ContextMenuMode::EditorSingleLine),
             format_menu_multiline: Cell::new(false),
             status,
             status_state: status::StatusState::default(),
@@ -671,7 +687,7 @@ impl DocumentTab {
         self.flags.locked_read_only.set(false);
         self.status
             .set_process_log_state(false, false, ProcessLogSeverity::Normal);
-        self.status.set_process_controls(false, false, false, false);
+        self.status.set_process_controls(false, false, false);
         self.status.set_locked_read_only(false);
     }
 
@@ -967,18 +983,50 @@ impl DocumentTab {
             .is_some_and(|selection| selection.line_range().start() != selection.line_range().end())
     }
 
+    /// Whether the main output pane on this process tab currently supports
+    /// **Clear Output** (live `output = mixed` or live promoted `stderr`).
+    pub(super) fn can_clear_process_output(&self) -> bool {
+        self.process.borrow().as_ref().is_some_and(|p| {
+            p.running
+                && (p.is_stderr_view
+                    || p.launch.context.output != crate::core::scripts::OutputMode::Stdout)
+        })
+    }
+
     /// Sync the enabled state of the editor context menu's `ctx.*` actions and
-    /// update the **Edit Indentation** submenu for the current selection.
+    /// update the menu model for process tabs or **Edit Indentation** selection.
     pub(super) fn sync_context_menu_actions(&self) {
-        let multiline = self.has_multiline_selection();
-        if self.context_menu_multiline.replace(multiline) != multiline {
-            self.editor_context_menu
-                .remove_child(&self.wrap_width_row.root);
-            self.editor_context_menu
-                .set_menu_model(Some(&menus::build_context_menu(multiline)));
-            self.editor_context_menu
-                .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-            menus::decorate_context_submenu_headers(&self.editor_context_menu);
+        let next_mode = if self.is_process_tab() {
+            if self.can_clear_process_output() {
+                ContextMenuMode::ProcessClearable
+            } else {
+                ContextMenuMode::ProcessReadOnly
+            }
+        } else if self.has_multiline_selection() {
+            ContextMenuMode::EditorMultiLine
+        } else {
+            ContextMenuMode::EditorSingleLine
+        };
+        let prev_mode = self.context_menu_mode.replace(next_mode);
+        if prev_mode != next_mode {
+            if prev_mode.is_editor() {
+                self.editor_context_menu
+                    .remove_child(&self.wrap_width_row.root);
+            }
+            let model = match next_mode {
+                ContextMenuMode::EditorSingleLine => menus::build_context_menu(false),
+                ContextMenuMode::EditorMultiLine => menus::build_context_menu(true),
+                ContextMenuMode::ProcessReadOnly => crate::ui::build_readonly_context_menu(None),
+                ContextMenuMode::ProcessClearable => {
+                    crate::ui::build_readonly_context_menu(Some(("Clear Output", "ctx.clear")))
+                }
+            };
+            self.editor_context_menu.set_menu_model(Some(&model));
+            if next_mode.is_editor() {
+                self.editor_context_menu
+                    .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+                menus::decorate_context_submenu_headers(&self.editor_context_menu);
+            }
         }
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
@@ -995,6 +1043,8 @@ impl DocumentTab {
                 .clipboard()
                 .formats()
                 .contains_type(glib::Type::STRING);
+        let can_clear =
+            next_mode == ContextMenuMode::ProcessClearable && self.editor_buffer.char_count() > 0;
 
         for (name, enabled) in [
             ("undo", editable && can_undo),
@@ -1005,6 +1055,7 @@ impl DocumentTab {
             ("delete", editable && has_selection),
             ("select-all", can_select_all),
             ("insert-emoji", editable),
+            ("clear", can_clear),
         ] {
             if let Some(action) = self
                 .editor_context_actions
