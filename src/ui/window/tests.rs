@@ -4071,6 +4071,60 @@ fn startup_tab_bar_scroll_scenario(app: &adw::Application, dir: &Path, store: &B
     let active_id = window.active_tab().id;
     window.select_tab_from_menu(active_id);
     wait_for(active_tab_visible);
+    let wait_scroll_done = || {
+        wait_for(|| {
+            window
+                .tab_scroll_animation
+                .borrow()
+                .as_ref()
+                .is_none_or(|a| a.state() != adw::AnimationState::Playing)
+        });
+    };
+    wait_scroll_done();
+
+    // Selecting an off-screen middle tab leaves a 6px margin from the clipped
+    // edge (both when scrolling right and when scrolling left).
+    let middle_page = window.tab_view.nth_page(window.tab_view.n_pages() / 2);
+    let middle_widget = super::find_tab_widget(window.tab_bar.upcast_ref(), &middle_page).unwrap();
+    scrolled.hadjustment().set_value(0.0);
+    wait_for(|| {
+        middle_widget
+            .compute_bounds(&scrolled)
+            .is_some_and(|b| b.x() + b.width() > scrolled.width() as f32 + 1.0)
+    });
+    window.tab_view.set_selected_page(&middle_page);
+    wait_scroll_done();
+    wait_for(|| {
+        middle_widget
+            .compute_bounds(&scrolled)
+            .is_some_and(|b| b.x() + b.width() <= scrolled.width() as f32 - 5.0)
+    });
+
+    // Scroll to the far right so the middle tab is off-screen to the left,
+    // then re-select it from the menu and verify the 6px left margin.
+    let adj = scrolled.hadjustment();
+    let max_scroll = (adj.upper() - adj.page_size()).max(adj.lower());
+    adj.set_value(max_scroll);
+    wait_for(|| {
+        middle_widget
+            .compute_bounds(&scrolled)
+            .is_some_and(|b| b.x() < -1.0)
+    });
+    let middle_id = window.active_tab().id;
+    window.select_tab_from_menu(middle_id);
+    wait_scroll_done();
+    wait_for(|| {
+        middle_widget
+            .compute_bounds(&scrolled)
+            .is_some_and(|b| b.x() >= 5.0)
+    });
+
+    // Scrolling back to the first tab lands all the way at 0 (no leftover
+    // scroll offset from tabbox padding).
+    let first_page = window.tab_view.nth_page(0);
+    window.tab_view.set_selected_page(&first_page);
+    wait_scroll_done();
+    wait_for(|| adj.value() <= 0.5);
 
     window.window.destroy();
 }

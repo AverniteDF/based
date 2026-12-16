@@ -800,6 +800,9 @@ impl AppWindow {
         self.active_tab_id.set(tab.id);
         self.record_tab_visit(tab.id);
         self.sync_active_tab_chrome();
+        if self.window.is_visible() && !self.scroll_active_tab_into_view(true) {
+            self.schedule_scroll_active_tab_into_view_animated(true);
+        }
 
         if self.window.is_active() {
             self.resume_last_edit_for(&tab);
@@ -3066,10 +3069,13 @@ impl AppWindow {
         self.ensure_diff_page(&tab)
     }
 
-    /// Ensure the active tab's header is scrolled into view inside `tab_bar`.
+    /// Ensure the active tab's header is scrolled into view inside `tab_bar`,
+    /// leaving a `6px` margin from clipped edges so it matches Adwaita's tabbox
+    /// edge padding (and lands at `0` / `max_value` for the first/last tabs).
     /// Returns `true` once the tab bar has a usable allocation and the active
     /// tab is within the visible strip (or does not need scrolling).
     pub(super) fn scroll_active_tab_into_view(&self, animate: bool) -> bool {
+        const TAB_SCROLL_MARGIN: f64 = 6.0;
         let Some(page) = self.tab_view.selected_page() else {
             return true;
         };
@@ -3087,27 +3093,23 @@ impl AppWindow {
         let Some(bounds) = tab_widget.compute_bounds(&scrolled) else {
             return false;
         };
-        if bounds.width() <= 0.0 {
+        let tab_width = f64::from(bounds.width());
+        if tab_width <= 0.0 {
             return false;
         }
         let left = f64::from(bounds.x());
-        let right = left + f64::from(bounds.width());
+        let right = left + tab_width;
+        let margin = TAB_SCROLL_MARGIN.min(((visible_width - tab_width) / 2.0).max(0.0));
         let adj = scrolled.hadjustment();
         let lower = adj.lower();
         let max_value = (adj.upper() - adj.page_size()).max(lower);
         let current = adj.value();
-        let target = if left < 0.0 {
-            if max_value <= lower {
-                return false;
-            }
-            (current + left).clamp(lower, max_value)
-        } else if right > visible_width {
-            if max_value <= lower {
-                return false;
-            }
-            (current + (right - visible_width)).clamp(lower, max_value)
+        let target = if left < margin && current > lower {
+            (current + left - margin).clamp(lower, max_value)
+        } else if right > visible_width - margin && current < max_value {
+            (current + (right - (visible_width - margin))).clamp(lower, max_value)
         } else {
-            return true;
+            return left >= 0.0 && right <= visible_width;
         };
         if let Some(prev) = self.tab_scroll_animation.borrow_mut().take() {
             prev.pause();
@@ -3118,7 +3120,7 @@ impl AppWindow {
                 &scrolled,
                 current,
                 target,
-                200,
+                210,
                 adw::CallbackAnimationTarget::new(move |value| {
                     target_adj.set_value(value);
                 }),
@@ -3135,6 +3137,10 @@ impl AppWindow {
     /// Scroll the active tab header into view once the tab bar finishes its
     /// initial layout after window presentation.
     pub(super) fn schedule_scroll_active_tab_into_view(self: &Rc<Self>) {
+        self.schedule_scroll_active_tab_into_view_animated(false);
+    }
+
+    fn schedule_scroll_active_tab_into_view_animated(self: &Rc<Self>, animate: bool) {
         let weak = Rc::downgrade(self);
         let remaining = Cell::new(30u8);
         self.tab_bar.add_tick_callback(move |_, _| {
@@ -3142,7 +3148,7 @@ impl AppWindow {
                 return glib::ControlFlow::Break;
             };
             let left = remaining.get();
-            if this.scroll_active_tab_into_view(false) || left == 0 {
+            if this.scroll_active_tab_into_view(animate) || left == 0 {
                 return glib::ControlFlow::Break;
             }
             remaining.set(left - 1);
