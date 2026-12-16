@@ -18,6 +18,30 @@ mod theme_palette;
 pub mod toast;
 pub mod window;
 
+/// Install an embedded symbolic SVG icon under `$XDG_DATA_HOME/based/icons`
+/// (only rewriting when content changes) and register that directory with the
+/// default display's `gtk::IconTheme`.
+pub(crate) fn ensure_symbolic_icon(name: &str, svg: &str) {
+    let icons_dir = crate::core::fsutil::data_home().join("based").join("icons");
+    let svg_path = icons_dir
+        .join("hicolor")
+        .join("scalable")
+        .join("actions")
+        .join(format!("{name}.svg"));
+    if std::fs::read_to_string(&svg_path).ok().as_deref() != Some(svg)
+        && let Some(parent) = svg_path.parent()
+        && std::fs::create_dir_all(parent).is_ok()
+    {
+        let _ = std::fs::write(&svg_path, svg);
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        let theme = gtk::IconTheme::for_display(&display);
+        if !theme.search_path().contains(&icons_dir) {
+            theme.add_search_path(&icons_dir);
+        }
+    }
+}
+
 /// Shorten paths under home for display without changing their identity.
 fn display_path(path: &std::path::Path, home: &std::path::Path) -> String {
     match path.strip_prefix(home) {

@@ -45,24 +45,7 @@ const CHAIN_LINK_ICON_NAME: &str = "based-chain-link-symbolic";
 const CHAIN_LINK_SVG: &str = include_str!("../../assets/based-chain-link-symbolic.svg");
 
 fn ensure_chain_link_icon() {
-    let icons_dir = crate::core::fsutil::data_home().join("based").join("icons");
-    let svg_path = icons_dir
-        .join("hicolor")
-        .join("scalable")
-        .join("actions")
-        .join(format!("{CHAIN_LINK_ICON_NAME}.svg"));
-    if fs::read_to_string(&svg_path).ok().as_deref() != Some(CHAIN_LINK_SVG)
-        && let Some(parent) = svg_path.parent()
-        && fs::create_dir_all(parent).is_ok()
-    {
-        let _ = fs::write(&svg_path, CHAIN_LINK_SVG);
-    }
-    if let Some(display) = gtk::gdk::Display::default() {
-        let theme = gtk::IconTheme::for_display(&display);
-        if !theme.search_path().contains(&icons_dir) {
-            theme.add_search_path(&icons_dir);
-        }
-    }
+    crate::ui::ensure_symbolic_icon(CHAIN_LINK_ICON_NAME, CHAIN_LINK_SVG);
 }
 
 type StreamScriptCallback = Box<dyn Fn(StreamingScriptLaunch)>;

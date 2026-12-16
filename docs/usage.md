@@ -1584,28 +1584,30 @@ Only run scripts you trust.
   `stderr` continuously into a strictly read-only process output tab — with
   bold `stderr`, ANSI stripping, UTF-8/NUL sanitization, smart tail-following
   auto-scroll, 16 MiB head-trimming, a dimmed trailing `--- Exited (N) ---` /
-  `--- Stopped ---` status line, inline **Clear** / **Rerun** / **Stop**
-  controls in the status bar, **Save As** (using `output_ext` if declared, or
-  `.log`), and **Markdown Preview** once finished (while running, the `RO` mode
-  field is dimmed and inactive; rerunning leaves preview). Named presets reuse
-  their existing output tab on subsequent runs.
+  `--- Stopped ---` status line, inline **Clear** (while running) / **Rerun** /
+  **Stop** icon controls in the status bar (broom, refresh arrow, and
+  circle-slash stop icon), **Save
+  As** (using `output_ext` if declared, or `.log`), and **Markdown Preview**
+  once finished (while running, the `RO` mode field is dimmed and inactive;
+  rerunning leaves preview). Named presets reuse their existing output tab on
+  subsequent runs.
 - Scripts declaring `output = stdout` stream `stdout` live into a strictly
   read-only process output tab, omitting the trailing `--- Exited (0) ---` line
   so the buffer stays pure `stdout` for copying, **Save As** (using
   `output_ext` if declared, or `.txt`), and **Markdown Preview**. In parallel,
   `stderr` streams into an inline read-only **Log** view toggled by a **Log**
-  button in that tab's status bar (up to 16 MiB with head-trimming and a dimmed
-  trailing `--- Exited (N) ---` status line; **Save As** and **Markdown
-  Preview** are disabled while **Log** view is active). Lines on `stderr`
-  beginning with `[log]` render in normal weight (with `[log]` stripped) and
-  keep **Log** neutral without showing a toast; unflagged non-whitespace
-  `stderr` lines render in bold and tint **Log** yellow; non-zero exits tint
-  **Log** red (on the active tab, showing a brief red-outlined exit-status
-  popover such as `Exited (1)` above **Log**, auto-opening **Log** when
-  `stdout` is empty and log content is present, or showing a plain error toast
-  on a silent non-zero exit). **Show Log** warning and error toasts appear only
-  when the script's tab is not the active tab, clicking through to focus the
-  tab and toggle **Log** on.
+  document-icon button in that tab's status bar (up to 16 MiB with head-trimming
+  and a dimmed trailing `--- Exited (N) ---` status line; **Save As** and
+  **Markdown Preview** are disabled while **Log** view is active). Lines on
+  `stderr` beginning with `[log]` render in normal weight (with `[log]`
+  stripped) and keep the **Log** icon neutral without showing a toast; unflagged
+  non-whitespace `stderr` lines render in bold and tint the **Log** icon yellow;
+  non-zero exits tint it red (on the active tab, showing a brief red-outlined
+  exit-status popover such as `Exited (1)` above the **Log** button,
+  auto-opening **Log** when `stdout` is empty and log content is present, or
+  showing a plain error toast on a silent non-zero exit). **Show Log** warning
+  and error toasts appear only when the script's tab is not the active tab,
+  clicking through to focus the tab and toggle **Log** on.
 - Scripts declaring `output = stderr` run quietly in the background (with the
   status-bar spinner and quit confirmation while running). `stdout` is
   discarded; `stderr` is buffered silently (up to 16 MiB with head-trimming)

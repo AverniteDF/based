@@ -140,6 +140,22 @@ fn document_button(
         label.add_css_class("dim-label");
         content.append(&label);
         button.set_child(Some(&content));
+    } else if tab.page().icon().is_some() {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(14);
+        tab.page()
+            .bind_property("icon", &icon, "gicon")
+            .sync_create()
+            .build();
+        tab.page()
+            .bind_property("icon", &icon, "visible")
+            .transform_to(|_, value: Option<gtk::gio::Icon>| Some(value.is_some()))
+            .sync_create()
+            .build();
+        row.append(&icon);
+        row.append(&title);
+        button.set_child(Some(&row));
     } else {
         button.set_child(Some(&title));
     }

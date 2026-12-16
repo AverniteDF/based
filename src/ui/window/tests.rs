@@ -1205,7 +1205,24 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_mode_label = process_popover.parent().unwrap();
     assert!(!process_mode_label.is_sensitive());
     assert!(process_tab.is_process_running());
-    assert_eq!(process_tab.page().title().as_str(), "▶  echo-test");
+    assert_eq!(process_tab.page().title().as_str(), "echo-test");
+    assert_eq!(
+        process_tab
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some("media-playback-start-symbolic")
+    );
+    assert!(
+        process_tab
+            .status
+            .process_controls()
+            .unwrap()
+            .clear_button
+            .get_visible()
+    );
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
     process_tab.editor_view.emit_by_name::<()>("backspace", &[]);
@@ -1239,9 +1256,23 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // Once the process finishes, Markdown Preview becomes available and
     // the MODE field is sensitive again.
     wait_for(|| !process_tab.is_process_running());
+    assert_eq!(process_tab.page().title().as_str(), "echo-test");
     assert_eq!(
-        process_tab.page().title().as_str(),
-        "\u{2699}\u{FE0E}  echo-test"
+        process_tab
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some("emblem-system-symbolic")
+    );
+    assert!(
+        !process_tab
+            .status
+            .process_controls()
+            .unwrap()
+            .clear_button
+            .get_visible()
     );
     let process_text = process_tab.current_text();
     assert!(process_text.contains("hi"));
@@ -1293,7 +1324,24 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(Rc::ptr_eq(&window.active_tab(), &process_tab));
     assert!(!process_tab.markdown_active());
     assert!(process_tab.is_process_running());
-    assert_eq!(process_tab.page().title().as_str(), "▶  echo-test");
+    assert_eq!(process_tab.page().title().as_str(), "echo-test");
+    assert_eq!(
+        process_tab
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some("media-playback-start-symbolic")
+    );
+    assert!(
+        process_tab
+            .status
+            .process_controls()
+            .unwrap()
+            .clear_button
+            .get_visible()
+    );
     assert!(!process_tab.markdown_eligible());
     wait_for(|| !process_tab.is_process_running());
 
@@ -11467,6 +11515,15 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     let stdout_stats = stdout_tab.status.stats_text();
     controls.log_button.set_active(true);
     assert!(stdout_tab.process_log_active());
+    assert_eq!(
+        stdout_tab
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some(crate::ui::status_bar::PROCESS_LOG_ICON_NAME)
+    );
     assert!(!window.diff_button.is_sensitive());
     assert!(!stdout_tab.markdown_eligible());
     let log_text = stdout_tab.process_log_text();
@@ -11497,6 +11554,15 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     // Markdown Preview, while keeping Log yellow.
     controls.log_button.set_active(false);
     assert!(!stdout_tab.process_log_active());
+    assert_eq!(
+        stdout_tab
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some("emblem-system-symbolic")
+    );
     assert!(!stdout_tab.search_bar.is_search_mode());
     assert_eq!(stdout_tab.status.stats_text(), stdout_stats);
     assert!(window.diff_button.is_sensitive());
@@ -11509,6 +11575,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     let saved = dir.join("script-saved.md");
     window.save_as_path(&saved, None);
     assert!(!stdout_tab.is_process_tab());
+    assert!(stdout_tab.page().icon().is_none());
     assert!(!controls.log_button.get_visible());
     assert!(!stdout_tab.flags.locked_read_only.get());
     assert!(!stdout_tab.flags.read_only.get());

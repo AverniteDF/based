@@ -12,6 +12,12 @@ use gtk::{gdk, gio, glib};
 use crate::core::textstats::{CursorPosition, LineEnding, SelectionStats, TextStats};
 
 const ENCODING_LABEL: &str = "UTF-8";
+pub(crate) const PROCESS_LOG_ICON_NAME: &str = "based-log-symbolic";
+const PROCESS_LOG_SVG: &str = include_str!("../../assets/based-log-symbolic.svg");
+const PROCESS_CLEAR_ICON_NAME: &str = "based-clear-broom-symbolic";
+const PROCESS_CLEAR_SVG: &str = include_str!("../../assets/based-clear-broom-symbolic.svg");
+const PROCESS_STOP_ICON_NAME: &str = "action-unavailable-symbolic";
+const PROCESS_RERUN_ICON_NAME: &str = "view-refresh-symbolic";
 pub(super) const READ_ONLY_WARNING_CLASS: &str = "based-read-only-warning";
 /// CSS class on the **Read Only** row while permanently locked: the row is
 /// an inert label (sensitive but unfocusable, click-guarded, and without
@@ -570,11 +576,15 @@ pub(crate) struct ProcessStatusControls {
 
 impl ProcessStatusControls {
     fn new() -> Self {
+        crate::ui::ensure_symbolic_icon(PROCESS_LOG_ICON_NAME, PROCESS_LOG_SVG);
+        crate::ui::ensure_symbolic_icon(PROCESS_CLEAR_ICON_NAME, PROCESS_CLEAR_SVG);
+
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         root.set_valign(gtk::Align::Center);
         root.set_visible(false);
 
-        let log_button = gtk::ToggleButton::with_label("Log");
+        let log_button = gtk::ToggleButton::new();
+        log_button.set_icon_name(PROCESS_LOG_ICON_NAME);
         log_button.add_css_class("flat");
         log_button.add_css_class("status-bar-button");
         log_button.set_focus_on_click(false);
@@ -583,10 +593,10 @@ impl ProcessStatusControls {
         log_button.set_visible(false);
         let log_error_popover = ProcessLogErrorPopover::new(&log_button);
 
-        let clear_button = Self::action_button("Clear", false);
+        let clear_button = Self::action_button(PROCESS_CLEAR_ICON_NAME, false);
         let left_sep = separator();
-        let rerun_button = Self::action_button("Rerun", false);
-        let stop_button = Self::action_button("Stop", true);
+        let rerun_button = Self::action_button(PROCESS_RERUN_ICON_NAME, false);
+        let stop_button = Self::action_button(PROCESS_STOP_ICON_NAME, true);
 
         root.append(&log_button);
         root.append(&clear_button);
@@ -616,8 +626,8 @@ impl ProcessStatusControls {
         self.log_error_popover.label.text().to_string()
     }
 
-    fn action_button(label: &str, destructive: bool) -> gtk::Button {
-        let btn = gtk::Button::with_label(label);
+    fn action_button(icon_name: &str, destructive: bool) -> gtk::Button {
+        let btn = gtk::Button::from_icon_name(icon_name);
         btn.add_css_class("flat");
         btn.add_css_class("status-bar-button");
         if destructive {
@@ -985,7 +995,7 @@ impl StatusBar {
     ) {
         if let Some(controls) = &self.process_controls {
             controls.root.set_visible(visible);
-            controls.clear_button.set_visible(show_clear);
+            controls.clear_button.set_visible(show_clear && running);
             controls.stop_button.set_visible(running);
             controls.stop_button.set_sensitive(running);
             let show_rerun = !running && can_rerun;

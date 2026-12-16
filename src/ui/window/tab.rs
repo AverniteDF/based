@@ -30,7 +30,7 @@ use crate::ui::gutter_selection;
 use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
-use crate::ui::status_bar::{EditMode, ProcessLogSeverity, StatusBar};
+use crate::ui::status_bar::{EditMode, PROCESS_LOG_ICON_NAME, ProcessLogSeverity, StatusBar};
 use crate::ui::theme;
 
 use super::{flags, history, menus, search, status};
@@ -787,15 +787,19 @@ impl DocumentTab {
             return;
         }
         if let Some(proc) = self.process.borrow().as_ref() {
-            let prefix = if proc.running {
-                "▶  "
+            let icon_name = if proc.running {
+                "media-playback-start-symbolic"
+            } else if self.process_log_active() {
+                PROCESS_LOG_ICON_NAME
             } else {
-                "\u{2699}\u{FE0E}  "
+                "emblem-system-symbolic"
             };
-            page.set_title(&format!("{prefix}{}", proc.launch.display_name));
+            page.set_icon(Some(&gio::ThemedIcon::new(icon_name)));
+            page.set_title(&proc.launch.display_name);
             page.set_tooltip(&proc.tooltip());
             return;
         }
+        page.set_icon(None::<&gio::Icon>);
         let name = self.display_name();
         let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
             (true, true) => "▲ ●  ",
