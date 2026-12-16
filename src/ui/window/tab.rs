@@ -111,12 +111,16 @@ pub(super) struct ProcessLogView {
     pub(super) scroller: gtk::ScrolledWindow,
     pub(super) view: sourceview5::View,
     pub(super) buffer: sourceview5::Buffer,
+    pub(super) search_context: sourceview5::SearchContext,
+    pub(super) signals_connected: Cell<bool>,
     _line_numbers: Rc<LineNumberRenderer>,
 }
 
 impl ProcessLogView {
-    fn new() -> Rc<Self> {
+    fn new(search_settings: &sourceview5::SearchSettings) -> Rc<Self> {
         let buffer = make_editor_buffer();
+        let search_context = sourceview5::SearchContext::new(&buffer, Some(search_settings));
+        search_context.set_highlight(false);
         let view = sourceview5::View::with_buffer(&buffer);
         view.set_editable(false);
         view.set_cursor_visible(true);
@@ -150,6 +154,8 @@ impl ProcessLogView {
             scroller,
             view,
             buffer,
+            search_context,
+            signals_connected: Cell::new(false),
             _line_numbers: line_numbers,
         })
     }
@@ -550,7 +556,7 @@ impl DocumentTab {
         if let Some(existing) = self.process_log.borrow().clone() {
             return existing;
         }
-        let log_view = ProcessLogView::new();
+        let log_view = ProcessLogView::new(&self.search_controls.settings);
         self.editor_content_stack
             .add_named(&log_view.scroller, Some("log"));
         *self.process_log.borrow_mut() = Some(Rc::clone(&log_view));
@@ -558,9 +564,9 @@ impl DocumentTab {
     }
 
     pub(super) fn set_process_log_active(&self, active: bool) {
+        self.search_bar.set_search_mode(false);
         if active {
             let _ = self.ensure_process_log_view();
-            self.search_bar.set_search_mode(false);
             self.editor_content_stack.set_visible_child_name("log");
         } else {
             self.editor_content_stack.set_visible_child_name("editor");

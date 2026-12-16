@@ -257,8 +257,31 @@ impl AppWindow {
         });
     }
 
-    /// Refresh a tab's editor status bar from its buffer.
+    /// Refresh a tab's editor status bar from its active buffer (`editor_buffer`
+    /// or, when toggled on, its process `Log` buffer).
     pub(super) fn update_status_for(&self, tab: &DocumentTab) {
+        if tab.process_log_active()
+            && let Some(log) = tab.process_log_view()
+        {
+            let start = log.buffer.start_iter();
+            let end = log.buffer.end_iter();
+            let text = log.buffer.text(&start, &end, true);
+            let offset = log.buffer.cursor_position().max(0) as usize;
+            let selected = log
+                .buffer
+                .selection_bounds()
+                .map(|(s, e)| (s.offset().max(0) as usize, e.offset().max(0) as usize));
+            let stats = textstats::text_stats(text.as_str());
+            let cursor = textstats::cursor_position(text.as_str(), offset);
+            let selection =
+                selected.and_then(|(s, e)| textstats::selection_stats(text.as_str(), s, e));
+            tab.status.set_stats(&stats);
+            tab.status.set_cursor(&cursor, selection.as_ref());
+            tab.status.set_mode(tab.edit_mode());
+            self.update_last_edit_for(tab);
+            return;
+        }
+
         let offset = tab.editor_buffer.cursor_position().max(0) as usize;
         let selected = tab.selection_offsets();
         let (stats, cursor, selection) = tab.status_state.measure(

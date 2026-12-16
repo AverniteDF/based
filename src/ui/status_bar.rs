@@ -1062,6 +1062,11 @@ impl StatusBar {
         }
     }
 
+    #[cfg(test)]
+    pub fn stats_text(&self) -> String {
+        self.stats.text().to_string()
+    }
+
     pub(crate) fn set_process_stop_sensitive(&self, sensitive: bool) {
         if let Some(controls) = &self.process_controls {
             controls.stop_button.set_sensitive(sensitive);

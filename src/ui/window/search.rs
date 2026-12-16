@@ -29,7 +29,7 @@ pub(super) struct SearchControls {
     pub(super) match_count: gtk::Label,
     replace_row: gtk::Box,
     context: sourceview5::SearchContext,
-    settings: sourceview5::SearchSettings,
+    pub(super) settings: sourceview5::SearchSettings,
     /// Character offset where the current incremental search began.
     anchor_offset: Cell<i32>,
     /// Suppresses one incremental `buffer.select_range` after pre-populating
@@ -187,7 +187,7 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 }
                 tab.search_bar.set_search_mode(false);
-                tab.editor_view.grab_focus();
+                active_search_target(&tab).0.grab_focus();
                 glib::Propagation::Stop
             });
         }
@@ -262,7 +262,7 @@ impl AppWindow {
             tab.search_entry.connect_stop_search(move |_| {
                 if let Some(tab) = weak_tab.upgrade() {
                     tab.search_bar.set_search_mode(false);
-                    tab.editor_view.grab_focus();
+                    active_search_target(&tab).0.grab_focus();
                 }
             });
         }
@@ -273,7 +273,13 @@ impl AppWindow {
                 .connect_search_mode_enabled_notify(move |bar| {
                     if let Some(tab) = weak_tab.upgrade() {
                         let active = bar.is_search_mode();
-                        tab.search_controls.context.set_highlight(active);
+                        let log_active = tab.process_log_active();
+                        tab.search_controls
+                            .context
+                            .set_highlight(active && !log_active);
+                        if let Some(log) = tab.process_log_view() {
+                            log.search_context.set_highlight(active && log_active);
+                        }
                         if active {
                             update_match_count_for(&tab);
                         } else {
@@ -400,6 +406,9 @@ impl AppWindow {
                     if tab.diff_active() {
                         tab.search_bar.set_search_mode(false);
                         tab.search_controls.context.set_highlight(false);
+                        if let Some(log) = tab.process_log_view() {
+                            log.search_context.set_highlight(false);
+                        }
                     }
                     if this.is_active_tab(&tab) {
                         this.sync_markdown_action();
@@ -418,6 +427,9 @@ impl AppWindow {
                     return false;
                 };
                 sync_search_match_style(&tab.search_controls.context);
+                if let Some(log) = tab.process_log_view() {
+                    sync_search_match_style(&log.search_context);
+                }
                 true
             });
         }
@@ -445,7 +457,7 @@ impl AppWindow {
         tab.search_controls.replace_toggle.set_active(show_replace);
         tab.search_controls.replace_row.set_visible(show_replace);
         tab.search_bar.set_search_mode(true);
-        tab.search_controls.context.set_highlight(true);
+        active_search_target(&tab).2.set_highlight(true);
 
         if focus_replace {
             tab.search_controls.replacement.grab_focus();
@@ -463,22 +475,25 @@ impl AppWindow {
             return;
         };
         let markdown_active = tab.markdown_active();
-        let in_editor = !tab.diff_active() && !markdown_active && !tab.process_log_active();
-        let editable = in_editor && !tab.flags.read_only.get();
+        let in_text_view = !tab.diff_active() && !markdown_active;
+        let editable = in_text_view && !tab.process_log_active() && !tab.flags.read_only.get();
         let has_query = !tab.search_entry.text().is_empty();
-        let has_matches = has_query && tab.search_controls.context.occurrences_count() != 0;
+        let has_matches = has_query && active_search_target(&tab).2.occurrences_count() != 0;
 
         for (name, enabled) in [
-            ("find", in_editor || markdown_active),
-            ("find-next", (in_editor && has_matches) || markdown_active),
+            ("find", in_text_view || markdown_active),
+            (
+                "find-next",
+                (in_text_view && has_matches) || markdown_active,
+            ),
             (
                 "find-previous",
-                (in_editor && has_matches) || markdown_active,
+                (in_text_view && has_matches) || markdown_active,
             ),
             ("replace", editable),
             ("replace-one", editable && has_matches),
             ("replace-all", editable && has_matches),
-            ("goto-line", in_editor),
+            ("goto-line", in_text_view),
         ] {
             self.set_action_enabled(name, enabled);
         }
@@ -563,12 +578,9 @@ impl AppWindow {
             return;
         }
 
-        let line_count = tab.editor_buffer.line_count().max(1);
-        let current_line = tab
-            .editor_buffer
-            .iter_at_offset(tab.editor_buffer.cursor_position())
-            .line()
-            + 1;
+        let (_, buffer, _) = active_search_target(&tab);
+        let line_count = buffer.line_count().max(1);
+        let current_line = buffer.iter_at_offset(buffer.cursor_position()).line() + 1;
 
         let entry = gtk::Entry::new();
         entry.set_input_purpose(gtk::InputPurpose::Digits);
@@ -628,8 +640,31 @@ impl AppWindow {
     }
 }
 
+fn active_search_target(
+    tab: &DocumentTab,
+) -> (
+    sourceview5::View,
+    sourceview5::Buffer,
+    sourceview5::SearchContext,
+) {
+    if tab.process_log_active()
+        && let Some(log) = tab.process_log_view()
+    {
+        return (
+            log.view.clone(),
+            log.buffer.clone(),
+            log.search_context.clone(),
+        );
+    }
+    (
+        tab.editor_view.clone(),
+        tab.editor_buffer.clone(),
+        tab.search_controls.context.clone(),
+    )
+}
+
 fn prepopulate_from_selection_for(tab: &DocumentTab) -> bool {
-    let buffer = &tab.editor_buffer;
+    let (_, buffer, _) = active_search_target(tab);
     if let Some((start, end)) = buffer.selection_bounds() {
         let selected = buffer.text(&start, &end, false);
         if is_prepopulatable_selection(&selected) {
@@ -649,14 +684,15 @@ fn prepopulate_from_selection_for(tab: &DocumentTab) -> bool {
     false
 }
 
-fn update_match_count_for(tab: &DocumentTab) {
+pub(super) fn update_match_count_for(tab: &DocumentTab) {
     let has_query = !tab.search_entry.text().is_empty();
     if !has_query || !tab.search_bar.is_search_mode() {
         tab.search_controls.match_count.set_visible(false);
         tab.search_entry.remove_css_class(NO_MATCH_CLASS);
         return;
     }
-    let total = tab.search_controls.context.occurrences_count();
+    let (_, buffer, context) = active_search_target(tab);
+    let total = context.occurrences_count();
     if total < 0 {
         tab.search_entry.remove_css_class(NO_MATCH_CLASS);
         return;
@@ -668,14 +704,9 @@ fn update_match_count_for(tab: &DocumentTab) {
         return;
     }
     tab.search_entry.remove_css_class(NO_MATCH_CLASS);
-    let position = tab
-        .editor_buffer
+    let position = buffer
         .selection_bounds()
-        .map(|(start, end)| {
-            tab.search_controls
-                .context
-                .occurrence_position(&start, &end)
-        })
+        .map(|(start, end)| context.occurrence_position(&start, &end))
         .filter(|&pos| pos > 0);
     let label = format_match_count(position, total);
     tab.search_controls.match_count.set_text(&label);
@@ -683,28 +714,28 @@ fn update_match_count_for(tab: &DocumentTab) {
 }
 
 fn go_to_line_for(tab: &DocumentTab, line: i32) {
-    let line_count = tab.editor_buffer.line_count().max(1);
+    let (view, buffer, _) = active_search_target(tab);
+    let line_count = buffer.line_count().max(1);
     let index = line.clamp(1, line_count) - 1;
-    if let Some(mut iter) = tab.editor_buffer.iter_at_line(index) {
-        tab.editor_buffer.place_cursor(&iter);
-        tab.editor_view
-            .scroll_to_iter(&mut iter, 0.1, true, 0.0, 0.5);
+    if let Some(mut iter) = buffer.iter_at_line(index) {
+        buffer.place_cursor(&iter);
+        view.scroll_to_iter(&mut iter, 0.1, true, 0.0, 0.5);
     }
-    tab.editor_view.grab_focus();
+    view.grab_focus();
 }
 
 fn find_incremental_for(tab: &DocumentTab) {
     if tab.diff_active() || tab.search_entry.text().is_empty() {
         return;
     }
-    let buffer = &tab.editor_buffer;
+    let (_, buffer, context) = active_search_target(tab);
     let clamped = tab
         .search_controls
         .anchor_offset
         .get()
         .clamp(0, buffer.char_count());
     let start = buffer.iter_at_offset(clamped);
-    if let Some((match_start, match_end, _)) = tab.search_controls.context.forward(&start) {
+    if let Some((match_start, match_end, _)) = context.forward(&start) {
         select_match_for(tab, match_start, match_end);
     }
     update_match_count_for(tab);
@@ -714,12 +745,12 @@ fn find_next_for(tab: &DocumentTab) {
     if tab.diff_active() || tab.search_entry.text().is_empty() {
         return;
     }
-    let buffer = &tab.editor_buffer;
+    let (_, buffer, context) = active_search_target(tab);
     let start = buffer
         .selection_bounds()
         .map(|(_, end)| end)
         .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
-    if let Some((match_start, match_end, _)) = tab.search_controls.context.forward(&start) {
+    if let Some((match_start, match_end, _)) = context.forward(&start) {
         tab.search_controls.anchor_offset.set(match_start.offset());
         select_match_for(tab, match_start, match_end);
     }
@@ -730,12 +761,12 @@ fn find_previous_for(tab: &DocumentTab) {
     if tab.diff_active() || tab.search_entry.text().is_empty() {
         return;
     }
-    let buffer = &tab.editor_buffer;
+    let (_, buffer, context) = active_search_target(tab);
     let start = buffer
         .selection_bounds()
         .map(|(start, _)| start)
         .unwrap_or_else(|| buffer.iter_at_offset(buffer.cursor_position()));
-    if let Some((match_start, match_end, _)) = tab.search_controls.context.backward(&start) {
+    if let Some((match_start, match_end, _)) = context.backward(&start) {
         tab.search_controls.anchor_offset.set(match_start.offset());
         select_match_for(tab, match_start, match_end);
     }
@@ -743,15 +774,15 @@ fn find_previous_for(tab: &DocumentTab) {
 }
 
 fn select_match_for(tab: &DocumentTab, match_start: gtk::TextIter, match_end: gtk::TextIter) {
-    tab.editor_buffer.select_range(&match_start, &match_end);
+    let (view, buffer, _) = active_search_target(tab);
+    buffer.select_range(&match_start, &match_end);
     let mut iter = match_start;
-    tab.editor_view
-        .scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.3);
+    view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.3);
 }
 
 /// Ensure `SearchContext` always has a valid match style, even when a user
 /// theme's `scheme.xml` omits `search-match`.
-fn sync_search_match_style(context: &sourceview5::SearchContext) {
+pub(super) fn sync_search_match_style(context: &sourceview5::SearchContext) {
     let current = theme::current();
     let has_own = current
         .scheme

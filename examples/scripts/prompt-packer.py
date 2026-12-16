@@ -783,10 +783,16 @@ def main(argv=None):
 
     # Status (stderr) ----------------------------------------------------------
     # Under Based, routine status/details are prefixed with `[log] ` so they
-    # populate the tab's Log view without triggering a stderr warning; real
-    # warnings are left unprefixed so they highlight the Log button and toast.
+    # populate the tab's Log view without triggering a stderr warning, and all
+    # details are listed automatically; real warnings stay unprefixed so they
+    # highlight the Log button.
     console.status(summary, kind, is_log=True)
-    if args.verbose:
+    if in_based:
+        for _, reason in rows[:n_warnings]:
+            console.status('Warning: ' + reason, 'warn', is_log=False)
+        if rows:
+            console.details(rows)
+    elif args.verbose:
         if rows:
             console.details(rows)
     elif rows:

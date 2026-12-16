@@ -11464,6 +11464,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     // Toggling Log switches to the inline log view, strips `[log] ` prefixes,
     // appends `--- Exited (0) ---`, disables Save As and Markdown Preview, and
     // keeps the yellow warning tint even after viewing.
+    let stdout_stats = stdout_tab.status.stats_text();
     controls.log_button.set_active(true);
     assert!(stdout_tab.process_log_active());
     assert!(!window.diff_button.is_sensitive());
@@ -11475,11 +11476,29 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     );
     assert!(log_text.contains("--- Exited (0) ---"));
     assert!(controls.log_button.has_css_class("based-scripts-warning"));
+    // Status bar stats reflect the log buffer while Log view is active.
+    let log_stats = stdout_tab.status.stats_text();
+    assert_ne!(log_stats, stdout_stats);
+    assert!(
+        log_stats.contains("lines: 5"),
+        "unexpected log stats: {log_stats:?}"
+    );
 
-    // Toggling Log back off restores stdout, Save As, and Markdown Preview,
-    // while keeping Log yellow.
+    // Find (`Ctrl+F`) searches the Log buffer while Log view is active.
+    assert!(window.lookup_simple_action("find").unwrap().is_enabled());
+    window.lookup_simple_action("find").unwrap().activate(None);
+    assert!(stdout_tab.search_bar.is_search_mode());
+    stdout_tab.search_entry.set_text("skipped");
+    let log_view = stdout_tab.process_log_view().unwrap();
+    wait_for(|| log_view.search_context.occurrences_count() == 1);
+    assert!(stdout_tab.search_controls.match_count.text().contains("1"));
+
+    // Toggling Log back off closes search, restores stdout stats, Save As, and
+    // Markdown Preview, while keeping Log yellow.
     controls.log_button.set_active(false);
     assert!(!stdout_tab.process_log_active());
+    assert!(!stdout_tab.search_bar.is_search_mode());
+    assert_eq!(stdout_tab.status.stats_text(), stdout_stats);
     assert!(window.diff_button.is_sensitive());
     assert!(stdout_tab.markdown_eligible());
     assert!(controls.log_button.has_css_class("based-scripts-warning"));

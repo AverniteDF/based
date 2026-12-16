@@ -248,7 +248,7 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn set_process_log_view_for(&self, tab: &Rc<DocumentTab>, active: bool) {
+    pub(super) fn set_process_log_view_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, active: bool) {
         if tab.process_log_active() == active {
             return;
         }
@@ -256,6 +256,9 @@ impl AppWindow {
             self.leave_markdown_preview_for(tab);
         }
         tab.set_process_log_active(active);
+        if active {
+            self.ensure_process_log_signals(tab);
+        }
         let (has_log, log_severity) = tab
             .process
             .borrow()
@@ -274,6 +277,65 @@ impl AppWindow {
             } else {
                 tab.editor_view.grab_focus();
             }
+        }
+    }
+
+    fn ensure_process_log_signals(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(log) = tab.process_log_view() else {
+            return;
+        };
+        if log.signals_connected.replace(true) {
+            return;
+        }
+        super::search::sync_search_match_style(&log.search_context);
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            log.buffer.connect_cursor_position_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                    && tab.process_log_active()
+                {
+                    this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            log.buffer.connect_has_selection_notify(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                    && tab.process_log_active()
+                {
+                    this.schedule_status_update_for(&tab);
+                }
+            });
+        }
+        {
+            let weak_tab = Rc::downgrade(tab);
+            log.buffer.connect_mark_set(move |_, _, mark| {
+                if matches!(mark.name().as_deref(), Some("insert" | "selection_bound"))
+                    && let Some(tab) = weak_tab.upgrade()
+                    && tab.process_log_active()
+                    && tab.search_bar.is_search_mode()
+                {
+                    super::search::update_match_count_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            log.search_context
+                .connect_occurrences_count_notify(move |_| {
+                    if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                        && tab.process_log_active()
+                    {
+                        super::search::update_match_count_for(&tab);
+                        if this.is_active_tab(&tab) {
+                            this.update_search_actions();
+                        }
+                    }
+                });
         }
     }
 
@@ -1122,6 +1184,12 @@ impl AppWindow {
                 let appended_log = !log_segments.is_empty();
                 for (style, text) in log_segments {
                     tab.append_process_log_text(&text, style);
+                }
+                if appended_log {
+                    this.ensure_process_log_signals(&tab);
+                    if tab.process_log_active() {
+                        this.schedule_status_update_for(&tab);
+                    }
                 }
 
                 let is_error_exit = finished
