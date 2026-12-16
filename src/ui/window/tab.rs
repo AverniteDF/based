@@ -41,6 +41,11 @@ fn next_tab_id() -> u64 {
     NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Symbolic padlock shown for a read-only document in its tab and in the
+/// header bar. Process tabs show their play/log/gear icon instead (see
+/// `DocumentTab::tab_icon_name`); scratchpads show their colour swatch.
+pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
+
 /// Baseline text of the tab's document, cached so buffer changes can compare
 /// against it without reading the baseline file. `key` is the baseline path
 /// and its modification time; `None` means there is no readable baseline.
@@ -619,6 +624,32 @@ impl DocumentTab {
         self.process.borrow().is_some()
     }
 
+    /// Leading icon for this tab, shared by the tab header and the window
+    /// header bar so the two never disagree. Precedence: a running process
+    /// tab shows play, then the log view, then the idle gear; any other
+    /// read-only document shows the padlock. Scratchpads return `None`
+    /// here because their tab icon is a colour swatch set separately, and
+    /// writable documents have no icon.
+    pub(super) fn tab_icon_name(&self) -> Option<&'static str> {
+        if self.scratchpad.get().is_some() {
+            return None;
+        }
+        if self.process.borrow().is_some() {
+            return Some(if self.is_process_running() {
+                "media-playback-start-symbolic"
+            } else if self.process_log_active() {
+                PROCESS_LOG_ICON_NAME
+            } else {
+                "emblem-system-symbolic"
+            });
+        }
+        if self.flags.read_only.get() {
+            Some(READ_ONLY_ICON_NAME)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn is_process_running(&self) -> bool {
         self.process
             .borrow()
@@ -803,19 +834,22 @@ impl DocumentTab {
             return;
         }
         if let Some(proc) = self.process.borrow().as_ref() {
-            let icon_name = if proc.running {
-                "media-playback-start-symbolic"
-            } else if self.process_log_active() {
-                PROCESS_LOG_ICON_NAME
-            } else {
-                "emblem-system-symbolic"
-            };
+            // Process state icons (play/log/gear) take precedence over the
+            // read-only padlock; `tab_icon_name` encodes that ordering.
+            let icon_name = self
+                .tab_icon_name()
+                .expect("a process tab always has an icon");
             page.set_icon(Some(&gio::ThemedIcon::new(icon_name)));
             page.set_title(&proc.launch.display_name);
             page.set_tooltip(&proc.tooltip());
             return;
         }
-        page.set_icon(None::<&gio::Icon>);
+        // Read-only documents show the padlock icon rather than a
+        // `(Read-Only)` suffix on the title text.
+        match self.tab_icon_name() {
+            Some(icon_name) => page.set_icon(Some(&gio::ThemedIcon::new(icon_name))),
+            None => page.set_icon(None::<&gio::Icon>),
+        }
         let name = self.display_name();
         let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
             (true, true) => "▲ ●  ",
@@ -823,12 +857,7 @@ impl DocumentTab {
             (false, true) => "●  ",
             (false, false) => "",
         };
-        let read_only = if self.flags.read_only.get() {
-            " (Read-Only)"
-        } else {
-            ""
-        };
-        page.set_title(&format!("{prefix}{name}{read_only}"));
+        page.set_title(&format!("{prefix}{name}"));
         let tooltip = self
             .doc
             .borrow()

@@ -447,6 +447,14 @@ list.boxed-list > row.find-result-row:hover {
     padding-bottom: 2px;
 }
 
+/* The window header title sits beside its leading status icon, so
+   libadwaita's symmetric 12px .title padding would show as a gap
+   between the icon and the text. Keep .title's bold, drop its padding. */
+headerbar label.title.based-header-title {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 .explorer-tree-scroller,
 listview.navigation-sidebar.explorer-tree {
     background-color: {{explorer_bg}};

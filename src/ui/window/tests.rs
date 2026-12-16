@@ -66,14 +66,24 @@ fn header_title_scales_the_dirty_marker_and_escapes_the_name() {
         title_markup("notes.md", Some('●'), false),
         "<span size=\"80%\" rise=\"1.5pt\">●</span>  notes.md"
     );
+    // The header label carries no read-only suffix: read-only/process state
+    // is shown by the sibling header icon instead (the OS window title from
+    // `title_text` keeps the textual suffix).
     assert_eq!(
-        title_markup("a&b.md", Some('●'), true),
-        "<span size=\"80%\" rise=\"1.5pt\">●</span>  a&amp;b.md (Read-Only)"
+        title_markup("a&b.md", Some('●'), false),
+        "<span size=\"80%\" rise=\"1.5pt\">●</span>  a&amp;b.md"
     );
     assert_eq!(
         title_markup("Red Tab", title_marker(false, true), false),
         "<span size=\"80%\" rise=\"1.5pt\">○</span>  Red Tab"
     );
+    // With the leading icon shown it follows the text symbols' spacing
+    // rules: one space before a following marker, two before the name.
+    assert_eq!(
+        title_markup("notes.txt", Some('●'), true),
+        " <span size=\"80%\" rise=\"1.5pt\">●</span>  notes.txt"
+    );
+    assert_eq!(title_markup("notes.txt", None, true), "  notes.txt");
 }
 
 #[test]
@@ -1216,6 +1226,13 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
             .as_deref(),
         Some("media-playback-start-symbolic")
     );
+    // The header bar mirrors the tab icon; the process play icon takes
+    // precedence over the read-only padlock in both places.
+    assert!(window.title_icon.get_visible());
+    assert_eq!(
+        window.title_icon.icon_name().as_deref(),
+        Some("media-playback-start-symbolic")
+    );
     assert!(process_tab.can_clear_process_output());
     assert!(!process_tab.markdown_eligible());
     assert!(!preview_action.is_enabled());
@@ -1258,6 +1275,11 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
             .and_downcast::<gio::ThemedIcon>()
             .and_then(|icon| icon.names().first().map(|s| s.to_string()))
             .as_deref(),
+        Some("emblem-system-symbolic")
+    );
+    assert!(window.title_icon.get_visible());
+    assert_eq!(
+        window.title_icon.icon_name().as_deref(),
         Some("emblem-system-symbolic")
     );
     assert!(!process_tab.can_clear_process_output());
@@ -1750,11 +1772,34 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
     );
 
     window.set_read_only(true);
+    // The OS window title keeps the textual suffix, but the header label
+    // and tab title drop it in favour of the padlock icon in both places.
     assert!(
         window
             .window
             .title()
             .is_some_and(|title| title.contains("(Read-Only)"))
+    );
+    assert!(!window.title_label.text().contains("(Read-Only)"));
+    assert!(window.title_icon.get_visible());
+    assert_eq!(
+        window.title_icon.icon_name().as_deref(),
+        Some("system-lock-screen-symbolic")
+    );
+    // The document is clean here, so the symbol-spacing rules give the
+    // name two leading spaces in the label and the icon itself has no margin.
+    assert!(window.title_label.text().starts_with("  clipboard.txt"));
+    assert_eq!(window.title_icon.margin_end(), 0);
+    assert!(!window.active_tab().page().title().contains("(Read-Only)"));
+    assert_eq!(
+        window
+            .active_tab()
+            .page()
+            .icon()
+            .and_downcast::<gio::ThemedIcon>()
+            .and_then(|icon| icon.names().first().map(|s| s.to_string()))
+            .as_deref(),
+        Some("system-lock-screen-symbolic")
     );
     select(&window.active_tab().editor_view, 8, 10);
     copy.emit_clicked();
@@ -1781,6 +1826,8 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
             .title()
             .is_none_or(|title| !title.contains("(Read-Only)"))
     );
+    assert!(!window.title_icon.get_visible());
+    assert!(window.active_tab().page().icon().is_none());
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
     window.last_toast.take();
     window
@@ -11580,6 +11627,12 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             .as_deref(),
         Some(crate::ui::status_bar::PROCESS_LOG_ICON_NAME)
     );
+    // The header bar mirrors the log icon while the Log view is active.
+    assert!(window.title_icon.get_visible());
+    assert_eq!(
+        window.title_icon.icon_name().as_deref(),
+        Some(crate::ui::status_bar::PROCESS_LOG_ICON_NAME)
+    );
     assert!(!window.diff_button.is_sensitive());
     assert!(!stdout_tab.markdown_eligible());
     let log_text = stdout_tab.process_log_text();
@@ -11678,6 +11731,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(!stdout_tab.is_process_tab());
     assert!(!stdout_tab_widget.has_css_class("based-process-tab"));
     assert!(stdout_tab.page().icon().is_none());
+    assert!(!window.title_icon.get_visible());
     assert!(!controls.log_button.get_visible());
     assert!(!stdout_tab.flags.locked_read_only.get());
     assert!(!stdout_tab.flags.read_only.get());

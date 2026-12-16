@@ -662,7 +662,11 @@ notes for details and workarounds.
 - A document with unsaved changes shows a slightly raised `●` at 80% size
   followed by two spaces before its name in the title until it is saved or
   reverted.
-  A read-only document also shows **(Read-Only)** after its name. For
+  A read-only document shows a padlock icon in front of its name instead: at
+  the start of its tab and at the front of the header-bar title. (The window title
+  seen outside the app keeps the textual **(Read-Only)** suffix.) For
+  script output tabs the gear, play, and log icons take precedence over the
+  padlock in both places; for
   file-backed documents, the home-shortened directory path (ending with a
   slash) is shown as a compact subtitle below the name in the header bar.
   Hovering the title shows the full path; the tooltip is hidden while the

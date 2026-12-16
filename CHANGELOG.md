@@ -7,6 +7,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Read-only documents now show a padlock icon in front of their name in
+  their tab and in the header bar instead of a `(Read-Only)` suffix (the
+  window title seen outside the app keeps the textual suffix); script
+  output tabs keep their play, log, and gear icons, which take precedence
+  over the padlock.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added

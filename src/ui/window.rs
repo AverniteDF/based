@@ -79,7 +79,10 @@ fn title_marker(dirty: bool, is_scratchpad: bool) -> Option<char> {
     }
 }
 
-/// Compose the window title with an optional save marker and read-only suffix.
+/// Compose the OS window title with an optional save marker and read-only
+/// suffix. The window title is plain text (shown by the compositor outside
+/// the app), so it keeps the textual suffix even though the in-app header
+/// shows an icon instead; see `title_markup`.
 fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
     let dot = marker.map_or_else(String::new, |dot| format!("{dot}  "));
     let read_only = if read_only { " (Read-Only)" } else { "" };
@@ -87,14 +90,24 @@ fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
 }
 
 /// Markup for the header title. The save marker is scaled down, and the name
-/// is escaped because the label is populated with markup.
-fn title_markup(name: &str, marker: Option<char>, read_only: bool) -> String {
+/// is escaped because the label is populated with markup. Read-only and
+/// process state are shown by the sibling header icon instead of a text
+/// suffix here (see `update_title_for`). The icon is a symbol like the
+/// marker, so it follows the text symbols' spacing rules with literal
+/// spaces: one space before a following marker symbol, two spaces before
+/// the name when no marker follows. The icon widget itself carries no
+/// margin; these spaces are its spacing.
+fn title_markup(name: &str, marker: Option<char>, icon_shown: bool) -> String {
+    let lead = match (icon_shown, marker) {
+        (true, Some(_)) => " ",
+        (true, None) => "  ",
+        (false, _) => "",
+    };
     let dot = marker.map_or_else(String::new, |dot| {
         format!("<span size=\"80%\" rise=\"1.5pt\">{dot}</span>  ")
     });
-    let read_only = if read_only { " (Read-Only)" } else { "" };
     let escaped = glib::markup_escape_text(name);
-    format!("{dot}{}{read_only}", escaped.as_str())
+    format!("{lead}{dot}{}", escaped.as_str())
 }
 
 /// The header button is suggested (blue) only for Save As on an untitled
@@ -161,6 +174,7 @@ pub struct AppWindow {
     copy_button: gtk::Button,
     title_box: gtk::Box,
     title_label: gtk::Label,
+    title_icon: gtk::Image,
     subtitle_label: gtk::Label,
     flash: flash::FlashState,
     copy_flash: flash::FlashState,
@@ -274,14 +288,30 @@ impl AppWindow {
         title_box.set_valign(gtk::Align::Center);
         let title_label = gtk::Label::new(None);
         title_label.add_css_class("title");
+        // based.css drops .title's padding for this label (see based.css).
+        title_label.add_css_class("based-header-title");
         title_label.set_single_line_mode(true);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // Padlock/process-state icon leading the header title, mirroring
+        // the active tab's leading icon (see `DocumentTab::tab_icon_name`
+        // and `title_markup` for its spacing). It has no tooltip of its
+        // own; the label's full-path tooltip is mirrored onto it in
+        // `update_title_tooltip` so hovering it still shows the path.
+        // Hidden unless the active tab has an icon.
+        let title_icon = gtk::Image::new();
+        title_icon.set_pixel_size(14);
+        title_icon.set_valign(gtk::Align::Center);
+        title_icon.set_visible(false);
+        let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        title_row.set_halign(gtk::Align::Center);
+        title_row.append(&title_icon);
+        title_row.append(&title_label);
         let subtitle_label = gtk::Label::new(None);
         subtitle_label.add_css_class("subtitle");
         subtitle_label.set_single_line_mode(true);
         subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         subtitle_label.set_visible(false);
-        title_box.append(&title_label);
+        title_box.append(&title_row);
         title_box.append(&subtitle_label);
         header.set_title_widget(Some(&title_box));
 
@@ -477,6 +507,7 @@ impl AppWindow {
             copy_button: copy_button.clone(),
             title_box: title_box.clone(),
             title_label: title_label.clone(),
+            title_icon: title_icon.clone(),
             subtitle_label: subtitle_label.clone(),
             flash: flash::FlashState::default(),
             copy_flash: flash::FlashState::default(),
@@ -1929,8 +1960,18 @@ impl AppWindow {
             self.window.remove_css_class(theme::DIRTY_CLASS);
         }
         let marker = title_marker(is_dirty, is_scratchpad);
+        // Mirror the active tab's icon at the front of the header title;
+        // hidden when the tab has none.
+        let icon_name = tab.tab_icon_name();
         self.title_label
-            .set_markup(&title_markup(&name, marker, is_ro));
+            .set_markup(&title_markup(&name, marker, icon_name.is_some()));
+        match icon_name {
+            Some(icon_name) => {
+                self.title_icon.set_icon_name(Some(icon_name));
+                self.title_icon.set_visible(true);
+            }
+            None => self.title_icon.set_visible(false),
+        }
         if let Some(parent) = path.as_deref().and_then(Path::parent) {
             let dir = menus::display_directory(parent, &glib::home_dir());
             self.subtitle_label.set_text(&dir);
@@ -1969,6 +2010,7 @@ impl AppWindow {
             })
         };
         self.title_label.set_tooltip_text(tooltip.as_deref());
+        self.title_icon.set_tooltip_text(tooltip.as_deref());
         self.subtitle_label.set_tooltip_text(tooltip.as_deref());
     }
 
