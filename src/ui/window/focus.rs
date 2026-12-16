@@ -489,6 +489,7 @@ impl AppWindow {
         popover: &gtk::Popover,
         action_chosen: Rc<Cell<bool>>,
     ) {
+        crate::ui::install_popover_menu_key_dismiss(popover);
         let shown = action_chosen.clone();
         popover.connect_show(move |_| shown.set(false));
         let weak = Rc::downgrade(this);

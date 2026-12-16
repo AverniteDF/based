@@ -1606,6 +1606,7 @@ impl DialogState {
             .build();
         let install_bundled_popover = gtk::Popover::new();
         install_bundled_popover.add_css_class("based-trim-popover");
+        crate::ui::install_popover_menu_key_dismiss(&install_bundled_popover);
         install_bundled_button.set_popover(Some(&install_bundled_popover));
         let guide_button = gtk::Button::from_icon_name("text-x-generic-symbolic");
         guide_button.add_css_class("flat");
@@ -1746,6 +1747,7 @@ impl DialogState {
         writable_dir_button.set_visible(false);
         let writable_dir_popover = gtk::Popover::new();
         writable_dir_popover.add_css_class("based-trim-popover");
+        crate::ui::install_popover_menu_key_dismiss(&writable_dir_popover);
         writable_dir_popover.set_parent(&writable_dir_button);
         crate::ui::suppress_tooltip_while_popover_open(&writable_dir_button, &writable_dir_popover);
         {
@@ -2659,6 +2661,7 @@ impl DialogState {
             presets_btn.set_valign(gtk::Align::Center);
             let popover = gtk::Popover::new();
             popover.add_css_class("based-trim-popover");
+            crate::ui::install_popover_menu_key_dismiss(&popover);
             presets_btn.set_popover(Some(&popover));
             let weak = Rc::downgrade(self);
             let pop_weak = popover.downgrade();
@@ -3399,6 +3402,7 @@ impl DialogState {
     fn script_actions_popover(self: &Rc<Self>, path: &Path) -> gtk::Popover {
         let popover = gtk::Popover::new();
         popover.add_css_class("based-trim-popover");
+        crate::ui::install_popover_menu_key_dismiss(&popover);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
         content.set_margin_top(6);
         content.set_margin_bottom(6);

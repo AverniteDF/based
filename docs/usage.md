@@ -61,7 +61,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   enabled item when opened and supports keyboard navigation with
   **Up**/**Down** or **Left**/**Right** (wrapping at the ends),
   **Home**/**End**, **Enter**/**Space** to activate the focused item, and
-  **Esc** to dismiss.
+  **Esc** (or **Menu** / **Shift+F10**, which dismiss any open popover rather
+  than stacking a text-entry context menu on top of it) to dismiss.
   The menu hides the clicked
   tab's tooltip and the header title tooltip while open and returns focus to
   the active document when closed (a sole untitled tab has no tooltip or menu).

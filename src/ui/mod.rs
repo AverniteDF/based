@@ -1055,6 +1055,7 @@ pub(crate) fn install_popover_menu_navigation(
     use gtk::prelude::*;
 
     popover.as_ref().add_css_class("based-menu-popover");
+    install_popover_menu_key_dismiss(popover);
     let keys = gtk::EventControllerKey::new();
     if let Some(name) = controller_name {
         keys.set_name(Some(name));
@@ -1261,6 +1262,52 @@ pub(crate) fn is_context_menu_key(key: gtk::gdk::Key, modifiers: gtk::gdk::Modif
         || (key == gtk::gdk::Key::F10 && mods == gtk::gdk::ModifierType::SHIFT_MASK)
 }
 
+/// Dismiss `popover` when the context-menu key (`Menu` or `Shift+F10`) is
+/// pressed while focus is inside it.
+///
+/// Must be attached directly to the `gtk::Popover` (not an ancestor window or
+/// dialog) because `gtk::Popover` is a `gtk::Native` whose popup surface stops
+/// key-event propagation at the popover boundary. Running in capture phase
+/// intercepts `Menu` / `Shift+F10` before any embedded `gtk::Entry` can open
+/// GTK's default text context menu on top of the popover. Safe to call more
+/// than once on the same popover.
+pub(crate) fn install_popover_menu_key_dismiss(popover: &impl gtk::prelude::IsA<gtk::Popover>) {
+    use gtk::glib;
+    use gtk::prelude::*;
+
+    const CONTROLLER_NAME: &str = "based-popover-menu-key-dismiss";
+
+    let popover = popover.as_ref();
+    let controllers = popover.observe_controllers();
+    for idx in 0..controllers.n_items() {
+        if let Some(ctrl) = controllers
+            .item(idx)
+            .and_downcast::<gtk::EventControllerKey>()
+            && ctrl.name().as_deref() == Some(CONTROLLER_NAME)
+        {
+            return;
+        }
+    }
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_name(Some(CONTROLLER_NAME));
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let pop_weak = popover.downgrade();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        if !is_context_menu_key(key, state) {
+            return glib::Propagation::Proceed;
+        }
+        if let Some(popover) = pop_weak.upgrade()
+            && popover.is_visible()
+        {
+            popover.popdown();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    popover.add_controller(keys);
+}
+
 /// Wire a `gtk::MenuButton`'s popover (created via `set_menu_model` or
 /// `set_popover`) with standard keyboard navigation, independent hover/focus,
 /// and immediate visible focus on its first enabled item whenever it opens.
@@ -1344,6 +1391,7 @@ pub(crate) fn popup_menu_popover(
     use gtk::prelude::*;
 
     let popover = popover.as_ref();
+    install_popover_menu_key_dismiss(popover);
     disable_modelbutton_hover_focus(popover);
     popover.popup();
     disable_modelbutton_hover_focus(popover);

@@ -16,6 +16,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   over the padlock. Scratchpads keep their colour swatch in the tab but
   show the padlock in the header bar when read-only.
 
+### Fixed
+
+- Pressing `Menu` or `Shift+F10` while focus is inside any open popover
+  (including popovers with an auto-focused text entry such as Open File,
+  Folder, and Run Script) now closes the popover instead of opening GTK's
+  default text-entry context menu on top of it.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added
