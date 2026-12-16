@@ -218,11 +218,11 @@ shared helpers in `src/ui/mod.rs`):
   `crate::ui::install_popover_menu_key_dismiss` directly on every interactive
   `gtk::Popover` (done automatically by `AppWindow::connect_popover_focus`,
   `install_popover_menu_navigation`, and `popup_menu_popover`, and called
-  explicitly on custom dialog popovers) so pressing `Menu` or `Shift+F10`
-  inside an open popover dismisses it instead of letting an embedded
-  `gtk::Entry` open GTK's default text context menu on top of it (because
-  `gtk::Popover` is a `gtk::Native`, key events do not propagate past it to
-  an ancestor window or dialog). Use `crate::ui::ratchet_min_width` /
+  explicitly on custom dialog popovers) so pressing `Menu`, `Alt+Menu`, or
+  `Shift+F10` inside an open popover dismisses it instead of letting an
+  embedded `gtk::Entry` open GTK's default text context menu on top of it
+  (because `gtk::Popover` is a `gtk::Native`, key events do not propagate past
+  it to an ancestor window or dialog). Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
   shrink while open. Action-menu popovers (`gtk::Popover` and
   `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard

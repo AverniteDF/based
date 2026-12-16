@@ -5237,11 +5237,11 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     assert_eq!(model.n_items(), 2);
     assert!(empty.open_location_row.borrow().is_some());
 
-    // Pressing Menu or Shift+F10 while focus is inside an open popover closes
-    // the popover rather than letting its embedded GtkEntry open GTK's default
-    // text context menu on top of it. The controller must be attached directly
-    // to the popover itself (GtkPopover is a GtkNative whose popup surface
-    // stops key propagation at the popover boundary).
+    // Pressing Menu, Alt+Menu, or Shift+F10 while focus is inside an open
+    // popover closes the popover rather than letting its embedded GtkEntry
+    // open GTK's default text context menu on top of it. The controller must
+    // be attached directly to the popover itself (GtkPopover is a GtkNative
+    // whose popup surface stops key propagation at the popover boundary).
     let dismiss_ctrl = named_key_controller(
         empty.open_popover.upcast_ref(),
         "based-popover-menu-key-dismiss",
@@ -5252,9 +5252,20 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     let row = empty.open_location_row.borrow().clone().unwrap();
     row.entry.grab_focus();
     wait_for(|| crate::ui::widget_is_focused(row.entry.upcast_ref()));
-    assert!(!press_dismiss(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
+    assert!(!press_dismiss(
+        gdk::Key::Menu,
+        gdk::ModifierType::CONTROL_MASK
+    ));
     assert!(empty.open_popover.is_visible());
     assert!(press_dismiss(gdk::Key::Menu, gdk::ModifierType::empty()));
+    wait_for(|| !empty.open_popover.is_visible());
+
+    empty.open_button.emit_clicked();
+    assert!(empty.open_popover.is_visible());
+    let row = empty.open_location_row.borrow().clone().unwrap();
+    row.entry.grab_focus();
+    wait_for(|| crate::ui::widget_is_focused(row.entry.upcast_ref()));
+    assert!(press_dismiss(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
     wait_for(|| !empty.open_popover.is_visible());
 
     empty.open_button.emit_clicked();
@@ -5267,6 +5278,7 @@ fn open_location_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
 
     // When the popover is closed, the controller does not consume the keys.
     assert!(!press_dismiss(gdk::Key::Menu, gdk::ModifierType::empty()));
+    assert!(!press_dismiss(gdk::Key::Menu, gdk::ModifierType::ALT_MASK));
     assert!(!press_dismiss(gdk::Key::F10, gdk::ModifierType::SHIFT_MASK));
 
     empty.window.destroy();

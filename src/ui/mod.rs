@@ -1262,15 +1262,15 @@ pub(crate) fn is_context_menu_key(key: gtk::gdk::Key, modifiers: gtk::gdk::Modif
         || (key == gtk::gdk::Key::F10 && mods == gtk::gdk::ModifierType::SHIFT_MASK)
 }
 
-/// Dismiss `popover` when the context-menu key (`Menu` or `Shift+F10`) is
-/// pressed while focus is inside it.
+/// Dismiss `popover` when `Menu`, `Alt+Menu`, or `Shift+F10` is pressed while
+/// focus is inside it.
 ///
 /// Must be attached directly to the `gtk::Popover` (not an ancestor window or
 /// dialog) because `gtk::Popover` is a `gtk::Native` whose popup surface stops
 /// key-event propagation at the popover boundary. Running in capture phase
-/// intercepts `Menu` / `Shift+F10` before any embedded `gtk::Entry` can open
-/// GTK's default text context menu on top of the popover. Safe to call more
-/// than once on the same popover.
+/// intercepts `Menu` / `Alt+Menu` / `Shift+F10` before any embedded
+/// `gtk::Entry` can open GTK's default text context menu on top of the
+/// popover. Safe to call more than once on the same popover.
 pub(crate) fn install_popover_menu_key_dismiss(popover: &impl gtk::prelude::IsA<gtk::Popover>) {
     use gtk::glib;
     use gtk::prelude::*;
@@ -1294,7 +1294,9 @@ pub(crate) fn install_popover_menu_key_dismiss(popover: &impl gtk::prelude::IsA<
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let pop_weak = popover.downgrade();
     keys.connect_key_pressed(move |_, key, _, state| {
-        if !is_context_menu_key(key, state) {
+        let mods = state & gtk::accelerator_get_default_mod_mask();
+        let is_alt_menu = key == gtk::gdk::Key::Menu && mods == gtk::gdk::ModifierType::ALT_MASK;
+        if !is_context_menu_key(key, state) && !is_alt_menu {
             return glib::Propagation::Proceed;
         }
         if let Some(popover) = pop_weak.upgrade()
