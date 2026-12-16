@@ -15,6 +15,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   output tabs keep their play, log, and gear icons, which take precedence
   over the padlock. Scratchpads keep their colour swatch in the tab but
   show the padlock in the header bar when read-only.
+- Holding `Alt` no longer auto-opens the Find Whitespace popover; it now
+  always swaps the status-bar whitespace dot to the next-highest-priority
+  issue type whenever 2+ issue types exist, while right-clicking the dot
+  opens the non-focusable popover.
 
 ### Fixed
 

@@ -8402,15 +8402,34 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &BaselineStore) {
         Some("Find mixed indentation")
     );
 
-    // All four conditions coexist; the popover lists each applicable action.
+    // All four conditions coexist; holding Alt swaps the dot to the
+    // next-highest-priority find without opening the popover, while
+    // right-click opens the popover listing each applicable action.
     let text = "\t é \tgo\t \n \n";
     window.set_editor_text(text);
     window.set_read_only(true);
     window.update_status();
     buffer.place_cursor(&buffer.iter_at_offset(2));
     assert!(!press(Key::Alt_L));
+    assert!(!menu.get_visible());
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed whitespace")
+    );
     assert!(!press(Key::Alt_R));
     release(Key::Alt_L);
+    assert!(!menu.get_visible());
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed whitespace")
+    );
+    release(Key::Alt_R);
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed indentation")
+    );
+
+    right_click();
     assert!(menu.get_visible());
     assert!(!indicator.has_tooltip());
     let rows: Vec<_> = widgets(&menu.clone().upcast())
@@ -8450,19 +8469,15 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &BaselineStore) {
     assert!(menu.get_visible());
     assert_eq!(original.selection_offsets(), Some((7, 9)));
     assert_eq!(original.current_text(), text);
-    release(Key::Alt_R);
+    assert!(press(Key::Escape));
     assert!(!menu.get_visible());
     assert!(indicator.has_tooltip());
-    assert!(!press(Key::Alt_L));
+    right_click();
     assert!(menu.get_visible());
-    release(Key::Alt_L);
-    assert!(!menu.get_visible());
-    assert!(!press(Key::Alt_L));
     window.new_tab_and_select();
     assert!(!menu.get_visible());
     window.tab_view.set_selected_page(original.page());
     assert!(!menu.get_visible());
-    release(Key::Alt_L);
     window.window.destroy();
 }
 

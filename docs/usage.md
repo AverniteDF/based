@@ -550,16 +550,14 @@ notes for details and workarounds.
   both ASCII spaces and tabs; mixed indentation is a mixed run at the start
   of a line.
   Click to select the next applicable range, scrolling into view and wrapping
-  at the end. If exactly one lower-priority find is available, hold Alt to
-  switch the indicator to it and click. If two or more are available, holding
-  Alt opens a popover listing all applicable finds in priority order, each
-  with its indicator symbol. Clicking a row runs the find and leaves the
-  popover open. Release Alt to close an Alt-opened popover.
-  If at least two finds are available, right-click the indicator to open the
-  same menu without holding Alt. Click rows as often as needed; press Esc,
-  click outside, or right-click the indicator again to close it. Both menus
-  close when you switch tabs or leave the window, and the indicator’s
-  tooltip is hidden while the menu is open. All four finds work in read-only
+  at the end. If at least two finds are available, hold Alt to swap the
+  indicator to the next-highest-priority find and click, or right-click the
+  indicator to open a popover listing all applicable finds in priority order,
+  each with its indicator symbol. Clicking a row runs the find and leaves the
+  popover open without taking keyboard focus from the editor; press Esc, click
+  outside, or right-click the indicator again to close it. The popover also
+  closes when you switch tabs or leave the window, and the indicator’s tooltip
+  is hidden while the popover is open. All four finds work in read-only
   documents and do nothing in Diff Mode.
   When the document has a baseline that differs from its live content, a
   yellow `▲` appears to the left of the whitespace indicator with the

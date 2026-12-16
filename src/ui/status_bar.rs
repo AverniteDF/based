@@ -380,15 +380,8 @@ impl WhitespaceIndicator {
             .filter_map(|(find, available)| available.then_some(find));
         let primary = finds.next();
         let secondary = finds.next();
-        let multiple_buried = count >= 3;
-        let show_menu = ((alt && multiple_buried)
-            || (self.opened_by_right_click.get() && count >= 2))
-            && self.label.is_mapped();
-        let next = if alt && !multiple_buried {
-            secondary.or(primary)
-        } else {
-            primary
-        };
+        let show_menu = self.opened_by_right_click.get() && count >= 2 && self.label.is_mapped();
+        let next = if alt { secondary.or(primary) } else { primary };
         if self.current.replace(next) != next {
             let (glyph, class, title, _) = next.map_or(
                 ("■", "trailing-clean", "No whitespace issues", ""),
