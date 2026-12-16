@@ -4174,6 +4174,31 @@ fn startup_tab_bar_scroll_scenario(app: &adw::Application, dir: &Path, store: &B
     wait_scroll_done();
     wait_for(|| adj.value() <= 0.5);
 
+    // Opening a brand-new tab at the end (e.g. User Guide via F1) while
+    // scrolled all the way to the left must scroll far enough to reveal the
+    // entire new tab header even as AdwTabBox animates its width in.
+    window
+        .window
+        .lookup_action("user-guide")
+        .unwrap()
+        .activate(None);
+    let guide_page = window.tab_view.selected_page().unwrap();
+    assert_eq!(guide_page.title().as_str(), "User Guide.md");
+    wait_for(|| window.tab_scroll_animation.borrow().is_some());
+    wait_scroll_done();
+    let guide_widget = super::find_tab_widget(window.tab_bar.upcast_ref(), &guide_page).unwrap();
+    wait_for(|| {
+        let Some(b) = guide_widget.compute_bounds(&scrolled) else {
+            return false;
+        };
+        let visible_width = scrolled.width() as f32;
+        let max_scroll = (adj.upper() - adj.page_size()).max(adj.lower());
+        b.width() > 0.0
+            && b.x() >= 0.0
+            && b.x() + b.width() <= visible_width + 1.0
+            && (max_scroll - adj.value()).abs() <= 1.5
+    });
+
     window.window.destroy();
 }
 

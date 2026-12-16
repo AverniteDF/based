@@ -152,6 +152,7 @@ pub struct AppWindow {
     paned: gtk::Paned,
     tab_bar: adw::TabBar,
     tab_scroll_animation: RefCell<Option<adw::TimedAnimation>>,
+    tab_scroll_gen: Cell<u64>,
     tab_view: adw::TabView,
     tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
@@ -485,6 +486,7 @@ impl AppWindow {
             paned,
             tab_bar,
             tab_scroll_animation: RefCell::new(None),
+            tab_scroll_gen: Cell::new(0),
             tab_view,
             tab_history_overlay,
             tab_popover: tab_popover.clone(),
@@ -3117,7 +3119,19 @@ impl AppWindow {
     /// Returns `true` once the tab bar has a usable allocation and the active
     /// tab is within the visible strip (or does not need scrolling).
     pub(super) fn scroll_active_tab_into_view(&self, animate: bool) -> bool {
-        const TAB_SCROLL_MARGIN: f64 = 6.0;
+        self.scroll_active_tab_into_view_inner(animate, false)
+    }
+
+    fn cancel_tab_scroll(&self) {
+        self.tab_scroll_gen
+            .set(self.tab_scroll_gen.get().wrapping_add(1));
+        if let Some(prev) = self.tab_scroll_animation.borrow_mut().take() {
+            prev.pause();
+        }
+    }
+
+    fn scroll_active_tab_into_view_inner(&self, animate: bool, track_layout: bool) -> bool {
+        const TAB_SCROLL_DURATION_MS: u32 = 260;
         let Some(page) = self.tab_view.selected_page() else {
             return true;
         };
@@ -3128,50 +3142,57 @@ impl AppWindow {
         else {
             return true;
         };
-        let visible_width = f64::from(scrolled.width());
-        if visible_width <= 0.0 {
-            return false;
-        }
-        let Some(bounds) = tab_widget.compute_bounds(&scrolled) else {
+        let start_value = scrolled.hadjustment().value();
+        let Some(bounds) = tab_scroll_bounds(&scrolled, &tab_widget, start_value) else {
             return false;
         };
-        let tab_width = f64::from(bounds.width());
-        if tab_width <= 0.0 {
-            return false;
+        let needs_scroll = (bounds.target - bounds.effective_start).abs() > 0.5;
+        if !needs_scroll && !(animate && track_layout) {
+            if let Some(prev) = self.tab_scroll_animation.borrow_mut().take() {
+                prev.pause();
+            }
+            return bounds.left >= 0.0 && bounds.right <= bounds.visible_width;
         }
-        let left = f64::from(bounds.x());
-        let right = left + tab_width;
-        let margin = TAB_SCROLL_MARGIN.min(((visible_width - tab_width) / 2.0).max(0.0));
-        let adj = scrolled.hadjustment();
-        let lower = adj.lower();
-        let max_value = (adj.upper() - adj.page_size()).max(lower);
-        let current = adj.value();
-        let target = if left < margin && current > lower {
-            (current + left - margin).clamp(lower, max_value)
-        } else if right > visible_width - margin && current < max_value {
-            (current + (right - (visible_width - margin))).clamp(lower, max_value)
-        } else {
-            return left >= 0.0 && right <= visible_width;
-        };
-        if let Some(prev) = self.tab_scroll_animation.borrow_mut().take() {
-            prev.pause();
-        }
-        if animate && (target - current).abs() > 0.5 {
-            let target_adj = adj.clone();
+        self.cancel_tab_scroll();
+        if animate {
+            let tab_view_weak = self.tab_view.downgrade();
+            let scrolled_weak = scrolled.downgrade();
+            let tab_widget_weak = tab_widget.downgrade();
+            let page_weak = page.downgrade();
+            let initial_start = bounds.effective_start;
             let animation = adw::TimedAnimation::new(
                 &scrolled,
-                current,
-                target,
-                210,
-                adw::CallbackAnimationTarget::new(move |value| {
-                    target_adj.set_value(value);
+                0.0,
+                1.0,
+                TAB_SCROLL_DURATION_MS,
+                adw::CallbackAnimationTarget::new(move |progress| {
+                    let (Some(tab_view), Some(scrolled), Some(tab_widget), Some(page)) = (
+                        tab_view_weak.upgrade(),
+                        scrolled_weak.upgrade(),
+                        tab_widget_weak.upgrade(),
+                        page_weak.upgrade(),
+                    ) else {
+                        return;
+                    };
+                    if tab_view.selected_page().as_ref() != Some(&page) {
+                        return;
+                    }
+                    let Some(bounds) = tab_scroll_bounds(&scrolled, &tab_widget, initial_start)
+                    else {
+                        return;
+                    };
+                    if (bounds.target - bounds.effective_start).abs() > 0.5 {
+                        let value = bounds.effective_start
+                            + (bounds.target - bounds.effective_start) * progress;
+                        scrolled.hadjustment().set_value(value);
+                    }
                 }),
             );
             animation.set_easing(adw::Easing::EaseOutCubic);
             animation.play();
             self.tab_scroll_animation.replace(Some(animation));
         } else {
-            adj.set_value(target);
+            scrolled.hadjustment().set_value(bounds.target);
         }
         true
     }
@@ -3183,14 +3204,19 @@ impl AppWindow {
     }
 
     fn schedule_scroll_active_tab_into_view_animated(self: &Rc<Self>, animate: bool) {
+        self.cancel_tab_scroll();
+        let generation = self.tab_scroll_gen.get();
         let weak = Rc::downgrade(self);
         let remaining = Cell::new(30u8);
         self.tab_bar.add_tick_callback(move |_, _| {
             let Some(this) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
+            if this.tab_scroll_gen.get() != generation {
+                return glib::ControlFlow::Break;
+            }
             let left = remaining.get();
-            if this.scroll_active_tab_into_view(animate) || left == 0 {
+            if this.scroll_active_tab_into_view_inner(animate, animate) || left == 0 {
                 return glib::ControlFlow::Break;
             }
             remaining.set(left - 1);
@@ -3204,6 +3230,61 @@ impl AppWindow {
             .diff_page()
             .expect("DiffPage is lazily created on Diff Mode entry")
     }
+}
+
+/// Measured tab bounds and scroll target relative to `scrolled`.
+struct TabScrollBounds {
+    left: f64,
+    right: f64,
+    visible_width: f64,
+    effective_start: f64,
+    target: f64,
+}
+
+/// Compute `tab_widget`'s current viewport bounds inside `scrolled` and the
+/// adjustment target that keeps it visible with a `6px` edge margin relative to
+/// `start_value`.
+fn tab_scroll_bounds(
+    scrolled: &gtk::ScrolledWindow,
+    tab_widget: &gtk::Widget,
+    start_value: f64,
+) -> Option<TabScrollBounds> {
+    const TAB_SCROLL_MARGIN: f64 = 6.0;
+    let visible_width = f64::from(scrolled.width());
+    if visible_width <= 0.0 {
+        return None;
+    }
+    let bounds = tab_widget.compute_bounds(scrolled)?;
+    let tab_width = f64::from(bounds.width());
+    if tab_width <= 0.0 {
+        return None;
+    }
+    let left = f64::from(bounds.x());
+    let right = left + tab_width;
+    let margin = TAB_SCROLL_MARGIN.min(((visible_width - tab_width) / 2.0).max(0.0));
+    let adj = scrolled.hadjustment();
+    let lower = adj.lower();
+    let max_value = (adj.upper() - adj.page_size()).max(lower);
+    let current = adj.value();
+    let content_left = current + left;
+    let content_right = current + right;
+    let effective_start = start_value.clamp(lower, max_value);
+    let start_left = content_left - effective_start;
+    let start_right = content_right - effective_start;
+    let target = if start_left < margin && effective_start > lower {
+        (content_left - margin).clamp(lower, max_value)
+    } else if start_right > visible_width - margin && effective_start < max_value {
+        (content_right - (visible_width - margin)).clamp(lower, max_value)
+    } else {
+        effective_start
+    };
+    Some(TabScrollBounds {
+        left,
+        right,
+        visible_width,
+        effective_start,
+        target,
+    })
 }
 
 /// Find the nearest ancestor `gtk::ScrolledWindow` of `widget`, stopping at

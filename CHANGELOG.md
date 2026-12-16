@@ -26,6 +26,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   popover (including popovers with an auto-focused text entry such as Open
   File, Folder, and Run Script) now closes the popover instead of opening
   GTK's default text-entry context menu on top of it.
+- Opening a new tab in an overflowing tab bar (for example pressing `F1` to
+  open the User Guide while scrolled to the left) now autoscrolls far enough
+  to reveal the entire new tab header instead of stopping partway while the
+  tab is still expanding.
 
 ## [1.1.0] - 2026-12-16
 
