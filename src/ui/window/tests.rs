@@ -1091,6 +1091,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     // its `Alt+R` hint. The text is unchanged and the tab stays clean.
     // The normal headed **MODE** popover stays untouched.
     let warning_popover = ref_tab.status.read_only_warning_popover().unwrap();
+    wait_for(|| window.active_tab().editor_view.is_mapped());
     window
         .active_tab()
         .editor_view
