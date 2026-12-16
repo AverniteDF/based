@@ -1600,11 +1600,12 @@ Only run scripts you trust.
   beginning with `[log]` render in normal weight (with `[log]` stripped) and
   keep **Log** neutral without showing a toast; unflagged non-whitespace
   `stderr` lines render in bold and tint **Log** yellow; non-zero exits tint
-  **Log** red (auto-opening **Log** on the active tab when `stdout` is empty
-  and log content is present, or showing a plain error toast on a silent
-  non-zero exit). **Show Log** warning and error toasts appear only when the
-  script's tab is not the active tab, clicking through to focus the tab and
-  toggle **Log** on.
+  **Log** red (on the active tab, showing a brief red-outlined exit-status
+  popover such as `Exited (1)` above **Log**, auto-opening **Log** when
+  `stdout` is empty and log content is present, or showing a plain error toast
+  on a silent non-zero exit). **Show Log** warning and error toasts appear only
+  when the script's tab is not the active tab, clicking through to focus the
+  tab and toggle **Log** on.
 - Scripts declaring `output = stderr` run quietly in the background (with the
   status-bar spinner and quit confirmation while running). `stdout` is
   discarded; `stderr` is buffered silently (up to 16 MiB with head-trimming)

@@ -11614,6 +11614,7 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
             .log_button
             .has_css_class("based-scripts-warning")
     );
+    assert_eq!(fail_controls.log_error_popover_text(), "Exited (1)");
     assert!(
         fail_tab
             .process_log_text()

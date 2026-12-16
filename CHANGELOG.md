@@ -27,9 +27,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     while streaming `stderr` behind an inline **Log** toggle button in the
     tab's status bar (`[log]`-prefixed lines appear neutrally without a toast;
     unflagged lines tint **Log** yellow and non-zero exits tint **Log** red,
-    auto-opening **Log** on the active tab when `stdout` is empty and showing
-    **Show Log** toasts only for background tabs; **Save As** and **Markdown
-    Preview** are disabled while **Log** view is active).
+    showing a brief exit-status popover above **Log** on the active tab,
+    auto-opening **Log** when `stdout` is empty, and showing **Show Log**
+    toasts only for background tabs; **Save As** and **Markdown Preview** are
+    disabled while **Log** view is active).
   - `output = stderr` runs quietly in the background, discarding `stdout` and
     surfacing unflagged `stderr` via a **Show Output** toast and a transient
     **View stderr** row in the status-bar **Run Script** popover (tinting the

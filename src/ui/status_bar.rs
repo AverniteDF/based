@@ -437,11 +437,131 @@ pub(crate) enum ProcessLogSeverity {
     Error,
 }
 
+/// Transient non-focus-stealing popover shown briefly above the status bar's
+/// **Log** button when a script in the active tab exits with a non-zero status.
+struct ProcessLogErrorPopover {
+    popover: gtk::Popover,
+    label: gtk::Label,
+    timer: Rc<WarningTimer>,
+}
+
+impl ProcessLogErrorPopover {
+    fn new(log_button: &gtk::ToggleButton) -> Self {
+        let popover = gtk::Popover::new();
+        popover.add_css_class("based-trim-popover");
+        popover.add_css_class("based-log-error-warning");
+        popover.set_parent(log_button);
+        popover.set_position(gtk::PositionType::Top);
+        popover.set_has_arrow(false);
+        popover.set_autohide(false);
+        popover.set_can_focus(false);
+
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        container.set_margin_top(6);
+        container.set_margin_bottom(6);
+        container.set_margin_start(6);
+        container.set_margin_end(6);
+
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.5);
+        let row = gtk::Button::new();
+        row.add_css_class("flat");
+        row.add_css_class("based-log-error-row");
+        row.set_focus_on_click(false);
+        row.set_cursor_from_name(Some("pointer"));
+        row.set_child(Some(&label));
+
+        let popover_weak = popover.downgrade();
+        let log_btn_weak = log_button.downgrade();
+        row.connect_clicked(move |_| {
+            if let Some(pop) = popover_weak.upgrade() {
+                pop.popdown();
+            }
+            if let Some(btn) = log_btn_weak.upgrade() {
+                btn.set_active(true);
+            }
+        });
+
+        container.append(&row);
+        popover.set_child(Some(&container));
+
+        let timer = Rc::new(WarningTimer::default());
+        {
+            let timer_for_close = timer.clone();
+            popover.connect_closed(move |_| {
+                timer_for_close.cancel();
+            });
+        }
+        {
+            let weak = popover.downgrade();
+            log_button.connect_unmap(move |_| {
+                if let Some(pop) = weak.upgrade()
+                    && pop.is_visible()
+                {
+                    pop.popdown();
+                }
+            });
+        }
+        {
+            let weak = popover.downgrade();
+            log_button.connect_destroy(move |_| {
+                if let Some(pop) = weak.upgrade() {
+                    pop.unparent();
+                }
+            });
+        }
+
+        Self {
+            popover,
+            label,
+            timer,
+        }
+    }
+
+    fn show(&self, log_button: &gtk::ToggleButton, text: &str) {
+        self.label.set_text(text);
+        if !log_button.is_mapped() {
+            return;
+        }
+        if !self.popover.is_visible() {
+            self.popover.popup();
+        }
+        self.timer.cancel();
+        let weak = self.popover.downgrade();
+        let timer_for_callback = self.timer.clone();
+        self.timer.0.replace(Some(glib::timeout_add_local_once(
+            Duration::from_secs(2),
+            move || {
+                timer_for_callback.0.take();
+                if let Some(pop) = weak.upgrade()
+                    && pop.is_visible()
+                {
+                    pop.popdown();
+                }
+            },
+        )));
+    }
+
+    fn dismiss(&self) {
+        self.timer.cancel();
+        if self.popover.is_visible() {
+            self.popover.popdown();
+        }
+    }
+}
+
+impl Drop for ProcessLogErrorPopover {
+    fn drop(&mut self) {
+        self.timer.cancel();
+    }
+}
+
 /// Compact inline process controls placed directly to the left of the
 /// **Run command or script** gear icon on strictly read-only command output tabs.
 pub(crate) struct ProcessStatusControls {
     root: gtk::Box,
     pub(crate) log_button: gtk::ToggleButton,
+    log_error_popover: ProcessLogErrorPopover,
     pub(crate) clear_button: gtk::Button,
     left_sep: gtk::Separator,
     pub(crate) rerun_button: gtk::Button,
@@ -461,6 +581,7 @@ impl ProcessStatusControls {
         log_button.set_valign(gtk::Align::Center);
         log_button.set_cursor_from_name(Some("pointer"));
         log_button.set_visible(false);
+        let log_error_popover = ProcessLogErrorPopover::new(&log_button);
 
         let clear_button = Self::action_button("Clear", false);
         let left_sep = separator();
@@ -476,6 +597,7 @@ impl ProcessStatusControls {
         Self {
             root,
             log_button,
+            log_error_popover,
             clear_button,
             left_sep,
             rerun_button,
@@ -487,6 +609,11 @@ impl ProcessStatusControls {
         let has_left = self.log_button.get_visible() || self.clear_button.get_visible();
         let has_right = self.rerun_button.get_visible() || self.stop_button.get_visible();
         self.left_sep.set_visible(has_left && has_right);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn log_error_popover_text(&self) -> String {
+        self.log_error_popover.label.text().to_string()
     }
 
     fn action_button(label: &str, destructive: bool) -> gtk::Button {
@@ -889,6 +1016,9 @@ impl StatusBar {
         severity: ProcessLogSeverity,
     ) {
         if let Some(controls) = &self.process_controls {
+            if !visible {
+                controls.log_error_popover.dismiss();
+            }
             controls.log_button.set_visible(visible);
             if controls.log_button.is_active() != active {
                 controls.log_button.set_active(active);
@@ -912,6 +1042,23 @@ impl StatusBar {
                 }
             }
             controls.sync_separator();
+        }
+    }
+
+    /// Briefly show a red-outlined exit-status callout (e.g. `Exited (1)`)
+    /// above the **Log** button on the active tab.
+    pub(crate) fn warn_process_log_error(&self, status_text: &str) {
+        if let Some(controls) = &self.process_controls {
+            controls
+                .log_error_popover
+                .show(&controls.log_button, status_text);
+        }
+    }
+
+    /// Dismiss any visible exit-status callout above the **Log** button.
+    pub(crate) fn dismiss_process_log_error(&self) {
+        if let Some(controls) = &self.process_controls {
+            controls.log_error_popover.dismiss();
         }
     }
 

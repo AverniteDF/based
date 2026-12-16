@@ -213,6 +213,7 @@ impl AppWindow {
             let weak_tab = Rc::downgrade(tab);
             controls.log_button.connect_toggled(move |btn| {
                 if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    tab.status.dismiss_process_log_error();
                     this.set_process_log_view_for(&tab, btn.is_active());
                 }
             });
@@ -991,6 +992,7 @@ impl AppWindow {
             self.tab_view.set_selected_page(tab.page());
             if separate_stderr {
                 self.set_process_log_view_for(tab, true);
+                tab.status.warn_process_log_error("Failed to start");
             } else {
                 self.sync_process_tab_chrome(tab);
             }
@@ -1159,6 +1161,7 @@ impl AppWindow {
                                 if tab.editor_buffer.char_count() == 0 {
                                     this.set_process_log_view_for(&tab, true);
                                 }
+                                tab.status.warn_process_log_error(status_text);
                             } else {
                                 this.show_tab_log_toast(ToastKind::Error, msg, &tab);
                             }

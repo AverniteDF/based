@@ -380,11 +380,12 @@ They are not an isolation boundary for untrusted scripts.
   without showing a toast, making `[log]` ideal for routine summaries and
   progress notes. Any unflagged non-whitespace `stderr` line renders in bold
   and tints **Log** yellow (persistently). Non-zero exits tint **Log** red; on
-  the active tab, if `stdout` is empty and log content is present, **Log** opens
-  automatically (silent non-zero exits with no log content still show a plain
-  error toast). **Show Log** warning/error toasts appear only when the script's
-  tab is in the background, clicking through to focus the tab and toggle **Log**
-  on.
+  the active tab, a brief red-outlined exit-status popover (for example
+  `Exited (1)`) appears above **Log** (clicking it opens **Log**), and if
+  `stdout` is empty and log content is present, **Log** opens automatically
+  (silent non-zero exits with no log content still show a plain error toast).
+  **Show Log** warning/error toasts appear only when the script's tab is in the
+  background, clicking through to focus the tab and toggle **Log** on.
 - **`output = stderr` (background run with lazy `stderr`):** runs quietly in
   the background (with the status-bar spinner, stop in the launcher popover,
   and quit confirmation while running). `stdout` is discarded immediately;

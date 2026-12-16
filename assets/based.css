@@ -95,7 +95,7 @@ searchentry.based-search-no-match:focus-within {
 }
 
 .status-bar button.status-bar-button.based-scripts-error {
-    color: var(--error-color);
+    color: #e01b24;
 }
 
 .status-bar button.diffs-clean-button:hover,
@@ -117,6 +117,14 @@ searchentry.based-search-no-match:focus-within {
 /* Outline the only item (Read Only), without moving keyboard focus to it. */
 popover.based-read-only-warning button.based-tab-menu-check-row {
     outline: 2px solid #f5c211;
+    outline-offset: -2px;
+}
+
+/* Transient non-zero exit callout anchored above the status bar's Log button. */
+popover.based-log-error-warning button.based-log-error-row {
+    min-height: 28px;
+    padding: 0 10px;
+    outline: 2px solid #e01b24;
     outline-offset: -2px;
 }
 
