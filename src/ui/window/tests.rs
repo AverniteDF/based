@@ -11572,12 +11572,56 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     assert!(stdout_tab.markdown_eligible());
     assert!(controls.log_button.has_css_class("based-scripts-warning"));
     assert_eq!(stdout_tab.current_text(), "hello world\nline2\n");
+    // Rerun icon is reduced to 12px (2px smaller than the 14px Log icon), and
+    // the process tab header icon is reduced to 14px (2px smaller than 16px).
+    assert!(
+        controls
+            .rerun_button
+            .has_css_class("based-process-rerun-button")
+    );
+    let rerun_img = controls
+        .rerun_button
+        .child()
+        .and_downcast::<gtk::Image>()
+        .expect("rerun button should contain an icon image");
+    assert_eq!(rerun_img.measure(gtk::Orientation::Horizontal, -1).0, 12);
+    let log_img = controls
+        .log_button
+        .child()
+        .and_downcast::<gtk::Image>()
+        .expect("log button should contain an icon image");
+    assert_eq!(log_img.measure(gtk::Orientation::Horizontal, -1).0, 14);
+    let stdout_tab_widget = super::find_tab_widget(window.tab_bar.upcast_ref(), stdout_tab.page())
+        .expect("process tab should have an AdwTab widget");
+    assert!(stdout_tab_widget.has_css_class("based-process-tab"));
+    let tab_icon_img = {
+        let mut found = None;
+        let mut child = stdout_tab_widget.first_child();
+        while let Some(c) = child {
+            if let Ok(img) = c.clone().downcast::<gtk::Image>() {
+                found = Some(img);
+                break;
+            }
+            child = c.next_sibling();
+        }
+        found.expect("AdwTab should contain a direct icon image child")
+    };
+    // `AdwTab`'s icon image has margin-start=4 and margin-end=2, so check
+    // vertical measurement (unmargined) for the 14px icon size.
+    assert_eq!(tab_icon_img.measure(gtk::Orientation::Vertical, -1).0, 14);
+    assert_eq!(
+        tab_icon_img.measure(gtk::Orientation::Horizontal, -1).0
+            - tab_icon_img.margin_start()
+            - tab_icon_img.margin_end(),
+        14
+    );
 
     // Save As on a finished process tab writes the file, detaches from the
     // script, unlocks editing, hides Log, and turns the header button into Create Baseline.
     let saved = dir.join("script-saved.md");
     window.save_as_path(&saved, None);
     assert!(!stdout_tab.is_process_tab());
+    assert!(!stdout_tab_widget.has_css_class("based-process-tab"));
     assert!(stdout_tab.page().icon().is_none());
     assert!(!controls.log_button.get_visible());
     assert!(!stdout_tab.flags.locked_read_only.get());

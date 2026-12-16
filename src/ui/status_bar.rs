@@ -591,6 +591,7 @@ impl ProcessStatusControls {
 
         let left_sep = separator();
         let rerun_button = Self::action_button(PROCESS_RERUN_ICON_NAME, false);
+        rerun_button.add_css_class("based-process-rerun-button");
         let stop_button = Self::action_button(PROCESS_STOP_ICON_NAME, true);
 
         root.append(&log_button);

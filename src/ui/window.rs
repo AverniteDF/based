@@ -883,6 +883,7 @@ impl AppWindow {
         tab.invalidate_baseline_cache();
         tab.set_baseline_differs(false);
         tab.update_tab_page();
+        self.sync_tab_widget_process_class(tab);
         self.reset_tab_history_to_active();
         self.sync_active_tab_chrome();
         if was_scratchpad {
@@ -1727,6 +1728,17 @@ impl AppWindow {
         }
     }
 
+    fn sync_tab_widget_process_class(&self, tab: &DocumentTab) {
+        let root = self.tab_bar.clone().upcast::<gtk::Widget>();
+        if let Some(widget) = find_tab_widget(&root, tab.page()) {
+            if tab.is_process_tab() {
+                widget.add_css_class("based-process-tab");
+            } else {
+                widget.remove_css_class("based-process-tab");
+            }
+        }
+    }
+
     fn fill_open_menu(self: &Rc<Self>, entries: &[PathBuf]) {
         let scratchpads = self
             .open_scratchpad_row
@@ -1893,6 +1905,7 @@ impl AppWindow {
 
     fn update_title_for(&self, tab: &DocumentTab) {
         tab.update_tab_page();
+        self.sync_tab_widget_process_class(tab);
         self.sort_tabs_if_enabled();
         if self.tab_popover.is_visible() && self.tab_popover_tab_id.get() == Some(tab.id) {
             self.set_tab_widget_tooltip_enabled(tab, false);

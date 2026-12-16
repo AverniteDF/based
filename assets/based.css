@@ -88,6 +88,10 @@ searchentry.based-search-no-match:focus-within {
     -gtk-icon-size: 14px;
 }
 
+.status-bar button.status-bar-button.based-process-rerun-button image {
+    -gtk-icon-size: 12px;
+}
+
 /* Tint only the gear/spinner or Log button foreground without overriding
    `--accent-color` (which keeps the keyboard focus outline standard blue). */
 .status-bar button.status-bar-button.based-scripts-warning {
@@ -297,6 +301,10 @@ tabbar tab:selected,
 tabbar tabbox.single-tab tab:selected,
 button.tab-switcher-current {
     background: {{dirty_header_bg}};
+}
+
+tabbar tab.based-process-tab > image {
+    -gtk-icon-size: 14px;
 }
 
 button.tab-switcher-document.tab-switcher-current {
