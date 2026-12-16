@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
 ### Added
 
 - Unified streaming **Run Script** execution with three `output` modes —
@@ -36,12 +38,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
     toasts only for background tabs; **Save As** and **Markdown Preview** are
     disabled while **Log** view is active).
   - `output = stderr` runs quietly in the background, discarding `stdout` and
-    surfacing unflagged `stderr` via a **Show Output** toast and a transient
-    **View stderr** row in the status-bar **Run Script** popover (tinting the
-    gear icon/spinner yellow until opened or dismissed).
-    surfacing `stderr` live via the same **Show Output** toast and **View
-    stderr** popover row (completing silently on a clean exit with no
-    `stderr`).
+    buffering unflagged `stderr` silently (up to 16 MiB with head-trimming)
+    before surfacing it via a **Show Output** toast and a transient **View
+    stderr** row in the status-bar **Run Script** popover (tinting the gear
+    icon/spinner yellow until opened or dismissed), completing silently on a
+    clean exit with no unflagged `stderr`.
   - Graceful `SIGTERM` cancellation (500 ms before `SIGKILL`) for all scripts,
     and an updated bundled `shell-command.sh` (renamed from `run-command.sh`)
     with a monospace command box, optional working directory, and **Mixed** /
@@ -85,7 +86,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   dialog (`Up`/`Down` wrapping across rows, `Left`/`Right` stepping within rows
   including `entry ↔ Browse…` and `row ↔ hide button`, `Home`/`End` outside
   text entries, and `Delete` to hide a focused recent entry).
-
 - Choosing the already-active tab in the tab header context menu's overflow tab
   switcher now scrolls the tab bar to reveal its header when scrolled
   off-screen.
@@ -164,5 +164,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Built-in User Guide (`F1`), an application icon and desktop entry
   installed by `install.sh`, and a full test suite run in CI.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/AverniteDF/based/releases/tag/v1.1.0
 [1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0
