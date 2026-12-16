@@ -43,7 +43,8 @@ fn next_tab_id() -> u64 {
 
 /// Symbolic padlock shown for a read-only document in its tab and in the
 /// header bar. Process tabs show their play/log/gear icon instead (see
-/// `DocumentTab::tab_icon_name`); scratchpads show their colour swatch.
+/// `DocumentTab::tab_icon_name`); scratchpads keep their colour swatch in
+/// the tab but use this in the header bar when read-only.
 pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 
 /// Baseline text of the tab's document, cached so buffer changes can compare
@@ -627,13 +628,11 @@ impl DocumentTab {
     /// Leading icon for this tab, shared by the tab header and the window
     /// header bar so the two never disagree. Precedence: a running process
     /// tab shows play, then the log view, then the idle gear; any other
-    /// read-only document shows the padlock. Scratchpads return `None`
-    /// here because their tab icon is a colour swatch set separately, and
-    /// writable documents have no icon.
+    /// read-only document shows the padlock. Scratchpads are intercepted
+    /// by `update_tab_page` (their page icon is a colour swatch), so for a
+    /// read-only scratchpad this padlock reaches only the header bar.
+    /// Writable documents have no icon.
     pub(super) fn tab_icon_name(&self) -> Option<&'static str> {
-        if self.scratchpad.get().is_some() {
-            return None;
-        }
         if self.process.borrow().is_some() {
             return Some(if self.is_process_running() {
                 "media-playback-start-symbolic"

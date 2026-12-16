@@ -5298,6 +5298,25 @@ fn scratchpad_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     assert!(!tab.status_state.has_edit());
     assert_eq!(window.title_label.text(), "○  Blue Tab");
     assert_eq!(std::fs::read_to_string(&blue).unwrap(), "café\r\nnotes");
+
+    // A read-only scratchpad keeps its colour swatch in the tab (the page
+    // icon is set elsewhere) but shows the padlock in the header bar, with
+    // the usual one space before the following ○ marker.
+    window.set_read_only_for(&tab, true);
+    assert!(tab.page().icon().is_some());
+    assert!(window.title_icon.get_visible());
+    assert_eq!(
+        window.title_icon.icon_name().as_deref(),
+        Some("system-lock-screen-symbolic")
+    );
+    assert_eq!(window.title_label.text(), " ○  Blue Tab");
+    assert_eq!(
+        window.window.title().as_deref(),
+        Some("○  Blue Tab (Read-Only)")
+    );
+    window.set_read_only_for(&tab, false);
+    assert!(!window.title_icon.get_visible());
+    assert_eq!(window.title_label.text(), "○  Blue Tab");
     for (path, mode) in [(&window.scratchpad_root, 0o700), (&blue, 0o600)] {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);
     }

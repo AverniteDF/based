@@ -663,7 +663,8 @@ notes for details and workarounds.
   followed by two spaces before its name in the title until it is saved or
   reverted.
   A read-only document shows a padlock icon in front of its name instead: at
-  the start of its tab and at the front of the header-bar title. (The window title
+  the start of its tab and at the front of the header-bar title (scratchpads
+  keep their colour swatch at the start of their tab). (The window title
   seen outside the app keeps the textual **(Read-Only)** suffix.) For
   script output tabs the gear, play, and log icons take precedence over the
   padlock in both places; for
