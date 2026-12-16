@@ -389,6 +389,22 @@ impl AppWindow {
         submenu_shortcuts.connect_key_pressed(move |_, key, _, state| {
             use gtk::gdk::{Key, ModifierType};
             let mods = state & gtk::accelerator_get_default_mod_mask();
+            if mods == ModifierType::CONTROL_MASK && matches!(key, Key::Delete | Key::KP_Delete) {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade())
+                    && this.window.visible_dialog().is_none()
+                    && tab.editor_view.is_focus()
+                    && !tab.diff_active()
+                    && !tab.markdown_active()
+                    && tab.can_clear_process_output()
+                {
+                    if tab.editor_buffer.char_count() > 0 {
+                        tab.set_editor_text("");
+                        this.update_status_for(&tab);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                return glib::Propagation::Proceed;
+            }
             if mods != ModifierType::ALT_MASK {
                 return glib::Propagation::Proceed;
             }

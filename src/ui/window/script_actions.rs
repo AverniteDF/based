@@ -299,7 +299,7 @@ impl AppWindow {
             let context_menus = crate::ui::install_readonly_view_context_menu_with_clear(
                 &log.view,
                 &log.scroller,
-                "Clear Log",
+                "Clear",
                 true,
                 move || {
                     weak_tab_visible

@@ -1220,6 +1220,18 @@ fn strip_modelbutton_hover_focus(widget: &gtk::Widget) {
         for controller in to_remove {
             widget.remove_controller(&controller);
         }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if next.css_name() == "accelerator"
+                && let Some(label) = next.downcast_ref::<gtk::Label>()
+            {
+                let text = label.text();
+                if text.contains("Delete") {
+                    label.set_text(&text.replace("Delete", "Del"));
+                }
+            }
+        }
         return;
     }
     let mut child = widget.first_child();
@@ -1332,6 +1344,7 @@ pub(crate) fn popup_menu_popover(
     use gtk::prelude::*;
 
     let popover = popover.as_ref();
+    disable_modelbutton_hover_focus(popover);
     popover.popup();
     disable_modelbutton_hover_focus(popover);
     let target = initial_item
@@ -1349,8 +1362,8 @@ pub(crate) fn popup_menu_popover(
 /// GtkSourceView's built-in **Change Case** submenu and follows Based's
 /// standard popover keyboard navigation and focus conventions.
 /// Build a minimal read-only context menu (**Copy**, **Select All**, and an
-/// optional second section with one extra action such as **Clear Output** or
-/// **Clear Log**, with an optional accelerator hint).
+/// optional second section with one extra action such as **Clear**, with an
+/// optional accelerator hint).
 pub(crate) fn build_readonly_context_menu(
     extra: Option<(&str, &str, Option<&str>)>,
 ) -> gtk::gio::Menu {

@@ -984,7 +984,7 @@ impl DocumentTab {
     }
 
     /// Whether the main output pane on this process tab currently supports
-    /// **Clear Output** (live `output = mixed` or live promoted `stderr`).
+    /// **Clear** (live `output = mixed` or live promoted `stderr`).
     pub(super) fn can_clear_process_output(&self) -> bool {
         self.process.borrow().as_ref().is_some_and(|p| {
             p.running
@@ -1018,7 +1018,7 @@ impl DocumentTab {
                 ContextMenuMode::EditorMultiLine => menus::build_context_menu(true),
                 ContextMenuMode::ProcessReadOnly => crate::ui::build_readonly_context_menu(None),
                 ContextMenuMode::ProcessClearable => crate::ui::build_readonly_context_menu(Some(
-                    ("Clear Output", "ctx.clear", None),
+                    ("Clear", "ctx.clear", Some("<Control>Delete")),
                 )),
             };
             self.editor_context_menu.set_menu_model(Some(&model));

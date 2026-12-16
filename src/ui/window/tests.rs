@@ -1266,8 +1266,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
     );
     assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear Output")
-            .is_none()
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear").is_none()
     );
     process_tab.editor_context_menu.popdown();
     wait_for(|| !process_tab.editor_context_menu.is_visible());
@@ -1339,8 +1338,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
         context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
     );
     assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear Output")
-            .is_some()
+        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear").is_some()
     );
     assert!(
         context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Paste").is_none()

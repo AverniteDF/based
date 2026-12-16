@@ -1586,7 +1586,8 @@ Only run scripts you trust.
   auto-scroll, 16 MiB head-trimming, a dimmed trailing `--- Exited (N) ---` /
   `--- Stopped ---` status line, inline **Rerun** / **Stop** icon controls in
   the status bar (refresh arrow and circle-slash stop icon), a clean read-only
-  context menu (**Copy**, **Select All**, plus **Clear Output** while running),
+  context menu (**Copy**, **Select All**, plus **Clear** (`Ctrl+Del`)
+  while running),
   **Save As** (using `output_ext` if declared, or `.log`), and **Markdown
   Preview** once finished (while running, the `RO` mode field is dimmed and
   inactive; rerunning leaves preview). Named presets reuse their existing
@@ -1598,7 +1599,7 @@ Only run scripts you trust.
   `stderr` streams into an inline read-only **Log** view toggled by a **Log**
   document-icon button in that tab's status bar (up to 16 MiB with head-trimming,
   a dimmed trailing `--- Exited (N) ---` status line, and a clean read-only
-  context menu with **Copy**, **Select All**, and **Clear Log** (`Ctrl+Delete`)
+  context menu with **Copy**, **Select All**, and **Clear** (`Ctrl+Del`)
   while running;
   **Save As** and **Markdown Preview** are disabled while **Log** view is
   active). Lines on
