@@ -2470,12 +2470,7 @@ impl AppWindow {
         empty_label.set_visible(false);
         list_box.append(&empty_label);
 
-        let win_h = self.window.height();
-        let list_max_height = if win_h > 0 {
-            (win_h - 170).max(100)
-        } else {
-            360
-        };
+        let list_max_height = crate::ui::popover_max_list_height(&self.window, 140);
         let list_scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)

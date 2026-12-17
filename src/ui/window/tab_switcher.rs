@@ -62,7 +62,7 @@ impl AppWindow {
                 .vscrollbar_policy(gtk::PolicyType::Automatic)
                 .propagate_natural_width(true)
                 .propagate_natural_height(true)
-                .max_content_height(280)
+                .max_content_height(crate::ui::popover_max_list_height(&self.window, 260))
                 .child(&viewport)
                 .build();
             section.append(&scroller);

@@ -1384,6 +1384,65 @@ pub(crate) fn suppress_tooltip_while_popover_open(
     });
 }
 
+const POPOVER_FALLBACK_DISPLAY_HEIGHT: i32 = 720;
+const POPOVER_MIN_LIST_HEIGHT: i32 = 120;
+
+fn popover_max_list_height_from_metrics(
+    monitor_metrics: Option<(i32, i32, i32)>,
+    window_height: Option<i32>,
+    reserved_chrome: i32,
+) -> i32 {
+    let monitor_height = monitor_metrics.and_then(|(raw_h, monitor_scale, surface_scale)| {
+        if raw_h <= 0 {
+            return None;
+        }
+        // Some Wayland compositors (notably ChromeOS/Sommelier) report
+        // `wl_output` geometry in physical pixels with `monitor.scale_factor == 1`
+        // while the window surface uses a higher integer `scale_factor` (e.g. 2).
+        // Normalize back to logical window coordinates when the surface scale
+        // exceeds the monitor scale.
+        let logical_h = if monitor_scale > 0 && surface_scale > monitor_scale {
+            raw_h * monitor_scale / surface_scale
+        } else {
+            raw_h
+        };
+        (logical_h > 0).then_some(logical_h)
+    });
+    let available = monitor_height
+        .or_else(|| window_height.filter(|&h| h > 0))
+        .unwrap_or(POPOVER_FALLBACK_DISPLAY_HEIGHT);
+    (available * 2 / 3 - reserved_chrome).max(POPOVER_MIN_LIST_HEIGHT)
+}
+
+/// Compute the maximum content height for a scrollable list inside a popover,
+/// capping total popover height at two-thirds of the display height while
+/// accounting for the popover's own fixed `reserved_chrome` (headers,
+/// separators, footers, margins).
+pub(crate) fn popover_max_list_height(
+    anchor: &impl gtk::prelude::IsA<gtk::Widget>,
+    reserved_chrome: i32,
+) -> i32 {
+    use gtk::prelude::*;
+
+    let root = if anchor.is::<gtk::Popover>() {
+        anchor.parent().and_then(|p| p.root())
+    } else {
+        anchor.root()
+    };
+    let monitor_metrics = root.as_ref().and_then(|r| r.surface()).and_then(|surface| {
+        let monitor = surface.display().monitor_at_surface(&surface)?;
+        Some((
+            monitor.geometry().height(),
+            monitor.scale_factor(),
+            surface.scale_factor(),
+        ))
+    });
+    let window_height = root
+        .and_then(|r| r.downcast::<gtk::Window>().ok())
+        .map(|w| w.height());
+    popover_max_list_height_from_metrics(monitor_metrics, window_height, reserved_chrome)
+}
+
 /// Open an action-menu popover and visibly focus `initial_item` (or the first
 /// enabled menu item) regardless of whether it was opened by pointer or
 /// keyboard.
@@ -1699,7 +1758,7 @@ pub fn initialize(app: &adw::Application) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_int_input;
+    use super::{is_valid_int_input, popover_max_list_height_from_metrics};
 
     #[test]
     fn is_valid_int_input_respects_sign_and_digits() {
@@ -1716,5 +1775,34 @@ mod tests {
         assert!(!is_valid_int_input("--42", true));
         assert!(!is_valid_int_input("4-2", true));
         assert!(!is_valid_int_input("+42", true));
+    }
+
+    #[test]
+    fn popover_max_list_height_normalizes_hidpi_monitor_scale_and_falls_back() {
+        // Standard 1080p display at 1x or 2x where monitor and surface scales match.
+        assert_eq!(
+            popover_max_list_height_from_metrics(Some((1080, 1, 1)), Some(600), 160),
+            560
+        );
+        assert_eq!(
+            popover_max_list_height_from_metrics(Some((1080, 2, 2)), Some(600), 160),
+            560
+        );
+        // ChromeOS/Sommelier: physical 1440px reported at monitor_scale=1 with surface_scale=2
+        // -> logical 720px -> 2/3 is 480px -> 480 - 160 = 320px.
+        assert_eq!(
+            popover_max_list_height_from_metrics(Some((1440, 1, 2)), Some(672), 160),
+            320
+        );
+        // Falls back to window height, then default 720px, and floors at 120px.
+        assert_eq!(
+            popover_max_list_height_from_metrics(None, Some(900), 150),
+            450
+        );
+        assert_eq!(popover_max_list_height_from_metrics(None, None, 160), 320);
+        assert_eq!(
+            popover_max_list_height_from_metrics(Some((300, 1, 1)), None, 160),
+            120
+        );
     }
 }

@@ -1036,11 +1036,20 @@ echo ok
     assert_eq!(orphan_header.halign(), gtk::Align::Start);
     assert_eq!(orphan_header.ellipsize(), gtk::pango::EllipsizeMode::None);
     assert!(state.orphan_popover.has_css_class("based-trim-popover"));
-    // Header label, then separator, then the preset list.
-    let orphan_list = orphan_header
+    // Header label, then separator, then the scrolled preset list.
+    let orphan_scroller = orphan_header
         .next_sibling()
         .unwrap()
         .next_sibling()
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let orphan_list = orphan_scroller
+        .child()
+        .unwrap()
+        .downcast::<gtk::Viewport>()
+        .unwrap()
+        .child()
         .unwrap();
     let dup1 = orphan_list
         .first_child()
@@ -2172,18 +2181,15 @@ impl DialogState {
 
         content.append(&crate::ui::popover_header_label("Orphaned presets"));
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        if orphans.len() > 6 {
-            let scroller = gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_width(true)
-                .propagate_natural_height(true)
-                .max_content_height(240)
-                .child(&list_box)
-                .build();
-            content.append(&scroller);
-        } else {
-            content.append(&list_box);
-        }
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(crate::ui::popover_max_list_height(&self.orphan_button, 60))
+            .child(&list_box)
+            .build();
+        content.append(&scroller);
         crate::ui::clear_initial_popover_prelight(&content);
         self.orphan_popover.set_child(Some(&content));
         true
@@ -2963,6 +2969,7 @@ impl DialogState {
         content.set_margin_start(6);
         content.set_margin_end(6);
 
+        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         for bundled in &missing {
             let button = gtk::Button::new();
             button.add_css_class("flat");
@@ -2982,8 +2989,20 @@ impl DialogState {
                     this.install_missing_bundled_script(bundled);
                 }
             });
-            content.append(&button);
+            list_box.append(&button);
         }
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(crate::ui::popover_max_list_height(
+                &self.install_bundled_button,
+                80,
+            ))
+            .child(&list_box)
+            .build();
+        content.append(&scroller);
 
         if missing.len() > 1 {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -5862,7 +5881,10 @@ impl DialogState {
                 let scroller = gtk::ScrolledWindow::new();
                 scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
                 scroller.set_propagate_natural_height(true);
-                scroller.set_max_content_height(240);
+                scroller.set_max_content_height(crate::ui::popover_max_list_height(
+                    &self.writable_dir_button,
+                    100,
+                ));
                 scroller.set_child(Some(&recent_list));
                 content.append(&scroller);
             }
@@ -6242,7 +6264,6 @@ impl DialogState {
 
         if !presets.is_empty() {
             container.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            let preset_count = presets.len();
             let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
             let armed: Rc<RefCell<Option<(String, gtk::Button)>>> = Rc::new(RefCell::new(None));
 
@@ -6339,17 +6360,15 @@ impl DialogState {
                 list_box.append(&row);
             }
 
-            if preset_count > 6 {
-                let scroll = gtk::ScrolledWindow::builder()
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .propagate_natural_height(true)
-                    .max_content_height(240)
-                    .child(&list_box)
-                    .build();
-                container.append(&scroll);
-            } else {
-                container.append(&list_box);
-            }
+            let scroll = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vscrollbar_policy(gtk::PolicyType::Automatic)
+                .propagate_natural_width(true)
+                .propagate_natural_height(true)
+                .max_content_height(crate::ui::popover_max_list_height(popover, 120))
+                .child(&list_box)
+                .build();
+            container.append(&scroll);
         }
 
         // Bottom row: Reset to Defaults.

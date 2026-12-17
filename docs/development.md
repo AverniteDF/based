@@ -226,7 +226,12 @@ shared helpers in `src/ui/mod.rs`):
   `Shift+F10` inside an open popover dismisses it instead of letting an
   embedded `gtk::Entry` open GTK's default text context menu on top of it
   (because `gtk::Popover` is a `gtk::Native`, key events do not propagate past
-  it to an ancestor window or dialog). Use `crate::ui::ratchet_min_width` /
+  it to an ancestor window or dialog). Every scrollable list popover wraps its
+  list in a `gtk::ScrolledWindow` with `propagate_natural_height(true)` and
+  caps `max_content_height` via `crate::ui::popover_max_list_height` so total
+  popover height stays within two-thirds of the display height
+  (`monitor_height * 2 / 3 - chrome`, falling back to window height and then a
+  default) while always scrolling instead of overflowing the display. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
   shrink while open. Action-menu popovers (`gtk::Popover` and
   `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard
