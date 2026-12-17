@@ -458,10 +458,8 @@ impl CreateBaselinesDialog {
             ),
         };
         let suffix = if truncated { "+" } else { "" };
-        self.footer_note_label.set_text(&format!(
-            "× {}{suffix}",
-            format_thousands(already_baselined)
-        ));
+        self.footer_note_label
+            .set_text(&format!("× {already_baselined}{suffix}"));
         self.footer_note.set_tooltip_text(Some(&tooltip));
         self.footer_note_icon.set_visible(true);
         self.footer_note_label.set_visible(true);
