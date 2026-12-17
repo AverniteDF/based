@@ -303,7 +303,8 @@ button.tab-switcher-current {
     background: {{dirty_header_bg}};
 }
 
-tabbar tab.based-process-tab > image {
+tabbar tab.based-process-tab > image,
+tabbar tab.based-read-only-tab > image {
     -gtk-icon-size: 14px;
 }
 

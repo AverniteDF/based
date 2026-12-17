@@ -1772,6 +1772,12 @@ impl AppWindow {
             } else {
                 widget.remove_css_class("based-process-tab");
             }
+            if tab.scratchpad.get().is_none() && !tab.is_process_tab() && tab.flags.read_only.get()
+            {
+                widget.add_css_class("based-read-only-tab");
+            } else {
+                widget.remove_css_class("based-read-only-tab");
+            }
         }
     }
 
