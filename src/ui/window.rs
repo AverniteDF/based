@@ -250,6 +250,26 @@ fn pinned_script_status(script_name: &str) -> gtk::Stack {
     status
 }
 
+/// Enable the pinned-scripts list scroller's vertical scrollbar only when
+/// its content exceeds `max_height`. An `Automatic` policy otherwise imposes
+/// the scrollbar's minimum height on the scroller, leaving blank space
+/// beneath a short (e.g. filtered-to-one) list.
+fn sync_pinned_list_scroller_policy(
+    list_box: &gtk::Box,
+    scroller: &gtk::ScrolledWindow,
+    max_height: i32,
+) {
+    let natural = list_box.measure(gtk::Orientation::Vertical, -1).1;
+    scroller.set_policy(
+        gtk::PolicyType::Never,
+        if natural > max_height {
+            gtk::PolicyType::Automatic
+        } else {
+            gtk::PolicyType::Never
+        },
+    );
+}
+
 impl AppWindow {
     #[cfg(test)]
     fn with_store(app: &adw::Application, store: BaselineStore) -> Rc<Self> {
@@ -2479,6 +2499,7 @@ impl AppWindow {
             .max_content_height(list_max_height)
             .child(&list_box)
             .build();
+        sync_pinned_list_scroller_policy(&list_box, &list_scroller, list_max_height);
         content.append(&list_scroller);
 
         let filter_entry = gtk::Entry::new();
@@ -2493,6 +2514,8 @@ impl AppWindow {
             let rows = filterable_rows.clone();
             let empty = empty_label.clone();
             let content = content.clone();
+            let list_box = list_box.clone();
+            let list_scroller = list_scroller.clone();
             let min_width_floor = min_width_floor.clone();
             filter_entry.connect_changed(move |entry| {
                 crate::ui::ratchet_min_width(&content, &min_width_floor);
@@ -2508,6 +2531,7 @@ impl AppWindow {
                     }
                 }
                 empty.set_visible(!any_visible);
+                sync_pinned_list_scroller_policy(&list_box, &list_scroller, list_max_height);
             });
         }
         {

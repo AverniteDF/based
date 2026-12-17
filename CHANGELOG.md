@@ -52,6 +52,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   open the User Guide while scrolled to the left) now autoscrolls far enough
   to reveal the entire new tab header instead of stopping partway while the
   tab is still expanding.
+- The status-bar **Run Script** popover no longer leaves extra whitespace
+  beneath the remaining script row or **No matching scripts** message when
+  filtered to one or zero items.
 
 ## [1.1.0] - 2026-12-16
 
