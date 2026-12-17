@@ -1271,6 +1271,7 @@ impl ExplorerPanel {
         let armed_btn: ArmedTrashButton = Rc::new(RefCell::new(None));
         let filter_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let min_width_floor = Rc::new(Cell::new(TRASH_POPOVER_MIN_WIDTH));
+        let min_height_floor = Rc::new(Cell::new(0));
         let mut trash_list_and_groups: Option<(gtk::Box, Rc<TrashSizeGroups>)> = None;
 
         if is_empty {
@@ -1356,9 +1357,11 @@ impl ExplorerPanel {
                 let filter_query = filter_query.clone();
                 let content = content.clone();
                 let min_width_floor = min_width_floor.clone();
+                let min_height_floor = min_height_floor.clone();
                 btn.connect_clicked(move |_| {
                     if let Some(this) = weak.upgrade() {
                         crate::ui::ratchet_min_width(&content, &min_width_floor);
+                        crate::ui::ratchet_min_height(&content, &min_height_floor);
                         let (next_col, next_dir) = this.next_trash_sort(column);
                         update_sort_header_labels(&header_labels, next_col, next_dir);
                         let query = filter_query.borrow().clone();
@@ -1370,6 +1373,7 @@ impl ExplorerPanel {
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_child(Some(&list));
             scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_vexpand(true);
             scroller.set_propagate_natural_width(true);
             scroller.set_max_content_width(TRASH_POPOVER_MAX_WIDTH - 16);
             scroller.set_propagate_natural_height(true);
@@ -1404,8 +1408,10 @@ impl ExplorerPanel {
                 let filter_query = filter_query.clone();
                 let content = content.clone();
                 let min_width_floor = min_width_floor.clone();
+                let min_height_floor = min_height_floor.clone();
                 entry.connect_changed(move |entry| {
                     crate::ui::ratchet_min_width(&content, &min_width_floor);
+                    crate::ui::ratchet_min_height(&content, &min_height_floor);
                     let query = entry.text().trim().to_lowercase();
                     *filter_query.borrow_mut() = query.clone();
                     if let Some(this) = weak.upgrade() {

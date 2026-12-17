@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   always swaps the status-bar whitespace dot to the next-highest-priority
   issue type whenever 2+ issue types exist, while right-clicking the dot
   opens the non-focusable popover.
+- The Folder Sidebar **Trash** popover now keeps its height and bottom bar
+  in place while filtering or sorting, like **Search**, instead of shrinking
+  and floating its bottom bar up as the visible items change.
 
 ### Fixed
 
