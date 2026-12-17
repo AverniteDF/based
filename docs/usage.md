@@ -186,8 +186,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (`N files already have baselines` / `1 file already has a baseline`). If no files
   qualify, the dialog shows **No files need a baseline** with a **Close**
   button; if the scan hits its entry cap, a note (`Only the first N files were
-  scanned.`) appears beneath the tree. Activating **Create N Baselines**
-  (**Create 1 Baseline** when one file is checked) writes each baseline from
+  scanned.`) appears beneath the tree. Activating **Create Baselines (N)**
+  (**Create Baseline (1)** when one file is checked) writes each baseline from
   its current saved disk content without overwriting any existing baseline,
   toasts `Created N baselines` (or `Created baseline for "name"`), and reports
   any per-file errors in **Could not create some baselines**. **Open in Terminal**

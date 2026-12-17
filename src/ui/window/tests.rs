@@ -497,14 +497,14 @@ fn create_baselines_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     );
     assert_eq!(
         dialog.create_button_label().as_deref(),
-        Some("Create 3 Baselines")
+        Some("Create Baselines (3)")
     );
 
     // Unchecking the `sub` folder drops checked count from 3 to 1.
     assert!(dialog.toggle_node_by_name_for_test("sub"));
     assert_eq!(
         dialog.create_button_label().as_deref(),
-        Some("Create 1 Baseline")
+        Some("Create Baseline (1)")
     );
 
     // Clicking Create writes only the checked file (alpha.txt) and refreshes the open tab.

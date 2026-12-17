@@ -16,6 +16,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The **Create Baselines** dialog's confirm button now reads
+  **Create Baselines (N)** (or **Create Baseline (1)** for a single file)
+  instead of **Create N Baselines**.
 - Read-only documents now show a padlock icon in front of their name in
   their tab and in the header bar instead of a `(Read-Only)` suffix (the
   window title seen outside the app keeps the textual suffix); script

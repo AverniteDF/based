@@ -743,9 +743,9 @@ impl CreateBaselinesDialog {
             .as_ref()
             .map_or(0, CandidateTree::total_checked);
         let label = if count == 1 {
-            "Create 1 Baseline".to_string()
+            "Create Baseline (1)".to_string()
         } else {
-            format!("Create {count} Baselines")
+            format!("Create Baselines ({count})")
         };
         self.create_button.set_label(&label);
         self.create_button.set_sensitive(count > 0);
