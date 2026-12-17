@@ -174,6 +174,7 @@ impl CreateBaselinesDialog {
         footer_note_label.set_visible(false);
 
         let footer_note = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        footer_note.set_margin_start(12);
         footer_note.set_valign(gtk::Align::Center);
         footer_note.append(&footer_note_icon);
         footer_note.append(&footer_note_label);
