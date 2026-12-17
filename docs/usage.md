@@ -182,8 +182,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   `target`, `dist`, `build`, `venv`, `.venv`, `__pycache__`) appear unchecked
   and collapsed unless selected directly as a root. Folder rows show
   `checked/total` counts and mixed/checked/unchecked state. When any scanned
-  files already have baselines, the footer notes how many were skipped
-  (`N files already have baselines` / `1 file already has a baseline`). If no files
+  files already have baselines, the footer shows a stacked-documents icon with
+  `× N` counting how many were skipped (`× N+` when the scan was truncated),
+  with the full count as a tooltip (`N files already have baselines` /
+  `1 file already has a baseline`, prefixed `At least` when truncated). If no files
   qualify, the dialog shows **No files need a baseline** with a **Close**
   button; if the scan hits its entry cap, a note (`Only the first N files were
   scanned.`) appears beneath the tree. Activating **Create Baselines (N)**

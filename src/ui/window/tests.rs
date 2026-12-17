@@ -492,9 +492,16 @@ fn create_baselines_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     wait_for(|| dialog.scan_finished());
     assert_eq!(dialog.visible_page_name().as_deref(), Some("results"));
     assert_eq!(
-        dialog.footer_note_text().as_deref(),
+        dialog.footer_note_icon_name().as_deref(),
+        Some("edit-copy-symbolic")
+    );
+    assert_eq!(dialog.footer_note_text().as_deref(), Some("× 1"));
+    assert_eq!(
+        dialog.footer_note_tooltip().as_deref(),
         Some("1 file already has a baseline")
     );
+    assert!(dialog.footer_note_icon_tooltip().is_none());
+    assert!(dialog.footer_note_label_tooltip().is_none());
     assert_eq!(
         dialog.create_button_label().as_deref(),
         Some("Create Baselines (3)")
@@ -534,6 +541,7 @@ fn create_baselines_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     wait_for(|| empty_dialog.scan_finished());
     assert_eq!(empty_dialog.visible_page_name().as_deref(), Some("empty"));
     assert!(empty_dialog.footer_note_text().is_none());
+    assert!(empty_dialog.footer_note_tooltip().is_none());
     empty_dialog.dialog.close();
 
     window.window.destroy();

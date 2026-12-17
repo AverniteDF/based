@@ -40,7 +40,9 @@ pub(crate) struct CreateBaselinesDialog {
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     truncated_label: gtk::Label,
-    footer_note: gtk::Label,
+    footer_note: gtk::Box,
+    footer_note_icon: gtk::Image,
+    footer_note_label: gtk::Label,
     cancel_button: gtk::Button,
     create_button: gtk::Button,
     tree: RefCell<Option<CandidateTree>>,
@@ -155,12 +157,29 @@ impl CreateBaselinesDialog {
         footer.set_margin_start(12);
         footer.set_margin_end(12);
 
-        let footer_note = gtk::Label::new(None);
-        footer_note.add_css_class("dim-label");
-        footer_note.add_css_class("caption");
-        footer_note.set_xalign(0.0);
-        footer_note.set_hexpand(true);
-        footer_note.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // Children are not pointer targets and the tooltip lives only on the
+        // container, so hover over the whole note is one tooltip footprint.
+        let footer_note_icon = gtk::Image::from_icon_name("edit-copy-symbolic");
+        footer_note_icon.add_css_class("dim-label");
+        footer_note_icon.set_pixel_size(16);
+        footer_note_icon.set_valign(gtk::Align::Center);
+        footer_note_icon.set_can_target(false);
+        footer_note_icon.set_visible(false);
+
+        let footer_note_label = gtk::Label::new(None);
+        footer_note_label.add_css_class("dim-label");
+        footer_note_label.set_xalign(0.0);
+        footer_note_label.set_valign(gtk::Align::Center);
+        footer_note_label.set_can_target(false);
+        footer_note_label.set_visible(false);
+
+        let footer_note = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        footer_note.set_valign(gtk::Align::Center);
+        footer_note.append(&footer_note_icon);
+        footer_note.append(&footer_note_label);
+
+        let footer_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        footer_spacer.set_hexpand(true);
 
         let cancel_button = gtk::Button::with_label("Cancel");
         let create_button = gtk::Button::with_label("Create Baselines");
@@ -168,6 +187,7 @@ impl CreateBaselinesDialog {
         create_button.set_sensitive(false);
 
         footer.append(&footer_note);
+        footer.append(&footer_spacer);
         footer.append(&cancel_button);
         footer.append(&create_button);
 
@@ -192,6 +212,8 @@ impl CreateBaselinesDialog {
             list_view,
             truncated_label,
             footer_note,
+            footer_note_icon,
+            footer_note_label,
             cancel_button,
             create_button,
             tree: RefCell::new(None),
@@ -417,13 +439,40 @@ impl CreateBaselinesDialog {
         });
     }
 
+    fn set_footer_note(&self, already_baselined: usize, truncated: bool) {
+        if already_baselined == 0 {
+            self.footer_note_icon.set_visible(false);
+            self.footer_note_label.set_visible(false);
+            self.footer_note_label.set_text("");
+            self.footer_note.set_tooltip_text(None);
+            return;
+        }
+        let tooltip = match (truncated, already_baselined) {
+            (false, 1) => "1 file already has a baseline".to_string(),
+            (false, n) => format!("{} files already have baselines", format_thousands(n)),
+            (true, 1) => "At least 1 file already has a baseline".to_string(),
+            (true, n) => format!(
+                "At least {} files already have baselines",
+                format_thousands(n)
+            ),
+        };
+        let suffix = if truncated { "+" } else { "" };
+        self.footer_note_label.set_text(&format!(
+            "× {}{suffix}",
+            format_thousands(already_baselined)
+        ));
+        self.footer_note.set_tooltip_text(Some(&tooltip));
+        self.footer_note_icon.set_visible(true);
+        self.footer_note_label.set_visible(true);
+    }
+
     fn apply_scan_result(self: &Rc<Self>, result: ScanResult) {
         self.spinner.set_spinning(false);
         #[cfg(test)]
         self.scan_finished.set(true);
 
         if result.tree.is_empty() {
-            self.footer_note.set_text("");
+            self.set_footer_note(0, false);
             self.stack.set_visible_child_name("empty");
             self.cancel_button.set_label("Close");
             self.create_button.set_visible(false);
@@ -431,20 +480,7 @@ impl CreateBaselinesDialog {
             return;
         }
 
-        if result.already_baselined > 0 {
-            let text = match (result.truncated, result.already_baselined) {
-                (false, 1) => "1 file already has a baseline".to_string(),
-                (false, n) => format!("{} files already have baselines", format_thousands(n)),
-                (true, 1) => "At least 1 file already has a baseline".to_string(),
-                (true, n) => format!(
-                    "At least {} files already have baselines",
-                    format_thousands(n)
-                ),
-            };
-            self.footer_note.set_text(&text);
-        } else {
-            self.footer_note.set_text("");
-        }
+        self.set_footer_note(result.already_baselined, result.truncated);
 
         let expand_all = result.tree.total_nodes() <= AUTO_EXPAND_ALL_THRESHOLD;
         let root_ids = result.tree.roots().to_vec();
@@ -812,8 +848,34 @@ impl CreateBaselinesDialog {
 
     #[cfg(test)]
     pub(crate) fn footer_note_text(&self) -> Option<String> {
-        let text = self.footer_note.text();
+        let text = self.footer_note_label.text();
         (!text.is_empty()).then(|| text.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn footer_note_tooltip(&self) -> Option<String> {
+        self.footer_note.tooltip_text().map(|tip| tip.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn footer_note_icon_tooltip(&self) -> Option<String> {
+        self.footer_note_icon
+            .tooltip_text()
+            .map(|tip| tip.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn footer_note_label_tooltip(&self) -> Option<String> {
+        self.footer_note_label
+            .tooltip_text()
+            .map(|tip| tip.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn footer_note_icon_name(&self) -> Option<String> {
+        self.footer_note_icon
+            .icon_name()
+            .map(|name| name.to_string())
     }
 
     #[cfg(test)]

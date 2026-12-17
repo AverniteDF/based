@@ -19,6 +19,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The **Create Baselines** dialog's confirm button now reads
   **Create Baselines (N)** (or **Create Baseline (1)** for a single file)
   instead of **Create N Baselines**.
+- The **Create Baselines** dialog's footer now shows files that already have
+  baselines as a stacked-documents icon plus `× N` (with the full
+  `N files already have baselines` sentence as a tooltip) instead of spelling
+  the count out in the footer.
 - Read-only documents now show a padlock icon in front of their name in
   their tab and in the header bar instead of a `(Read-Only)` suffix (the
   window title seen outside the app keeps the textual suffix); script
