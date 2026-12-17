@@ -20,7 +20,7 @@ pub const MAX_RECURSIVE_ENTRIES: usize = 10_000;
 
 /// Heavy build/VCS directories skipped during recursive folder indexing unless
 /// explicitly opened as the root folder.
-const IGNORED_RECURSIVE_DIRS: &[&str] = &[
+pub(crate) const IGNORED_RECURSIVE_DIRS: &[&str] = &[
     ".git",
     ".svn",
     ".hg",

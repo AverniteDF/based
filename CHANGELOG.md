@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- The Folder Sidebar context menu can now create baselines in bulk via
+  **Create Baselines…** for folders or multi-selections, opening a modal dialog
+  listing every qualifying file (recursively) with per-file and per-folder
+  checkboxes.
+
 ### Changed
 
 - Read-only documents now show a padlock icon in front of their name in

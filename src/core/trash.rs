@@ -45,6 +45,10 @@ impl TrashStore {
         Self { root }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn files_dir(&self) -> PathBuf {
         self.root.join("files")
     }

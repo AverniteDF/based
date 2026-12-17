@@ -74,6 +74,7 @@ pub(crate) enum ExplorerAction {
     CopyFullPath(PathBuf),
     CopyFullPathWithToast(PathBuf),
     DeleteEntries(Vec<ExplorerEntry>),
+    CreateBaselines(Vec<PathBuf>),
     TrashOpenFile(PathBuf),
     TrashRestoreEntries(Vec<TrashEntry>),
     TrashDeleteEntries(Vec<TrashEntry>),
@@ -252,6 +253,8 @@ impl ExplorerPanel {
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
         let item_popover = gtk::Popover::new();
+        item_popover.set_has_arrow(false);
+        item_popover.set_position(gtk::PositionType::Right);
         item_popover.add_css_class("explorer-item-popover");
         item_popover.add_css_class("based-trim-popover");
         item_popover.set_parent(&scroller);
@@ -2856,6 +2859,7 @@ impl ExplorerPanel {
                     | ExplorerAction::NewFile { .. }
                     | ExplorerAction::NewFolder { .. }
                     | ExplorerAction::Rename { .. }
+                    | ExplorerAction::CreateBaselines(_)
             );
             let btn = popover_action_button(label);
             let popover = popover.clone();
@@ -2999,6 +3003,15 @@ impl ExplorerPanel {
                     is_dir: entry.is_dir,
                 },
             );
+            if entry.is_dir {
+                add_button(
+                    "Create Baselines…",
+                    ExplorerAction::CreateBaselines(vec![entry.path.clone()]),
+                );
+            }
+        }
+        if trash_entry.is_some() || !in_trash {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
         add_button(
             if entry.is_dir {
@@ -3153,6 +3166,21 @@ impl ExplorerPanel {
                 sync_cut_row_styles_for(&list_view, &clipboard);
             });
             content.append(&copy_btn);
+        }
+
+        if !any_in_trash {
+            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let create_btn = popover_action_button("Create Baselines…");
+            let popover = self.item_popover.clone();
+            let on_action = self.on_action.clone();
+            let action_chosen = self.item_popover_action_chosen.clone();
+            let paths: Vec<PathBuf> = pruned.iter().map(|e| e.path.clone()).collect();
+            create_btn.connect_clicked(move |_| {
+                action_chosen.set(true);
+                popover.popdown();
+                on_action(ExplorerAction::CreateBaselines(paths.clone()));
+            });
+            content.append(&create_btn);
         }
 
         if all_top_level_trash {

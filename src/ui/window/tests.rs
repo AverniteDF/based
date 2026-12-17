@@ -321,6 +321,7 @@ fn sidebar_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     explorer_panel_scenario(app, dir, store);
     explorer_context_actions_scenario(app, dir, store);
     batch_move_destination_owned_by_tab_scenario(app, dir, store);
+    create_baselines_scenario(app, dir, store);
 }
 
 fn appearance_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -366,6 +367,176 @@ fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     async_dialog_ownership_scenario(app, store);
     script_output_tab_scenario(app, dir, store);
     find_in_files_jump_scenario(app, dir, store);
+}
+
+fn create_baselines_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    use std::cell::RefCell;
+    use std::fs;
+
+    let root = dir.join("create-baselines");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let qual_file = root.join("alpha.txt");
+    let existing_file = root.join("beta.txt");
+    let sub_a = sub.join("one.txt");
+    let sub_b = sub.join("two.txt");
+    let broken_link = root.join("broken.txt");
+    fs::write(&qual_file, "alpha content\n").unwrap();
+    fs::write(&existing_file, "beta content\n").unwrap();
+    fs::write(&sub_a, "one\n").unwrap();
+    fs::write(&sub_b, "two\n").unwrap();
+    std::os::unix::fs::symlink(root.join("missing.txt"), &broken_link).unwrap();
+
+    let existing_canon = fs::canonicalize(&existing_file).unwrap();
+    store
+        .write_for_canonical(&existing_canon, "beta content\n")
+        .unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.set_explorer_folder(&root);
+    window.open_path_in_tab(&qual_file, false);
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    window.explorer.item_popover.set_autohide(false);
+
+    // Verify open tab starts with "Create Baseline" button.
+    assert_eq!(
+        window.diff_button.label().as_deref(),
+        Some("Create Baseline")
+    );
+
+    // Sorted order in root: sub (0), alpha.txt (1), beta.txt (2), broken.txt (3).
+    let open_popover_on_row = |pos: u32| {
+        let bounds = window
+            .explorer
+            .row_bounds_for_test(pos)
+            .expect("row should have bounds");
+        let x = f64::from(bounds.x() + 12);
+        let y = f64::from(bounds.y() + bounds.height() / 2);
+        assert!(window.explorer.open_context_popover_at_for_test(x, y));
+        wait_for(|| window.explorer.item_popover.is_visible());
+        window.explorer.item_popover.child().unwrap()
+    };
+
+    // Folder row shows "Create Baselines…", not "Create Baseline".
+    let folder_menu = open_popover_on_row(0);
+    assert!(find_response_button(&folder_menu, "Create Baselines…").is_some());
+    assert!(find_response_button(&folder_menu, "Create Baseline").is_none());
+    window.explorer.item_popover.popdown();
+
+    // Existing-baseline file hides "Create Baseline".
+    let existing_menu = open_popover_on_row(2);
+    assert!(find_response_button(&existing_menu, "Create Baseline").is_none());
+    window.explorer.item_popover.popdown();
+
+    // Non-file (broken symlink) hides "Create Baseline".
+    let broken_menu = open_popover_on_row(3);
+    assert!(find_response_button(&broken_menu, "Create Baseline").is_none());
+    window.explorer.item_popover.popdown();
+
+    // Multi-selection shows "Create Baselines…".
+    {
+        let sel = window.explorer.selection_model().unwrap();
+        sel.select_item(1, true);
+        sel.select_item(2, false);
+        let bounds = window.explorer.row_bounds_for_test(1).unwrap();
+        let x = f64::from(bounds.x() + 12);
+        let y = f64::from(bounds.y() + bounds.height() / 2);
+        assert!(window.explorer.open_context_popover_at_for_test(x, y));
+        wait_for(|| window.explorer.item_popover.is_visible());
+        let multi_menu = window.explorer.item_popover.child().unwrap();
+        assert!(find_response_button(&multi_menu, "Create Baselines…").is_some());
+        window.explorer.item_popover.popdown();
+        sel.select_item(1, true);
+    }
+
+    // Single file does not show Create Baseline / Create Baselines….
+    let qual_menu = open_popover_on_row(1);
+    assert!(find_response_button(&qual_menu, "Create Baseline").is_none());
+    assert!(find_response_button(&qual_menu, "Create Baselines…").is_none());
+    window.explorer.item_popover.popdown();
+
+    // Trash item hides Create Baselines….
+    let trash_dir = window.trash_store.ensure_files_dir().unwrap();
+    let trashed = trash_dir.join("trashed-note.txt");
+    fs::write(&trashed, "trashed\n").unwrap();
+    window.set_explorer_folder(&trash_dir);
+    gtk::test_widget_wait_for_draw(&window.window);
+    if let Some(bounds) = window.explorer.row_bounds_for_test(0) {
+        let x = f64::from(bounds.x() + 12);
+        let y = f64::from(bounds.y() + bounds.height() / 2);
+        assert!(window.explorer.open_context_popover_at_for_test(x, y));
+        wait_for(|| window.explorer.item_popover.is_visible());
+        let trash_menu = window.explorer.item_popover.child().unwrap();
+        assert!(find_response_button(&trash_menu, "Create Baseline").is_none());
+        assert!(find_response_button(&trash_menu, "Create Baselines…").is_none());
+        window.explorer.item_popover.popdown();
+    }
+    let _ = fs::remove_file(&trashed);
+    window.set_explorer_folder(&root);
+    gtk::test_widget_wait_for_draw(&window.window);
+
+    // Dialog test: scan folder with sub/{one.txt, two.txt} + alpha.txt (open in tab).
+    let confirmed_files = Rc::new(RefCell::new(None));
+    let confirmed_ref = confirmed_files.clone();
+    let dialog = crate::ui::create_baselines_dialog::CreateBaselinesDialog::new(
+        store.clone(),
+        vec![root.clone()],
+        window.baseline_excluded_roots(),
+        crate::core::explorer::MAX_RECURSIVE_ENTRIES,
+        Box::new(move |files| {
+            *confirmed_ref.borrow_mut() = Some(files);
+        }),
+    );
+    dialog.dialog.present(Some(&window.window));
+    wait_for(|| dialog.scan_finished());
+    assert_eq!(dialog.visible_page_name().as_deref(), Some("results"));
+    assert_eq!(
+        dialog.footer_note_text().as_deref(),
+        Some("1 file already has a baseline")
+    );
+    assert_eq!(
+        dialog.create_button_label().as_deref(),
+        Some("Create 3 Baselines")
+    );
+
+    // Unchecking the `sub` folder drops checked count from 3 to 1.
+    assert!(dialog.toggle_node_by_name_for_test("sub"));
+    assert_eq!(
+        dialog.create_button_label().as_deref(),
+        Some("Create 1 Baseline")
+    );
+
+    // Clicking Create writes only the checked file (alpha.txt) and refreshes the open tab.
+    dialog.click_create_for_test();
+    let chosen = confirmed_files
+        .borrow_mut()
+        .take()
+        .expect("Create should invoke callback");
+    assert_eq!(chosen.len(), 1);
+    let qual_canon = fs::canonicalize(&qual_file).unwrap();
+    assert_eq!(chosen[0].1, qual_canon);
+    window.write_batch_baselines(chosen);
+    wait_for(|| store.has_for_canonical(&qual_canon));
+    wait_for(|| window.diff_button.label().as_deref() == Some("Review Changes (F5)"));
+    assert!(!store.has_for_canonical(&fs::canonicalize(&sub_a).unwrap()));
+    assert!(!store.has_for_canonical(&fs::canonicalize(&sub_b).unwrap()));
+
+    // Empty result dialog when all files already have baselines.
+    let empty_dialog = crate::ui::create_baselines_dialog::CreateBaselinesDialog::new(
+        store.clone(),
+        vec![qual_file.clone(), existing_file.clone()],
+        window.baseline_excluded_roots(),
+        crate::core::explorer::MAX_RECURSIVE_ENTRIES,
+        Box::new(|_| {}),
+    );
+    empty_dialog.dialog.present(Some(&window.window));
+    wait_for(|| empty_dialog.scan_finished());
+    assert_eq!(empty_dialog.visible_page_name().as_deref(), Some("empty"));
+    assert!(empty_dialog.footer_note_text().is_none());
+    empty_dialog.dialog.close();
+
+    window.window.destroy();
 }
 
 fn batch_move_destination_owned_by_tab_scenario(

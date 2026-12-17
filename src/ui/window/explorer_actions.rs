@@ -1,16 +1,24 @@
 //! Folder Sidebar item and container actions: create, rename/move, copy and
 //! move to Trash, keeping open tabs and baselines synchronized.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
 
+use crate::core::baseline_batch;
 use crate::core::explorer;
 use crate::core::rename::{MoveKind, MovePlan, RenameError};
+use crate::ui::create_baselines_dialog;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerAction;
 use crate::ui::find_in_files_dialog;
@@ -55,6 +63,9 @@ impl AppWindow {
             }
             ExplorerAction::DeleteEntries(entries) => {
                 self.trash_explorer_entries(&entries);
+            }
+            ExplorerAction::CreateBaselines(paths) => {
+                self.open_create_baselines_dialog(paths);
             }
             ExplorerAction::TrashOpenFile(path) => self.open_path_in_tab(&path, false),
             ExplorerAction::TrashRestoreEntries(entries) => self.restore_trash_entries(&entries),
@@ -858,5 +869,114 @@ impl AppWindow {
             })
             .cloned()
             .collect()
+    }
+
+    pub(super) fn baseline_excluded_roots(&self) -> Vec<PathBuf> {
+        vec![
+            self.scratchpad_root.clone(),
+            self.store.root().to_path_buf(),
+            self.trash_store.root().to_path_buf(),
+        ]
+    }
+
+    pub(super) fn open_create_baselines_dialog(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let weak = Rc::downgrade(self);
+        create_baselines_dialog::present(
+            &self.window,
+            self.store.clone(),
+            paths,
+            self.baseline_excluded_roots(),
+            move |files| {
+                if let Some(this) = weak.upgrade() {
+                    this.write_batch_baselines(files);
+                }
+            },
+        );
+    }
+
+    pub(super) fn write_batch_baselines(self: &Rc<Self>, files: Vec<(PathBuf, PathBuf)>) {
+        if files.is_empty() {
+            return;
+        }
+        let store = self.store.clone();
+        let sidebar_root = self.explorer.root_folder();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let report = baseline_batch::write_baselines(&store, &files, &cancel);
+            let _ = tx.send(report);
+        });
+
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(15), move || match rx.try_recv() {
+            Ok(report) => {
+                if let Some(this) = weak.upgrade() {
+                    this.finish_batch_baselines(report, sidebar_root.as_deref());
+                }
+                glib::ControlFlow::Break
+            }
+            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        });
+    }
+
+    fn finish_batch_baselines(
+        &self,
+        report: baseline_batch::WriteReport,
+        sidebar_root: Option<&Path>,
+    ) {
+        if !report.created.is_empty() {
+            if report.created.len() == 1 {
+                let name = report.created[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| report.created[0].display().to_string());
+                self.toast(
+                    ToastKind::Success,
+                    &format!("Created baseline for \"{name}\""),
+                );
+            } else {
+                self.toast(
+                    ToastKind::Success,
+                    &format!("Created {} baselines", report.created.len()),
+                );
+            }
+            self.refresh_after_baselines_created(&report.created);
+        }
+        if !report.failed.is_empty() {
+            let lines: Vec<String> = report
+                .failed
+                .iter()
+                .map(|(path, err)| {
+                    let display = sidebar_root
+                        .and_then(|root| path.strip_prefix(root).ok())
+                        .unwrap_or(path.as_path());
+                    format!("{}: {err}", display.display())
+                })
+                .collect();
+            self.show_error("Could not create some baselines", &lines.join("\n"));
+        }
+    }
+
+    pub(super) fn refresh_after_baselines_created(&self, created_canonicals: &[PathBuf]) {
+        if created_canonicals.is_empty() {
+            return;
+        }
+        let created_set: HashSet<&Path> = created_canonicals.iter().map(PathBuf::as_path).collect();
+        let tabs: Vec<Rc<DocumentTab>> = self.tabs.borrow().clone();
+        for tab in tabs {
+            if tab
+                .canonical_path()
+                .is_some_and(|path| created_set.contains(path.as_path()))
+            {
+                tab.invalidate_baseline_cache();
+                tab.refresh_baseline_differs(&self.store);
+                self.update_title_for(&tab);
+                if self.is_active_tab(&tab) {
+                    self.update_diff_button();
+                }
+            }
+        }
+        self.explorer.refresh_diffs();
     }
 }

@@ -167,10 +167,29 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
    arms on the first click and moves the live item to Trash on the second.
   Right-clicking inside a multi-selection keeps the selection and shows
    multi-item actions (**Open** when all selected items are files, **Cut**,
-   **Copy**, **Restore** in Trash, and armed **Move to Trash (N)** /
+   **Copy**, **Create Baselines…** when no selected item is in Trash,
+   **Restore** in Trash, and armed **Move to Trash (N)** /
     **Delete Permanently (N)**).
   Right-clicking a folder adds **Open as Root**, **Open in Terminal**,
-  **Find in Folder…**, **New File…**, and **New Folder…**. **Open in Terminal**
+  **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
+  **Create Baselines…**. **Create Baselines…** opens the modal **Create
+  Baselines** dialog, which scans the selected folders recursively in the
+  background (**Scanning files…**) and presents a checkbox tree of every
+  qualifying UTF-8 file (≤ 16 MiB, hidden files included, files that already
+  have a baseline skipped silently, symlinked folders never recursed into).
+  Heavy build and VCS directories (`.git`, `.svn`, `.hg`, `node_modules`,
+  `target`, `dist`, `build`, `venv`, `.venv`, `__pycache__`) appear unchecked
+  and collapsed unless selected directly as a root. Folder rows show
+  `checked/total` counts and mixed/checked/unchecked state. When any scanned
+  files already have baselines, the footer notes how many were skipped
+  (`N files already have baselines` / `1 file already has a baseline`). If no files
+  qualify, the dialog shows **No files need a baseline** with a **Close**
+  button; if the scan hits its entry cap, a note (`Only the first N files were
+  scanned.`) appears beneath the tree. Activating **Create N Baselines**
+  (**Create 1 Baseline** when one file is checked) writes each baseline from
+  its current saved disk content without overwriting any existing baseline,
+  toasts `Created N baselines` (or `Created baseline for "name"`), and reports
+  any per-file errors in **Could not create some baselines**. **Open in Terminal**
   uses the clicked folder. Right-clicking empty space in the list opens a
   **New File…** / **New Folder…** popover (plus **Paste** and **Collapse All**
   when applicable) for the root folder. When the sidebar list has focus,
@@ -920,7 +939,8 @@ The header button reflects the state of the open file:
   is nothing to review.
 
 The button refreshes when a file is opened or saved, after a baseline is
-created, after the file is renamed, when the window regains focus, when
+created (including from the Folder Sidebar's **Create Baselines…** context
+menu action), after the file is renamed, when the window regains focus, when
 **Manage App…** closes, and when an edit settles and changes whether the
 text matches the baseline.
 

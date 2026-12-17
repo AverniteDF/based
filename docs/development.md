@@ -29,6 +29,8 @@ src/
     document.rs         live path, saved text and character count, mtime,
                         preferred line ending, size/NUL-refusing reads,
                         save-size limit, rename
+    baseline_batch.rs   recursive batch baseline candidate scan, selection
+                        tree model and non-overwriting writer
     baseline_store.rs   canonical path mapping, private atomic writes, scan,
                         link (move/copy) and baseline move
     tab_history.rs      bounded, session-only branching tab-visit history
@@ -135,6 +137,8 @@ src/
       behavior_tab.rs   session restoration and scratchpad autosave controls
       font_controls.rs  staged font editing, global apply and persistence
     about_dialog.rs     About dialog
+    create_baselines_dialog.rs Create Baselines modal dialog for batch creation
+                        from the Folder Sidebar
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)
     run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
     run_script_dialog/launch.rs shared launch, cancellation and completion
