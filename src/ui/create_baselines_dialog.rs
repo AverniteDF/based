@@ -5,10 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -18,6 +18,7 @@ use crate::core::baseline_batch::{
 };
 use crate::core::baseline_store::BaselineStore;
 use crate::core::explorer::MAX_RECURSIVE_ENTRIES;
+use crate::core::textstats::format_thousands;
 
 const AUTO_EXPAND_ALL_THRESHOLD: usize = 200;
 const SCAN_POLL_INTERVAL: Duration = Duration::from_millis(15);
@@ -35,6 +36,7 @@ pub(crate) struct CreateBaselinesDialog {
     pub(crate) dialog: adw::Dialog,
     stack: gtk::Stack,
     spinner: gtk::Spinner,
+    scanning_label: gtk::Label,
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     truncated_label: gtk::Label,
@@ -185,6 +187,7 @@ impl CreateBaselinesDialog {
             dialog,
             stack,
             spinner,
+            scanning_label,
             scroller,
             list_view,
             truncated_label,
@@ -362,10 +365,12 @@ impl CreateBaselinesDialog {
         excluded_roots: Vec<PathBuf>,
     ) {
         let cancel = self.scan_cancel.clone();
+        let progress = Arc::new(AtomicUsize::new(0));
+        let worker_progress = progress.clone();
         let limit = self.limit;
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = baseline_batch::scan_candidates(
+            let result = baseline_batch::scan_candidates_with_progress(
                 &store,
                 &ScanOptions {
                     roots: &roots,
@@ -373,11 +378,13 @@ impl CreateBaselinesDialog {
                     limit,
                 },
                 &cancel,
+                &worker_progress,
             );
             let _ = tx.send(result);
         });
 
         let weak = Rc::downgrade(self);
+        let mut last_progress_tick = Instant::now();
         glib::timeout_add_local(SCAN_POLL_INTERVAL, move || {
             let Some(state) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -393,7 +400,19 @@ impl CreateBaselinesDialog {
                     state.scan_finished.set(true);
                     glib::ControlFlow::Break
                 }
-                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Empty) => {
+                    if last_progress_tick.elapsed() >= Duration::from_secs(1) {
+                        last_progress_tick = Instant::now();
+                        let count = progress.load(Ordering::Relaxed);
+                        if count > 0 {
+                            state.scanning_label.set_text(&format!(
+                                "Scanning files… ({})",
+                                format_thousands(count)
+                            ));
+                        }
+                    }
+                    glib::ControlFlow::Continue
+                }
             }
         });
     }
@@ -413,10 +432,14 @@ impl CreateBaselinesDialog {
         }
 
         if result.already_baselined > 0 {
-            let text = if result.already_baselined == 1 {
-                "1 file already has a baseline".to_string()
-            } else {
-                format!("{} files already have baselines", result.already_baselined)
+            let text = match (result.truncated, result.already_baselined) {
+                (false, 1) => "1 file already has a baseline".to_string(),
+                (false, n) => format!("{} files already have baselines", format_thousands(n)),
+                (true, 1) => "At least 1 file already has a baseline".to_string(),
+                (true, n) => format!(
+                    "At least {} files already have baselines",
+                    format_thousands(n)
+                ),
             };
             self.footer_note.set_text(&text);
         } else {
@@ -455,7 +478,7 @@ impl CreateBaselinesDialog {
         if result.truncated {
             self.truncated_label.set_text(&format!(
                 "Only the first {} files were scanned.",
-                self.limit
+                format_thousands(self.limit)
             ));
             self.truncated_label.set_visible(true);
         } else {

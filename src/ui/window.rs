@@ -2222,6 +2222,7 @@ impl AppWindow {
 
     fn open_pinned_scripts_popover(self: &Rc<Self>, button: &gtk::Button) {
         let popover = gtk::Popover::new();
+        popover.set_position(gtk::PositionType::Top);
         popover.add_css_class("based-trim-popover");
         popover.add_css_class("based-pinned-popover");
         popover.set_parent(button);
@@ -2305,8 +2306,9 @@ impl AppWindow {
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let has_scripts = !script_entries.is_empty();
+        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let stderr_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        content.append(&stderr_box);
+        list_box.append(&stderr_box);
 
         let stderr_section_sep = has_scripts.then(|| {
             let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
@@ -2314,7 +2316,7 @@ impl AppWindow {
             // here plus 2px box spacing gives a symmetric 6px above and below.
             sep.set_margin_top(2);
             sep.set_visible(!pending_stderr.is_empty());
-            content.append(&sep);
+            list_box.append(&sep);
             sep
         });
 
@@ -2457,7 +2459,7 @@ impl AppWindow {
             );
             self.sync_pinned_row(&key);
 
-            content.append(&row_btn);
+            list_box.append(&row_btn);
         }
 
         let empty_label = gtk::Label::new(Some("No matching scripts"));
@@ -2466,7 +2468,23 @@ impl AppWindow {
         empty_label.set_margin_top(6);
         empty_label.set_margin_bottom(6);
         empty_label.set_visible(false);
-        content.append(&empty_label);
+        list_box.append(&empty_label);
+
+        let win_h = self.window.height();
+        let list_max_height = if win_h > 0 {
+            (win_h - 170).max(100)
+        } else {
+            360
+        };
+        let list_scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(list_max_height)
+            .child(&list_box)
+            .build();
+        content.append(&list_scroller);
 
         let filter_entry = gtk::Entry::new();
         filter_entry.set_placeholder_text(Some("Filter"));

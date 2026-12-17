@@ -5796,8 +5796,14 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .expect("script row present")
         .row_btn
         .clone();
-    let content = script_row_btn
+    let list_box = script_row_btn
         .parent()
+        .and_downcast::<gtk::Box>()
+        .expect("popover list box");
+    let content = script_row_btn
+        .ancestor(gtk::Popover::static_type())
+        .and_downcast::<gtk::Popover>()
+        .and_then(|pop| pop.child())
         .and_downcast::<gtk::Box>()
         .expect("popover content box");
     let nav_keys = {
@@ -5814,11 +5820,9 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
         .last_child()
         .and_downcast::<gtk::Entry>()
         .expect("filter entry");
-    // Locate stderr_box (3rd child of content: header_overlay, separator, stderr_box).
-    let stderr_box = content
+    // Locate stderr_box (1st child of list_box inside the scrolled window).
+    let stderr_box = list_box
         .first_child()
-        .and_then(|w| w.next_sibling())
-        .and_then(|w| w.next_sibling())
         .and_downcast::<gtk::Box>()
         .expect("stderr box");
     let stderr_row1 = stderr_box

@@ -29,6 +29,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Folder Sidebar item context popovers and the status-bar **Run Script**
+  popover now cap their list height to the window height and scroll instead of
+  failing to open in short windows.
 - Pressing `Menu`, `Alt+Menu`, or `Shift+F10` while focus is inside any open
   popover (including popovers with an auto-focused text entry such as Open
   File, Folder, and Run Script) now closes the popover instead of opening

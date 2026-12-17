@@ -3381,8 +3381,23 @@ impl ExplorerPanel {
         rect: &gdk::Rectangle,
         initial_action: Option<gtk::Button>,
     ) {
+        let max_height = self
+            .root
+            .root()
+            .and_then(|r| r.downcast::<gtk::Window>().ok())
+            .map(|w| w.height())
+            .filter(|&h| h > 0)
+            .map_or(520, |h| (h - 64).max(160));
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(max_height)
+            .child(content)
+            .build();
         self.item_popover_action_chosen.set(false);
-        self.item_popover.set_child(Some(content));
+        self.item_popover.set_child(Some(&scroller));
         self.item_popover.set_pointing_to(Some(rect));
         let initial_widget = initial_action.map(|button| button.upcast::<gtk::Widget>());
         crate::ui::popup_menu_popover(&self.item_popover, initial_widget.as_ref());

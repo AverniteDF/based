@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
 use super::MAX_OPEN_BYTES;
 use super::baseline_store::BaselineStore;
@@ -270,10 +270,21 @@ fn prune_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     pruned
 }
 
+#[cfg(test)]
 pub fn scan_candidates(
     store: &BaselineStore,
     opts: &ScanOptions,
     cancel: &AtomicBool,
+) -> Result<ScanResult, ScanCancelled> {
+    let progress = AtomicUsize::new(0);
+    scan_candidates_with_progress(store, opts, cancel, &progress)
+}
+
+pub fn scan_candidates_with_progress(
+    store: &BaselineStore,
+    opts: &ScanOptions,
+    cancel: &AtomicBool,
+    scanned_files: &AtomicUsize,
 ) -> Result<ScanResult, ScanCancelled> {
     if cancel.load(AtomicOrdering::Relaxed) {
         return Err(ScanCancelled);
@@ -303,6 +314,7 @@ pub fn scan_candidates(
             continue;
         };
         if meta.is_file() {
+            scanned_files.fetch_add(1, AtomicOrdering::Relaxed);
             if meta.len() > MAX_OPEN_BYTES {
                 continue;
             }
@@ -450,6 +462,7 @@ pub fn scan_candidates(
                     normal_queue.push_back(next_job);
                 }
             } else {
+                scanned_files.fetch_add(1, AtomicOrdering::Relaxed);
                 if meta.len() > MAX_OPEN_BYTES {
                     continue;
                 }

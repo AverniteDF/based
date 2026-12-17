@@ -174,7 +174,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
   **Create Baselines…**. **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
-  background (**Scanning files…**) and presents a checkbox tree of every
+  background (**Scanning files…**, updating once per second with the count of
+  scanned files on longer scans) and presents a checkbox tree of every
   qualifying UTF-8 file (≤ 16 MiB, hidden files included, files that already
   have a baseline skipped silently, symlinked folders never recursed into).
   Heavy build and VCS directories (`.git`, `.svn`, `.hg`, `node_modules`,
