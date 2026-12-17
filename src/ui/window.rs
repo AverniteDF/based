@@ -2499,7 +2499,6 @@ impl AppWindow {
             .max_content_height(list_max_height)
             .child(&list_box)
             .build();
-        sync_pinned_list_scroller_policy(&list_box, &list_scroller, list_max_height);
         content.append(&list_scroller);
 
         let filter_entry = gtk::Entry::new();
@@ -2652,6 +2651,10 @@ impl AppWindow {
 
         crate::ui::clear_initial_popover_prelight(&content);
         popover.set_child(Some(&content));
+        // Sync after attaching: the detached build-time measure can understate
+        // the list height, leaving the uncapped policy in place until the
+        // first filter change appears to shrink the popover.
+        sync_pinned_list_scroller_policy(&list_box, &list_scroller, list_max_height);
         let focus_target: Option<gtk::Widget> = if has_scripts {
             Some(filter_entry.upcast())
         } else {

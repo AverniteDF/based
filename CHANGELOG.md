@@ -55,6 +55,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The status-bar **Run Script** popover no longer leaves extra whitespace
   beneath the remaining script row or **No matching scripts** message when
   filtered to one or zero items.
+- The status-bar **Run Script** popover no longer shrinks slightly and gains
+  a scrollbar on the first filter keystroke; its height and scroll state are
+  now correct when opened.
 
 ## [1.1.0] - 2026-12-16
 
