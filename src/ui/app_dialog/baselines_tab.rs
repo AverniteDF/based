@@ -129,8 +129,8 @@ impl BaselinesTab {
         current: Option<CurrentDocument>,
     ) -> Self {
         let page = CleanupPage::new(
-            "A file that is renamed or moved outside of Based will dissociate from its \
-             baseline. Use this tool to re-link or delete baselines.",
+            "Use this tool to manage baselines. Moving or renaming files outside of \
+             Based may create orphans.",
         );
         page.connect_close(dialog);
         let root = page.root.clone();

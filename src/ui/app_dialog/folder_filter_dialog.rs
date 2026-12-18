@@ -105,7 +105,7 @@ impl FolderFilterDialog {
         body.set_margin_start(12);
         body.set_margin_end(12);
         body.append(&note_label(
-            "Folders of the orphaned baselines' former files. They may no longer exist on disk.",
+            "Folders are based on orphan paths and may or may not exist on disk.",
         ));
         body.append(&scroller);
 
