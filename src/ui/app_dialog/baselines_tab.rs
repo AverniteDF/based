@@ -86,6 +86,7 @@ struct Scan {
 
 struct OrphanRow {
     live_path: PathBuf,
+    live_path_lower: String,
     row: gtk::Box,
     check: gtk::CheckButton,
 }
@@ -378,7 +379,7 @@ impl State {
             let folder = gtk::Button::with_label("Folder");
             connect_weak(&folder, self, |state| state.open_folder_dialog());
             let filter_entry = gtk::Entry::new();
-            filter_entry.set_placeholder_text(Some("Filter"));
+            filter_entry.set_placeholder_text(Some("Filter orphan paths"));
             filter_entry.set_hexpand(true);
             filter_entry.set_text(&self.orphan_filter.borrow());
             {
@@ -421,6 +422,7 @@ impl State {
                 self.attach_copy_menu(&row, &candidate.entry.live_path);
                 self.orphan_rows.borrow_mut().push(OrphanRow {
                     live_path: candidate.entry.live_path.clone(),
+                    live_path_lower: candidate.entry.live_path.to_string_lossy().to_lowercase(),
                     row: row.clone(),
                     check,
                 });
@@ -662,8 +664,12 @@ impl State {
         let total = rows.len();
         let mut visible = 0;
         for orphan in rows.iter() {
-            let matches =
-                orphan_folders::matches_filter(folder.as_deref(), &needle, &orphan.live_path);
+            let matches = orphan_folders::matches_filter(
+                folder.as_deref(),
+                &needle,
+                &orphan.live_path,
+                &orphan.live_path_lower,
+            );
             orphan.row.set_visible(matches);
             if matches {
                 visible += 1;
@@ -1243,7 +1249,10 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(folder_btn.tooltip_text().is_none());
     assert!(!folder_btn.has_css_class("baseline-header-button"));
     assert!(!folder_btn.has_css_class("suggested-action"));
-    assert_eq!(filter_entry.placeholder_text().as_deref(), Some("Filter"));
+    assert_eq!(
+        filter_entry.placeholder_text().as_deref(),
+        Some("Filter orphan paths")
+    );
     assert_eq!(filter_entry.text(), "");
     assert!(filter_entry.compute_expand(gtk::Orientation::Horizontal));
     assert_eq!(

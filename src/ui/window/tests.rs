@@ -363,7 +363,7 @@ fn review_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
 fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     gobject_cycles_scenario();
     transient_focus_scenario(app, store);
-    manage_app_keyboard_navigation_scenario(app, store);
+    manage_app_keyboard_navigation_scenario(app, dir, store);
     pinned_script_status_scenario(app, store);
     async_dialog_ownership_scenario(app, store);
     script_output_tab_scenario(app, dir, store);
@@ -12917,7 +12917,11 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
     window.window.destroy();
 }
 
-fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &BaselineStore) {
+fn manage_app_keyboard_navigation_scenario(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
     use gtk::gdk::{Key, ModifierType};
     use gtk::glib::Propagation;
 
@@ -12947,6 +12951,14 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
         }
         None
     }
+
+    // Add an orphan so the Baselines tab renders its filter controls row.
+    let orphan_live = dir.join("baseline-header-nav-orphan.md");
+    std::fs::write(&orphan_live, "live\n").unwrap();
+    let orphan_live = orphan_live.canonicalize().unwrap();
+    store.write_for_canonical(&orphan_live, "base\n").unwrap();
+    std::fs::remove_file(&orphan_live).unwrap();
+    let orphan_baseline = store.baseline_path_for_canonical(&orphan_live);
 
     let window = AppWindow::with_store(app, store.clone());
     window.window.present();
@@ -13014,6 +13026,80 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
     wait_for(|| label_with("Current document").is_some());
     assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
     assert_eq!(stack.visible_child_name().as_deref(), Some("appearance"));
+    assert_eq!(current_focus(), initial_tab);
+
+    // Left/Right move across the Baselines filter controls row, entering and
+    // leaving the orphan path entry at the caret boundaries without trapping it.
+    let focus_matches = |target: &gtk::Widget| {
+        let focus = current_focus();
+        focus == target.clone() || focus.is_ancestor(target)
+    };
+    stack.set_visible_child_name("baselines");
+    pump();
+    let baselines_page = stack.visible_child().unwrap();
+    let button_with_label = |label: &'static str| {
+        find_descendant(&baselines_page, move |w| {
+            w.downcast_ref::<gtk::Button>()
+                .and_then(|b| b.label())
+                .as_deref()
+                == Some(label)
+        })
+        .and_then(|w| w.downcast::<gtk::Button>().ok())
+        .expect("baselines control button")
+    };
+    let select_all_btn = button_with_label("Select All");
+    let folder_btn = button_with_label("Folder");
+    let filter_entry = find_descendant(&baselines_page, |w| {
+        w.downcast_ref::<gtk::Entry>()
+            .is_some_and(|e| e.placeholder_text().as_deref() == Some("Filter orphan paths"))
+    })
+    .and_then(|w| w.downcast::<gtk::Entry>().ok())
+    .expect("orphan filter entry");
+    filter_entry.set_text("orphan");
+    pump();
+    select_all_btn.grab_focus();
+    pump();
+    assert!(focus_matches(select_all_btn.upcast_ref()));
+
+    // Select All -> Folder -> entry; entering from the left puts the caret at
+    // the start, so Left immediately steps back to Folder.
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(folder_btn.upcast_ref()));
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(filter_entry.upcast_ref()));
+    assert_eq!(send(Key::Left, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(folder_btn.upcast_ref()));
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(filter_entry.upcast_ref()));
+
+    // Inside the text, Right stays in the entry; at the end it wraps to
+    // Select All. Entering from the right puts the caret at the end, so Left
+    // stays inside until the caret reaches the start.
+    filter_entry.set_position(1);
+    pump();
+    assert_eq!(
+        send(Key::Right, ModifierType::empty()),
+        Propagation::Proceed
+    );
+    assert!(focus_matches(filter_entry.upcast_ref()));
+    filter_entry.set_position(-1);
+    pump();
+    assert_eq!(send(Key::Right, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(select_all_btn.upcast_ref()));
+    assert_eq!(send(Key::Left, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(filter_entry.upcast_ref()));
+    assert_eq!(send(Key::Left, ModifierType::empty()), Propagation::Proceed);
+    assert!(focus_matches(filter_entry.upcast_ref()));
+    filter_entry.set_position(0);
+    pump();
+    assert_eq!(send(Key::Left, ModifierType::empty()), Propagation::Stop);
+    assert!(focus_matches(folder_btn.upcast_ref()));
+
+    filter_entry.set_text("");
+    pump();
+    initial_tab.grab_focus();
+    stack.set_visible_child_name("appearance");
+    pump();
     assert_eq!(current_focus(), initial_tab);
 
     // Ctrl+Down / Ctrl+Up scroll the active page even when focus is on the header.
@@ -13235,4 +13321,5 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
     dialog.close();
     wait_for(|| window.window.visible_dialog().is_none());
     window.window.destroy();
+    store.delete_baseline_path(&orphan_baseline).unwrap();
 }

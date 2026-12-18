@@ -1249,8 +1249,8 @@ When orphaned baselines exist, the **Orphaned baselines** heading line shows
 the caption **Renaming or moving files outside of Based may create orphans**
 right-aligned,
 and a row beneath it contains **Select All** (which toggles to **Deselect All**
-once every visible orphan is checked), **Folder**, and a **Filter** text field.
-**Folder** opens
+once every visible orphan is checked), **Folder**, and a **Filter orphan paths**
+text field. **Folder** opens
 the **Filter by Folder** dialog, which browses the virtual folder hierarchy
 derived from the orphans' former file paths (even if those folders no longer
 exist on disk), merging single-child chains and showing recursive orphan
@@ -1259,8 +1259,8 @@ highlights **Folder** with the active folder path as its tooltip, and updates
 the heading (for example, **Orphaned baselines (301 of 412)**); selecting **All
 Folders** clears the folder restriction.
 
-The **Filter** text field filters the orphan list live by case-insensitive
-substring of the full path (including the file name). The folder scope and path
+The **Filter orphan paths** text field filters the orphan list live by
+case-insensitive substring of the full path (including the file name). The folder scope and path
 text apply together, and the heading shows the visible count whenever either
 filter is active. When the filters match no orphans, a dim placeholder reads
 **No orphaned baselines match the current filters.** and **Select All** is

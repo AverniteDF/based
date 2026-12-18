@@ -193,15 +193,17 @@ pub fn contains(folder: &Path, live_path: &Path) -> bool {
 }
 
 /// Whether the orphan at `live_path` satisfies a folder scope and an optional
-/// case-insensitive path substring. `needle_lower` must already be lower-cased;
-/// an empty needle matches every path.
-pub fn matches_filter(folder: Option<&Path>, needle_lower: &str, live_path: &Path) -> bool {
+/// case-insensitive path substring. `needle_lower` and `live_path_lower` must
+/// already be lower-cased (callers cache the latter per orphan); an empty
+/// needle matches every path.
+pub fn matches_filter(
+    folder: Option<&Path>,
+    needle_lower: &str,
+    live_path: &Path,
+    live_path_lower: &str,
+) -> bool {
     folder.is_none_or(|folder| contains(folder, live_path))
-        && (needle_lower.is_empty()
-            || live_path
-                .to_string_lossy()
-                .to_lowercase()
-                .contains(needle_lower))
+        && (needle_lower.is_empty() || live_path_lower.contains(needle_lower))
 }
 
 #[cfg(test)]
@@ -285,25 +287,33 @@ mod tests {
     }
 
     #[test]
-    fn matches_filter_combines_folder_and_case_insensitive_text() {
+    fn matches_filter_combines_folder_and_lowercased_text() {
         let posts_a = Path::new("/virtual-site/posts/a1.md");
+        let posts_a_lower = "/virtual-site/posts/a1.md";
         let posts_b = Path::new("/virtual-site/posts/a2.md");
+        let posts_b_lower = "/virtual-site/posts/a2.md";
         let drafts = Path::new("/virtual-site/drafts/b1.md");
+        let drafts_lower = "/virtual-site/drafts/b1.md";
 
-        // Text alone matches any case-insensitive substring of the full path,
+        // Text alone matches any substring of the lower-cased full path,
         // including file names.
-        assert!(matches_filter(None, "", posts_a));
-        assert!(matches_filter(None, "a1.md", posts_a));
-        assert!(matches_filter(None, "/posts/", posts_a));
-        assert!(!matches_filter(None, "a1", posts_b));
-        assert!(matches_filter(None, "drafts", drafts));
+        assert!(matches_filter(None, "", posts_a, posts_a_lower));
+        assert!(matches_filter(None, "a1.md", posts_a, posts_a_lower));
+        assert!(matches_filter(None, "/posts/", posts_a, posts_a_lower));
+        assert!(!matches_filter(None, "a1", posts_b, posts_b_lower));
+        assert!(matches_filter(None, "drafts", drafts, drafts_lower));
 
         // Folder scope and text must both match.
         let posts = Some(Path::new("/virtual-site/posts"));
-        assert!(matches_filter(posts, "a1", posts_a));
-        assert!(!matches_filter(posts, "a2", posts_a));
-        assert!(!matches_filter(posts, "drafts", drafts));
-        assert!(!matches_filter(posts, "a1", posts_b));
+        assert!(matches_filter(posts, "a1", posts_a, posts_a_lower));
+        assert!(!matches_filter(posts, "a2", posts_a, posts_a_lower));
+        assert!(!matches_filter(posts, "drafts", drafts, drafts_lower));
+        assert!(!matches_filter(posts, "a1", posts_b, posts_b_lower));
+
+        // Callers lower-case both the needle and the cached path.
+        let upper = Path::new("/Virtual-Site/Posts/A1.md");
+        let upper_lower = upper.to_string_lossy().to_lowercase();
+        assert!(matches_filter(None, "a1", upper, &upper_lower));
     }
 
     #[test]
