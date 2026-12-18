@@ -236,7 +236,12 @@ shared helpers in `src/ui/mod.rs`):
   (`monitor_height * 2 / 3 - chrome`, falling back to window height and then a
   default) while always scrolling instead of overflowing the display. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
-  shrink while open. The status-bar Run Script popover is the exception: it
+  shrink while open. The Folder Sidebar **Folder** popover is an exception: its
+  subdirectory box is appended directly unless it exceeds
+  `POPOVER_SCROLL_SUBDIR_THRESHOLD` (24) entries, when it is capped at 180 px,
+  and its recent-folder list is appended directly without a scroll cap, so
+  short wrapped rows do not reserve a blank row and the popover sizes to its
+  contents. The status-bar Run Script popover is another exception: it
   shrinks vertically as its Filter hides rows, so it ratchets only width and
   syncs its scroller policy with `sync_pinned_list_scroller_policy` in
   `window.rs` (`Automatic` only when the list exceeds the cap, otherwise

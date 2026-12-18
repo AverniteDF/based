@@ -49,6 +49,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   beneath **Fonts**.
 - The **Font family** text field no longer has a tooltip.
 
+### Fixed
+
+- The Folder Sidebar **Folder** popover now sizes to its contents instead of
+  reserving a blank row beneath short subdirectory lists and limiting recent
+  folders to a small capped scroll area.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

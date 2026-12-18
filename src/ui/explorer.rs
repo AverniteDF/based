@@ -30,6 +30,7 @@ const TRASH_POPOVER_MAX_WIDTH: i32 = 880;
 const SEARCH_POPOVER_MIN_WIDTH: i32 = 620;
 const SEARCH_POPOVER_MAX_WIDTH: i32 = 900;
 const SEARCH_POPOVER_MAX_ROWS: usize = 200;
+const POPOVER_SCROLL_SUBDIR_THRESHOLD: usize = 24;
 
 type BaselineInputs = (BaselineStore, HashMap<PathBuf, String>);
 
@@ -1581,31 +1582,14 @@ impl ExplorerPanel {
                 .collect();
         content.append(&breadcrumbs_box);
 
-        let folder_list_budget = crate::ui::popover_max_list_height(&self.root, 160);
-        let recent_dirs: Vec<PathBuf> = self
-            .recent_folders
-            .borrow()
-            .pruned_directories()
-            .into_iter()
-            .filter(|dir| dir != &root)
-            .collect();
         let subdirs: Vec<ExplorerEntry> = explorer::list_directory(&root, self.show_hidden.get())
             .map(|listing| listing.entries.into_iter().filter(|e| e.is_dir).collect())
             .unwrap_or_default();
-        let subdir_max_height = if recent_dirs.is_empty() {
-            folder_list_budget
-        } else {
-            (folder_list_budget / 2).max(120)
-        };
-        let recent_max_height = if subdirs.is_empty() {
-            folder_list_budget
-        } else {
-            (folder_list_budget - subdir_max_height).max(120)
-        };
         let mut subdir_buttons: Vec<gtk::Widget> = Vec::new();
         if !subdirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
+            let subdir_count = subdirs.len();
             let subdirs_box = adw::WrapBox::new();
             subdirs_box.set_child_spacing(4);
             subdirs_box.set_line_spacing(4);
@@ -1637,14 +1621,18 @@ impl ExplorerPanel {
                 subdirs_box.append(&button);
             }
 
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_child(Some(&subdirs_box));
-            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            scroller.set_propagate_natural_width(true);
-            scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
-            scroller.set_propagate_natural_height(true);
-            scroller.set_max_content_height(subdir_max_height);
-            content.append(&scroller);
+            if subdir_count > POPOVER_SCROLL_SUBDIR_THRESHOLD {
+                let scroller = gtk::ScrolledWindow::new();
+                scroller.set_child(Some(&subdirs_box));
+                scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                scroller.set_propagate_natural_width(true);
+                scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
+                scroller.set_propagate_natural_height(true);
+                scroller.set_max_content_height(180);
+                content.append(&scroller);
+            } else {
+                content.append(&subdirs_box);
+            }
         }
 
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -1678,6 +1666,13 @@ impl ExplorerPanel {
             .expect("location row ends with browse button");
         content.append(&location_row);
 
+        let recent_dirs: Vec<PathBuf> = self
+            .recent_folders
+            .borrow()
+            .pruned_directories()
+            .into_iter()
+            .filter(|dir| dir != &root)
+            .collect();
         let mut recent_rows: Vec<(gtk::Button, gtk::Button)> = Vec::new();
         if !recent_dirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -1717,14 +1712,7 @@ impl ExplorerPanel {
                 recent_rows.push((open_btn, remove_btn));
                 recent_list.append(&row);
             }
-            let recent_scroller = gtk::ScrolledWindow::new();
-            recent_scroller.set_child(Some(&recent_list));
-            recent_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            recent_scroller.set_propagate_natural_width(true);
-            recent_scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
-            recent_scroller.set_propagate_natural_height(true);
-            recent_scroller.set_max_content_height(recent_max_height);
-            content.append(&recent_scroller);
+            content.append(&recent_list);
         }
 
         {

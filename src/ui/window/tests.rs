@@ -6840,6 +6840,19 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
+    let mut ancestor = alpha_btn.parent();
+    let mut in_scroller = false;
+    while let Some(widget) = ancestor {
+        if widget.is::<gtk::ScrolledWindow>() {
+            in_scroller = true;
+            break;
+        }
+        ancestor = widget.parent();
+    }
+    assert!(
+        !in_scroller,
+        "short subdirectory lists should not be wrapped in an always-present scroller"
+    );
     alpha_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
     assert_eq!(window.explorer.folder_button_text(), "alpha/");
