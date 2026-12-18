@@ -192,6 +192,18 @@ pub fn contains(folder: &Path, live_path: &Path) -> bool {
         .is_some_and(|parent| parent.starts_with(folder))
 }
 
+/// Whether the orphan at `live_path` satisfies a folder scope and an optional
+/// case-insensitive path substring. `needle_lower` must already be lower-cased;
+/// an empty needle matches every path.
+pub fn matches_filter(folder: Option<&Path>, needle_lower: &str, live_path: &Path) -> bool {
+    folder.is_none_or(|folder| contains(folder, live_path))
+        && (needle_lower.is_empty()
+            || live_path
+                .to_string_lossy()
+                .to_lowercase()
+                .contains(needle_lower))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +282,28 @@ mod tests {
         assert!(contains(Path::new("/a/b"), Path::new("/a/b/d/c.md")));
         assert!(!contains(Path::new("/a/b"), Path::new("/a/bc/c.md")));
         assert!(!contains(Path::new("/a/b"), Path::new("/a/c.md")));
+    }
+
+    #[test]
+    fn matches_filter_combines_folder_and_case_insensitive_text() {
+        let posts_a = Path::new("/virtual-site/posts/a1.md");
+        let posts_b = Path::new("/virtual-site/posts/a2.md");
+        let drafts = Path::new("/virtual-site/drafts/b1.md");
+
+        // Text alone matches any case-insensitive substring of the full path,
+        // including file names.
+        assert!(matches_filter(None, "", posts_a));
+        assert!(matches_filter(None, "a1.md", posts_a));
+        assert!(matches_filter(None, "/posts/", posts_a));
+        assert!(!matches_filter(None, "a1", posts_b));
+        assert!(matches_filter(None, "drafts", drafts));
+
+        // Folder scope and text must both match.
+        let posts = Some(Path::new("/virtual-site/posts"));
+        assert!(matches_filter(posts, "a1", posts_a));
+        assert!(!matches_filter(posts, "a2", posts_a));
+        assert!(!matches_filter(posts, "drafts", drafts));
+        assert!(!matches_filter(posts, "a1", posts_b));
     }
 
     #[test]

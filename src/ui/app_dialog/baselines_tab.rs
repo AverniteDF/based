@@ -98,13 +98,15 @@ struct State {
     page: CleanupPage,
     orphan_heading: RefCell<Option<gtk::Label>>,
     select_all_button: RefCell<Option<gtk::Button>>,
-    filter_button: RefCell<Option<gtk::Button>>,
+    folder_button: RefCell<Option<gtk::Button>>,
+    orphan_filter_entry: RefCell<Option<gtk::SearchEntry>>,
     orphan_rows: RefCell<Vec<OrphanRow>>,
     folder_tree: RefCell<Rc<FolderTree>>,
     folder_filter: RefCell<Option<PathBuf>>,
+    orphan_filter: RefCell<String>,
     /// Lower-cased live path and row, for the copy-section filter.
     copy_rows: RefCell<Vec<(String, gtk::Widget)>>,
-    filter: RefCell<String>,
+    copy_filter: RefCell<String>,
     copy_expanded: Cell<bool>,
     /// Whether the store has been scanned yet; the scan is deferred until the
     /// tab is first shown.
@@ -140,12 +142,14 @@ impl BaselinesTab {
             page,
             orphan_heading: RefCell::new(None),
             select_all_button: RefCell::new(None),
-            filter_button: RefCell::new(None),
+            folder_button: RefCell::new(None),
+            orphan_filter_entry: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
+            orphan_filter: RefCell::new(String::new()),
             copy_rows: RefCell::new(Vec::new()),
-            filter: RefCell::new(String::new()),
+            copy_filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(false),
             scanning: Cell::new(false),
@@ -278,7 +282,8 @@ impl State {
                         state.page.clear();
                         state.orphan_heading.borrow_mut().take();
                         state.select_all_button.borrow_mut().take();
-                        state.filter_button.borrow_mut().take();
+                        state.folder_button.borrow_mut().take();
+                        state.orphan_filter_entry.borrow_mut().take();
                         state.orphan_rows.borrow_mut().clear();
                         state.copy_rows.borrow_mut().clear();
                         state.page.list.append(&scanning_placeholder());
@@ -298,7 +303,8 @@ impl State {
         self.page.clear();
         self.orphan_heading.borrow_mut().take();
         self.select_all_button.borrow_mut().take();
-        self.filter_button.borrow_mut().take();
+        self.folder_button.borrow_mut().take();
+        self.orphan_filter_entry.borrow_mut().take();
         self.orphan_rows.borrow_mut().clear();
         self.copy_rows.borrow_mut().clear();
         let list = &self.page.list;
@@ -312,7 +318,7 @@ impl State {
             Ok(scan) => scan,
             Err(message) => {
                 *self.folder_tree.borrow_mut() = Rc::new(FolderTree::default());
-                self.apply_folder_filter();
+                self.apply_orphan_filter();
                 let label = note_label(&message);
                 label.remove_css_class("dim-label");
                 list.append(&label);
@@ -330,6 +336,9 @@ impl State {
             .and_then(|folder| tree.reconcile(folder));
         *self.folder_filter.borrow_mut() = reconciled;
         *self.folder_tree.borrow_mut() = tree;
+        if orphans.is_empty() {
+            self.orphan_filter.borrow_mut().clear();
+        }
 
         list.append(&section_label("Current document"));
         list.append(&self.current_document_card(link));
@@ -359,17 +368,32 @@ impl State {
             connect_weak(&select_all, self, |state| {
                 state.toggle_select_all_visible_orphans();
             });
-            let filter = header_button("Filter");
-            connect_weak(&filter, self, |state| state.open_folder_filter());
+            let folder = header_button("Folder");
+            connect_weak(&folder, self, |state| state.open_folder_dialog());
             header.append(&heading);
             header.append(&info);
             header.append(&spacer);
             header.append(&select_all);
-            header.append(&filter);
+            header.append(&folder);
             *self.orphan_heading.borrow_mut() = Some(heading);
             *self.select_all_button.borrow_mut() = Some(select_all);
-            *self.filter_button.borrow_mut() = Some(filter);
+            *self.folder_button.borrow_mut() = Some(folder);
             list.append(&header);
+
+            let filter_entry = gtk::SearchEntry::new();
+            filter_entry.set_placeholder_text(Some("Filter orphan paths"));
+            filter_entry.set_text(&self.orphan_filter.borrow());
+            {
+                let weak = Rc::downgrade(self);
+                filter_entry.connect_search_changed(move |entry| {
+                    if let Some(state) = weak.upgrade() {
+                        state.orphan_filter.replace(entry.text().to_string());
+                        state.apply_orphan_filter();
+                    }
+                });
+            }
+            *self.orphan_filter_entry.borrow_mut() = Some(filter_entry.clone());
+            list.append(&filter_entry);
 
             for candidate in &orphans {
                 let check = self.page.new_check(candidate.entry.baseline_path.clone());
@@ -429,7 +453,7 @@ impl State {
             }
         }
 
-        self.apply_folder_filter();
+        self.apply_orphan_filter();
     }
 
     /// The card showing the open document and, when it has a baseline, a
@@ -528,12 +552,12 @@ impl State {
 
         let filter = gtk::SearchEntry::new();
         filter.set_placeholder_text(Some("Filter by path"));
-        filter.set_text(&self.filter.borrow());
+        filter.set_text(&self.copy_filter.borrow());
         {
             let weak = Rc::downgrade(self);
             filter.connect_search_changed(move |entry| {
                 if let Some(state) = weak.upgrade() {
-                    state.filter.replace(entry.text().to_string());
+                    state.copy_filter.replace(entry.text().to_string());
                     state.apply_filter();
                 }
             });
@@ -592,13 +616,13 @@ impl State {
     }
 
     fn apply_filter(&self) {
-        let needle = self.filter.borrow().to_lowercase();
+        let needle = self.copy_filter.borrow().to_lowercase();
         for (path, row) in self.copy_rows.borrow().iter() {
             row.set_visible(needle.is_empty() || path.contains(&needle));
         }
     }
 
-    fn open_folder_filter(self: &Rc<Self>) {
+    fn open_folder_dialog(self: &Rc<Self>) {
         if self.scanning.get() {
             return;
         }
@@ -620,33 +644,34 @@ impl State {
 
     fn set_folder_filter(&self, folder: Option<PathBuf>) {
         *self.folder_filter.borrow_mut() = folder;
-        self.apply_folder_filter();
+        self.apply_orphan_filter();
     }
 
-    fn apply_folder_filter(&self) {
-        let filter = self.folder_filter.borrow().clone();
+    fn apply_orphan_filter(&self) {
+        let folder = self.folder_filter.borrow().clone();
+        let needle = self.orphan_filter.borrow().to_lowercase();
         let rows = self.orphan_rows.borrow();
         let total = rows.len();
         let mut visible = 0;
         for orphan in rows.iter() {
-            let matches = filter
-                .as_deref()
-                .is_none_or(|folder| orphan_folders::contains(folder, &orphan.live_path));
+            let matches =
+                orphan_folders::matches_filter(folder.as_deref(), &needle, &orphan.live_path);
             orphan.row.set_visible(matches);
             if matches {
                 visible += 1;
             }
         }
         drop(rows);
+        let active = folder.is_some() || !needle.is_empty();
         if let Some(heading) = self.orphan_heading.borrow().as_ref() {
-            if filter.is_some() {
+            if active {
                 heading.set_text(&format!("Orphaned baselines ({visible} of {total})"));
             } else {
                 heading.set_text(&format!("Orphaned baselines ({total})"));
             }
         }
-        if let Some(button) = self.filter_button.borrow().as_ref() {
-            match filter.as_deref() {
+        if let Some(button) = self.folder_button.borrow().as_ref() {
+            match folder.as_deref() {
                 Some(folder) => {
                     button.add_css_class("suggested-action");
                     button.set_tooltip_text(Some(&folder.display().to_string()));
@@ -882,12 +907,14 @@ pub(crate) fn link_buttons_smoke(store: &BaselineStore, dir: &std::path::Path) {
             page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
             select_all_button: RefCell::new(None),
-            filter_button: RefCell::new(None),
+            folder_button: RefCell::new(None),
+            orphan_filter_entry: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
+            orphan_filter: RefCell::new(String::new()),
             copy_rows: RefCell::new(Vec::new()),
-            filter: RefCell::new(String::new()),
+            copy_filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(true),
             scanning: Cell::new(false),
@@ -940,12 +967,14 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
             page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
             select_all_button: RefCell::new(None),
-            filter_button: RefCell::new(None),
+            folder_button: RefCell::new(None),
+            orphan_filter_entry: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
+            orphan_filter: RefCell::new(String::new()),
             copy_rows: RefCell::new(Vec::new()),
-            filter: RefCell::new(String::new()),
+            copy_filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
             built: Cell::new(true),
             scanning: Cell::new(false),
@@ -1162,8 +1191,9 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         })),
     );
     let state = &tab._state;
-    assert!(state.filter_button.borrow().is_none());
+    assert!(state.folder_button.borrow().is_none());
     assert!(state.select_all_button.borrow().is_none());
+    assert!(state.orphan_filter_entry.borrow().is_none());
 
     let orphans = vec![
         make_candidate(&orphan_a1),
@@ -1181,14 +1211,24 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         .borrow()
         .clone()
         .expect("select all button");
-    let filter_btn = state.filter_button.borrow().clone().expect("filter button");
+    let folder_btn = state.folder_button.borrow().clone().expect("folder button");
+    let filter_entry = state
+        .orphan_filter_entry
+        .borrow()
+        .clone()
+        .expect("orphan filter entry");
     assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
     assert!(select_all_btn.tooltip_text().is_none());
     assert!(select_all_btn.has_css_class("baseline-header-button"));
-    assert_eq!(filter_btn.label().as_deref(), Some("Filter"));
-    assert!(filter_btn.tooltip_text().is_none());
-    assert!(filter_btn.has_css_class("baseline-header-button"));
-    assert!(!filter_btn.has_css_class("suggested-action"));
+    assert_eq!(folder_btn.label().as_deref(), Some("Folder"));
+    assert!(folder_btn.tooltip_text().is_none());
+    assert!(folder_btn.has_css_class("baseline-header-button"));
+    assert!(!folder_btn.has_css_class("suggested-action"));
+    assert_eq!(
+        filter_entry.placeholder_text().as_deref(),
+        Some("Filter orphan paths")
+    );
+    assert_eq!(filter_entry.text(), "");
     assert_eq!(
         state
             .orphan_heading
@@ -1227,12 +1267,12 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         Some(Some(PathBuf::from("/virtual-site/posts")))
     );
 
-    // Apply that folder filter to the tab: label stays `Filter`, tooltip shows path.
+    // Apply that folder filter to the tab: label stays `Folder`, tooltip shows path.
     state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
-    assert_eq!(filter_btn.label().as_deref(), Some("Filter"));
-    assert!(filter_btn.has_css_class("suggested-action"));
+    assert_eq!(folder_btn.label().as_deref(), Some("Folder"));
+    assert!(folder_btn.has_css_class("suggested-action"));
     assert_eq!(
-        filter_btn.tooltip_text().as_deref(),
+        folder_btn.tooltip_text().as_deref(),
         Some("/virtual-site/posts")
     );
     assert_eq!(
@@ -1279,7 +1319,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
 
     let res = super::handle_baselines_shortcut(
         &tab,
-        filter_btn.upcast_ref(),
+        folder_btn.upcast_ref(),
         gdk::Key::a,
         gdk::ModifierType::CONTROL_MASK,
     );
@@ -1306,7 +1346,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert_eq!(select_all_btn.label().as_deref(), Some("Deselect All"));
     let res = super::handle_baselines_shortcut(
         &tab,
-        filter_btn.upcast_ref(),
+        folder_btn.upcast_ref(),
         gdk::Key::A,
         gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
     );
@@ -1314,8 +1354,88 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(state.page.selected().is_empty());
     assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
 
-    // Deleting everything in `posts` and re-rendering reconciles the filter
-    // up to `/virtual-site` (where `drafts/b1.md` still lives).
+    let set_orphan_text = |text: &str| {
+        let entry = state
+            .orphan_filter_entry
+            .borrow()
+            .clone()
+            .expect("orphan filter entry");
+        entry.set_text(text);
+        entry.emit_by_name::<()>("search-changed", &[]);
+    };
+    let heading_text = || {
+        state
+            .orphan_heading
+            .borrow()
+            .as_ref()
+            .map(|label| label.text().to_string())
+    };
+    let row_visible = |path: &PathBuf| {
+        state
+            .orphan_rows
+            .borrow()
+            .iter()
+            .find(|orphan| &orphan.live_path == path)
+            .expect("orphan row")
+            .row
+            .is_visible()
+    };
+
+    // Text matches are case-insensitive substrings of the full orphan path
+    // and combine with the folder filter. With `posts` active, `A1` matches
+    // only `posts/a1.md`; Select All then checks only that visible row.
+    set_orphan_text("A1");
+    assert_eq!(
+        heading_text().as_deref(),
+        Some("Orphaned baselines (1 of 3)")
+    );
+    assert!(row_visible(&orphan_a1));
+    assert!(!row_visible(&orphan_a2));
+    assert!(!row_visible(&orphan_b1));
+    select_all_btn.emit_clicked();
+    assert_eq!(
+        state.page.selected(),
+        vec![store.baseline_path_for_canonical(&orphan_a1)]
+    );
+    assert_eq!(
+        state.page.delete_button.label().as_deref(),
+        Some("Delete Selected (1)")
+    );
+    select_all_btn.emit_clicked();
+    assert!(state.page.selected().is_empty());
+    assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+
+    // `drafts` conflicts with the `posts` folder scope; the text alone finds
+    // `drafts/b1.md`.
+    set_orphan_text("drafts");
+    assert_eq!(
+        heading_text().as_deref(),
+        Some("Orphaned baselines (0 of 3)")
+    );
+    assert!(!row_visible(&orphan_a1));
+    assert!(!row_visible(&orphan_a2));
+    assert!(!row_visible(&orphan_b1));
+    state.set_folder_filter(None);
+    assert_eq!(
+        heading_text().as_deref(),
+        Some("Orphaned baselines (1 of 3)")
+    );
+    assert!(row_visible(&orphan_b1));
+    assert!(!folder_btn.has_css_class("suggested-action"));
+    assert!(folder_btn.tooltip_text().is_none());
+
+    // Clearing the text restores all orphans when no folder is set.
+    set_orphan_text("");
+    assert_eq!(heading_text().as_deref(), Some("Orphaned baselines (3)"));
+    assert!(row_visible(&orphan_a1));
+    assert!(row_visible(&orphan_a2));
+    assert!(row_visible(&orphan_b1));
+
+    // Deleting everything in `posts` and re-rendering reconciles the folder
+    // filter up to `/virtual-site` (where `drafts/b1.md` still lives) and
+    // keeps the typed text filter.
+    state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
+    set_orphan_text("b1");
     state.render(Ok(Scan {
         link: LinkState::HasBaseline,
         orphans: vec![make_candidate(&orphan_b1)],
@@ -1326,18 +1446,32 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         *state.folder_filter.borrow(),
         Some(PathBuf::from("/virtual-site"))
     );
-    let reconciled_filter_btn = state
-        .filter_button
+    assert_eq!(state.orphan_filter.borrow().as_str(), "b1");
+    assert_eq!(
+        heading_text().as_deref(),
+        Some("Orphaned baselines (1 of 1)")
+    );
+    assert_eq!(
+        state
+            .orphan_filter_entry
+            .borrow()
+            .as_ref()
+            .expect("rebuilt orphan filter entry")
+            .text(),
+        "b1"
+    );
+    let reconciled_folder_btn = state
+        .folder_button
         .borrow()
         .clone()
-        .expect("reconciled filter button");
-    assert_eq!(reconciled_filter_btn.label().as_deref(), Some("Filter"));
+        .expect("reconciled folder button");
+    assert_eq!(reconciled_folder_btn.label().as_deref(), Some("Folder"));
     assert_eq!(
-        reconciled_filter_btn.tooltip_text().as_deref(),
+        reconciled_folder_btn.tooltip_text().as_deref(),
         Some("/virtual-site")
     );
 
-    // Deleting the last orphan clears the filter and removes the header buttons.
+    // Deleting the last orphan clears the filters and removes the header controls.
     state.render(Ok(Scan {
         link: LinkState::HasBaseline,
         orphans: Vec::new(),
@@ -1345,7 +1479,9 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         unavailable: Vec::new(),
     }));
     assert_eq!(*state.folder_filter.borrow(), None);
-    assert!(state.filter_button.borrow().is_none());
+    assert_eq!(state.orphan_filter.borrow().as_str(), "");
+    assert!(state.folder_button.borrow().is_none());
+    assert!(state.orphan_filter_entry.borrow().is_none());
     assert!(state.select_all_button.borrow().is_none());
 }
 

@@ -51,7 +51,6 @@ pub(super) struct FolderFilterDialog {
     list_view: gtk::ListView,
     scroller: gtk::ScrolledWindow,
     selection: gtk::SingleSelection,
-    show_all_button: gtk::Button,
     cancel_button: gtk::Button,
     apply_button: gtk::Button,
     tree: Rc<FolderTree>,
@@ -109,8 +108,6 @@ impl FolderFilterDialog {
         ));
         body.append(&scroller);
 
-        let show_all_button = gtk::Button::with_label("Show All");
-        show_all_button.set_sensitive(current.is_some());
         let cancel_button = gtk::Button::with_label("Cancel");
         let apply_button = gtk::Button::with_label("Apply");
         apply_button.add_css_class("suggested-action");
@@ -122,7 +119,6 @@ impl FolderFilterDialog {
         footer.set_margin_end(12);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
-        footer.append(&show_all_button);
         footer.append(&spacer);
         footer.append(&cancel_button);
         footer.append(&apply_button);
@@ -166,7 +162,6 @@ impl FolderFilterDialog {
             list_view,
             scroller,
             selection,
-            show_all_button,
             cancel_button,
             apply_button,
             tree,
@@ -220,14 +215,6 @@ impl FolderFilterDialog {
     }
 
     fn wire_signals(self: &Rc<Self>) {
-        {
-            let weak = Rc::downgrade(self);
-            self.show_all_button.connect_clicked(move |_| {
-                if let Some(state) = weak.upgrade() {
-                    state.apply_folder(None);
-                }
-            });
-        }
         {
             let weak = self.dialog.downgrade();
             self.cancel_button.connect_clicked(move |_| {
@@ -291,14 +278,10 @@ impl FolderFilterDialog {
                         gdk::Key::Left | gdk::Key::Right | gdk::Key::KP_Left | gdk::Key::KP_Right
                     )
                 {
-                    let buttons: Vec<&gtk::Button> = [
-                        &state.show_all_button,
-                        &state.cancel_button,
-                        &state.apply_button,
-                    ]
-                    .into_iter()
-                    .filter(|b| b.is_visible() && b.is_sensitive())
-                    .collect();
+                    let buttons: Vec<&gtk::Button> = [&state.cancel_button, &state.apply_button]
+                        .into_iter()
+                        .filter(|b| b.is_visible() && b.is_sensitive())
+                        .collect();
                     if let Some(idx) = buttons.iter().position(|b| b.has_focus())
                         && buttons.len() > 1
                     {

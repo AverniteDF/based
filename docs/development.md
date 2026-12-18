@@ -134,7 +134,7 @@ src/
     app_dialog.rs       Manage App: one dialog with a tab per page
     app_dialog/
       cleanup_dialog.rs shared scaffolding of those tabs (page, rows, confirm flow)
-      baselines_tab.rs  Baselines tab: orphan review, folder filtering, deletion and linking
+      baselines_tab.rs  Baselines tab: orphan review, folder and path filtering, deletion and linking
       folder_filter_dialog.rs Filter by Folder modal dialog over the virtual orphan folder tree
       appearance_tab.rs theme picker and content font controls
       behavior_tab.rs   session restoration and scratchpad autosave controls

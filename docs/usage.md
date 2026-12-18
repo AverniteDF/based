@@ -1247,16 +1247,22 @@ delete this baseline`.
 
 When orphaned baselines exist, the **Orphaned baselines** header line includes
 right-aligned **Select All** (which toggles to **Deselect All** once every
-visible orphan is checked) and **Filter** buttons. **Filter** opens the
+visible orphan is checked) and **Folder** buttons. **Folder** opens the
 **Filter by Folder** dialog, which browses the virtual folder hierarchy derived
 from the orphans' former file paths (even if those folders no longer exist on
 disk), merging single-child chains and showing recursive orphan counts.
 Choosing a folder limits the orphan list to baselines under it, highlights
-**Filter** with the active folder path as its tooltip, and updates the heading
-(for example, **Orphaned baselines (301 of 412)**); **Show All** or selecting
-**All Folders** clears the filter. After deleting orphans, the filter stays on
-the chosen folder while orphans remain there, or moves up to the nearest
-ancestor folder that still has orphans (or back to all folders).
+**Folder** with the active folder path as its tooltip, and updates the heading
+(for example, **Orphaned baselines (301 of 412)**); selecting **All Folders**
+clears the folder restriction.
+
+Below the header line, a **Filter orphan paths** text field filters the orphan
+list live by case-insensitive substring of the full path (including the file
+name). The folder scope and path text apply together, and the heading shows the
+visible count whenever either filter is active. After deleting orphans, the
+folder filter stays on the chosen folder while orphans remain there, or moves
+up to the nearest ancestor folder that still has orphans (or back to all
+folders); the path text stays until cleared or no orphans remain.
 
 While the **Baselines** tab is active and focus is not in a text input (such as
 the copy-section path filter), **Ctrl+A** selects every currently visible
