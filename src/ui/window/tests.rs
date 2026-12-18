@@ -5874,23 +5874,26 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
             && gap_below(script_row_btn.upcast_ref()).is_some_and(|gap| gap > 0.0)
     });
     let initial_gap = gap_below(script_row_btn.upcast_ref()).expect("initial gap");
+    // Use get_visible() (the row's own flag, set by the filter) rather than
+    // is_visible(): the latter also requires every ancestor to be visible,
+    // which fails while the popover is unmapped under X11 in the smoke test.
     filter_entry.set_text("wait");
     wait_for(|| {
-        script_row_btn.is_visible()
+        script_row_btn.get_visible()
             && gap_below(script_row_btn.upcast_ref())
                 .is_some_and(|gap| (gap - initial_gap).abs() <= 2.0)
     });
     filter_entry.set_text("zzz");
     wait_for(|| {
-        empty_label.is_visible()
+        empty_label.get_visible()
             && scroller.height() > 0
             && scroller.height() == list_box.height()
             && gap_below(empty_label.upcast_ref()).is_some_and(|gap| gap > 0.0)
     });
     filter_entry.set_text("");
     wait_for(|| {
-        script_row_btn.is_visible()
-            && !empty_label.is_visible()
+        script_row_btn.get_visible()
+            && !empty_label.get_visible()
             && gap_below(script_row_btn.upcast_ref())
                 .is_some_and(|gap| (gap - initial_gap).abs() <= 2.0)
     });
