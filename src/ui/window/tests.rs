@@ -5851,6 +5851,49 @@ fn pinned_script_status_scenario(app: &adw::Application, store: &BaselineStore) 
     let entry_focused =
         || filter_entry.is_focus() || filter_entry.delegate().is_some_and(|d| d.is_focus());
     wait_for(entry_focused);
+    // The gap between the lowest list row and the Filter entry must not
+    // change across a type/backspace cycle (no first-keystroke shrink), and
+    // the scroller must not hold slack below a short filtered list.
+    let scroller = list_box
+        .parent()
+        .and_then(|viewport| viewport.parent())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .expect("pinned list scroller");
+    let empty_label = list_box
+        .last_child()
+        .and_downcast::<gtk::Label>()
+        .expect("no-matching label");
+    let gap_below = |widget: &gtk::Widget| -> Option<f32> {
+        let entry_bounds = filter_entry.compute_bounds(&content)?;
+        let row_bounds = widget.compute_bounds(&content)?;
+        Some(entry_bounds.y() - (row_bounds.y() + row_bounds.height()))
+    };
+    wait_for(|| {
+        scroller.height() > 0
+            && scroller.height() == list_box.height()
+            && gap_below(script_row_btn.upcast_ref()).is_some_and(|gap| gap > 0.0)
+    });
+    let initial_gap = gap_below(script_row_btn.upcast_ref()).expect("initial gap");
+    filter_entry.set_text("wait");
+    wait_for(|| {
+        script_row_btn.is_visible()
+            && gap_below(script_row_btn.upcast_ref())
+                .is_some_and(|gap| (gap - initial_gap).abs() <= 2.0)
+    });
+    filter_entry.set_text("zzz");
+    wait_for(|| {
+        empty_label.is_visible()
+            && scroller.height() > 0
+            && scroller.height() == list_box.height()
+            && gap_below(empty_label.upcast_ref()).is_some_and(|gap| gap > 0.0)
+    });
+    filter_entry.set_text("");
+    wait_for(|| {
+        script_row_btn.is_visible()
+            && !empty_label.is_visible()
+            && gap_below(script_row_btn.upcast_ref())
+                .is_some_and(|gap| (gap - initial_gap).abs() <= 2.0)
+    });
     // Down from Filter wraps to first stderr row; Up wraps back to Filter.
     assert!(send_nav(gdk::Key::Down));
     assert!(stderr_row1_btn.is_focus());

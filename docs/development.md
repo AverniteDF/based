@@ -233,7 +233,16 @@ shared helpers in `src/ui/mod.rs`):
   (`monitor_height * 2 / 3 - chrome`, falling back to window height and then a
   default) while always scrolling instead of overflowing the display. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
-  shrink while open. Action-menu popovers (`gtk::Popover` and
+  shrink while open. The status-bar Run Script popover is the exception: it
+  shrinks vertically as its Filter hides rows, so it ratchets only width and
+  syncs its scroller policy with `sync_pinned_list_scroller_policy` in
+  `window.rs` (`Automatic` only when the list exceeds the cap, otherwise
+  `Never` — `Automatic` imposes the scrollbar's minimum height as slack
+  under short lists, while `Never` ignores `max_content_height` and
+  allocates the full natural height). That sync runs after `set_child`
+  attaches the content, because measuring the detached list at build time
+  can understate its height and flip the policy on the first filter
+  keystroke, shrinking the popover slightly and gaining a scrollbar. Action-menu popovers (`gtk::Popover` and
   `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard
   convention backed by `crate::ui::install_popover_menu_navigation`,
   `crate::ui::install_menu_button_popover_navigation`, and
