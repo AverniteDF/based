@@ -1264,8 +1264,9 @@ When orphaned baselines exist, the **Orphaned baselines** heading line shows
 the caption **Renaming or moving files outside of Based may create orphans**
 right-aligned,
 and a row beneath it contains **Select All** (which toggles to **Deselect All**
-once every visible orphan is checked), **Folder**, and a **Filter orphan paths**
-text field. **Folder** opens
+once every visible orphan is checked), followed by a split-control-like group
+with **Folder** as its left segment and the **Filter orphan paths** text field
+attached on the right. **Folder** opens
 the **Filter by Folder** dialog, which browses the virtual folder hierarchy
 derived from the orphans' former file paths (even if those folders no longer
 exist on disk), merging single-child chains and showing recursive orphan

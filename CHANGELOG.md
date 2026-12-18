@@ -15,9 +15,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   fallback list without duplicating it or disturbing the other entries; it
   remains a draft until **Apply** or Enter and never changes the font size.
 - **Manage App… → Baselines** now includes a row beneath the **Orphaned
-  baselines** heading with **Select All** / **Deselect All** and **Folder**
-  buttons (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter orphan paths**
-  text field that narrows the list live by case-insensitive path substring.
+  baselines** heading with **Select All** / **Deselect All** (plus **Ctrl+A** /
+  **Ctrl+Shift+A**) and a split-control-like group with **Folder** on the left
+  and a **Filter orphan paths** text field attached on the right that narrows
+  the list live by case-insensitive path substring.
   When the filters match no orphans, a placeholder says **No orphaned baselines
   match the current filters.** and **Select All** is disabled.
   **Folder**

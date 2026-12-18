@@ -391,9 +391,13 @@ impl State {
                     }
                 });
             }
+            let folder_filter = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            folder_filter.add_css_class("linked");
+            folder_filter.set_hexpand(true);
+            folder_filter.append(&folder);
+            folder_filter.append(&filter_entry);
             controls.append(&select_all);
-            controls.append(&folder);
-            controls.append(&filter_entry);
+            controls.append(&folder_filter);
             *self.select_all_button.borrow_mut() = Some(select_all);
             *self.orphan_filter_entry.borrow_mut() = Some(filter_entry);
             *self.folder_button.borrow_mut() = Some(folder);
@@ -1255,6 +1259,25 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     );
     assert_eq!(filter_entry.text(), "");
     assert!(filter_entry.compute_expand(gtk::Orientation::Horizontal));
+    let folder_filter = folder_btn.parent().expect("folder/filter group");
+    assert_eq!(Some(folder_filter.clone()), filter_entry.parent());
+    assert!(folder_filter.has_css_class("linked"));
+    assert_eq!(
+        folder_filter
+            .clone()
+            .downcast::<gtk::Box>()
+            .unwrap()
+            .spacing(),
+        0
+    );
+    assert_eq!(
+        folder_btn.next_sibling().as_ref(),
+        Some(filter_entry.upcast_ref())
+    );
+    assert_eq!(
+        select_all_btn.next_sibling().as_ref(),
+        Some(folder_filter.upcast_ref())
+    );
     assert_eq!(
         state
             .orphan_heading
