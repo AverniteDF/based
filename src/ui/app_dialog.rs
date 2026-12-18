@@ -5,6 +5,7 @@ pub(crate) mod baselines_tab;
 mod behavior_tab;
 mod cleanup_dialog;
 mod folder_filter_dialog;
+mod font_chooser;
 mod font_controls;
 
 use adw::prelude::*;

@@ -125,7 +125,29 @@ impl Appearance {
     }
 }
 
-fn valid_font_family(value: &str) -> bool {
+/// Move an installed family to the front of a comma-separated fallback list.
+/// Existing spelling and spacing are kept when the family is already first.
+pub fn prioritize_font_family(current: &str, family: &str) -> String {
+    let family = family.trim();
+    if family.is_empty() {
+        return current.to_string();
+    }
+    let names: Vec<&str> = current
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let family_lower = family.to_lowercase();
+    let same = |name: &str| name.to_lowercase() == family_lower;
+    if names.first().is_some_and(|name| same(name)) {
+        return current.to_string();
+    }
+    let mut prioritized = vec![family];
+    prioritized.extend(names.into_iter().filter(|name| !same(name)));
+    prioritized.join(", ")
+}
+
+pub(crate) fn valid_font_family(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
         && value
@@ -179,6 +201,36 @@ mod tests {
         assert_eq!(
             Appearance::parse("# comment\ngarbage\n"),
             Appearance::default()
+        );
+    }
+
+    #[test]
+    fn prioritizing_a_family_keeps_fallbacks_without_duplicates() {
+        assert_eq!(
+            prioritize_font_family("JetBrains Mono, monospace", "Fira Code"),
+            "Fira Code, JetBrains Mono, monospace"
+        );
+        assert_eq!(
+            prioritize_font_family("Fira Code, JetBrains Mono, monospace", "JetBrains Mono"),
+            "JetBrains Mono, Fira Code, monospace"
+        );
+        // Already first: preserve the draft exactly, including its spacing.
+        assert_eq!(
+            prioritize_font_family("Fira Code,  monospace", "Fira Code"),
+            "Fira Code,  monospace"
+        );
+        assert_eq!(
+            prioritize_font_family("Fira Code, fira code, monospace", "FIRA CODE"),
+            "Fira Code, fira code, monospace"
+        );
+        assert_eq!(
+            prioritize_font_family("monospace, FIRA CODE, serif", "Fira Code"),
+            "Fira Code, monospace, serif"
+        );
+        assert_eq!(prioritize_font_family("", "Fira Code"), "Fira Code");
+        assert_eq!(
+            prioritize_font_family("Fira Code, monospace", "  "),
+            "Fira Code, monospace"
         );
     }
 

@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Manage App… → Appearance** now has **Browse…** in the **Fonts** header
+  (to the right of **Apply**). It opens a searchable popover of installed font
+  families. Choosing a family moves it to the front of the **Font family**
+  fallback list without duplicating it or disturbing the other entries; it
+  remains a draft until **Apply** or Enter and never changes the font size.
 - **Manage App… → Baselines** now includes a row beneath the **Orphaned
   baselines** heading with **Select All** / **Deselect All** and **Folder**
   buttons (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter orphan paths**

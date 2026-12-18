@@ -92,6 +92,21 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     apply.add_css_class("suggested-action");
     apply.add_css_class("baseline-header-button");
     apply.set_valign(gtk::Align::Center);
+    let browse = gtk::Button::with_label("Browse…");
+    browse.add_css_class("baseline-header-button");
+    browse.set_valign(gtk::Align::Center);
+    {
+        let family = family.downgrade();
+        browse.connect_clicked(move |button| {
+            if let Some(family) = family.upgrade() {
+                super::font_chooser::present(button, &family);
+            }
+        });
+    }
+    let font_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    font_actions.set_valign(gtk::Align::Center);
+    font_actions.append(&apply);
+    font_actions.append(&browse);
     let fields = FontControls {
         group: group.clone(),
         family: family.clone(),
@@ -204,6 +219,6 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
         theme::on_appearance(move || sync());
     }
     sync_apply_visible();
-    group.set_header_suffix(Some(&apply));
+    group.set_header_suffix(Some(&font_actions));
     fields
 }

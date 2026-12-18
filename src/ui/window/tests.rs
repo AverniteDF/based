@@ -11145,6 +11145,13 @@ fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
 fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
     use crate::core::appearance::Appearance;
 
+    fn pump() {
+        let ctx = gtk::glib::MainContext::default();
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+    }
+
     let previous_theme = theme::current();
     let previous_font = theme::appearance();
     theme::apply(theme::by_id("cola-n-cream").unwrap());
@@ -11193,9 +11200,100 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
             .unwrap();
         (dialog, family, size, highlight_line, restore, page)
     };
-    let (dialog, family, size, highlight_line, restore, _) = form(&first);
+    let (dialog, family, size, highlight_line, restore, page) = form(&first);
     let (other_dialog, other_family, other_size, other_highlight_line, other_restore, other_page) =
         form(&second);
+    pump();
+    let header_button = |label: &str| {
+        widgets(&page)
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some(label))
+            .unwrap()
+    };
+    let apply = header_button("Apply");
+    let browse = header_button("Browse…");
+    assert!(browse.property::<bool>("visible"));
+    assert!(!apply.property::<bool>("visible"));
+    assert!(browse.has_css_class("baseline-header-button"));
+    assert!(apply.has_css_class("baseline-header-button"));
+    assert!(
+        browse
+            .parent()
+            .is_some_and(|parent| Some(parent) == apply.parent())
+    );
+    assert_eq!(apply.next_sibling().as_ref(), Some(browse.upcast_ref()));
+
+    // Choosing an installed family moves it ahead of the existing draft without
+    // applying, saving, or changing the size draft.
+    browse.emit_clicked();
+    pump();
+    let popover = widgets(browse.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Popover>().ok())
+        .expect("font chooser popover");
+    let list = widgets(popover.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::ListBox>().ok())
+        .expect("font list");
+    let chosen_row = widgets(list.upcast_ref())
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::ListBoxRow>().ok())
+        .find(|row| {
+            row.child()
+                .and_then(|child| child.downcast::<gtk::Label>().ok())
+                .is_some_and(|label| label.text() != "monospace")
+        })
+        .expect("an installed font family other than monospace");
+    let chosen = chosen_row
+        .child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok())
+        .unwrap()
+        .text()
+        .to_string();
+    list.emit_by_name::<()>("row-activated", &[&chosen_row]);
+    pump();
+    assert_eq!(family.text(), format!("{chosen}, monospace"));
+    assert_eq!(size.text(), "20");
+    assert_eq!(
+        theme::appearance(),
+        Appearance::new("monospace", 20).unwrap()
+    );
+    assert!(apply.property::<bool>("visible"));
+    assert_eq!(apply.next_sibling().as_ref(), Some(browse.upcast_ref()));
+
+    // Dismissing the chooser leaves the draft alone, including no-match searches.
+    drop(popover);
+    browse.emit_clicked();
+    pump();
+    let popover = widgets(browse.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Popover>().ok())
+        .expect("font chooser popover");
+    let search = widgets(popover.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .expect("font search");
+    search.set_text("no such installed font");
+    search.emit_by_name::<()>("search-changed", &[]);
+    pump();
+    let no_matches = widgets(popover.upcast_ref())
+        .into_iter()
+        .find_map(|w| {
+            w.downcast::<gtk::Label>()
+                .ok()
+                .filter(|label| label.text() == "No matching fonts")
+        })
+        .expect("no matching fonts message");
+    assert!(no_matches.property::<bool>("visible"));
+    popover.popdown();
+    pump();
+    assert_eq!(family.text(), format!("{chosen}, monospace"));
+    assert_eq!(
+        theme::appearance(),
+        Appearance::new("monospace", 20).unwrap()
+    );
+
     assert!(!highlight_line.is_active());
     assert!(!first.active_tab().editor_view.is_highlight_current_line());
     // Line-number highlighting remains active independently of current-line shading.
@@ -13110,23 +13208,31 @@ fn manage_app_keyboard_navigation_scenario(
     assert_eq!(send(Key::Up, ModifierType::CONTROL_MASK), Propagation::Stop);
     assert_eq!(current_focus(), initial_tab);
 
-    // Down enters the Appearance tab at Font family (Apply is hidden
-    // while unchanged), shows the focus ring, and Up returns to the tab header.
+    // Down enters the Appearance tab at Browse (the Fonts header stays visible
+    // while Apply is hidden), shows the focus ring, and Up returns to the tab header.
     window.window.set_focus_visible(false);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(window.window.property::<bool>("focus-visible"));
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<gtk::Button>()
+            .and_then(|button| button.label())
+            .as_deref(),
+        Some("Browse…")
+    );
+    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+
+    // Walk down Appearance: Browse -> Font family -> Font size (+ / - step
+    // value, Up/Down navigate rows) -> Highlight current line -> Themes -> Close.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(
         current_focus()
             .ancestor(gtk::Entry::static_type())
             .is_some()
             || current_focus().is::<gtk::Entry>()
     );
-    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
-    assert_eq!(current_focus(), initial_tab);
-
-    // Walk down Appearance: Font family -> Font size (+ / - step value,
-    // Up/Down navigate rows) -> Highlight current line -> Themes -> Close.
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     let font_size = current_focus()
         .clone()
