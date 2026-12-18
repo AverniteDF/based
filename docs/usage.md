@@ -1271,9 +1271,12 @@ the **Filter by Folder** dialog, which browses the virtual folder hierarchy
 derived from the orphans' former file paths (even if those folders no longer
 exist on disk), merging single-child chains and showing recursive orphan
 counts. Choosing a folder limits the orphan list to baselines under it,
-highlights **Folder** with the active folder path as its tooltip, and updates
-the heading (for example, **Orphaned baselines (301 of 412)**); selecting **All
-Folders** clears the folder restriction.
+highlights the button, and relabels it with the chosen virtual path, using
+middle ellipsis for long paths and showing the full path as a tooltip only
+while it is ellipsized; the heading updates (for example, **Orphaned baselines
+(301 of 412)**). Selecting **All Folders** restores the **Folder** label and
+clears the folder restriction. After the dialog closes with a choice accepted,
+keyboard focus moves to the **Filter orphan paths** field.
 
 The **Filter orphan paths** text field filters the orphan list live by
 case-insensitive substring of the full path (including the file name). The folder scope and path

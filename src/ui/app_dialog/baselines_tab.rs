@@ -36,6 +36,63 @@ use crate::ui::toast::{self, ToastKind};
 const SCAN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SCAN_PLACEHOLDER_DELAY: Duration = Duration::from_millis(150);
 
+fn folder_filter_button() -> gtk::Button {
+    let button = gtk::Button::with_label("Folder");
+    let Some(label) = button
+        .child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok())
+    else {
+        return button;
+    };
+    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    label.set_max_width_chars(24);
+    let weak_button = button.downgrade();
+    label.connect_notify_local(Some("width"), move |label, _| {
+        if let Some(button) = weak_button.upgrade() {
+            sync_folder_button_tooltip(&button, label);
+        }
+    });
+    button
+}
+
+fn folder_button_label(button: &gtk::Button) -> Option<gtk::Label> {
+    button.child()?.downcast::<gtk::Label>().ok()
+}
+
+fn sync_folder_button_tooltip(button: &gtk::Button, label: &gtk::Label) {
+    let ellipsized = label.width() > 0 && label.layout().is_ellipsized();
+    if ellipsized {
+        let text = label.text().to_string();
+        button.set_tooltip_text(Some(&text));
+    } else {
+        button.set_tooltip_text(None);
+    }
+}
+
+fn focus_entry_after_dialog(entry: &gtk::Entry) {
+    let weak = entry.downgrade();
+    glib::idle_add_local_once(move || {
+        let Some(entry) = weak.upgrade() else {
+            return;
+        };
+        if let Some(window) = entry
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+        {
+            window.set_focus_visible(true);
+            entry.grab_focus_without_selecting();
+            if !gtk::prelude::GtkWindowExt::focus(&window)
+                .is_some_and(|focus| focus == entry || focus.is_ancestor(&entry))
+            {
+                gtk::prelude::GtkWindowExt::set_focus(&window, Some(&entry));
+            }
+        } else {
+            entry.grab_focus();
+        }
+        entry.set_position(-1);
+    });
+}
+
 /// The document that linking would give a baseline to.
 #[derive(Clone)]
 pub struct LinkTarget {
@@ -376,7 +433,7 @@ impl State {
             connect_weak(&select_all, self, |state| {
                 state.toggle_select_all_visible_orphans();
             });
-            let folder = gtk::Button::with_label("Folder");
+            let folder = folder_filter_button();
             connect_weak(&folder, self, |state| state.open_folder_dialog());
             let filter_entry = gtk::Entry::new();
             filter_entry.set_placeholder_text(Some("Filter orphan paths"));
@@ -652,6 +709,7 @@ impl State {
         folder_filter_dialog::present(&dialog, tree, current, move |chosen| {
             if let Some(state) = weak.upgrade() {
                 state.set_folder_filter(chosen);
+                state.focus_orphan_filter_entry();
             }
         });
     }
@@ -659,6 +717,12 @@ impl State {
     fn set_folder_filter(&self, folder: Option<PathBuf>) {
         *self.folder_filter.borrow_mut() = folder;
         self.apply_orphan_filter();
+    }
+
+    fn focus_orphan_filter_entry(&self) {
+        if let Some(entry) = self.orphan_filter_entry.borrow().as_ref() {
+            focus_entry_after_dialog(entry);
+        }
     }
 
     fn apply_orphan_filter(&self) {
@@ -692,14 +756,21 @@ impl State {
             placeholder.set_visible(active && visible == 0);
         }
         if let Some(button) = self.folder_button.borrow().as_ref() {
+            let label = folder_button_label(button);
             match folder.as_deref() {
                 Some(folder) => {
                     button.add_css_class("suggested-action");
-                    button.set_tooltip_text(Some(&folder.display().to_string()));
+                    if let Some(label) = &label {
+                        label.set_text(&folder.display().to_string());
+                        sync_folder_button_tooltip(button, label);
+                    }
                 }
                 None => {
                     button.remove_css_class("suggested-action");
                     button.set_tooltip_text(None);
+                    if let Some(label) = &label {
+                        label.set_text("Folder");
+                    }
                 }
             }
         }
@@ -1189,6 +1260,14 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
 pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &std::path::Path) {
     use gtk::gdk;
 
+    let wait = |millis| {
+        let context = glib::MainContext::default();
+        let main_loop = glib::MainLoop::new(Some(&context), false);
+        let quit = main_loop.clone();
+        glib::timeout_add_local_once(Duration::from_millis(millis), move || quit.quit());
+        main_loop.run();
+    };
+
     let doc = dir.join("folder-filter-current.md");
     std::fs::write(&doc, "live\n").unwrap();
     let doc = doc.canonicalize().unwrap();
@@ -1241,6 +1320,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         .clone()
         .expect("select all button");
     let folder_btn = state.folder_button.borrow().clone().expect("folder button");
+    let folder_btn_label = folder_button_label(&folder_btn).expect("folder button label");
     let filter_entry = state
         .orphan_filter_entry
         .borrow()
@@ -1249,10 +1329,15 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
     assert!(select_all_btn.tooltip_text().is_none());
     assert!(!select_all_btn.has_css_class("baseline-header-button"));
-    assert_eq!(folder_btn.label().as_deref(), Some("Folder"));
+    assert_eq!(folder_btn_label.text(), "Folder");
     assert!(folder_btn.tooltip_text().is_none());
     assert!(!folder_btn.has_css_class("baseline-header-button"));
     assert!(!folder_btn.has_css_class("suggested-action"));
+    assert_eq!(
+        folder_btn_label.ellipsize(),
+        gtk::pango::EllipsizeMode::Middle
+    );
+    assert_eq!(folder_btn_label.max_width_chars(), 24);
     assert_eq!(
         filter_entry.placeholder_text().as_deref(),
         Some("Filter orphan paths")
@@ -1316,14 +1401,12 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         Some(Some(PathBuf::from("/virtual-site/posts")))
     );
 
-    // Apply that folder filter to the tab: label stays `Folder`, tooltip shows path.
+    // Apply that folder filter: the Folder button relabels to the path and
+    // carries no tooltip while the path fits.
     state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
-    assert_eq!(folder_btn.label().as_deref(), Some("Folder"));
+    assert_eq!(folder_btn_label.text(), "/virtual-site/posts");
     assert!(folder_btn.has_css_class("suggested-action"));
-    assert_eq!(
-        folder_btn.tooltip_text().as_deref(),
-        Some("/virtual-site/posts")
-    );
+    assert!(folder_btn.tooltip_text().is_none());
     assert_eq!(
         state
             .orphan_heading
@@ -1333,6 +1416,60 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
             .as_deref(),
         Some("Orphaned baselines (2 of 3)")
     );
+
+    // The relabelled Folder button's tooltip appears only while its path is ellipsized.
+    {
+        let window = gtk::Window::builder()
+            .default_width(160)
+            .default_height(40)
+            .build();
+        let probe = folder_filter_button();
+        let probe_label = folder_button_label(&probe).expect("probe label");
+        window.set_child(Some(&probe));
+        window.present();
+        wait(60);
+        let long_path = "/virtual-site/very/long/orphaned/folder/with/a/leaf";
+        probe_label.set_text(long_path);
+        wait(60);
+        sync_folder_button_tooltip(&probe, &probe_label);
+        assert!(probe_label.layout().is_ellipsized());
+        assert_eq!(probe.tooltip_text().as_deref(), Some(long_path));
+        probe_label.set_text("/short");
+        wait(60);
+        sync_folder_button_tooltip(&probe, &probe_label);
+        assert!(!probe_label.layout().is_ellipsized());
+        assert!(probe.tooltip_text().is_none());
+        window.destroy();
+    }
+
+    // Accepting the folder dialog hands focus to the filter entry, caret at end.
+    {
+        let window = gtk::Window::builder()
+            .default_width(240)
+            .default_height(60)
+            .build();
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let entry = gtk::Entry::new();
+        entry.set_text("abc");
+        entry.set_position(0);
+        let other = gtk::Button::with_label("Other");
+        row.append(&other);
+        row.append(&entry);
+        window.set_child(Some(&row));
+        window.present();
+        wait(60);
+        gtk::prelude::GtkWindowExt::set_focus(&window, Some(&other));
+        wait(20);
+        assert!(gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|focus| focus == other));
+        focus_entry_after_dialog(&entry);
+        wait(60);
+        assert!(
+            gtk::prelude::GtkWindowExt::focus(&window)
+                .is_some_and(|focus| focus.is_ancestor(entry.upcast_ref::<gtk::Widget>()))
+        );
+        assert_eq!(entry.position(), 3);
+        window.destroy();
+    }
 
     // Ctrl+A inside the filter Entry must propagate so the entry selects its text.
     let search = gtk::Entry::new();
@@ -1494,6 +1631,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(select_all_btn.is_sensitive());
     assert!(!folder_btn.has_css_class("suggested-action"));
     assert!(folder_btn.tooltip_text().is_none());
+    assert_eq!(folder_btn_label.text(), "Folder");
 
     // Clearing the text restores all orphans when no folder is set.
     set_orphan_text("");
@@ -1536,11 +1674,11 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         .borrow()
         .clone()
         .expect("reconciled folder button");
-    assert_eq!(reconciled_folder_btn.label().as_deref(), Some("Folder"));
-    assert_eq!(
-        reconciled_folder_btn.tooltip_text().as_deref(),
-        Some("/virtual-site")
-    );
+    let reconciled_folder_label =
+        folder_button_label(&reconciled_folder_btn).expect("reconciled folder label");
+    assert_eq!(reconciled_folder_label.text(), "/virtual-site");
+    assert!(reconciled_folder_btn.has_css_class("suggested-action"));
+    assert!(reconciled_folder_btn.tooltip_text().is_none());
 
     // Deleting the last orphan clears the filters and removes the header controls.
     state.render(Ok(Scan {

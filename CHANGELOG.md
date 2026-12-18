@@ -18,14 +18,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   baselines** heading with **Select All** / **Deselect All** (plus **Ctrl+A** /
   **Ctrl+Shift+A**) and a split-control-like group with **Folder** on the left
   and a **Filter orphan paths** text field attached on the right that narrows
-  the list live by case-insensitive path substring.
+  the list live by case-insensitive path substring. Selecting a folder
+  relabels **Folder** with its virtual path, using middle ellipsis and showing
+  the full path as a tooltip only while ellipsized. Accepting the **Filter by
+  Folder** dialog moves keyboard focus to the filter field.
   When the filters match no orphans, a placeholder says **No orphaned baselines
   match the current filters.** and **Select All** is disabled.
   **Folder**
   opens a **Filter by Folder** dialog over the compacted virtual folder
-  hierarchy of orphaned baseline paths (showing the active folder path as a
-  tooltip), and **Delete Selected** counts and deletes only checked rows that
-  are currently listed.
+  hierarchy of orphaned baseline paths, and **Delete Selected** counts and
+  deletes only checked rows that are currently listed.
 
 ### Changed
 
