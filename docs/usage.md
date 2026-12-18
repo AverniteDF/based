@@ -1011,23 +1011,23 @@ fields restrict input to digits and step by ±1 on **+**/**-**), **Left** and
 **Right** cycle between side-by-side controls on the same row,
 **Tab**/**Shift+Tab** step through every control in order, and
 **Ctrl+Up**/**Ctrl+Down** scroll the active page vertically.
-Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply** (shown to the left of **Browse…** in the **Fonts** header whenever the fields differ from the current font) is
+Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply** (shown in the **Fonts** header whenever the fields differ from the current font) is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits.
 
-**Browse…** in the **Fonts** header opens a searchable popover of installed
-font families that can be stored in **Font family**. The first installed family
-already in the field is highlighted;
-otherwise the first match is highlighted. Search matches family names
-case-insensitively by whitespace-separated substrings; **No matching fonts**
-appears when nothing matches. **Up**/**Down** from the search field move to the
-first/last result, **Enter** chooses the highlighted result, and **Escape** or
-clicking outside closes the popover without changing the draft. Choosing a
-family moves it to the front of the comma-separated list, keeping every other
-fallback in order and removing any existing occurrence of the chosen family
-regardless of case. If it is already first, the field is left untouched. Browse
-changes only the family draft, leaves **Font size (pt)** alone, and does not
-apply or save anything itself. Applied settings affect
+The **...** button to the right of the **Font family** field opens a searchable
+popover of installed font families that can be stored there. The first
+installed family already in the field is highlighted; otherwise the first match
+is highlighted. Search matches family names case-insensitively by
+whitespace-separated substrings; **No matching fonts** appears when nothing
+matches. **Up**/**Down** from the search field move to the first/last result,
+**Enter** chooses the highlighted result, and **Escape** or clicking outside
+closes the popover without changing the draft. Choosing a family moves it to
+the front of the comma-separated list, keeping every other fallback in order
+and removing any existing occurrence of the chosen family regardless of case.
+If it is already first, the field is left untouched. The button changes only
+the family draft, leaves **Font size (pt)** alone, and does not apply or save
+anything itself. Applied settings affect
 all existing and future editor/diff views and their line numbers, leaving the
 interface font alone. Each newly opened dialog starts from the current settings;
 applying font fields replaces both font settings globally.

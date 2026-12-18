@@ -11211,18 +11211,20 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
             .find(|button| button.label().as_deref() == Some(label))
             .unwrap()
     };
+    assert_eq!(family.valign(), gtk::Align::Center);
+    assert_eq!(other_family.valign(), gtk::Align::Center);
     let apply = header_button("Apply");
-    let browse = header_button("Browse…");
+    let browse = header_button("...");
     assert!(browse.property::<bool>("visible"));
     assert!(!apply.property::<bool>("visible"));
-    assert!(browse.has_css_class("baseline-header-button"));
     assert!(apply.has_css_class("baseline-header-button"));
+    assert_eq!(family.next_sibling().as_ref(), Some(browse.upcast_ref()));
     assert!(
-        browse
+        family
             .parent()
-            .is_some_and(|parent| Some(parent) == apply.parent())
+            .is_some_and(|parent| Some(parent) == browse.parent())
     );
-    assert_eq!(apply.next_sibling().as_ref(), Some(browse.upcast_ref()));
+    assert!(family.parent() != apply.parent());
 
     // Choosing an installed family moves it ahead of the existing draft without
     // applying, saving, or changing the size draft.
@@ -11260,7 +11262,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
         Appearance::new("monospace", 20).unwrap()
     );
     assert!(apply.property::<bool>("visible"));
-    assert_eq!(apply.next_sibling().as_ref(), Some(browse.upcast_ref()));
+    assert_eq!(family.next_sibling().as_ref(), Some(browse.upcast_ref()));
 
     // Dismissing the chooser leaves the draft alone, including no-match searches.
     drop(popover);
@@ -13208,31 +13210,23 @@ fn manage_app_keyboard_navigation_scenario(
     assert_eq!(send(Key::Up, ModifierType::CONTROL_MASK), Propagation::Stop);
     assert_eq!(current_focus(), initial_tab);
 
-    // Down enters the Appearance tab at Browse (the Fonts header stays visible
-    // while Apply is hidden), shows the focus ring, and Up returns to the tab header.
+    // Down enters the Appearance tab at Font family (Apply is hidden while
+    // unchanged), shows the focus ring, and Up returns to the tab header.
     window.window.set_focus_visible(false);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(window.window.property::<bool>("focus-visible"));
-    assert_eq!(
-        current_focus()
-            .downcast_ref::<gtk::Button>()
-            .and_then(|button| button.label())
-            .as_deref(),
-        Some("Browse…")
-    );
-    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
-    assert_eq!(current_focus(), initial_tab);
-
-    // Walk down Appearance: Browse -> Font family -> Font size (+ / - step
-    // value, Up/Down navigate rows) -> Highlight current line -> Themes -> Close.
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(
         current_focus()
             .ancestor(gtk::Entry::static_type())
             .is_some()
             || current_focus().is::<gtk::Entry>()
     );
+    assert_eq!(send(Key::Up, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(current_focus(), initial_tab);
+
+    // Walk down Appearance: Font family -> Font size (+ / - step value,
+    // Up/Down navigate rows) -> Highlight current line -> Themes -> Close.
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     let font_size = current_focus()
         .clone()

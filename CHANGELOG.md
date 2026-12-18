@@ -9,8 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- **Manage App… → Appearance** now has **Browse…** in the **Fonts** header
-  (to the right of **Apply**). It opens a searchable popover of installed font
+- **Manage App… → Appearance** now has a **...** button to the right of the
+  **Font family** field. It opens a searchable popover of installed font
   families. Choosing a family moves it to the front of the **Font family**
   fallback list without duplicating it or disturbing the other entries; it
   remains a draft until **Apply** or Enter and never changes the font size.
@@ -73,6 +73,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The **Font family** text field in **Manage App… → Appearance** now stays at
+  its natural height and is vertically centred in its row instead of
+  stretching to the full row height.
 - Scrollable popovers (Folder Sidebar Search, Trash, Unsynced Baselines,
   Folder, and item context menus; status-bar **Run Script**; tab overflow
   switcher; and **Run Script** dialog popovers) now cap their height to

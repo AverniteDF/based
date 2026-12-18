@@ -62,13 +62,29 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     let family = gtk::Entry::new();
     family.set_text(current.font_family());
     family.set_hexpand(true);
+    family.set_valign(gtk::Align::Center);
     family.set_tooltip_text(Some(
         "Comma-separated family names, for example Fira Code, monospace",
     ));
+    let browse = gtk::Button::with_label("...");
+    browse.set_valign(gtk::Align::Center);
+    {
+        let family = family.downgrade();
+        browse.connect_clicked(move |button| {
+            if let Some(family) = family.upgrade() {
+                super::font_chooser::present(button, &family);
+            }
+        });
+    }
+    let family_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    family_controls.set_hexpand(true);
+    family_controls.set_valign(gtk::Align::Center);
+    family_controls.append(&family);
+    family_controls.append(&browse);
     let family_row = adw::ActionRow::new();
     family_row.set_title("Font family");
     family_row.set_subtitle("First installed family is used");
-    family_row.add_suffix(&family);
+    family_row.add_suffix(&family_controls);
     family_row.set_activatable_widget(Some(&family));
     family_row.set_focusable(false);
     group.add(&family_row);
@@ -92,21 +108,6 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     apply.add_css_class("suggested-action");
     apply.add_css_class("baseline-header-button");
     apply.set_valign(gtk::Align::Center);
-    let browse = gtk::Button::with_label("Browse…");
-    browse.add_css_class("baseline-header-button");
-    browse.set_valign(gtk::Align::Center);
-    {
-        let family = family.downgrade();
-        browse.connect_clicked(move |button| {
-            if let Some(family) = family.upgrade() {
-                super::font_chooser::present(button, &family);
-            }
-        });
-    }
-    let font_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    font_actions.set_valign(gtk::Align::Center);
-    font_actions.append(&apply);
-    font_actions.append(&browse);
     let fields = FontControls {
         group: group.clone(),
         family: family.clone(),
@@ -219,6 +220,6 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
         theme::on_appearance(move || sync());
     }
     sync_apply_visible();
-    group.set_header_suffix(Some(&font_actions));
+    group.set_header_suffix(Some(&apply));
     fields
 }
