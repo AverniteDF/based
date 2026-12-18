@@ -1256,7 +1256,7 @@ Choosing a folder limits the orphan list to baselines under it, highlights
 (for example, **Orphaned baselines (301 of 412)**); selecting **All Folders**
 clears the folder restriction.
 
-Below the header line, a **Filter orphan paths** text field filters the orphan
+On the header line, after **Folder**, a **Filter** text field filters the orphan
 list live by case-insensitive substring of the full path (including the file
 name). The folder scope and path text apply together, and the heading shows the
 visible count whenever either filter is active. After deleting orphans, the

@@ -409,7 +409,17 @@ pub(crate) fn handle_navigation_key(
     }
 
     if is_left || is_right {
-        if consumes_horizontal_arrows(current) {
+        if let Some(entry) = current.downcast_ref::<gtk::Entry>() {
+            let at_edge = if is_left {
+                entry.selection_bounds().is_none() && entry.position() <= 0
+            } else {
+                let len = entry.text().chars().count() as i32;
+                entry.selection_bounds().is_none() && entry.position() >= len
+            };
+            if !at_edge {
+                return Propagation::Proceed;
+            }
+        } else if consumes_horizontal_arrows(current) {
             return Propagation::Proceed;
         }
         let row = &rows[row_idx];
@@ -419,7 +429,7 @@ pub(crate) fn handle_navigation_key(
             } else {
                 (col_idx + 1) % row.len()
             };
-            focus_target(&targets[row[next_col]]);
+            focus_adjacent(&targets[row[next_col]], is_left);
         }
         return Propagation::Stop;
     }
@@ -438,8 +448,22 @@ fn focus_target(widget: &gtk::Widget) {
     {
         window.set_focus_visible(true);
     }
+    if let Some(entry) = widget.downcast_ref::<gtk::Entry>()
+        && entry.grab_focus_without_selecting()
+    {
+        return;
+    }
     if !widget.grab_focus() {
         let _ = widget.child_focus(gtk::DirectionType::TabForward);
+    }
+}
+
+/// Focus an adjacent control reached with Left/Right. When entering an entry
+/// from the right, put the caret at the end; from the left, at the start.
+fn focus_adjacent(widget: &gtk::Widget, from_right: bool) {
+    focus_target(widget);
+    if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+        entry.set_position(if from_right { -1 } else { 0 });
     }
 }
 

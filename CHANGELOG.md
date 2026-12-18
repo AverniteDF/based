@@ -11,8 +11,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - **Manage App… → Baselines** now includes right-aligned **Select All** /
   **Deselect All** and **Folder** buttons on the **Orphaned baselines** header
-  line (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter orphan paths** text
-  field that narrows the list live by case-insensitive path substring. **Folder**
+  line (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter** text field after
+  **Folder** that narrows the list live by case-insensitive path substring.
+  **Folder**
   opens a **Filter by Folder** dialog over the compacted virtual folder
   hierarchy of orphaned baseline paths (showing the active folder path as a
   tooltip), and **Delete Selected** counts and deletes only checked rows that
@@ -20,6 +21,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The **Current document** row in **Manage App… → Baselines** now explains a
+  document that already has a baseline with just `This document already has a
+  baseline.` instead of also mentioning linking.
 - **Manage App… → Appearance** now places **Apply** (formerly **Apply Font**)
   compactly in the **Fonts** section header and hides it while the font fields
   already match the current settings, keeping the **Editor** section directly

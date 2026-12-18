@@ -99,7 +99,7 @@ struct State {
     orphan_heading: RefCell<Option<gtk::Label>>,
     select_all_button: RefCell<Option<gtk::Button>>,
     folder_button: RefCell<Option<gtk::Button>>,
-    orphan_filter_entry: RefCell<Option<gtk::SearchEntry>>,
+    orphan_filter_entry: RefCell<Option<gtk::Entry>>,
     orphan_rows: RefCell<Vec<OrphanRow>>,
     folder_tree: RefCell<Rc<FolderTree>>,
     folder_filter: RefCell<Option<PathBuf>>,
@@ -370,30 +370,32 @@ impl State {
             });
             let folder = header_button("Folder");
             connect_weak(&folder, self, |state| state.open_folder_dialog());
-            header.append(&heading);
-            header.append(&info);
-            header.append(&spacer);
-            header.append(&select_all);
-            header.append(&folder);
-            *self.orphan_heading.borrow_mut() = Some(heading);
-            *self.select_all_button.borrow_mut() = Some(select_all);
-            *self.folder_button.borrow_mut() = Some(folder);
-            list.append(&header);
-
-            let filter_entry = gtk::SearchEntry::new();
-            filter_entry.set_placeholder_text(Some("Filter orphan paths"));
+            let filter_entry = gtk::Entry::new();
+            filter_entry.add_css_class("baseline-header-entry");
+            filter_entry.set_placeholder_text(Some("Filter"));
+            filter_entry.set_width_chars(10);
+            filter_entry.set_valign(gtk::Align::Center);
             filter_entry.set_text(&self.orphan_filter.borrow());
             {
                 let weak = Rc::downgrade(self);
-                filter_entry.connect_search_changed(move |entry| {
+                filter_entry.connect_changed(move |entry| {
                     if let Some(state) = weak.upgrade() {
                         state.orphan_filter.replace(entry.text().to_string());
                         state.apply_orphan_filter();
                     }
                 });
             }
-            *self.orphan_filter_entry.borrow_mut() = Some(filter_entry.clone());
-            list.append(&filter_entry);
+            header.append(&heading);
+            header.append(&info);
+            header.append(&spacer);
+            header.append(&select_all);
+            header.append(&folder);
+            header.append(&filter_entry);
+            *self.orphan_heading.borrow_mut() = Some(heading);
+            *self.select_all_button.borrow_mut() = Some(select_all);
+            *self.orphan_filter_entry.borrow_mut() = Some(filter_entry);
+            *self.folder_button.borrow_mut() = Some(folder);
+            list.append(&header);
 
             for candidate in &orphans {
                 let check = self.page.new_check(candidate.entry.baseline_path.clone());
@@ -471,7 +473,7 @@ impl State {
                 let row = build_row(
                     Lead::Check(check),
                     RowTitle::Path(&target.path.display().to_string()),
-                    "This document already has a baseline. Linking only applies to documents without one.",
+                    "This document already has a baseline.",
                     &[],
                     None,
                 );
@@ -1224,10 +1226,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(folder_btn.tooltip_text().is_none());
     assert!(folder_btn.has_css_class("baseline-header-button"));
     assert!(!folder_btn.has_css_class("suggested-action"));
-    assert_eq!(
-        filter_entry.placeholder_text().as_deref(),
-        Some("Filter orphan paths")
-    );
+    assert_eq!(filter_entry.placeholder_text().as_deref(), Some("Filter"));
     assert_eq!(filter_entry.text(), "");
     assert_eq!(
         state
@@ -1285,8 +1284,8 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         Some("Orphaned baselines (2 of 3)")
     );
 
-    // Ctrl+A inside a SearchEntry must propagate so the entry selects its text.
-    let search = gtk::SearchEntry::new();
+    // Ctrl+A inside the filter Entry must propagate so the entry selects its text.
+    let search = gtk::Entry::new();
     let res = super::handle_baselines_shortcut(
         &tab,
         search.upcast_ref(),
@@ -1361,7 +1360,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
             .clone()
             .expect("orphan filter entry");
         entry.set_text(text);
-        entry.emit_by_name::<()>("search-changed", &[]);
+        entry.emit_by_name::<()>("changed", &[]);
     };
     let heading_text = || {
         state
