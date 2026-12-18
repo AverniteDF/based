@@ -156,6 +156,7 @@ struct State {
     toasts: adw::ToastOverlay,
     page: CleanupPage,
     orphan_heading: RefCell<Option<gtk::Label>>,
+    orphan_scope: RefCell<Option<gtk::Box>>,
     select_all_button: RefCell<Option<gtk::Button>>,
     folder_button: RefCell<Option<gtk::Button>>,
     orphan_filter_entry: RefCell<Option<gtk::Entry>>,
@@ -201,6 +202,7 @@ impl BaselinesTab {
             toasts: toasts.clone(),
             page,
             orphan_heading: RefCell::new(None),
+            orphan_scope: RefCell::new(None),
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
@@ -239,6 +241,15 @@ impl BaselinesTab {
     /// Uncheck every currently visible orphan baseline.
     pub fn deselect_all_visible_orphans(&self) {
         self._state.set_visible_orphans_selected(false);
+    }
+
+    /// Whether a focused widget belongs to the orphan cleanup region.
+    pub(super) fn contains_orphan_scope_focus(&self, focus: &gtk::Widget) -> bool {
+        self._state
+            .orphan_scope
+            .borrow()
+            .as_ref()
+            .is_some_and(|scope| focus == scope || focus.is_ancestor(scope))
     }
 }
 
@@ -335,6 +346,7 @@ impl State {
                         placeholder_shown = true;
                         state.page.clear();
                         state.orphan_heading.borrow_mut().take();
+                        state.orphan_scope.borrow_mut().take();
                         state.select_all_button.borrow_mut().take();
                         state.folder_button.borrow_mut().take();
                         state.orphan_filter_entry.borrow_mut().take();
@@ -357,6 +369,7 @@ impl State {
     fn render(self: &Rc<Self>, result: Result<Scan, String>) {
         self.page.clear();
         self.orphan_heading.borrow_mut().take();
+        self.orphan_scope.borrow_mut().take();
         self.select_all_button.borrow_mut().take();
         self.folder_button.borrow_mut().take();
         self.orphan_filter_entry.borrow_mut().take();
@@ -408,6 +421,7 @@ impl State {
         }
 
         if !orphans.is_empty() {
+            let orphan_scope = gtk::Box::new(gtk::Orientation::Vertical, 10);
             let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             header.set_margin_top(8);
             let heading = section_label(&format!("Orphaned baselines ({})", orphans.len()));
@@ -427,7 +441,7 @@ impl State {
             header.append(&heading);
             header.append(&note);
             *self.orphan_heading.borrow_mut() = Some(heading);
-            list.append(&header);
+            orphan_scope.append(&header);
 
             let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let select_all = gtk::Button::with_label("Select All");
@@ -459,7 +473,7 @@ impl State {
             *self.select_all_button.borrow_mut() = Some(select_all);
             *self.orphan_filter_entry.borrow_mut() = Some(filter_entry);
             *self.folder_button.borrow_mut() = Some(folder);
-            list.append(&controls);
+            orphan_scope.append(&controls);
 
             for candidate in &orphans {
                 let check = self.page.new_check(candidate.entry.baseline_path.clone());
@@ -488,13 +502,15 @@ impl State {
                     row: row.clone(),
                     check,
                 });
-                list.append(&row);
+                orphan_scope.append(&row);
             }
 
             let placeholder = empty_label("No orphaned baselines match the current filters.");
             placeholder.set_visible(false);
             *self.orphan_placeholder.borrow_mut() = Some(placeholder.clone());
-            list.append(&placeholder);
+            orphan_scope.append(&placeholder);
+            list.append(&orphan_scope);
+            *self.orphan_scope.borrow_mut() = Some(orphan_scope);
         }
 
         if !existing.is_empty() {
@@ -1005,6 +1021,7 @@ pub(crate) fn link_buttons_smoke(store: &BaselineStore, dir: &std::path::Path) {
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
+            orphan_scope: RefCell::new(None),
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
@@ -1066,6 +1083,7 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
+            orphan_scope: RefCell::new(None),
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
@@ -1476,10 +1494,9 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     }
 
     // Ctrl+A inside the filter Entry must propagate so the entry selects its text.
-    let search = gtk::Entry::new();
     let res = super::handle_baselines_shortcut(
         &tab,
-        search.upcast_ref(),
+        filter_entry.upcast_ref(),
         gdk::Key::a,
         gdk::ModifierType::CONTROL_MASK,
     );
@@ -1505,6 +1522,16 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     // Clicking again deselects them; Ctrl+A selects them back.
     select_all_btn.emit_clicked();
     assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+    assert!(state.page.selected().is_empty());
+
+    // Outside the orphan cleanup region, Ctrl+A must not select orphans.
+    let res = super::handle_baselines_shortcut(
+        &tab,
+        state.page.delete_button.upcast_ref(),
+        gdk::Key::a,
+        gdk::ModifierType::CONTROL_MASK,
+    );
+    assert_eq!(res, glib::Propagation::Proceed);
     assert!(state.page.selected().is_empty());
 
     let res = super::handle_baselines_shortcut(
@@ -1534,9 +1561,10 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
     assert_eq!(state.page.selected().len(), 2);
     assert_eq!(select_all_btn.label().as_deref(), Some("Deselect All"));
+    let row_check = state.orphan_rows.borrow()[0].check.clone();
     let res = super::handle_baselines_shortcut(
         &tab,
-        folder_btn.upcast_ref(),
+        row_check.upcast_ref(),
         gdk::Key::A,
         gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
     );

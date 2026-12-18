@@ -63,9 +63,6 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     family.set_text(current.font_family());
     family.set_hexpand(true);
     family.set_valign(gtk::Align::Center);
-    family.set_tooltip_text(Some(
-        "Comma-separated family names, for example Fira Code, monospace",
-    ));
     let browse = gtk::Button::with_label("...");
     browse.set_valign(gtk::Align::Center);
     {

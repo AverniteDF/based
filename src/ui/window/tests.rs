@@ -11212,6 +11212,7 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
             .unwrap()
     };
     assert_eq!(family.valign(), gtk::Align::Center);
+    assert!(family.tooltip_text().is_none());
     assert_eq!(other_family.valign(), gtk::Align::Center);
     let apply = header_button("Apply");
     let browse = header_button("...");

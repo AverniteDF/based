@@ -1288,10 +1288,13 @@ stays on the chosen folder while orphans remain there, or moves up to the
 nearest ancestor folder that still has orphans (or back to all folders); the
 path text stays until cleared or no orphans remain.
 
-While the **Baselines** tab is active and focus is not in a text input (such as
-the orphan or copy-section filter fields), **Ctrl+A** selects every currently visible
+While focus is within the orphan cleanup region — **Select All**, **Folder**,
+or an orphan row or checkbox — **Ctrl+A** selects every currently visible
 orphaned baseline (never the current document's baseline) and **Ctrl+Shift+A**
-deselects them.
+deselects them. In the **Filter orphan paths** field and other text inputs,
+these keys keep their normal text-selection behavior; from the tab header,
+footer actions, **Current document** controls and copy section they are not
+intercepted.
 
 ### Re-linking baselines
 

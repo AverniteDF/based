@@ -20,8 +20,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   and a **Filter orphan paths** text field attached on the right that narrows
   the list live by case-insensitive path substring. Selecting a folder
   relabels **Folder** with its virtual path, using middle ellipsis up to 40
-  characters and showing the full path as a tooltip only while ellipsized. Accepting the **Filter by
-  Folder** dialog moves keyboard focus to the filter field.
+  characters and showing the full path as a tooltip only while ellipsized.
+  Accepting the **Filter by Folder** dialog moves keyboard focus to the filter
+  field. **Ctrl+A** / **Ctrl+Shift+A** operate only while focus is within the
+  orphan cleanup region.
   When the filters match no orphans, a placeholder says **No orphaned baselines
   match the current filters.** and **Select All** is disabled.
   **Folder**
@@ -41,6 +43,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   compactly in the **Fonts** section header and hides it while the font fields
   already match the current settings, keeping the **Editor** section directly
   beneath **Fonts**.
+- The **Font family** text field no longer has a tooltip.
 
 ## [1.2.0] - 2026-12-17
 

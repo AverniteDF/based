@@ -219,6 +219,9 @@ pub(crate) fn handle_baselines_shortcut(
             | ModifierType::ALT_MASK
             | ModifierType::SUPER_MASK);
     if matches!(key, Key::a | Key::A) {
+        if !baselines.contains_orphan_scope_focus(focus) {
+            return Propagation::Proceed;
+        }
         if mods == ModifierType::CONTROL_MASK {
             baselines.select_all_visible_orphans();
             return Propagation::Stop;
