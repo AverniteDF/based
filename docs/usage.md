@@ -1245,9 +1245,12 @@ baseline; live files are never touched. While Diff Mode is active on the
 current document, its checkbox is disabled with the tooltip `Leave Diff Mode to
 delete this baseline`.
 
-When orphaned baselines exist, a row beneath the **Orphaned baselines** heading
-contains **Select All** (which toggles to **Deselect All** once every visible
-orphan is checked), **Folder**, and a **Filter** text field. **Folder** opens
+When orphaned baselines exist, the **Orphaned baselines** heading line shows
+the caption **Renaming or moving files outside of Based may create orphans**
+right-aligned,
+and a row beneath it contains **Select All** (which toggles to **Deselect All**
+once every visible orphan is checked), **Folder**, and a **Filter** text field.
+**Folder** opens
 the **Filter by Folder** dialog, which browses the virtual folder hierarchy
 derived from the orphans' former file paths (even if those folders no longer
 exist on disk), merging single-child chains and showing recursive orphan

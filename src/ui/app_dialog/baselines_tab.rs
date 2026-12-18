@@ -354,11 +354,19 @@ impl State {
             let heading = section_label(&format!("Orphaned baselines ({})", orphans.len()));
             heading.set_margin_top(0);
             heading.set_valign(gtk::Align::Center);
-            let info = gtk::Label::new(Some("ℹ️"));
-            info.set_valign(gtk::Align::Center);
-            info.set_tooltip_text(Some("Moving files outside of Based may create orphans"));
+            let note = gtk::Label::new(Some(
+                "Renaming or moving files outside of Based may create orphans",
+            ));
+            note.add_css_class("dim-label");
+            note.add_css_class("caption");
+            note.set_hexpand(true);
+            note.set_halign(gtk::Align::End);
+            note.set_xalign(1.0);
+            note.set_valign(gtk::Align::Center);
+            note.set_wrap(true);
+            note.set_justify(gtk::Justification::Right);
             header.append(&heading);
-            header.append(&info);
+            header.append(&note);
             *self.orphan_heading.borrow_mut() = Some(heading);
             list.append(&header);
 
