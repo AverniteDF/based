@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-17
+
 ### Added
 
 - The Folder Sidebar context menu can now create baselines in bulk via
@@ -216,6 +218,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Built-in User Guide (`F1`), an application icon and desktop entry
   installed by `install.sh`, and a full test suite run in CI.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/AverniteDF/based/releases/tag/v1.2.0
 [1.1.0]: https://github.com/AverniteDF/based/releases/tag/v1.1.0
 [1.0.0]: https://github.com/AverniteDF/based/releases/tag/v1.0.0
