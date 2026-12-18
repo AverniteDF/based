@@ -88,9 +88,10 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
     size_row.set_focusable(false);
     group.add(&size_row);
 
-    let apply = gtk::Button::with_label("Apply Font");
+    let apply = gtk::Button::with_label("Apply");
     apply.add_css_class("suggested-action");
-    apply.set_halign(gtk::Align::End);
+    apply.add_css_class("baseline-header-button");
+    apply.set_valign(gtk::Align::Center);
     let fields = FontControls {
         group: group.clone(),
         family: family.clone(),
@@ -164,6 +165,45 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
         let apply_font = apply_font.clone();
         family.connect_activate(move |_| apply_font());
     }
-    group.add(&apply);
+    let sync_apply_visible: Rc<dyn Fn() -> bool> = {
+        let weak_apply = apply.downgrade();
+        let weak_family = family.downgrade();
+        let weak_size = size.downgrade();
+        Rc::new(move || {
+            let (Some(apply), Some(family), Some(size)) = (
+                weak_apply.upgrade(),
+                weak_family.upgrade(),
+                weak_size.upgrade(),
+            ) else {
+                return false;
+            };
+            let current = theme::appearance();
+            let dirty = family.text() != current.font_family()
+                || size.text() != current.font_size_pt().to_string();
+            if !dirty && apply.has_focus() {
+                family.grab_focus();
+            }
+            apply.set_visible(dirty);
+            true
+        })
+    };
+    {
+        let sync = sync_apply_visible.clone();
+        family.connect_changed(move |_| {
+            sync();
+        });
+    }
+    {
+        let sync = sync_apply_visible.clone();
+        size.connect_changed(move |_| {
+            sync();
+        });
+    }
+    {
+        let sync = sync_apply_visible.clone();
+        theme::on_appearance(move || sync());
+    }
+    sync_apply_visible();
+    group.set_header_suffix(Some(&apply));
     fields
 }

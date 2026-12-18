@@ -13024,8 +13024,8 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
     assert_eq!(send(Key::Up, ModifierType::CONTROL_MASK), Propagation::Stop);
     assert_eq!(current_focus(), initial_tab);
 
-    // Down enters the Appearance tab at Font family, shows the focus ring,
-    // and Up returns to the tab header.
+    // Down enters the Appearance tab at Font family (Apply is hidden
+    // while unchanged), shows the focus ring, and Up returns to the tab header.
     window.window.set_focus_visible(false);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert!(window.window.property::<bool>("focus-visible"));
@@ -13039,7 +13039,7 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
     assert_eq!(current_focus(), initial_tab);
 
     // Walk down Appearance: Font family -> Font size (+ / - step value,
-    // Up/Down navigate rows) -> Apply Font -> Highlight current line -> Themes -> Close.
+    // Up/Down navigate rows) -> Highlight current line -> Themes -> Close.
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     let font_size = current_focus()
@@ -13057,14 +13057,6 @@ fn manage_app_keyboard_navigation_scenario(app: &adw::Application, store: &Basel
     assert_eq!(font_size.value_as_int(), initial_size + 1);
     assert_eq!(send(Key::minus, ModifierType::empty()), Propagation::Stop);
     assert_eq!(font_size.value_as_int(), initial_size);
-    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
-    assert_eq!(
-        current_focus()
-            .downcast_ref::<gtk::Button>()
-            .and_then(|b| b.label())
-            .as_deref(),
-        Some("Apply Font")
-    );
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(
         current_focus()

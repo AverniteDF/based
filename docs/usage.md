@@ -1011,7 +1011,7 @@ fields restrict input to digits and step by ±1 on **+**/**-**), **Left** and
 **Right** cycle between side-by-side controls on the same row,
 **Tab**/**Shift+Tab** step through every control in order, and
 **Ctrl+Up**/**Ctrl+Down** scroll the active page vertically.
-Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply Font** is
+Theme and **Highlight current line** changes apply immediately. Font fields are drafts until **Apply** (shown in the **Fonts** header whenever the fields differ from the current font) is
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits. Applied settings affect
 all existing and future editor/diff views and their line numbers, leaving the

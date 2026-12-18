@@ -16,6 +16,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   baseline paths (showing the active folder path as a tooltip), and **Delete
   Selected** counts and deletes only checked rows that are currently listed.
 
+### Changed
+
+- **Manage App… → Appearance** now places **Apply** (formerly **Apply Font**)
+  compactly in the **Fonts** section header and hides it while the font fields
+  already match the current settings, keeping the **Editor** section directly
+  beneath **Fonts**.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added
