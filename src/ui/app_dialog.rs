@@ -4,6 +4,7 @@ mod appearance_tab;
 pub(crate) mod baselines_tab;
 mod behavior_tab;
 mod cleanup_dialog;
+mod folder_filter_dialog;
 mod font_controls;
 
 use adw::prelude::*;
@@ -93,7 +94,7 @@ pub fn present(
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&stack));
-    install_keyboard_navigation(&toolbar, &switcher, &stack);
+    install_keyboard_navigation(&toolbar, &switcher, &stack, &baselines);
     toasts.set_child(Some(&toolbar));
     dialog.set_child(Some(&toasts));
     if let Some(button) = active_switcher_button(&switcher) {
@@ -168,12 +169,14 @@ fn install_keyboard_navigation(
     toolbar: &adw::ToolbarView,
     switcher: &gtk::StackSwitcher,
     stack: &gtk::Stack,
+    baselines: &Rc<BaselinesTab>,
 ) {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak_toolbar = toolbar.downgrade();
     let weak_switcher = switcher.downgrade();
     let weak_stack = stack.downgrade();
+    let weak_baselines = Rc::downgrade(baselines);
     keys.connect_key_pressed(move |_, key, _, state| {
         let (Some(toolbar), Some(switcher), Some(stack)) = (
             weak_toolbar.upgrade(),
@@ -185,9 +188,52 @@ fn install_keyboard_navigation(
         let Some(focus) = toolbar.root().and_then(|root| root.focus()) else {
             return gtk::glib::Propagation::Proceed;
         };
+        if stack.visible_child_name().as_deref() == Some("baselines")
+            && let Some(baselines) = weak_baselines.upgrade()
+            && handle_baselines_shortcut(&baselines, &focus, key, state)
+                == gtk::glib::Propagation::Stop
+        {
+            return gtk::glib::Propagation::Stop;
+        }
         handle_navigation_key(&switcher, &stack, &focus, key, state)
     });
     toolbar.add_controller(keys);
+}
+
+pub(crate) fn handle_baselines_shortcut(
+    baselines: &BaselinesTab,
+    focus: &gtk::Widget,
+    key: gtk::gdk::Key,
+    state: gtk::gdk::ModifierType,
+) -> gtk::glib::Propagation {
+    use gtk::gdk::{Key, ModifierType};
+    use gtk::glib::Propagation;
+
+    if focus.ancestor(gtk::Popover::static_type()).is_some() || is_text_input(focus) {
+        return Propagation::Proceed;
+    }
+    let mods = state
+        & (ModifierType::SHIFT_MASK
+            | ModifierType::CONTROL_MASK
+            | ModifierType::ALT_MASK
+            | ModifierType::SUPER_MASK);
+    if matches!(key, Key::a | Key::A) {
+        if mods == ModifierType::CONTROL_MASK {
+            baselines.select_all_visible_orphans();
+            return Propagation::Stop;
+        }
+        if mods == (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK) {
+            baselines.deselect_all_visible_orphans();
+            return Propagation::Stop;
+        }
+    }
+    Propagation::Proceed
+}
+
+fn is_text_input(widget: &gtk::Widget) -> bool {
+    widget.is::<gtk::Editable>()
+        || widget.is::<gtk::TextView>()
+        || widget.ancestor(gtk::Editable::static_type()).is_some()
 }
 
 pub(crate) fn handle_navigation_key(

@@ -87,26 +87,31 @@ impl CleanupPage {
         let check = gtk::CheckButton::new();
         let checks = Rc::downgrade(&self.checks);
         let button = self.delete_button.clone();
+        let list = self.list.downgrade();
         check.connect_toggled(move |_| {
-            if let Some(checks) = checks.upgrade() {
-                update_delete_button(&button, &checks);
+            if let (Some(checks), Some(list)) = (checks.upgrade(), list.upgrade()) {
+                update_delete_button(&button, &checks, list.upcast_ref());
             }
         });
         self.checks.borrow_mut().push((path, check.clone()));
         check
     }
 
+    /// Checked paths whose rows are currently visible in the list.
     pub fn selected(&self) -> Vec<PathBuf> {
+        let list: &gtk::Widget = self.list.upcast_ref();
         self.checks
             .borrow()
             .iter()
-            .filter(|(_, check)| check.is_active())
+            .filter(|(_, check)| {
+                check.is_active() && is_effectively_visible(check.upcast_ref(), list)
+            })
             .map(|(path, _)| path.clone())
             .collect()
     }
 
     pub fn refresh_delete_button(&self) {
-        update_delete_button(&self.delete_button, &self.checks);
+        update_delete_button(&self.delete_button, &self.checks, self.list.upcast_ref());
     }
 
     /// Confirm removal of selected paths; do nothing for an empty selection.
@@ -193,11 +198,25 @@ pub(super) fn connect_close_button(button: &gtk::Button, dialog: &adw::Dialog) {
     });
 }
 
-fn update_delete_button(button: &gtk::Button, checks: &Checks) {
+fn is_effectively_visible(widget: &gtk::Widget, stop_at: &gtk::Widget) -> bool {
+    let mut current = Some(widget.clone());
+    while let Some(w) = current {
+        if &w == stop_at {
+            return true;
+        }
+        if !w.is_visible() {
+            return false;
+        }
+        current = w.parent();
+    }
+    true
+}
+
+fn update_delete_button(button: &gtk::Button, checks: &Checks, list: &gtk::Widget) {
     let count = checks
         .borrow()
         .iter()
-        .filter(|(_, check)| check.is_active())
+        .filter(|(_, check)| check.is_active() && is_effectively_visible(check.upcast_ref(), list))
         .count();
     button.set_sensitive(count > 0);
     if count == 0 {

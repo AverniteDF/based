@@ -21,6 +21,7 @@ pub mod indent;
 pub mod inline;
 pub mod insert;
 pub mod markdown;
+pub mod orphan_folders;
 pub mod pending;
 pub mod process;
 pub mod process_stream;

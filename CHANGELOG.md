@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **Manage App… → Baselines** now includes right-aligned **Select All** /
+  **Deselect All** and **Filter** buttons on the **Orphaned baselines** header
+  line (plus **Ctrl+A** / **Ctrl+Shift+A**). **Filter** opens a **Filter by
+  Folder** dialog over the compacted virtual folder hierarchy of orphaned
+  baseline paths (showing the active folder path as a tooltip), and **Delete
+  Selected** counts and deletes only checked rows that are currently listed.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

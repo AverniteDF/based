@@ -749,3 +749,8 @@ button.baseline-create-button {
     border-radius: 6px;
     font-weight: 700;
 }
+
+button.baseline-header-button {
+    min-height: 20px;
+    padding: 0 8px;
+}

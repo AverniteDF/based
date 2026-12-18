@@ -1238,11 +1238,30 @@ delete rescans) and lists:
   an unshared `/mnt/chromeos/...` folder). A missing folder below a mounted
   volume is treated as an orphan instead.
 
-Only checked baselines (the current document's baseline, if present, and any
-checked orphans) can be deleted, and deletion always requires confirmation.
-Deleting a baseline discards only the baseline; live files are never touched.
-While Diff Mode is active on the current document, its checkbox is disabled
-with the tooltip `Leave Diff Mode to delete this baseline`.
+Only checked baselines that are currently listed (the current document's
+baseline, if present, and any visible checked orphans) can be deleted, and
+deletion always requires confirmation. Deleting a baseline discards only the
+baseline; live files are never touched. While Diff Mode is active on the
+current document, its checkbox is disabled with the tooltip `Leave Diff Mode to
+delete this baseline`.
+
+When orphaned baselines exist, the **Orphaned baselines** header line includes
+right-aligned **Select All** (which toggles to **Deselect All** once every
+visible orphan is checked) and **Filter** buttons. **Filter** opens the
+**Filter by Folder** dialog, which browses the virtual folder hierarchy derived
+from the orphans' former file paths (even if those folders no longer exist on
+disk), merging single-child chains and showing recursive orphan counts.
+Choosing a folder limits the orphan list to baselines under it, highlights
+**Filter** with the active folder path as its tooltip, and updates the heading
+(for example, **Orphaned baselines (301 of 412)**); **Show All** or selecting
+**All Folders** clears the filter. After deleting orphans, the filter stays on
+the chosen folder while orphans remain there, or moves up to the nearest
+ancestor folder that still has orphans (or back to all folders).
+
+While the **Baselines** tab is active and focus is not in a text input (such as
+the copy-section path filter), **Ctrl+A** selects every currently visible
+orphaned baseline (never the current document's baseline) and **Ctrl+Shift+A**
+deselects them.
 
 ### Re-linking baselines
 

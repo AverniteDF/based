@@ -61,6 +61,8 @@ src/
                         BOM, line-ending matching
     markdown.rs         GTK-free Markdown parser (CommonMark + GFM tables,
                         strikethrough, task lists) for Markdown Preview
+    orphan_folders.rs   compacted virtual folder tree derived from orphaned
+                        baseline paths, recursive counts and filter reconciliation
     pending.rs          PendingAction: actions that wait for a save;
                         ExternalCheck: what follows an external-change check
     process.rs          shared bubblewrap sandbox command builder and process-group helpers
@@ -132,7 +134,8 @@ src/
     app_dialog.rs       Manage App: one dialog with a tab per page
     app_dialog/
       cleanup_dialog.rs shared scaffolding of those tabs (page, rows, confirm flow)
-      baselines_tab.rs  Baselines tab: orphan review, deletion and linking
+      baselines_tab.rs  Baselines tab: orphan review, folder filtering, deletion and linking
+      folder_filter_dialog.rs Filter by Folder modal dialog over the virtual orphan folder tree
       appearance_tab.rs theme picker and content font controls
       behavior_tab.rs   session restoration and scratchpad autosave controls
       font_controls.rs  staged font editing, global apply and persistence

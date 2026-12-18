@@ -26,7 +26,9 @@ use super::cleanup_dialog::{
     CleanupPage, Lead, PATH_BUTTON_NAME, RowTitle, build_row, connect_weak, empty_label,
     note_label, section_label, show_error,
 };
+use super::folder_filter_dialog;
 use crate::core::baseline_store::{BaselineEntry, BaselineStore, LinkMode, LivePathState};
+use crate::core::orphan_folders::{self, FolderTree};
 use crate::core::relink::{self, Candidate};
 use crate::core::scratchpads::Scratchpad;
 use crate::ui::toast::{self, ToastKind};
@@ -82,12 +84,24 @@ struct Scan {
     unavailable: Vec<BaselineEntry>,
 }
 
+struct OrphanRow {
+    live_path: PathBuf,
+    row: gtk::Box,
+    check: gtk::CheckButton,
+}
+
 struct State {
     dialog: glib::WeakRef<adw::Dialog>,
     store: BaselineStore,
     current: Option<CurrentDocument>,
     toasts: adw::ToastOverlay,
     page: CleanupPage,
+    orphan_heading: RefCell<Option<gtk::Label>>,
+    select_all_button: RefCell<Option<gtk::Button>>,
+    filter_button: RefCell<Option<gtk::Button>>,
+    orphan_rows: RefCell<Vec<OrphanRow>>,
+    folder_tree: RefCell<Rc<FolderTree>>,
+    folder_filter: RefCell<Option<PathBuf>>,
     /// Lower-cased live path and row, for the copy-section filter.
     copy_rows: RefCell<Vec<(String, gtk::Widget)>>,
     filter: RefCell<String>,
@@ -127,6 +141,12 @@ impl BaselinesTab {
             current,
             toasts: toasts.clone(),
             page,
+            orphan_heading: RefCell::new(None),
+            select_all_button: RefCell::new(None),
+            filter_button: RefCell::new(None),
+            orphan_rows: RefCell::new(Vec::new()),
+            folder_tree: RefCell::new(Rc::new(FolderTree::default())),
+            folder_filter: RefCell::new(None),
             copy_rows: RefCell::new(Vec::new()),
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
@@ -147,6 +167,24 @@ impl BaselinesTab {
             self._state.rebuild();
         }
     }
+
+    /// Check every currently visible orphan baseline (never the current
+    /// document's baseline).
+    pub fn select_all_visible_orphans(&self) {
+        self._state.set_visible_orphans_selected(true);
+    }
+
+    /// Uncheck every currently visible orphan baseline.
+    pub fn deselect_all_visible_orphans(&self) {
+        self._state.set_visible_orphans_selected(false);
+    }
+}
+
+fn header_button(label: &str) -> gtk::Button {
+    let button = gtk::Button::with_label(label);
+    button.add_css_class("baseline-header-button");
+    button.set_valign(gtk::Align::Center);
+    button
 }
 
 /// Whether the target document can receive a baseline.
@@ -241,6 +279,10 @@ impl State {
                     if !placeholder_shown && started.elapsed() >= SCAN_PLACEHOLDER_DELAY {
                         placeholder_shown = true;
                         state.page.clear();
+                        state.orphan_heading.borrow_mut().take();
+                        state.select_all_button.borrow_mut().take();
+                        state.filter_button.borrow_mut().take();
+                        state.orphan_rows.borrow_mut().clear();
                         state.copy_rows.borrow_mut().clear();
                         state.page.list.append(&scanning_placeholder());
                         state.page.refresh_delete_button();
@@ -257,6 +299,10 @@ impl State {
 
     fn render(self: &Rc<Self>, result: Result<Scan, String>) {
         self.page.clear();
+        self.orphan_heading.borrow_mut().take();
+        self.select_all_button.borrow_mut().take();
+        self.filter_button.borrow_mut().take();
+        self.orphan_rows.borrow_mut().clear();
         self.copy_rows.borrow_mut().clear();
         let list = &self.page.list;
 
@@ -268,13 +314,25 @@ impl State {
         } = match result {
             Ok(scan) => scan,
             Err(message) => {
+                *self.folder_tree.borrow_mut() = Rc::new(FolderTree::default());
+                self.apply_folder_filter();
                 let label = note_label(&message);
                 label.remove_css_class("dim-label");
                 list.append(&label);
-                self.page.refresh_delete_button();
                 return;
             }
         };
+
+        let tree = Rc::new(FolderTree::build(
+            orphans.iter().map(|c| c.entry.live_path.as_path()),
+        ));
+        let reconciled = self
+            .folder_filter
+            .borrow()
+            .as_deref()
+            .and_then(|folder| tree.reconcile(folder));
+        *self.folder_filter.borrow_mut() = reconciled;
+        *self.folder_tree.borrow_mut() = tree;
 
         list.append(&section_label("Current document"));
         list.append(&self.current_document_card(link));
@@ -288,23 +346,52 @@ impl State {
         }
 
         if !orphans.is_empty() {
-            list.append(&section_label(&format!(
-                "Orphaned baselines ({})",
-                orphans.len()
-            )));
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            header.set_margin_top(8);
+            let heading = section_label(&format!("Orphaned baselines ({})", orphans.len()));
+            heading.set_margin_top(0);
+            heading.set_hexpand(true);
+            heading.set_valign(gtk::Align::Center);
+            let select_all = header_button("Select All");
+            connect_weak(&select_all, self, |state| {
+                state.toggle_select_all_visible_orphans();
+            });
+            let filter = header_button("Filter");
+            connect_weak(&filter, self, |state| state.open_folder_filter());
+            header.append(&heading);
+            header.append(&select_all);
+            header.append(&filter);
+            *self.orphan_heading.borrow_mut() = Some(heading);
+            *self.select_all_button.borrow_mut() = Some(select_all);
+            *self.filter_button.borrow_mut() = Some(filter);
+            list.append(&header);
+
             for candidate in &orphans {
                 let check = self.page.new_check(candidate.entry.baseline_path.clone());
+                {
+                    let weak = Rc::downgrade(self);
+                    check.connect_toggled(move |_| {
+                        if let Some(state) = weak.upgrade() {
+                            state.refresh_select_all_button();
+                        }
+                    });
+                }
 
                 let action = (link == LinkState::Ready)
                     .then(|| self.link_button(&candidate.entry, LinkMode::Move));
                 let row = build_row(
-                    Lead::Check(check),
+                    Lead::Check(check.clone()),
                     RowTitle::Path(&candidate.entry.live_path.display().to_string()),
                     &format!("Last modified {}", format_time(candidate.entry.modified)),
                     &badges(candidate),
                     action.as_ref(),
                 );
                 self.attach_copy_menu(&row, &candidate.entry.live_path);
+                self.orphan_rows.borrow_mut().push(OrphanRow {
+                    live_path: candidate.entry.live_path.clone(),
+                    row: row.clone(),
+                    check,
+                });
                 list.append(&row);
             }
         }
@@ -337,7 +424,7 @@ impl State {
             }
         }
 
-        self.page.refresh_delete_button();
+        self.apply_folder_filter();
     }
 
     /// The card showing the open document and, when it has a baseline, a
@@ -504,6 +591,110 @@ impl State {
         for (path, row) in self.copy_rows.borrow().iter() {
             row.set_visible(needle.is_empty() || path.contains(&needle));
         }
+    }
+
+    fn open_folder_filter(self: &Rc<Self>) {
+        if self.scanning.get() {
+            return;
+        }
+        let tree = self.folder_tree.borrow().clone();
+        if tree.is_empty() {
+            return;
+        }
+        let Some(dialog) = self.dialog.upgrade() else {
+            return;
+        };
+        let current = self.folder_filter.borrow().clone();
+        let weak = Rc::downgrade(self);
+        folder_filter_dialog::present(&dialog, tree, current, move |chosen| {
+            if let Some(state) = weak.upgrade() {
+                state.set_folder_filter(chosen);
+            }
+        });
+    }
+
+    fn set_folder_filter(&self, folder: Option<PathBuf>) {
+        *self.folder_filter.borrow_mut() = folder;
+        self.apply_folder_filter();
+    }
+
+    fn apply_folder_filter(&self) {
+        let filter = self.folder_filter.borrow().clone();
+        let rows = self.orphan_rows.borrow();
+        let total = rows.len();
+        let mut visible = 0;
+        for orphan in rows.iter() {
+            let matches = filter
+                .as_deref()
+                .is_none_or(|folder| orphan_folders::contains(folder, &orphan.live_path));
+            orphan.row.set_visible(matches);
+            if matches {
+                visible += 1;
+            }
+        }
+        drop(rows);
+        if let Some(heading) = self.orphan_heading.borrow().as_ref() {
+            if filter.is_some() {
+                heading.set_text(&format!("Orphaned baselines ({visible} of {total})"));
+            } else {
+                heading.set_text(&format!("Orphaned baselines ({total})"));
+            }
+        }
+        if let Some(button) = self.filter_button.borrow().as_ref() {
+            match filter.as_deref() {
+                Some(folder) => {
+                    button.add_css_class("suggested-action");
+                    button.set_tooltip_text(Some(&folder.display().to_string()));
+                }
+                None => {
+                    button.remove_css_class("suggested-action");
+                    button.set_tooltip_text(None);
+                }
+            }
+        }
+        self.refresh_select_all_button();
+        self.page.refresh_delete_button();
+    }
+
+    fn all_visible_orphans_selected(&self) -> bool {
+        let rows = self.orphan_rows.borrow();
+        let mut visible = 0;
+        for orphan in rows.iter() {
+            if orphan.row.is_visible() {
+                visible += 1;
+                if !orphan.check.is_active() {
+                    return false;
+                }
+            }
+        }
+        visible > 0
+    }
+
+    fn refresh_select_all_button(&self) {
+        if let Some(button) = self.select_all_button.borrow().as_ref() {
+            button.set_label(if self.all_visible_orphans_selected() {
+                "Deselect All"
+            } else {
+                "Select All"
+            });
+        }
+    }
+
+    fn toggle_select_all_visible_orphans(&self) {
+        let select = !self.all_visible_orphans_selected();
+        self.set_visible_orphans_selected(select);
+    }
+
+    fn set_visible_orphans_selected(&self, selected: bool) {
+        if self.scanning.get() {
+            return;
+        }
+        for orphan in self.orphan_rows.borrow().iter() {
+            if orphan.row.is_visible() && orphan.check.is_active() != selected {
+                orphan.check.set_active(selected);
+            }
+        }
+        self.refresh_select_all_button();
     }
 
     fn create_baseline_button(self: &Rc<Self>, dirty: bool) -> gtk::Button {
@@ -684,6 +875,12 @@ pub(crate) fn link_buttons_smoke(store: &BaselineStore, dir: &std::path::Path) {
             })),
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(""),
+            orphan_heading: RefCell::new(None),
+            select_all_button: RefCell::new(None),
+            filter_button: RefCell::new(None),
+            orphan_rows: RefCell::new(Vec::new()),
+            folder_tree: RefCell::new(Rc::new(FolderTree::default())),
+            folder_filter: RefCell::new(None),
             copy_rows: RefCell::new(Vec::new()),
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
@@ -736,6 +933,12 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
             current,
             toasts: adw::ToastOverlay::new(),
             page: CleanupPage::new(""),
+            orphan_heading: RefCell::new(None),
+            select_all_button: RefCell::new(None),
+            filter_button: RefCell::new(None),
+            orphan_rows: RefCell::new(Vec::new()),
+            folder_tree: RefCell::new(Rc::new(FolderTree::default())),
+            folder_filter: RefCell::new(None),
             copy_rows: RefCell::new(Vec::new()),
             filter: RefCell::new(String::new()),
             copy_expanded: Cell::new(false),
@@ -915,6 +1118,230 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
         swatch_holder.measure(gtk::Orientation::Horizontal, -1).1,
         check_holder_width
     );
+}
+
+/// Verify the virtual folder filter dialog, visibility-scoped Delete Selected,
+/// filter reconciliation after deletion, and Ctrl+A / Ctrl+Shift+A selection.
+#[cfg(test)]
+pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &std::path::Path) {
+    use gtk::gdk;
+
+    let doc = dir.join("folder-filter-current.md");
+    std::fs::write(&doc, "live\n").unwrap();
+    let doc = doc.canonicalize().unwrap();
+    store.write_for_canonical(&doc, "base\n").unwrap();
+
+    let orphan_a1 = PathBuf::from("/virtual-site/posts/a1.md");
+    let orphan_a2 = PathBuf::from("/virtual-site/posts/a2.md");
+    let orphan_b1 = PathBuf::from("/virtual-site/drafts/b1.md");
+    let make_candidate = |live: &PathBuf| {
+        Candidate::unranked(BaselineEntry {
+            live_path: live.clone(),
+            baseline_path: store.baseline_path_for_canonical(live),
+            modified: None,
+            state: LivePathState::Orphan,
+        })
+    };
+
+    let dialog = adw::Dialog::new();
+    let toasts = adw::ToastOverlay::new();
+    let tab = BaselinesTab::new(
+        &dialog,
+        &toasts,
+        store.clone(),
+        Some(CurrentDocument::File(LinkTarget {
+            path: doc.clone(),
+            text: "live\n".into(),
+            dirty: false,
+            diff_active: false,
+        })),
+    );
+    let state = &tab._state;
+    assert!(state.filter_button.borrow().is_none());
+    assert!(state.select_all_button.borrow().is_none());
+
+    let orphans = vec![
+        make_candidate(&orphan_a1),
+        make_candidate(&orphan_a2),
+        make_candidate(&orphan_b1),
+    ];
+    state.render(Ok(Scan {
+        link: LinkState::HasBaseline,
+        orphans: orphans.clone(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    let select_all_btn = state
+        .select_all_button
+        .borrow()
+        .clone()
+        .expect("select all button");
+    let filter_btn = state.filter_button.borrow().clone().expect("filter button");
+    assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+    assert!(select_all_btn.tooltip_text().is_none());
+    assert!(select_all_btn.has_css_class("baseline-header-button"));
+    assert_eq!(filter_btn.label().as_deref(), Some("Filter"));
+    assert!(filter_btn.tooltip_text().is_none());
+    assert!(filter_btn.has_css_class("baseline-header-button"));
+    assert!(!filter_btn.has_css_class("suggested-action"));
+    assert_eq!(
+        state
+            .orphan_heading
+            .borrow()
+            .as_ref()
+            .map(|l| l.text().to_string())
+            .as_deref(),
+        Some("Orphaned baselines (3)")
+    );
+
+    // Open the virtual folder dialog and pick `/virtual-site/posts`.
+    let tree = state.folder_tree.borrow().clone();
+    let applied: Rc<RefCell<Option<Option<PathBuf>>>> = Rc::new(RefCell::new(None));
+    let applied_cb = applied.clone();
+    let picker = folder_filter_dialog::present(&dialog, tree, None, move |folder| {
+        *applied_cb.borrow_mut() = Some(folder);
+    });
+    assert_eq!(
+        picker.outline_for_test(),
+        vec![
+            "All Folders (3)",
+            "  /virtual-site (3)",
+            "    drafts (1)",
+            "    posts (2)",
+        ]
+    );
+    assert_eq!(picker.selected_folder_for_test(), None);
+    picker.select_for_test(3);
+    assert_eq!(
+        picker.selected_folder_for_test(),
+        Some(PathBuf::from("/virtual-site/posts"))
+    );
+    picker.apply_for_test();
+    assert_eq!(
+        *applied.borrow(),
+        Some(Some(PathBuf::from("/virtual-site/posts")))
+    );
+
+    // Apply that folder filter to the tab: label stays `Filter`, tooltip shows path.
+    state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
+    assert_eq!(filter_btn.label().as_deref(), Some("Filter"));
+    assert!(filter_btn.has_css_class("suggested-action"));
+    assert_eq!(
+        filter_btn.tooltip_text().as_deref(),
+        Some("/virtual-site/posts")
+    );
+    assert_eq!(
+        state
+            .orphan_heading
+            .borrow()
+            .as_ref()
+            .map(|l| l.text().to_string())
+            .as_deref(),
+        Some("Orphaned baselines (2 of 3)")
+    );
+
+    // Ctrl+A inside a SearchEntry must propagate so the entry selects its text.
+    let search = gtk::SearchEntry::new();
+    let res = super::handle_baselines_shortcut(
+        &tab,
+        search.upcast_ref(),
+        gdk::Key::a,
+        gdk::ModifierType::CONTROL_MASK,
+    );
+    assert_eq!(res, glib::Propagation::Proceed);
+    assert!(state.page.selected().is_empty());
+
+    // Clicking Select All checks only the 2 visible orphans (never the current
+    // document's baseline or the hidden draft orphan) and flips to Deselect All.
+    select_all_btn.emit_clicked();
+    assert_eq!(select_all_btn.label().as_deref(), Some("Deselect All"));
+    assert_eq!(
+        state.page.selected(),
+        vec![
+            store.baseline_path_for_canonical(&orphan_a1),
+            store.baseline_path_for_canonical(&orphan_a2),
+        ]
+    );
+    assert_eq!(
+        state.page.delete_button.label().as_deref(),
+        Some("Delete Selected (2)")
+    );
+
+    // Clicking again deselects them; Ctrl+A selects them back.
+    select_all_btn.emit_clicked();
+    assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+    assert!(state.page.selected().is_empty());
+
+    let res = super::handle_baselines_shortcut(
+        &tab,
+        filter_btn.upcast_ref(),
+        gdk::Key::a,
+        gdk::ModifierType::CONTROL_MASK,
+    );
+    assert_eq!(res, glib::Propagation::Stop);
+    assert_eq!(select_all_btn.label().as_deref(), Some("Deselect All"));
+    assert_eq!(state.page.selected().len(), 2);
+
+    // Switching the filter to `drafts` hides the checked `posts` rows, so
+    // Delete Selected only counts and deletes visible checked rows (0) and
+    // Select All reflects the unchecked visible draft.
+    state.set_folder_filter(Some(PathBuf::from("/virtual-site/drafts")));
+    assert!(state.page.selected().is_empty());
+    assert!(!state.page.delete_button.is_sensitive());
+    assert_eq!(
+        state.page.delete_button.label().as_deref(),
+        Some("Delete Selected")
+    );
+    assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+
+    // Switching back to `posts` restores visibility of the 2 checked rows;
+    // Ctrl+Shift+A clears them.
+    state.set_folder_filter(Some(PathBuf::from("/virtual-site/posts")));
+    assert_eq!(state.page.selected().len(), 2);
+    assert_eq!(select_all_btn.label().as_deref(), Some("Deselect All"));
+    let res = super::handle_baselines_shortcut(
+        &tab,
+        filter_btn.upcast_ref(),
+        gdk::Key::A,
+        gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
+    );
+    assert_eq!(res, glib::Propagation::Stop);
+    assert!(state.page.selected().is_empty());
+    assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
+
+    // Deleting everything in `posts` and re-rendering reconciles the filter
+    // up to `/virtual-site` (where `drafts/b1.md` still lives).
+    state.render(Ok(Scan {
+        link: LinkState::HasBaseline,
+        orphans: vec![make_candidate(&orphan_b1)],
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    assert_eq!(
+        *state.folder_filter.borrow(),
+        Some(PathBuf::from("/virtual-site"))
+    );
+    let reconciled_filter_btn = state
+        .filter_button
+        .borrow()
+        .clone()
+        .expect("reconciled filter button");
+    assert_eq!(reconciled_filter_btn.label().as_deref(), Some("Filter"));
+    assert_eq!(
+        reconciled_filter_btn.tooltip_text().as_deref(),
+        Some("/virtual-site")
+    );
+
+    // Deleting the last orphan clears the filter and removes the header buttons.
+    state.render(Ok(Scan {
+        link: LinkState::HasBaseline,
+        orphans: Vec::new(),
+        existing: Vec::new(),
+        unavailable: Vec::new(),
+    }));
+    assert_eq!(*state.folder_filter.borrow(), None);
+    assert!(state.filter_button.borrow().is_none());
+    assert!(state.select_all_button.borrow().is_none());
 }
 
 fn find_named_child(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
