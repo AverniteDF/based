@@ -35,6 +35,7 @@ use crate::ui::toast::{self, ToastKind};
 
 const SCAN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SCAN_PLACEHOLDER_DELAY: Duration = Duration::from_millis(150);
+const FOLDER_BUTTON_MAX_PATH_CHARS: i32 = 40;
 
 fn folder_filter_button() -> gtk::Button {
     let button = gtk::Button::with_label("Folder");
@@ -45,7 +46,7 @@ fn folder_filter_button() -> gtk::Button {
         return button;
     };
     label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    label.set_max_width_chars(24);
+    label.set_max_width_chars(FOLDER_BUTTON_MAX_PATH_CHARS);
     let weak_button = button.downgrade();
     label.connect_notify_local(Some("width"), move |label, _| {
         if let Some(button) = weak_button.upgrade() {
@@ -1337,7 +1338,10 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         folder_btn_label.ellipsize(),
         gtk::pango::EllipsizeMode::Middle
     );
-    assert_eq!(folder_btn_label.max_width_chars(), 24);
+    assert_eq!(
+        folder_btn_label.max_width_chars(),
+        FOLDER_BUTTON_MAX_PATH_CHARS
+    );
     assert_eq!(
         filter_entry.placeholder_text().as_deref(),
         Some("Filter orphan paths")
