@@ -183,13 +183,6 @@ impl BaselinesTab {
     }
 }
 
-fn header_button(label: &str) -> gtk::Button {
-    let button = gtk::Button::with_label(label);
-    button.add_css_class("baseline-header-button");
-    button.set_valign(gtk::Align::Center);
-    button
-}
-
 /// Whether the target document can receive a baseline.
 fn link_state(store: &BaselineStore, target: Option<&LinkTarget>) -> LinkState {
     match target {
@@ -364,19 +357,21 @@ impl State {
             let info = gtk::Label::new(Some("ℹ️"));
             info.set_valign(gtk::Align::Center);
             info.set_tooltip_text(Some("Moving files outside of Based may create orphans"));
-            let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            spacer.set_hexpand(true);
-            let select_all = header_button("Select All");
+            header.append(&heading);
+            header.append(&info);
+            *self.orphan_heading.borrow_mut() = Some(heading);
+            list.append(&header);
+
+            let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let select_all = gtk::Button::with_label("Select All");
             connect_weak(&select_all, self, |state| {
                 state.toggle_select_all_visible_orphans();
             });
-            let folder = header_button("Folder");
+            let folder = gtk::Button::with_label("Folder");
             connect_weak(&folder, self, |state| state.open_folder_dialog());
             let filter_entry = gtk::Entry::new();
-            filter_entry.add_css_class("baseline-header-entry");
             filter_entry.set_placeholder_text(Some("Filter"));
-            filter_entry.set_width_chars(10);
-            filter_entry.set_valign(gtk::Align::Center);
+            filter_entry.set_hexpand(true);
             filter_entry.set_text(&self.orphan_filter.borrow());
             {
                 let weak = Rc::downgrade(self);
@@ -387,17 +382,13 @@ impl State {
                     }
                 });
             }
-            header.append(&heading);
-            header.append(&info);
-            header.append(&spacer);
-            header.append(&select_all);
-            header.append(&folder);
-            header.append(&filter_entry);
-            *self.orphan_heading.borrow_mut() = Some(heading);
+            controls.append(&select_all);
+            controls.append(&folder);
+            controls.append(&filter_entry);
             *self.select_all_button.borrow_mut() = Some(select_all);
             *self.orphan_filter_entry.borrow_mut() = Some(filter_entry);
             *self.folder_button.borrow_mut() = Some(folder);
-            list.append(&header);
+            list.append(&controls);
 
             for candidate in &orphans {
                 let check = self.page.new_check(candidate.entry.baseline_path.clone());
@@ -1239,13 +1230,14 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
         .expect("orphan filter entry");
     assert_eq!(select_all_btn.label().as_deref(), Some("Select All"));
     assert!(select_all_btn.tooltip_text().is_none());
-    assert!(select_all_btn.has_css_class("baseline-header-button"));
+    assert!(!select_all_btn.has_css_class("baseline-header-button"));
     assert_eq!(folder_btn.label().as_deref(), Some("Folder"));
     assert!(folder_btn.tooltip_text().is_none());
-    assert!(folder_btn.has_css_class("baseline-header-button"));
+    assert!(!folder_btn.has_css_class("baseline-header-button"));
     assert!(!folder_btn.has_css_class("suggested-action"));
     assert_eq!(filter_entry.placeholder_text().as_deref(), Some("Filter"));
     assert_eq!(filter_entry.text(), "");
+    assert!(filter_entry.compute_expand(gtk::Orientation::Horizontal));
     assert_eq!(
         state
             .orphan_heading

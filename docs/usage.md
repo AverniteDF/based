@@ -1245,27 +1245,26 @@ baseline; live files are never touched. While Diff Mode is active on the
 current document, its checkbox is disabled with the tooltip `Leave Diff Mode to
 delete this baseline`.
 
-When orphaned baselines exist, the **Orphaned baselines** header line includes
-right-aligned **Select All** (which toggles to **Deselect All** once every
-visible orphan is checked) and **Folder** buttons. **Folder** opens the
-**Filter by Folder** dialog, which browses the virtual folder hierarchy derived
-from the orphans' former file paths (even if those folders no longer exist on
-disk), merging single-child chains and showing recursive orphan counts.
-Choosing a folder limits the orphan list to baselines under it, highlights
-**Folder** with the active folder path as its tooltip, and updates the heading
-(for example, **Orphaned baselines (301 of 412)**); selecting **All Folders**
-clears the folder restriction.
+When orphaned baselines exist, a row beneath the **Orphaned baselines** heading
+contains **Select All** (which toggles to **Deselect All** once every visible
+orphan is checked), **Folder**, and a **Filter** text field. **Folder** opens
+the **Filter by Folder** dialog, which browses the virtual folder hierarchy
+derived from the orphans' former file paths (even if those folders no longer
+exist on disk), merging single-child chains and showing recursive orphan
+counts. Choosing a folder limits the orphan list to baselines under it,
+highlights **Folder** with the active folder path as its tooltip, and updates
+the heading (for example, **Orphaned baselines (301 of 412)**); selecting **All
+Folders** clears the folder restriction.
 
-On the header line, after **Folder**, a **Filter** text field filters the orphan
-list live by case-insensitive substring of the full path (including the file
-name). The folder scope and path text apply together, and the heading shows the
-visible count whenever either filter is active. When the filters match no
-orphans, a dim placeholder reads **No orphaned baselines match the current
-filters.** and **Select All** is disabled when no orphan is visible. After
-deleting orphans, the
-folder filter stays on the chosen folder while orphans remain there, or moves
-up to the nearest ancestor folder that still has orphans (or back to all
-folders); the path text stays until cleared or no orphans remain.
+The **Filter** text field filters the orphan list live by case-insensitive
+substring of the full path (including the file name). The folder scope and path
+text apply together, and the heading shows the visible count whenever either
+filter is active. When the filters match no orphans, a dim placeholder reads
+**No orphaned baselines match the current filters.** and **Select All** is
+disabled when no orphan is visible. After deleting orphans, the folder filter
+stays on the chosen folder while orphans remain there, or moves up to the
+nearest ancestor folder that still has orphans (or back to all folders); the
+path text stays until cleared or no orphans remain.
 
 While the **Baselines** tab is active and focus is not in a text input (such as
 the orphan or copy-section filter fields), **Ctrl+A** selects every currently visible

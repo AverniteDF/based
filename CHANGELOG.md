@@ -9,10 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- **Manage App… → Baselines** now includes right-aligned **Select All** /
-  **Deselect All** and **Folder** buttons on the **Orphaned baselines** header
-  line (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter** text field after
-  **Folder** that narrows the list live by case-insensitive path substring.
+- **Manage App… → Baselines** now includes a row beneath the **Orphaned
+  baselines** heading with **Select All** / **Deselect All** and **Folder**
+  buttons (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter** text field that
+  narrows the list live by case-insensitive path substring.
   When the filters match no orphans, a placeholder says **No orphaned baselines
   match the current filters.** and **Select All** is disabled.
   **Folder**
