@@ -13,6 +13,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Deselect All** and **Folder** buttons on the **Orphaned baselines** header
   line (plus **Ctrl+A** / **Ctrl+Shift+A**) and a **Filter** text field after
   **Folder** that narrows the list live by case-insensitive path substring.
+  When the filters match no orphans, a placeholder says **No orphaned baselines
+  match the current filters.** and **Select All** is disabled.
   **Folder**
   opens a **Filter by Folder** dialog over the compacted virtual folder
   hierarchy of orphaned baseline paths (showing the active folder path as a

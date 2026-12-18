@@ -100,6 +100,7 @@ struct State {
     select_all_button: RefCell<Option<gtk::Button>>,
     folder_button: RefCell<Option<gtk::Button>>,
     orphan_filter_entry: RefCell<Option<gtk::Entry>>,
+    orphan_placeholder: RefCell<Option<gtk::Label>>,
     orphan_rows: RefCell<Vec<OrphanRow>>,
     folder_tree: RefCell<Rc<FolderTree>>,
     folder_filter: RefCell<Option<PathBuf>>,
@@ -144,6 +145,7 @@ impl BaselinesTab {
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
+            orphan_placeholder: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
@@ -284,6 +286,7 @@ impl State {
                         state.select_all_button.borrow_mut().take();
                         state.folder_button.borrow_mut().take();
                         state.orphan_filter_entry.borrow_mut().take();
+                        state.orphan_placeholder.borrow_mut().take();
                         state.orphan_rows.borrow_mut().clear();
                         state.copy_rows.borrow_mut().clear();
                         state.page.list.append(&scanning_placeholder());
@@ -305,6 +308,7 @@ impl State {
         self.select_all_button.borrow_mut().take();
         self.folder_button.borrow_mut().take();
         self.orphan_filter_entry.borrow_mut().take();
+        self.orphan_placeholder.borrow_mut().take();
         self.orphan_rows.borrow_mut().clear();
         self.copy_rows.borrow_mut().clear();
         let list = &self.page.list;
@@ -359,9 +363,7 @@ impl State {
             heading.set_valign(gtk::Align::Center);
             let info = gtk::Label::new(Some("ℹ️"));
             info.set_valign(gtk::Align::Center);
-            info.set_tooltip_text(Some(
-                "Moving files outside of Based may create orphans",
-            ));
+            info.set_tooltip_text(Some("Moving files outside of Based may create orphans"));
             let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             spacer.set_hexpand(true);
             let select_all = header_button("Select All");
@@ -425,6 +427,11 @@ impl State {
                 });
                 list.append(&row);
             }
+
+            let placeholder = empty_label("No orphaned baselines match the current filters.");
+            placeholder.set_visible(false);
+            *self.orphan_placeholder.borrow_mut() = Some(placeholder.clone());
+            list.append(&placeholder);
         }
 
         if !existing.is_empty() {
@@ -672,6 +679,9 @@ impl State {
                 heading.set_text(&format!("Orphaned baselines ({total})"));
             }
         }
+        if let Some(placeholder) = self.orphan_placeholder.borrow().as_ref() {
+            placeholder.set_visible(active && visible == 0);
+        }
         if let Some(button) = self.folder_button.borrow().as_ref() {
             match folder.as_deref() {
                 Some(folder) => {
@@ -703,7 +713,13 @@ impl State {
     }
 
     fn refresh_select_all_button(&self) {
+        let has_visible = self
+            .orphan_rows
+            .borrow()
+            .iter()
+            .any(|orphan| orphan.row.is_visible());
         if let Some(button) = self.select_all_button.borrow().as_ref() {
+            button.set_sensitive(has_visible);
             button.set_label(if self.all_visible_orphans_selected() {
                 "Deselect All"
             } else {
@@ -911,6 +927,7 @@ pub(crate) fn link_buttons_smoke(store: &BaselineStore, dir: &std::path::Path) {
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
+            orphan_placeholder: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
@@ -971,6 +988,7 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
             select_all_button: RefCell::new(None),
             folder_button: RefCell::new(None),
             orphan_filter_entry: RefCell::new(None),
+            orphan_placeholder: RefCell::new(None),
             orphan_rows: RefCell::new(Vec::new()),
             folder_tree: RefCell::new(Rc::new(FolderTree::default())),
             folder_filter: RefCell::new(None),
@@ -1379,6 +1397,13 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
             .row
             .is_visible()
     };
+    let placeholder_visible = || {
+        state
+            .orphan_placeholder
+            .borrow()
+            .as_ref()
+            .is_some_and(|label| label.is_visible())
+    };
 
     // Text matches are case-insensitive substrings of the full orphan path
     // and combine with the folder filter. With `posts` active, `A1` matches
@@ -1391,6 +1416,8 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(row_visible(&orphan_a1));
     assert!(!row_visible(&orphan_a2));
     assert!(!row_visible(&orphan_b1));
+    assert!(!placeholder_visible());
+    assert!(select_all_btn.is_sensitive());
     select_all_btn.emit_clicked();
     assert_eq!(
         state.page.selected(),
@@ -1414,12 +1441,25 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert!(!row_visible(&orphan_a1));
     assert!(!row_visible(&orphan_a2));
     assert!(!row_visible(&orphan_b1));
+    assert!(placeholder_visible());
+    assert_eq!(
+        state
+            .orphan_placeholder
+            .borrow()
+            .as_ref()
+            .expect("orphan placeholder")
+            .text(),
+        "No orphaned baselines match the current filters."
+    );
+    assert!(!select_all_btn.is_sensitive());
     state.set_folder_filter(None);
     assert_eq!(
         heading_text().as_deref(),
         Some("Orphaned baselines (1 of 3)")
     );
     assert!(row_visible(&orphan_b1));
+    assert!(!placeholder_visible());
+    assert!(select_all_btn.is_sensitive());
     assert!(!folder_btn.has_css_class("suggested-action"));
     assert!(folder_btn.tooltip_text().is_none());
 
@@ -1481,6 +1521,7 @@ pub(crate) fn folder_filter_and_select_all_smoke(store: &BaselineStore, dir: &st
     assert_eq!(state.orphan_filter.borrow().as_str(), "");
     assert!(state.folder_button.borrow().is_none());
     assert!(state.orphan_filter_entry.borrow().is_none());
+    assert!(state.orphan_placeholder.borrow().is_none());
     assert!(state.select_all_button.borrow().is_none());
 }
 
