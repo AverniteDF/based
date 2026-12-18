@@ -3,10 +3,30 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use adw::prelude::*;
 
 use crate::core::appearance::{prioritize_font_family, valid_font_family};
+
+const SAMPLE_TEXT: &str = "The quick brown fox jumps over the lazy dog";
+static SAMPLE_ID: AtomicU64 = AtomicU64::new(0);
+
+fn install_sample_css(popover: &gtk::Popover, css: &str) {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(css);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    popover.connect_destroy(move |_| {
+        gtk::style_context_remove_provider_for_display(&display, &provider);
+    });
+}
 
 fn matches_family(name: &str, query: &str) -> bool {
     let name = name.to_lowercase();
@@ -77,7 +97,7 @@ pub(super) fn present(button: &gtk::Button, entry: &gtk::Entry) {
     content.set_margin_bottom(8);
     content.set_margin_start(8);
     content.set_margin_end(8);
-    content.set_size_request(320, -1);
+    content.set_size_request(420, -1);
 
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Search fonts"));
@@ -87,23 +107,43 @@ pub(super) fn present(button: &gtk::Button, entry: &gtk::Entry) {
     list.set_selection_mode(gtk::SelectionMode::Single);
     list.set_activate_on_single_click(true);
 
-    for name in &families {
-        let label = gtk::Label::new(Some(name));
-        label.set_xalign(0.0);
-        label.set_margin_top(6);
-        label.set_margin_bottom(6);
-        label.set_margin_start(12);
-        label.set_margin_end(12);
+    let sample_id = SAMPLE_ID.fetch_add(1, Ordering::Relaxed);
+    let mut sample_css = String::from("label.based-font-sample { font-size: 12pt; }\n");
+    for (index, name) in families.iter().enumerate() {
+        let sample_class = format!("based-font-sample-{sample_id}-{index}");
+        sample_css.push_str(&format!(".{sample_class} {{ font-family: \"{name}\"; }}\n"));
+
+        let name_label = gtk::Label::new(Some(name));
+        name_label.add_css_class("based-font-name");
+        name_label.set_xalign(0.0);
+        name_label.set_hexpand(true);
+        name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let sample_label = gtk::Label::new(Some(SAMPLE_TEXT));
+        sample_label.add_css_class("based-font-sample");
+        sample_label.add_css_class("dim-label");
+        sample_label.add_css_class(&sample_class);
+        sample_label.set_xalign(0.0);
+        sample_label.set_hexpand(true);
+        sample_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        labels.set_margin_top(6);
+        labels.set_margin_bottom(6);
+        labels.set_margin_start(12);
+        labels.set_margin_end(12);
+        labels.append(&name_label);
+        labels.append(&sample_label);
         let row = gtk::ListBoxRow::new();
-        row.set_child(Some(&label));
+        row.set_child(Some(&labels));
         list.append(&row);
     }
 
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_propagate_natural_height(true);
-    scroller.set_min_content_height(220);
-    scroller.set_max_content_height(320);
+    scroller.set_min_content_height(260);
+    scroller.set_max_content_height(360);
     scroller.set_child(Some(&list));
     content.append(&scroller);
 
@@ -114,6 +154,7 @@ pub(super) fn present(button: &gtk::Button, entry: &gtk::Entry) {
     no_results.set_visible(false);
     content.append(&no_results);
     popover.set_child(Some(&content));
+    install_sample_css(&popover, &sample_css);
 
     let names = Rc::new(families);
     let chosen = Rc::new(Cell::new(false));

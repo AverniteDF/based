@@ -11,9 +11,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - **Manage App… → Appearance** now has a linked **...** segment attached to the
   right of the **Font family** field, like a split control. It opens a
-  searchable popover of installed font families. Choosing a family moves it to the front of the **Font family**
-  fallback list without duplicating it or disturbing the other entries; it
-  remains a draft until **Apply** or Enter and never changes the font size.
+  searchable popover of installed font families. Each row keeps the family name
+  in the interface font and previews `The quick brown fox jumps over the lazy
+  dog` beneath it in that family at 12 pt, so symbol fonts cannot obscure their
+  names.
+  Choosing a family moves it to the front of the **Font family** fallback list
+  without duplicating it or disturbing the other entries; it remains a draft
+  until **Apply** or Enter and never changes the font size.
 - **Manage App… → Baselines** now includes a row beneath the **Orphaned
   baselines** heading with **Select All** / **Deselect All** (plus **Ctrl+A** /
   **Ctrl+Shift+A**) and a split-control-like group with **Folder** on the left

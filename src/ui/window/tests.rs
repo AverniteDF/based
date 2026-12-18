@@ -11245,21 +11245,44 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
         .into_iter()
         .find_map(|w| w.downcast::<gtk::ListBox>().ok())
         .expect("font list");
+    let row_name_label = |row: &gtk::ListBoxRow| {
+        widgets(row.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Label>().ok())
+            .find(|label| label.has_css_class("based-font-name"))
+            .expect("font family name label")
+    };
     let chosen_row = widgets(list.upcast_ref())
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::ListBoxRow>().ok())
-        .find(|row| {
-            row.child()
-                .and_then(|child| child.downcast::<gtk::Label>().ok())
-                .is_some_and(|label| label.text() != "monospace")
-        })
+        .find(|row| row_name_label(row).text() != "monospace")
         .expect("an installed font family other than monospace");
-    let chosen = chosen_row
-        .child()
-        .and_then(|child| child.downcast::<gtk::Label>().ok())
-        .unwrap()
-        .text()
-        .to_string();
+    let name_label = row_name_label(&chosen_row);
+    let chosen = name_label.text().to_string();
+    let row_labels: Vec<_> = widgets(chosen_row.upcast_ref())
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Label>().ok())
+        .collect();
+    let sample_label = row_labels
+        .iter()
+        .find(|label| label.has_css_class("based-font-sample"))
+        .expect("font sample label");
+    assert_eq!(
+        sample_label.text(),
+        "The quick brown fox jumps over the lazy dog"
+    );
+    assert!(
+        sample_label
+            .css_classes()
+            .iter()
+            .any(|class| class.starts_with("based-font-sample-"))
+    );
+    assert!(
+        !name_label
+            .css_classes()
+            .iter()
+            .any(|class| class.starts_with("based-font-sample"))
+    );
     list.emit_by_name::<()>("row-activated", &[&chosen_row]);
     pump();
     assert_eq!(family.text(), format!("{chosen}, monospace"));

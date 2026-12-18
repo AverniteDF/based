@@ -1017,7 +1017,9 @@ unapplied font edits.
 
 The **...** button attached to the right of the **Font family** field, forming
 a split-control-like group, opens a searchable popover of installed font
-families that can be stored there. The first
+families that can be stored there. Each family name stays in the interface font
+with the 12 pt preview `The quick brown fox jumps over the lazy dog` underneath
+in that family, so symbol or dingbat fonts only affect the preview line. The first
 installed family already in the field is highlighted; otherwise the first match
 is highlighted. Search matches family names case-insensitively by
 whitespace-separated substrings; **No matching fonts** appears when nothing
