@@ -11219,12 +11219,18 @@ fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
     assert!(!apply.property::<bool>("visible"));
     assert!(apply.has_css_class("baseline-header-button"));
     assert_eq!(family.next_sibling().as_ref(), Some(browse.upcast_ref()));
-    assert!(
-        family
-            .parent()
-            .is_some_and(|parent| Some(parent) == browse.parent())
+    let family_controls = family.parent().expect("font family control group");
+    assert_eq!(Some(family_controls.clone()), browse.parent());
+    assert!(family_controls.has_css_class("linked"));
+    assert_eq!(
+        family_controls
+            .clone()
+            .downcast::<gtk::Box>()
+            .unwrap()
+            .spacing(),
+        0
     );
-    assert!(family.parent() != apply.parent());
+    assert!(Some(family_controls) != apply.parent());
 
     // Choosing an installed family moves it ahead of the existing draft without
     // applying, saving, or changing the size draft.

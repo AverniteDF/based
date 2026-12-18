@@ -1015,8 +1015,9 @@ Theme and **Highlight current line** changes apply immediately. Font fields are 
 clicked or Enter is pressed in either field; closing the dialog discards
 unapplied font edits.
 
-The **...** button to the right of the **Font family** field opens a searchable
-popover of installed font families that can be stored there. The first
+The **...** button attached to the right of the **Font family** field, forming
+a split-control-like group, opens a searchable popover of installed font
+families that can be stored there. The first
 installed family already in the field is highlighted; otherwise the first match
 is highlighted. Search matches family names case-insensitively by
 whitespace-separated substrings; **No matching fonts** appears when nothing

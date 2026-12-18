@@ -9,9 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- **Manage App… → Appearance** now has a **...** button to the right of the
-  **Font family** field. It opens a searchable popover of installed font
-  families. Choosing a family moves it to the front of the **Font family**
+- **Manage App… → Appearance** now has a linked **...** segment attached to the
+  right of the **Font family** field, like a split control. It opens a
+  searchable popover of installed font families. Choosing a family moves it to the front of the **Font family**
   fallback list without duplicating it or disturbing the other entries; it
   remains a draft until **Apply** or Enter and never changes the font size.
 - **Manage App… → Baselines** now includes a row beneath the **Orphaned

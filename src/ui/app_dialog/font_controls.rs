@@ -76,7 +76,8 @@ pub(super) fn build(toasts: &adw::ToastOverlay, persist: bool) -> FontControls {
             }
         });
     }
-    let family_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let family_controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    family_controls.add_css_class("linked");
     family_controls.set_hexpand(true);
     family_controls.set_valign(gtk::Align::Center);
     family_controls.append(&family);
