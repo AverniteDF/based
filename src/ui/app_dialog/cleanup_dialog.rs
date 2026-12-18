@@ -29,7 +29,7 @@ pub enum RowTitle<'a> {
 
 type Checks = RefCell<Vec<(PathBuf, gtk::CheckButton)>>;
 
-/// Explanation, scrolling list, counting delete button and Close.
+/// Scrolling list, counting delete button and Close.
 pub struct CleanupPage {
     pub root: gtk::Box,
     pub list: gtk::Box,
@@ -39,7 +39,7 @@ pub struct CleanupPage {
 }
 
 impl CleanupPage {
-    pub fn new(explanation: &str) -> Self {
+    pub fn new() -> Self {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
         list.set_margin_start(6);
         list.set_margin_end(6);
@@ -52,7 +52,6 @@ impl CleanupPage {
         content.set_margin_top(12);
         content.set_margin_bottom(6);
         content.set_vexpand(true);
-        content.append(&note_label(explanation));
         content.append(&scroller);
         let delete_button = gtk::Button::with_label("Delete Selected");
         delete_button.add_css_class("destructive-action");

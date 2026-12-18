@@ -128,10 +128,7 @@ impl BaselinesTab {
         store: BaselineStore,
         current: Option<CurrentDocument>,
     ) -> Self {
-        let page = CleanupPage::new(
-            "Use this tool to manage baselines. Moving or renaming files outside of \
-             Based may create orphans.",
-        );
+        let page = CleanupPage::new();
         page.connect_close(dialog);
         let root = page.root.clone();
         let delete_button = page.delete_button.clone();
@@ -346,12 +343,18 @@ impl State {
         }
 
         if !orphans.is_empty() {
-            let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             header.set_margin_top(8);
             let heading = section_label(&format!("Orphaned baselines ({})", orphans.len()));
             heading.set_margin_top(0);
-            heading.set_hexpand(true);
             heading.set_valign(gtk::Align::Center);
+            let info = gtk::Label::new(Some("ℹ️"));
+            info.set_valign(gtk::Align::Center);
+            info.set_tooltip_text(Some(
+                "Moving or renaming files outside of Based may create orphans",
+            ));
+            let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            spacer.set_hexpand(true);
             let select_all = header_button("Select All");
             connect_weak(&select_all, self, |state| {
                 state.toggle_select_all_visible_orphans();
@@ -359,6 +362,8 @@ impl State {
             let filter = header_button("Filter");
             connect_weak(&filter, self, |state| state.open_folder_filter());
             header.append(&heading);
+            header.append(&info);
+            header.append(&spacer);
             header.append(&select_all);
             header.append(&filter);
             *self.orphan_heading.borrow_mut() = Some(heading);
@@ -874,7 +879,7 @@ pub(crate) fn link_buttons_smoke(store: &BaselineStore, dir: &std::path::Path) {
                 diff_active: false,
             })),
             toasts: adw::ToastOverlay::new(),
-            page: CleanupPage::new(""),
+            page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
             select_all_button: RefCell::new(None),
             filter_button: RefCell::new(None),
@@ -932,7 +937,7 @@ pub(crate) fn current_document_checkbox_smoke(store: &BaselineStore, dir: &std::
             store: store.clone(),
             current,
             toasts: adw::ToastOverlay::new(),
-            page: CleanupPage::new(""),
+            page: CleanupPage::new(),
             orphan_heading: RefCell::new(None),
             select_all_button: RefCell::new(None),
             filter_button: RefCell::new(None),
