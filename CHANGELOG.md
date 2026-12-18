@@ -24,6 +24,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The **Current document** row in **Manage App… → Baselines** now explains a
   document that already has a baseline with just `This document already has a
   baseline.` instead of also mentioning linking.
+- The **Orphaned baselines** info tooltip now says `Moving files outside of
+  Based may create orphans` instead of also mentioning renaming.
 - **Manage App… → Appearance** now places **Apply** (formerly **Apply Font**)
   compactly in the **Fonts** section header and hides it while the font fields
   already match the current settings, keeping the **Editor** section directly

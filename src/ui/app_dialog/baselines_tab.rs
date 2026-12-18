@@ -360,7 +360,7 @@ impl State {
             let info = gtk::Label::new(Some("ℹ️"));
             info.set_valign(gtk::Align::Center);
             info.set_tooltip_text(Some(
-                "Moving or renaming files outside of Based may create orphans",
+                "Moving files outside of Based may create orphans",
             ));
             let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             spacer.set_hexpand(true);
