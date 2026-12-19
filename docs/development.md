@@ -237,15 +237,9 @@ shared helpers in `src/ui/mod.rs`):
   default) while always scrolling instead of overflowing the display. Use `crate::ui::ratchet_min_width` /
   `crate::ui::ratchet_min_height` for live-filtered popovers that should not
   shrink while open. The Folder Sidebar **Folder** popover is another exception:
-  its subdirectory buttons occupy a single non-wrapping horizontal row inside a
-  `gtk::ScrolledWindow` with an external (never drawn) horizontal scrollbar and
-  no vertical scrolling, wrapped in a `gtk::Overlay` whose non-interactive edge
-  fades appear only when the row can scroll in that direction; wheel input,
-  keyboard focus and end-jumps from a focused subdirectory (`Home`/`End` to the
-  left-most/right-most subdirectory unless already there, then the standard
-  first/last-row fallback) scroll the row sideways, and its recent-folder list
-  is appended directly without a scroll cap, so the popover sizes to its
-  contents. The status-bar Run Script popover is yet another exception: it
+  its recent-folder list is appended directly without a scroll cap, so the
+  popover sizes to its contents. The status-bar Run Script popover is yet
+  another exception: it
   shrinks vertically as its Filter hides rows, so it ratchets only width and
   syncs its scroller policy with `sync_pinned_list_scroller_policy` in
   `window.rs` (`Automatic` only when the list exceeds the cap, otherwise

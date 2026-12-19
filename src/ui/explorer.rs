@@ -30,7 +30,6 @@ const TRASH_POPOVER_MAX_WIDTH: i32 = 880;
 const SEARCH_POPOVER_MIN_WIDTH: i32 = 620;
 const SEARCH_POPOVER_MAX_WIDTH: i32 = 900;
 const SEARCH_POPOVER_MAX_ROWS: usize = 200;
-const FOLDER_SUBDIRS_FADE_WIDTH: i32 = 20;
 
 type BaselineInputs = (BaselineStore, HashMap<PathBuf, String>);
 
@@ -1570,107 +1569,6 @@ impl ExplorerPanel {
                 .collect();
         content.append(&breadcrumbs_box);
 
-        let subdirs: Vec<ExplorerEntry> = explorer::list_directory(&root, self.show_hidden.get())
-            .map(|listing| listing.entries.into_iter().filter(|e| e.is_dir).collect())
-            .unwrap_or_default();
-        let mut subdir_buttons: Vec<gtk::Widget> = Vec::new();
-        if !subdirs.is_empty() {
-            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-
-            let subdirs_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            subdirs_box.set_valign(gtk::Align::Center);
-
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-            scroller.set_propagate_natural_width(true);
-            scroller.set_max_content_width(POPOVER_MAX_WIDTH - 12);
-            scroller.set_propagate_natural_height(true);
-            scroller.set_hexpand(true);
-            scroller.set_child(Some(&subdirs_box));
-            {
-                let hadj = scroller.hadjustment();
-                let scroll =
-                    gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-                scroll.set_name(Some("based-folder-subdirs-scroll"));
-                scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
-                scroll.connect_scroll(move |controller, dx, dy| {
-                    let raw = dx + dy;
-                    if raw == 0.0 {
-                        return glib::Propagation::Proceed;
-                    }
-                    let lower = hadj.lower();
-                    let max_val = (hadj.upper() - hadj.page_size()).max(lower);
-                    if max_val <= lower {
-                        return glib::Propagation::Proceed;
-                    }
-                    let delta = match controller.unit() {
-                        gtk::gdk::ScrollUnit::Surface => raw,
-                        _ => raw * hadj.page_size().max(1.0).powf(2.0 / 3.0),
-                    };
-                    hadj.set_value((hadj.value() + delta).clamp(lower, max_val));
-                    glib::Propagation::Stop
-                });
-                scroller.add_controller(scroll);
-            }
-
-            let subdir_row_overlay = gtk::Overlay::new();
-            subdir_row_overlay.set_child(Some(&scroller));
-            let left_fade = build_subdir_fade("folder-subdirs-fade-left", gtk::Align::Start);
-            let right_fade = build_subdir_fade("folder-subdirs-fade-right", gtk::Align::End);
-            subdir_row_overlay.add_overlay(&left_fade);
-            subdir_row_overlay.add_overlay(&right_fade);
-            attach_subdir_fade_updates(&scroller, &left_fade, &right_fade);
-
-            for entry in subdirs {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-                row.append(&gtk::Image::from_icon_name("folder-symbolic"));
-                row.append(&gtk::Label::new(Some(&entry.name)));
-                let button = gtk::Button::new();
-                button.set_child(Some(&row));
-                button.add_css_class("flat");
-                button.add_css_class("explorer-subdir-button");
-                button.set_focus_on_click(false);
-                let popover = self.folder_popover.clone();
-                let on_select = self.on_select_folder.clone();
-                let target = entry.path.clone();
-                button.connect_clicked(move |_| {
-                    popover.popdown();
-                    on_select(&target);
-                });
-                {
-                    let focus = gtk::EventControllerFocus::new();
-                    let button_weak = button.downgrade();
-                    let box_weak = subdirs_box.downgrade();
-                    let hadj_weak = scroller.hadjustment().downgrade();
-                    focus.connect_enter(move |_| {
-                        if let (Some(button), Some(container), Some(adjustment)) = (
-                            button_weak.upgrade(),
-                            box_weak.upgrade(),
-                            hadj_weak.upgrade(),
-                        ) {
-                            scroll_horizontal_to_reveal(
-                                button.upcast_ref(),
-                                container.upcast_ref(),
-                                &adjustment,
-                            );
-                        }
-                    });
-                    button.add_controller(focus);
-                }
-                {
-                    let on_action = self.on_action.clone();
-                    let copy_path = entry.path.clone();
-                    crate::ui::attach_right_click_copy_full_path(&button, entry.path, move || {
-                        on_action(ExplorerAction::CopyFullPathWithToast(copy_path.clone()));
-                    });
-                }
-                subdir_buttons.push(button.clone().upcast());
-                subdirs_box.append(&button);
-            }
-
-            content.append(&subdir_row_overlay);
-        }
-
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let location_row = build_folder_location_row(
@@ -1753,7 +1651,6 @@ impl ExplorerPanel {
 
         {
             let recent_rows_nav = recent_rows.clone();
-            let subdir_buttons_nav = subdir_buttons.clone();
             let path_entry_nav = path_entry.clone();
             let nav_keys = gtk::EventControllerKey::new();
             nav_keys.set_name(Some("based-folder-popover-nav"));
@@ -1772,24 +1669,9 @@ impl ExplorerPanel {
                     }
                     return glib::Propagation::Proceed;
                 }
-                if matches!(
-                    key,
-                    gdk::Key::Home | gdk::Key::KP_Home | gdk::Key::End | gdk::Key::KP_End
-                ) && let Some(current) = subdir_buttons_nav
-                    .iter()
-                    .position(|button| button.is_focus())
-                    && let Some(target) =
-                        folder_subdir_home_end_target(key, current, subdir_buttons_nav.len())
-                {
-                    crate::ui::focus_popover_menu_item(&subdir_buttons_nav[target]);
-                    return glib::Propagation::Stop;
-                }
                 let mut rows: Vec<Vec<gtk::Widget>> = Vec::new();
                 if !breadcrumb_buttons.is_empty() {
                     rows.push(breadcrumb_buttons.clone());
-                }
-                if !subdir_buttons.is_empty() {
-                    rows.push(subdir_buttons.clone());
                 }
                 rows.push(vec![
                     path_entry_nav.clone().upcast(),
@@ -4793,120 +4675,6 @@ fn populate_trash_rows(
     }
 }
 
-fn scroll_horizontal_to_reveal(
-    widget: &gtk::Widget,
-    container: &gtk::Widget,
-    adjustment: &gtk::Adjustment,
-) {
-    let Some(bounds) = widget.compute_bounds(container) else {
-        return;
-    };
-    let page = adjustment.page_size();
-    if page <= 0.0 {
-        return;
-    }
-    let start = f64::from(bounds.x());
-    let end = start + f64::from(bounds.width());
-    let current = adjustment.value();
-    let margin = f64::from(FOLDER_SUBDIRS_FADE_WIDTH) + 4.0;
-    let lower = adjustment.lower();
-    let upper = (adjustment.upper() - page).max(lower);
-    let target = if start < current + margin {
-        start - margin
-    } else if end > current + page - margin {
-        end - page + margin
-    } else {
-        return;
-    };
-    adjustment.set_value(target.clamp(lower, upper));
-}
-
-fn folder_subdir_home_end_target(key: gdk::Key, current: usize, len: usize) -> Option<usize> {
-    if len == 0 || current >= len {
-        return None;
-    }
-    match key {
-        gdk::Key::Home | gdk::Key::KP_Home if current > 0 => Some(0),
-        gdk::Key::End | gdk::Key::KP_End if current + 1 < len => Some(len - 1),
-        _ => None,
-    }
-}
-
-fn subdir_fade_visibility(lower: f64, upper: f64, page_size: f64, value: f64) -> (bool, bool) {
-    let max_value = (upper - page_size).max(lower);
-    let can_scroll = max_value > lower + 0.5;
-    (
-        can_scroll && value > lower + 0.5,
-        can_scroll && value < max_value - 0.5,
-    )
-}
-
-fn sync_subdir_fade_edges(
-    adjustment: &gtk::Adjustment,
-    left_fade: &gtk::Box,
-    right_fade: &gtk::Box,
-) {
-    let (show_left, show_right) = subdir_fade_visibility(
-        adjustment.lower(),
-        adjustment.upper(),
-        adjustment.page_size(),
-        adjustment.value(),
-    );
-    if left_fade.get_visible() != show_left {
-        left_fade.set_visible(show_left);
-    }
-    if right_fade.get_visible() != show_right {
-        right_fade.set_visible(show_right);
-    }
-}
-
-fn build_subdir_fade(class: &str, halign: gtk::Align) -> gtk::Box {
-    let fade = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    fade.add_css_class(class);
-    fade.set_halign(halign);
-    fade.set_valign(gtk::Align::Fill);
-    fade.set_size_request(FOLDER_SUBDIRS_FADE_WIDTH, -1);
-    fade.set_can_target(false);
-    fade.set_visible(false);
-    fade
-}
-
-fn attach_subdir_fade_updates(
-    scroller: &gtk::ScrolledWindow,
-    left_fade: &gtk::Box,
-    right_fade: &gtk::Box,
-) {
-    let hadj = scroller.hadjustment();
-    let left_weak = left_fade.downgrade();
-    let right_weak = right_fade.downgrade();
-    let hadj_weak = hadj.downgrade();
-    let sync = Rc::new(move || {
-        if let (Some(left), Some(right), Some(adjustment)) = (
-            left_weak.upgrade(),
-            right_weak.upgrade(),
-            hadj_weak.upgrade(),
-        ) {
-            sync_subdir_fade_edges(&adjustment, &left, &right);
-        }
-    });
-    {
-        let sync = sync.clone();
-        hadj.connect_value_changed(move |_| sync());
-    }
-    {
-        let sync = sync.clone();
-        hadj.connect_upper_notify(move |_| sync());
-    }
-    {
-        let sync = sync.clone();
-        hadj.connect_page_size_notify(move |_| sync());
-    }
-    {
-        let sync = sync.clone();
-        scroller.connect_map(move |_| sync());
-    }
-}
-
 fn build_recent_folder_row(
     dir: &Path,
     home: &Path,
@@ -5075,45 +4843,5 @@ fn populate_recent_folders_dialog_list(
         glib::idle_add_local_once(move || {
             crate::ui::focus_popover_menu_item(&target);
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{folder_subdir_home_end_target, subdir_fade_visibility};
-    use gtk::gdk::Key;
-
-    #[test]
-    fn folder_subdir_home_end_targets_ends_until_already_there() {
-        assert_eq!(folder_subdir_home_end_target(Key::Home, 2, 4), Some(0));
-        assert_eq!(folder_subdir_home_end_target(Key::KP_Home, 1, 4), Some(0));
-        assert_eq!(folder_subdir_home_end_target(Key::Home, 0, 4), None);
-        assert_eq!(folder_subdir_home_end_target(Key::End, 1, 4), Some(3));
-        assert_eq!(folder_subdir_home_end_target(Key::KP_End, 0, 4), Some(3));
-        assert_eq!(folder_subdir_home_end_target(Key::End, 3, 4), None);
-        assert_eq!(folder_subdir_home_end_target(Key::Home, 0, 1), None);
-        assert_eq!(folder_subdir_home_end_target(Key::End, 0, 1), None);
-        assert_eq!(folder_subdir_home_end_target(Key::Left, 1, 4), None);
-        assert_eq!(folder_subdir_home_end_target(Key::Home, 0, 0), None);
-    }
-
-    #[test]
-    fn subdir_fade_visibility_tracks_scrollable_edges() {
-        assert_eq!(
-            subdir_fade_visibility(0.0, 100.0, 100.0, 0.0),
-            (false, false)
-        );
-        assert_eq!(
-            subdir_fade_visibility(0.0, 200.0, 100.0, 0.0),
-            (false, true)
-        );
-        assert_eq!(
-            subdir_fade_visibility(0.0, 200.0, 100.0, 50.0),
-            (true, true)
-        );
-        assert_eq!(
-            subdir_fade_visibility(0.0, 200.0, 100.0, 100.0),
-            (true, false)
-        );
     }
 }

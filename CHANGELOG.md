@@ -11,6 +11,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - The Folder Sidebar top bar no longer has the collapse (`<`) button, giving the
   current folder button the full width of the sidebar.
+- The Folder Sidebar **Folder** popover no longer shows a row of child
+  subdirectories, leaving just the path breadcrumbs, path entry with
+  **Browse…**, and recent folders.
 
 ## [1.3.0] - 2026-12-18
 
