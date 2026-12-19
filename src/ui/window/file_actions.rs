@@ -401,11 +401,21 @@ impl AppWindow {
         tab: &DocumentTab,
         destination: Option<&fsutil::SaveTarget>,
     ) -> Result<(), String> {
+        self.persist_with_expected_for(tab, destination, None)
+    }
+
+    fn persist_with_expected_for(
+        &self,
+        tab: &DocumentTab,
+        destination: Option<&fsutil::SaveTarget>,
+        expected_override: Option<fsutil::FileVersion>,
+    ) -> Result<(), String> {
         let text = tab.current_text();
         let mut doc = tab.doc.borrow_mut();
-        let result = match destination {
-            Some(destination) => doc.save_to(destination, text),
-            None => doc.save_live(text),
+        let result = match (destination, expected_override) {
+            (Some(destination), _) => doc.save_to(destination, text),
+            (None, Some(expected)) => doc.save_live_expected(text, Some(expected)),
+            (None, None) => doc.save_live(text),
         };
         match result {
             Ok(()) => {
@@ -470,29 +480,7 @@ impl AppWindow {
         expected_override: Option<fsutil::FileVersion>,
         then: Option<PendingAction>,
     ) {
-        let result = match expected_override {
-            Some(expected) => {
-                let text = tab.current_text();
-                let mut doc = tab.doc.borrow_mut();
-                match doc.save_live_expected(text, Some(expected)) {
-                    Ok(()) => {
-                        drop(doc);
-                        tab.break_editor_group();
-                        tab.flags.dirty.set(false);
-                        self.clear_edit_for(tab);
-                        self.update_title_for(tab);
-                        if self.is_active_tab(tab) {
-                            self.update_diff_button();
-                        }
-                        self.refresh_explorer_diffs();
-                        Ok(())
-                    }
-                    Err(err) => Err(err.to_string()),
-                }
-            }
-            None => self.persist_for(tab, None),
-        };
-        match result {
+        match self.persist_with_expected_for(tab, None, expected_override) {
             Ok(()) => {
                 if tab.diff_active() {
                     self.update_diff_timestamps_for(tab);
