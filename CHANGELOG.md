@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- The Folder Sidebar top bar no longer has the collapse (`<`) button, giving the
+  current folder button the full width of the sidebar.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

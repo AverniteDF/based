@@ -92,8 +92,6 @@ pub(crate) struct ExplorerPanel {
     pub(crate) trash_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
-    #[cfg(test)]
-    pub(crate) collapse_button: gtk::Button,
     pub(crate) diffs_button: gtk::Button,
     diffs_symbol: gtk::Label,
     diffs_count_label: gtk::Label,
@@ -214,14 +212,6 @@ impl ExplorerPanel {
                 }
             });
         }
-
-        let collapse_button = gtk::Button::from_icon_name("go-previous-symbolic");
-        collapse_button.add_css_class("flat");
-        collapse_button.set_focus_on_click(false);
-        collapse_button.set_valign(gtk::Align::Center);
-        collapse_button.set_tooltip_text(Some("Hide Folder Sidebar"));
-        collapse_button.set_action_name(Some("win.close-explorer"));
-        top_bar.append(&collapse_button);
 
         let selection: Rc<RefCell<Option<gtk::MultiSelection>>> = Rc::new(RefCell::new(None));
         let check_mode = Rc::new(Cell::new(false));
@@ -421,8 +411,6 @@ impl ExplorerPanel {
             trash_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
-            #[cfg(test)]
-            collapse_button,
             diffs_button: diffs_button.clone(),
             diffs_symbol,
             diffs_count_label,

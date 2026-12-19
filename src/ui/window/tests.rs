@@ -6817,10 +6817,6 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         window.explorer.hidden_toggle_button.icon_name().as_deref(),
         Some("view-conceal-symbolic")
     );
-    assert_eq!(
-        window.explorer.collapse_button.icon_name().as_deref(),
-        Some("go-previous-symbolic")
-    );
 
     // Clicking the folder name button opens the breadcrumb + subdirs + footer
     // popover; clicking a child subdir navigates into it, and clicking the
@@ -7206,9 +7202,13 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     wait_for(|| overflow_subdirs.iter().all(|button| !button.is_focus()));
     window.explorer.folder_popover.popdown();
 
-    // Closing via the spacer collapse button hides the panel; toggling
-    // `win.toggle-explorer` (Ctrl+B) re-opens and hides it directly.
-    window.explorer.collapse_button.emit_clicked();
+    // `win.close-explorer` hides the panel; toggling `win.toggle-explorer`
+    // (Ctrl+B) re-opens and hides it directly.
+    window
+        .window
+        .lookup_action("close-explorer")
+        .unwrap()
+        .activate(None);
     assert!(!window.explorer.root.is_visible());
     window
         .window

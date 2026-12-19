@@ -110,7 +110,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   the current-folder button opens a context menu with **Copy folder name**,
   **Copy full path**, and **Open in Terminal** for that folder. Closing this
   menu returns keyboard focus to the previously focused work area.
-  The top bar also has a collapse (`<`) button. The lazy-loading file tree is
+  The lazy-loading file tree is
   in the middle
   (automatically checking for folder changes every few seconds while open), and
   a bottom status bar with a recursive baseline-diff indicator on the left (a
