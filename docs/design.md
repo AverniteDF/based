@@ -123,7 +123,7 @@ Based/
     indent            plans for increasing, decreasing, doubling
                       or halving leading spaces or tabs, plus keyboard variants (no GTK)
     whitespace        leading/trailing ASCII space/tab detection, non-empty blank-line
-                      detection, the next wrapped trailing or blank-line run, and per-line
+                      detection, the next and previous wrapped whitespace runs, and per-line
                       leading/trailing trim plans (no GTK)
     wrap              plain-text paragraph hard-wrapping and unwrapping with indentation,
                       literal-tab measurement and line-ending preservation (no GTK)
@@ -316,17 +316,22 @@ commits only on completed quit.
   The whitespace indicator shows the highest-priority applicable action:
   mixed indentation (red `◪`), mixed whitespace (yellow `◪`), non-empty blank
   line (red `■`), or trailing whitespace (yellow `■`). The green `■` is inert.
-  With one buried action, Alt switches the indicator to it; with at least two,
-  Alt opens a non-modal popover anchored to the indicator showing all applicable
-  finds with their symbols. Right-click can open the same popover when at
-  least two finds apply; that mode stays open on Alt release and closes on
-  an outside click or another right-click. Clicking a row runs the find
-  without dismissing either mode. Escape, switching tabs, and window
-  deactivation close the popover. The indicator tooltip is suppressed while
-  the popover is visible. All four actions are available in read-only editors and
-  select the next applicable range, focus the editor, and wrap. The cached
+  With at least two finds, holding Alt switches the indicator to the
+  next-highest-priority find. Right-click opens a non-modal popover anchored to
+  the indicator showing all applicable finds with their symbols; that mode
+  stays open on Alt release and closes on an outside click or another
+  right-click. Clicking a row runs the find without dismissing either mode.
+  Escape, switching tabs, and window deactivation close the popover. The
+  indicator tooltip is suppressed while the popover is visible. In the editor,
+  **Ctrl+Space** and **Ctrl+Shift+Space** select the next or previous
+  applicable range of the type currently advertised by the indicator, wrapping
+  in either direction; holding Alt while pressing them targets the Alt-revealed
+  secondary type. With no issue the keys are consumed without changing the
+  buffer. All four actions are available in read-only editors and select the
+  requested applicable range, focus the editor, and wrap. The cached
   `core::textstats` measurement determines which conditions are present;
-  `core::whitespace` supplies the ranges. Diff Mode has no indicator.
+  `core::whitespace` supplies the next and previous ranges. Diff Mode has no
+  indicator.
 
   **Last edit:** after the cursor field the editor bar shows the time since the most recent in-memory edit (any change to the buffer made by the user, including paste, Replace, EOL Conversion, indentation editing, Insert and undo), for example `31 seconds ago` or `5 minutes ago`, without a label prefix. The elapsed time shows a single unit, floored: seconds below a minute, minutes below an hour, hours beyond (`core::elapsed`). The field is hidden until the first edit and clears after opening, reloading, or saving the document. A one-shot timer keeps the text current and is rescheduled each time for the moment the text can next change (`core::elapsed::next_refresh_secs`): every second during the first minute, then at each minute boundary, then at each hour boundary. After the first minute, an idle window wakes up at most once a minute. A new edit restarts the timer, and clearing the edit cancels it. The timer holds the window weakly and does nothing once the window is freed. Diff Mode pane bars do not have this field; their headers show an absolute last-edit or last-save timestamp instead. The status bar's non-widget state (cached buffer measurement, idle-refresh flag, last-edit instant, wall-clock edit time and timer) lives in `StatusState` in `window/status.rs`.
   During the first second after an edit the field reads `just now`; at one second it becomes `1 second ago`. Refresh timing and the later minute/hour boundaries are unchanged.

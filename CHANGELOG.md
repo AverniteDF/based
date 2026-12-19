@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- In the editor, **Ctrl+Space** and **Ctrl+Shift+Space** now select the next or
+  previous occurrence of the whitespace issue currently advertised by the
+  status-bar indicator, wrapping at either end; holding Alt targets the
+  indicator's secondary find, and a clean document consumes the keys without
+  changing the text.
 - The Folder Sidebar top bar now has an Up button, and **Ctrl+Alt+Up** moves
   the sidebar to the parent folder whenever the sidebar is open without moving
   keyboard focus away from the editor; both are disabled at the filesystem root

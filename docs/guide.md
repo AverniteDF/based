@@ -182,6 +182,7 @@ runner.
 | `Alt+Enter` | Open the Wrap Lines menu (in an editable editor tab) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
 | `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
+| `Ctrl+Space` / `Ctrl+Shift+Space` | Find Next / Previous Advertised Whitespace Issue (hold Alt for the secondary type) |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve Indentation |
 
 ### Review, Tools & Help

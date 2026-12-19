@@ -584,15 +584,20 @@ notes for details and workarounds.
   both ASCII spaces and tabs; mixed indentation is a mixed run at the start
   of a line.
   Click to select the next applicable range, scrolling into view and wrapping
-  at the end. If at least two finds are available, hold Alt to swap the
-  indicator to the next-highest-priority find and click, or right-click the
-  indicator to open a popover listing all applicable finds in priority order,
-  each with its indicator symbol. Clicking a row runs the find and leaves the
-  popover open without taking keyboard focus from the editor; press Esc, click
-  outside, or right-click the indicator again to close it. The popover also
-  closes when you switch tabs or leave the window, and the indicator’s tooltip
-  is hidden while the popover is open. All four finds work in read-only
-  documents and do nothing in Diff Mode.
+  at the end. In the editor, **Ctrl+Space** selects the next range of the type
+  currently shown by the indicator and **Ctrl+Shift+Space** selects the
+  previous one, wrapping at the start or end; while Alt is held the indicator
+  shows the secondary type, so **Ctrl+Alt+Space** and **Ctrl+Alt+Shift+Space**
+  target that type. With no whitespace issues the shortcuts do nothing. If at
+  least two finds are available, hold Alt to swap the indicator to the
+  next-highest-priority find and click, or right-click the indicator to open a
+  popover listing all applicable finds in priority order, each with its
+  indicator symbol. Clicking a row runs the find and leaves the popover open
+  without taking keyboard focus from the editor; press Esc, click outside, or
+  right-click the indicator again to close it. The popover also closes when you
+  switch tabs or leave the window, and the indicator’s tooltip is hidden while
+  the popover is open. All four finds work in read-only documents and do
+  nothing in Diff Mode.
   When the document has a baseline that differs from its live content, a
   yellow `▲` appears to the left of the whitespace indicator with the
   tooltip **Compare with baseline**; clicking it enters Diff Mode.

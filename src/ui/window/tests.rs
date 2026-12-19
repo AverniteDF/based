@@ -18,7 +18,7 @@ use crate::core::recent::RecentDocuments;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::session_layout::{SessionLayout, SessionTab, TabViewState};
 use crate::core::textstats::LineEnding;
-use crate::ui::status_bar::EditMode;
+use crate::ui::status_bar::{EditMode, WhitespaceFind};
 use crate::ui::theme;
 use crate::ui::toast::ToastKind;
 
@@ -287,6 +287,7 @@ fn editor_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     indentation_scenario(app, dir, store);
     trailing_whitespace_scenario(app, dir, store);
     mixed_whitespace_scenario(app, store);
+    whitespace_shortcut_scenario(app, dir, store);
     clipboard_scenario(app, dir, store);
     insert_symbol_scenario(app, store);
     search_replace_scenario(app, dir, store);
@@ -8809,6 +8810,131 @@ fn mixed_whitespace_scenario(app: &adw::Application, store: &BaselineStore) {
     assert!(!menu.get_visible());
     window.tab_view.set_selected_page(original.page());
     assert!(!menu.get_visible());
+    window.window.destroy();
+}
+
+fn whitespace_shortcut_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    use gtk::gdk::{Key, ModifierType as Mod};
+
+    let window = AppWindow::with_store(app, store.clone());
+    let tab = window.active_tab();
+    let buffer = tab.editor_buffer.clone();
+    let indicator = tab.status.trailing_label().unwrap();
+    let keys = named_key_controller(tab.editor_view.upcast_ref(), "based-whitespace-keys");
+    let press =
+        |key: Key, mods: Mod| keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods]);
+    let ctrl = Mod::CONTROL_MASK;
+    let ctrl_shift = ctrl | Mod::SHIFT_MASK;
+    let ctrl_alt = ctrl | Mod::ALT_MASK;
+    let ctrl_alt_shift = ctrl_alt | Mod::SHIFT_MASK;
+
+    // Ctrl+Space follows the advertised trailing-whitespace find and wraps;
+    // Ctrl+Shift+Space walks back and wraps too. Plain Space is untouched.
+    window.set_editor_text("one \ntwo\t\t\n");
+    window.update_status();
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Trailing)
+    );
+    buffer.place_cursor(&buffer.start_iter());
+    assert!(!press(Key::space, Mod::empty()));
+    assert!(buffer.selection_bounds().is_none());
+    assert!(press(Key::space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((3, 4)));
+    assert!(press(Key::space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((8, 10)));
+    assert!(press(Key::space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((3, 4)));
+    assert!(press(Key::KP_Space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((8, 10)));
+    assert!(press(Key::space, ctrl_shift));
+    assert_eq!(tab.selection_offsets(), Some((3, 4)));
+    assert!(press(Key::space, ctrl_shift));
+    assert_eq!(tab.selection_offsets(), Some((8, 10)));
+    assert!(!press(Key::space, Mod::SUPER_MASK));
+    assert!(!press(Key::a, ctrl));
+
+    // Holding Alt advertises the secondary find, so Ctrl+Alt+Space and
+    // Ctrl+Alt+Shift+Space target it without a separate accelerator.
+    window.set_editor_text("go \t x \nend \n");
+    window.update_status();
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::MixedWhitespace)
+    );
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find mixed whitespace")
+    );
+    let alt_keys = named_key_controller(window.window.upcast_ref(), "based-alt-indicator");
+    assert!(!alt_keys.emit_by_name::<bool>("key-pressed", &[&Key::Alt_L, &0u32, &Mod::ALT_MASK],));
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Trailing)
+    );
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("Find trailing whitespace")
+    );
+    buffer.place_cursor(&buffer.start_iter());
+    assert!(press(Key::space, ctrl_alt));
+    assert_eq!(tab.selection_offsets(), Some((6, 7)));
+    assert!(press(Key::space, ctrl_alt));
+    assert_eq!(tab.selection_offsets(), Some((11, 12)));
+    assert!(press(Key::space, ctrl_alt_shift));
+    assert_eq!(tab.selection_offsets(), Some((6, 7)));
+    alt_keys.emit_by_name::<()>("key-released", &[&Key::Alt_L, &0u32, &Mod::ALT_MASK]);
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::MixedWhitespace)
+    );
+    buffer.place_cursor(&buffer.start_iter());
+    assert!(press(Key::space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((2, 5)));
+
+    // A clean document consumes the shortcut without changing the text.
+    window.set_editor_text("clean\n");
+    window.update_status();
+    assert_eq!(tab.status.current_whitespace_find(), None);
+    assert_eq!(
+        indicator.tooltip_text().as_deref(),
+        Some("No whitespace issues")
+    );
+    buffer.place_cursor(&buffer.start_iter());
+    assert!(press(Key::space, ctrl));
+    assert!(press(Key::space, ctrl_shift));
+    assert!(buffer.selection_bounds().is_none());
+    assert_eq!(window.current_text(), "clean\n");
+
+    // Read-only documents still navigate; Diff Mode does nothing.
+    window.set_editor_text("one \n");
+    window.set_read_only(true);
+    window.update_status();
+    buffer.place_cursor(&buffer.start_iter());
+    assert!(press(Key::space, ctrl));
+    assert_eq!(tab.selection_offsets(), Some((3, 4)));
+    window.set_read_only(false);
+
+    let path = dir.join("whitespace-shortcut-diff.txt");
+    std::fs::write(&path, "base \n").unwrap();
+    let review = AppWindow::with_store(app, store.clone());
+    AppWindow::open_path(&review, &path);
+    review.create_baseline();
+    review.set_editor_text("changed \n");
+    review.enter_diff();
+    let review_tab = review.active_tab();
+    let review_buffer = review_tab.editor_buffer.clone();
+    review_buffer.place_cursor(&review_buffer.start_iter());
+    let review_keys =
+        named_key_controller(review_tab.editor_view.upcast_ref(), "based-whitespace-keys");
+    let review_press = |key: Key, mods: Mod| {
+        review_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods])
+    };
+    assert!(!review_press(Key::space, ctrl));
+    assert!(review_buffer.selection_bounds().is_none());
+    review.exit_diff();
+    review.window.destroy();
+
     window.window.destroy();
 }
 

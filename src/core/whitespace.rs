@@ -193,47 +193,29 @@ pub fn trim_trailing_plan(text: &str, lines: Option<RangeInclusive<usize>>) -> V
 /// run therefore selects that whole run, and a cursor left at the end of a
 /// selected run advances to the next one.
 pub fn next_trailing(text: &str, from_char: usize) -> Option<Range<usize>> {
-    let mut first = None;
-    let mut line_start = 0usize;
-    for line in textlines::split_all(text) {
-        let content = textlines::content(line);
-        let trailing = trailing_len(content);
-        if trailing > 0 {
-            let content_chars = content.chars().count();
-            let run = line_start + content_chars - trailing..line_start + content_chars;
-            if first.is_none() {
-                first = Some(run.clone());
-            }
-            if run.end > from_char {
-                return Some(run);
-            }
-        }
-        line_start += line.chars().count();
-    }
-    first
+    next_run(trailing_runs(text), from_char)
+}
+
+/// Character range of the previous trailing-whitespace run before `from_char`,
+/// wrapping to the last run when there is none. A cursor inside a run selects
+/// that whole run, and a cursor at the start of a selected run moves to the
+/// previous one.
+pub fn prev_trailing(text: &str, from_char: usize) -> Option<Range<usize>> {
+    previous_run(trailing_runs(text), from_char)
 }
 
 /// Character range of the next non-empty blank line's content at or after
 /// `from_char`, wrapping to the first one when there is none. `None` when no
 /// line contains only ASCII spaces and tabs.
 pub fn next_non_empty_blank(text: &str, from_char: usize) -> Option<Range<usize>> {
-    let mut first = None;
-    let mut line_start = 0usize;
-    for line in textlines::split_all(text) {
-        let content = textlines::content(line);
-        if !content.is_empty() && is_blank_line(content) {
-            let content_chars = content.chars().count();
-            let run = line_start..line_start + content_chars;
-            if first.is_none() {
-                first = Some(run.clone());
-            }
-            if run.end > from_char {
-                return Some(run);
-            }
-        }
-        line_start += line.chars().count();
-    }
-    first
+    next_run(non_empty_blank_runs(text), from_char)
+}
+
+/// Character range of the previous non-empty blank line's content before
+/// `from_char`, wrapping to the last one when there is none. `None` when no
+/// line contains only ASCII spaces and tabs.
+pub fn prev_non_empty_blank(text: &str, from_char: usize) -> Option<Range<usize>> {
+    previous_run(non_empty_blank_runs(text), from_char)
 }
 
 pub(super) fn is_mixed_pair(left: u8, right: u8) -> bool {
@@ -244,10 +226,47 @@ pub(super) fn is_mixed_pair(left: u8, right: u8) -> bool {
 /// When restricted to indentation, only runs at the start of lines qualify.
 /// Return GTK character offsets, wrapping like the other whitespace finds.
 pub fn next_mixed(text: &str, from_char: usize, indentation_only: bool) -> Option<Range<usize>> {
-    let mut first = None;
-    let mut line_start = 0;
-    for line in textlines::iter_inclusive(text) {
+    next_run(mixed_runs(text, indentation_only), from_char)
+}
+
+/// Find the previous contiguous ASCII space/tab run containing both
+/// characters, wrapping to the last one when there is none. When restricted to
+/// indentation, only runs at the start of lines qualify.
+pub fn prev_mixed(text: &str, from_char: usize, indentation_only: bool) -> Option<Range<usize>> {
+    previous_run(mixed_runs(text, indentation_only), from_char)
+}
+
+fn trailing_runs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut line_start = 0usize;
+    textlines::iter_all(text).filter_map(move |line| {
         let content = textlines::content(line);
+        let trailing = trailing_len(content);
+        let content_chars = content.chars().count();
+        let run = (trailing > 0)
+            .then(|| line_start + content_chars - trailing..line_start + content_chars);
+        line_start += line.chars().count();
+        run
+    })
+}
+
+fn non_empty_blank_runs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut line_start = 0usize;
+    textlines::iter_all(text).filter_map(move |line| {
+        let content = textlines::content(line);
+        let run = (!content.is_empty() && is_blank_line(content)).then(|| {
+            let content_chars = content.chars().count();
+            line_start..line_start + content_chars
+        });
+        line_start += line.chars().count();
+        run
+    })
+}
+
+fn mixed_runs(text: &str, indentation_only: bool) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut line_start = 0usize;
+    textlines::iter_inclusive(text).flat_map(move |line| {
+        let content = textlines::content(line);
+        let mut ranges = Vec::new();
         let mut run_start = 0;
         let mut mixed = false;
         let mut previous = 0;
@@ -258,11 +277,7 @@ pub fn next_mixed(text: &str, from_char: usize, indentation_only: bool) -> Optio
                 continue;
             }
             if mixed {
-                let range = line_start + run_start..line_start + offset;
-                if range.end > from_char {
-                    return Some(range);
-                }
-                first.get_or_insert(range);
+                ranges.push(line_start + run_start..line_start + offset);
             }
             if indentation_only {
                 break;
@@ -272,8 +287,33 @@ pub fn next_mixed(text: &str, from_char: usize, indentation_only: bool) -> Optio
             previous = 0;
         }
         line_start += line.chars().count();
+        ranges
+    })
+}
+
+fn next_run(runs: impl Iterator<Item = Range<usize>>, from: usize) -> Option<Range<usize>> {
+    let mut first = None;
+    for range in runs {
+        if first.is_none() {
+            first = Some(range.clone());
+        }
+        if range.end > from {
+            return Some(range);
+        }
     }
     first
+}
+
+fn previous_run(runs: impl Iterator<Item = Range<usize>>, from: usize) -> Option<Range<usize>> {
+    let mut last = None;
+    let mut before = None;
+    for range in runs {
+        if range.start < from {
+            before = Some(range.clone());
+        }
+        last = Some(range);
+    }
+    before.or(last)
 }
 
 /// Byte length of the run of ASCII spaces and tabs at the start of `content`.
@@ -606,12 +646,60 @@ mod tests {
     }
 
     #[test]
+    fn previous_runs_wrap_and_select_a_run_from_inside() {
+        let trailing = " one \n two \n";
+        for (from, expected) in [
+            (0, Some(10..11)),
+            (4, Some(10..11)),
+            (5, Some(4..5)),
+            (10, Some(4..5)),
+            (11, Some(10..11)),
+            (99, Some(10..11)),
+        ] {
+            assert_eq!(prev_trailing(trailing, from), expected, "{from}");
+        }
+        assert_eq!(prev_trailing("a\nb\n", 0), None);
+        assert_eq!(prev_trailing("", 0), None);
+
+        let unicode = "é \r猫 \u{2029}x ";
+        for (from, expected) in [
+            (0, 7..8),
+            (1, 7..8),
+            (2, 1..2),
+            (4, 1..2),
+            (5, 4..5),
+            (7, 4..5),
+            (8, 7..8),
+            (9, 7..8),
+        ] {
+            assert_eq!(prev_trailing(unicode, from), Some(expected), "{from}");
+        }
+    }
+
+    #[test]
     fn next_non_empty_blank_skips_other_lines_and_wraps() {
         let text = "one \n \ntwo\n\t\n";
         assert_eq!(next_non_empty_blank(text, 0), Some(5..6));
         assert_eq!(next_non_empty_blank(text, 6), Some(11..12));
         assert_eq!(next_non_empty_blank(text, 12), Some(5..6));
         assert_eq!(next_non_empty_blank(text, 99), Some(5..6));
+    }
+
+    #[test]
+    fn previous_non_empty_blank_skips_other_lines_and_wraps() {
+        let text = "one \n \ntwo\n\t\n";
+        for (from, expected) in [
+            (0, 11..12),
+            (5, 11..12),
+            (6, 5..6),
+            (11, 5..6),
+            (12, 11..12),
+            (99, 11..12),
+        ] {
+            assert_eq!(prev_non_empty_blank(text, from), Some(expected), "{from}");
+        }
+        assert_eq!(prev_non_empty_blank("a\nb\n", 0), None);
+        assert_eq!(prev_non_empty_blank("", 0), None);
     }
 
     #[test]
@@ -634,6 +722,33 @@ mod tests {
     }
 
     #[test]
+    fn previous_mixed_runs_are_selected_in_reverse_order() {
+        let text = "\t é \tgo\t \r\nx \u{a0}\t\u{2029} \t";
+        for (from, expected) in [
+            (0, 16..18),
+            (1, 0..2),
+            (2, 0..2),
+            (3, 0..2),
+            (5, 3..5),
+            (7, 3..5),
+            (9, 7..9),
+            (16, 7..9),
+            (18, 16..18),
+            (19, 16..18),
+            (99, 16..18),
+        ] {
+            assert_eq!(prev_mixed(text, from, false), Some(expected), "{from}");
+        }
+        assert_eq!(prev_mixed(text, 0, true), Some(16..18));
+        assert_eq!(prev_mixed(text, 1, true), Some(0..2));
+        assert_eq!(prev_mixed(text, 17, true), Some(16..18));
+        assert_eq!(prev_mixed(text, 18, true), Some(16..18));
+        assert_eq!(prev_mixed(text, 99, true), Some(16..18));
+        assert_eq!(prev_mixed(" a\tb\r\tc d \t", 0, true), None);
+        assert_eq!(prev_mixed(" \r\n\t\u{2029}a \u{a0}\tb", 0, false), None);
+    }
+
+    #[test]
     fn next_non_empty_blank_handles_breaks_unicode_and_the_final_line() {
         let text = "a\n \r\nb\u{2029}\t\u{2029}";
         assert_eq!(next_non_empty_blank(text, 0), Some(2..3));
@@ -645,5 +760,22 @@ mod tests {
         assert_eq!(next_non_empty_blank("a\n\n", 0), None);
         assert_eq!(next_non_empty_blank("a\nb\n", 0), None);
         assert_eq!(next_non_empty_blank("", 0), None);
+    }
+
+    #[test]
+    fn previous_non_empty_blank_handles_breaks_unicode_and_the_final_line() {
+        let text = "a\n \r\nb\u{2029}\t\u{2029}";
+        assert_eq!(prev_non_empty_blank(text, 0), Some(7..8));
+        assert_eq!(prev_non_empty_blank(text, 3), Some(2..3));
+        assert_eq!(prev_non_empty_blank(text, 5), Some(2..3));
+        assert_eq!(prev_non_empty_blank(text, 8), Some(7..8));
+
+        // A whitespace-only final line without a terminator still counts.
+        assert_eq!(prev_non_empty_blank("a\n \t", 0), Some(2..4));
+        assert_eq!(prev_non_empty_blank("a\n \t", 4), Some(2..4));
+        // The synthetic empty line after a final break does not.
+        assert_eq!(prev_non_empty_blank("a\n\n", 0), None);
+        assert_eq!(prev_non_empty_blank("a\nb\n", 0), None);
+        assert_eq!(prev_non_empty_blank("", 0), None);
     }
 }

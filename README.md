@@ -151,6 +151,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |
 | `F3` / `Shift+F3` | Next / Previous match |
+| `Ctrl+Space` / `Ctrl+Shift+Space` | Next / Previous advertised whitespace issue (hold Alt for the secondary type) |
 | `Ctrl+G` / `Ctrl+L` | Go to Line |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve indentation |
 | `Alt+Z` / `Alt+W` | Toggle word wrap |

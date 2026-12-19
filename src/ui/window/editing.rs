@@ -20,6 +20,7 @@ use crate::core::whitespace;
 use crate::core::wrap;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::insert_symbol_dialog;
+use crate::ui::status_bar::WhitespaceFind;
 use crate::ui::toast::ToastKind;
 
 use super::tab::DocumentTab;
@@ -130,16 +131,16 @@ impl AppWindow {
             this.edit_indentation(IndentOperation::Halve)
         });
         add_action(window, this, "find-next-trailing-whitespace", |this| {
-            this.find_next_trailing_whitespace()
+            this.find_whitespace_issue(WhitespaceFind::Trailing, true)
         });
         add_action(window, this, "find-next-non-empty-blank-line", |this| {
-            this.find_next_non_empty_blank_line()
+            this.find_whitespace_issue(WhitespaceFind::Blank, true)
         });
         add_action(window, this, "find-next-mixed-whitespace", |this| {
-            this.select_next_whitespace(|text, from| whitespace::next_mixed(text, from, false));
+            this.find_whitespace_issue(WhitespaceFind::MixedWhitespace, true)
         });
         add_action(window, this, "find-next-mixed-indentation", |this| {
-            this.select_next_whitespace(|text, from| whitespace::next_mixed(text, from, true));
+            this.find_whitespace_issue(WhitespaceFind::MixedIndentation, true)
         });
         add_action(window, this, "trim-leading-whitespace", |this| {
             this.trim_leading_whitespace()
@@ -253,6 +254,39 @@ impl AppWindow {
             });
         }
         tab.editor_view.add_controller(tab_keys);
+
+        let whitespace_keys = gtk::EventControllerKey::new();
+        whitespace_keys.set_name(Some("based-whitespace-keys"));
+        whitespace_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            whitespace_keys.connect_key_pressed(move |_, key, _, state| {
+                use gtk::gdk::{Key, ModifierType as Mod};
+
+                if !matches!(key, Key::space | Key::KP_Space) {
+                    return glib::Propagation::Proceed;
+                }
+                let modifiers = state & gtk::accelerator_get_default_mod_mask();
+                if modifiers & !(Mod::SHIFT_MASK | Mod::ALT_MASK) != Mod::CONTROL_MASK {
+                    return glib::Propagation::Proceed;
+                }
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return glib::Propagation::Proceed;
+                };
+                if this.window.visible_dialog().is_some()
+                    || tab.diff_active()
+                    || tab.markdown_active()
+                    || tab.process_log_active()
+                {
+                    return glib::Propagation::Proceed;
+                }
+                let forward = !modifiers.contains(Mod::SHIFT_MASK);
+                this.select_current_whitespace_issue_for(&tab, forward);
+                glib::Propagation::Stop
+            });
+        }
+        tab.editor_view.add_controller(whitespace_keys);
     }
 
     fn connect_read_only_feedback(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
@@ -868,35 +902,51 @@ impl AppWindow {
         buffer.end_user_action();
     }
 
-    pub(super) fn find_next_trailing_whitespace(&self) {
-        self.select_next_whitespace(whitespace::next_trailing);
-    }
-
-    pub(super) fn find_next_non_empty_blank_line(&self) {
-        self.select_next_whitespace(whitespace::next_non_empty_blank);
-    }
-
-    fn select_next_whitespace(&self, find: fn(&str, usize) -> Option<std::ops::Range<usize>>) {
+    fn find_whitespace_issue(&self, find: WhitespaceFind, forward: bool) {
         let tab = self.active_tab();
-        if tab.diff_active() {
+        self.find_whitespace_issue_for(&tab, find, forward);
+    }
+
+    fn find_whitespace_issue_for(&self, tab: &DocumentTab, find: WhitespaceFind, forward: bool) {
+        if tab.diff_active() || tab.markdown_active() || tab.process_log_active() {
             return;
         }
 
         let text = tab.current_text();
         let from = tab.selection_offsets().map_or_else(
             || tab.editor_buffer.cursor_position().max(0) as usize,
-            |(_, end)| end,
+            |(start, end)| if forward { end } else { start },
         );
-        let Some(range) = find(&text, from) else {
+        let range = match (find, forward) {
+            (WhitespaceFind::MixedIndentation, true) => whitespace::next_mixed(&text, from, true),
+            (WhitespaceFind::MixedIndentation, false) => whitespace::prev_mixed(&text, from, true),
+            (WhitespaceFind::MixedWhitespace, true) => whitespace::next_mixed(&text, from, false),
+            (WhitespaceFind::MixedWhitespace, false) => whitespace::prev_mixed(&text, from, false),
+            (WhitespaceFind::Blank, true) => whitespace::next_non_empty_blank(&text, from),
+            (WhitespaceFind::Blank, false) => whitespace::prev_non_empty_blank(&text, from),
+            (WhitespaceFind::Trailing, true) => whitespace::next_trailing(&text, from),
+            (WhitespaceFind::Trailing, false) => whitespace::prev_trailing(&text, from),
+        };
+        let Some(range) = range else {
             return;
         };
 
         let buffer = &tab.editor_buffer;
         let start = buffer.iter_at_offset(range.start as i32);
         let end = buffer.iter_at_offset(range.end as i32);
-        buffer.select_range(&end, &start);
+        if forward {
+            buffer.select_range(&end, &start);
+        } else {
+            buffer.select_range(&start, &end);
+        }
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
         tab.editor_view.grab_focus();
+    }
+
+    fn select_current_whitespace_issue_for(&self, tab: &DocumentTab, forward: bool) {
+        if let Some(find) = tab.status.current_whitespace_find() {
+            self.find_whitespace_issue_for(tab, find, forward);
+        }
     }
 
     fn can_insert_text_for(&self, tab: &DocumentTab) -> bool {

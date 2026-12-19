@@ -189,7 +189,7 @@ fn apply_locked_row_style(row: &gtk::Button, check: &gtk::Image, accel: &gtk::La
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WhitespaceFind {
+pub(crate) enum WhitespaceFind {
     MixedIndentation,
     MixedWhitespace,
     Blank,
@@ -1104,6 +1104,13 @@ impl StatusBar {
     #[cfg(test)]
     pub(crate) fn whitespace_popover(&self) -> &gtk::Popover {
         &self.whitespace.as_ref().unwrap().popover
+    }
+
+    /// The whitespace find currently advertised by the indicator.
+    pub(crate) fn current_whitespace_find(&self) -> Option<WhitespaceFind> {
+        self.whitespace
+            .as_ref()
+            .and_then(|indicator| indicator.current.get())
     }
 
     /// Update the cursor fields (no-op on a pane bar). With a selection, the
