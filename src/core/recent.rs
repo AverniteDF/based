@@ -136,9 +136,11 @@ impl RecentDocuments {
 }
 
 /// Absolute UTF-8 paths without control characters can be one state-file line
-/// and one menu label.
+/// and one menu label. The filesystem root is never remembered because it is
+/// already available as a built-in place and navigation destination.
 fn rememberable(path: &Path) -> bool {
     path.is_absolute()
+        && path.parent().is_some()
         && path
             .to_str()
             .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control))
@@ -351,6 +353,34 @@ mod tests {
         let invalid = dir.join(OsStr::from_bytes(b"bad-\xff.md"));
         recent.record(&invalid);
         assert!(recent.load().is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn filesystem_root_is_not_remembered_or_listed() {
+        let dir = test_dir();
+        let state = dir.join("recent-folders");
+        let folder = dir.join("work");
+        fs::create_dir(&folder).unwrap();
+        let recent = RecentDocuments::at(state.clone());
+
+        recent.record(Path::new("/"));
+        assert!(recent.load().is_empty());
+        assert!(!state.exists());
+
+        let stale_state = dir.join("stale-recent-folders");
+        fs::write(&stale_state, format!("/\n{}\n", folder.display())).unwrap();
+        let stale = RecentDocuments::at(stale_state.clone());
+        assert_eq!(stale.pruned_directories(), vec![folder.clone()]);
+        assert_eq!(
+            fs::read_to_string(&stale_state).unwrap(),
+            format!("{}\n", folder.display())
+        );
+
+        fs::write(&stale_state, "/\n").unwrap();
+        assert!(stale.pruned_directories().is_empty());
+        assert!(!stale_state.exists());
 
         let _ = fs::remove_dir_all(dir);
     }

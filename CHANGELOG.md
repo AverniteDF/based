@@ -35,6 +35,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   or **Space**.
 - The Folder Sidebar folder context menu no longer offers **Open as Root**.
 
+### Fixed
+
+- The filesystem root (`/`) is no longer remembered or listed as a recent
+  folder; it remains available as **Filesystem** in the Open File chooser.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

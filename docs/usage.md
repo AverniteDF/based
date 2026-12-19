@@ -95,7 +95,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (`Shift+Ctrl+O`),
   and up to nine other recent folders with per-entry remove buttons (ten folder
   paths are remembered, including the current root, which is omitted from the
-  list); right-clicking any breadcrumb segment or recent folder copies its full
+  list; the filesystem root is never remembered or listed as a recent folder);
+  right-clicking any breadcrumb segment or recent folder copies its full
   path). Both this popover
   and the **Open Folder** (`Ctrl+B`) dialog support keyboard navigation with
   **Up**/**Down** (wrapping across sections and rows), **Left**/**Right** (stepping
