@@ -33,6 +33,12 @@ pub(super) fn build(
         .active(initial.remember_sidebar)
         .build();
     session.add(&sidebar);
+    let recent = adw::SwitchRow::builder()
+        .title("Remember recent files and folders")
+        .subtitle("List recently opened files and folders in menus and dialogs.")
+        .active(initial.remember_recent)
+        .build();
+    session.add(&recent);
 
     let tabs_group = adw::PreferencesGroup::builder().title("Tabs").build();
     groups.append(&tabs_group);
@@ -168,6 +174,10 @@ pub(super) fn build(
         change(&|settings| settings.remember_sidebar = row.is_active());
     });
     let change = apply.clone();
+    recent.connect_active_notify(move |row| {
+        change(&|settings| settings.remember_recent = row.is_active());
+    });
+    let change = apply.clone();
     sort_tabs.connect_active_notify(move |row| {
         change(&|settings| settings.sort_tabs_alphabetically = row.is_active());
     });
@@ -200,6 +210,7 @@ pub(super) fn build(
         resetting.set(true);
         tabs.set_active(defaults.remember_tabs);
         sidebar.set_active(defaults.remember_sidebar);
+        recent.set_active(defaults.remember_recent);
         sort_tabs.set_active(defaults.sort_tabs_alphabetically);
         auto_indent.set_active(defaults.auto_indentation);
         indentation_character.set_selected(u32::from(

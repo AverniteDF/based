@@ -104,6 +104,14 @@ impl RecentDocuments {
         pruned
     }
 
+    /// Forget every remembered path by deleting the state file.
+    pub fn clear(&self) {
+        let Some(state) = &self.path else {
+            return;
+        };
+        let _ = fs::remove_file(state);
+    }
+
     /// Remove one remembered path. The state file is deleted when the list
     /// becomes empty. Missing paths are ignored.
     pub fn remove(&self, path: &Path) {
@@ -329,6 +337,26 @@ mod tests {
         recent.remove(&second);
         assert!(recent.load().is_empty());
         assert!(!state.exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clear_removes_the_state_file() {
+        let dir = test_dir();
+        let state = dir.join("recent");
+        let path = touch(&dir, "note.md");
+        let recent = RecentDocuments::at(state.clone());
+        recent.record(&path);
+        assert!(state.exists());
+
+        recent.clear();
+        assert!(!state.exists());
+        assert!(recent.pruned_entries().is_empty());
+
+        // Clearing an already-empty or disabled store is harmless.
+        recent.clear();
+        RecentDocuments::disabled().clear();
 
         let _ = fs::remove_dir_all(dir);
     }

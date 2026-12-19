@@ -117,6 +117,7 @@ pub(crate) struct ExplorerPanel {
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
     trash_store: TrashStore,
     recent_folders: RefCell<RecentDocuments>,
+    recent_folders_enabled: Cell<bool>,
     search_sort: Cell<(FileSearchSortColumn, SortDirection)>,
     search_recursive: Cell<bool>,
     trash_sort: Cell<(TrashSortColumn, SortDirection)>,
@@ -451,6 +452,7 @@ impl ExplorerPanel {
             clipboard,
             trash_store,
             recent_folders: RefCell::new(recent_folders),
+            recent_folders_enabled: Cell::new(true),
             search_sort: Cell::new((FileSearchSortColumn::Modified, SortDirection::Descending)),
             search_recursive: Cell::new(false),
             trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
@@ -762,7 +764,10 @@ impl ExplorerPanel {
             self.diffs_popover.popdown();
             self.apply_diff_status(FolderBaselineStatus::default());
         }
-        if record_recent && !self.trash_store.is_inside_trash(&canonical) {
+        if record_recent
+            && self.recent_folders_enabled.get()
+            && !self.trash_store.is_inside_trash(&canonical)
+        {
             self.recent_folders.borrow().record(&canonical);
         }
 
@@ -1636,9 +1641,7 @@ impl ExplorerPanel {
         content.append(&location_row);
 
         let recent_dirs: Vec<PathBuf> = self
-            .recent_folders
-            .borrow()
-            .pruned_directories()
+            .recent_directories()
             .into_iter()
             .filter(|dir| dir != &root)
             .collect();
@@ -1738,8 +1741,23 @@ impl ExplorerPanel {
         Some(path_entry)
     }
 
-    pub(crate) fn existing_recent_folders(&self) -> Vec<PathBuf> {
+    fn recent_directories(&self) -> Vec<PathBuf> {
+        if !self.recent_folders_enabled.get() {
+            return Vec::new();
+        }
         self.recent_folders.borrow().pruned_directories()
+    }
+
+    pub(crate) fn existing_recent_folders(&self) -> Vec<PathBuf> {
+        self.recent_directories()
+    }
+
+    pub(crate) fn set_recent_folders_enabled(&self, enabled: bool) {
+        self.recent_folders_enabled.set(enabled);
+    }
+
+    pub(crate) fn clear_recent_folders(&self) {
+        self.recent_folders.borrow().clear();
     }
 
     #[cfg(test)]
@@ -4810,9 +4828,7 @@ fn populate_recent_folders_dialog_list(
     recent_rows.borrow_mut().clear();
     let current_root = panel.root_folder();
     let recent_dirs: Vec<PathBuf> = panel
-        .recent_folders
-        .borrow()
-        .pruned_directories()
+        .recent_directories()
         .into_iter()
         .filter(|dir| current_root.as_ref() != Some(dir))
         .collect();

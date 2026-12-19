@@ -497,6 +497,11 @@ impl AppWindow {
             .as_ref()
             .map(|dir| Behavior::load(&dir.join("behavior")))
             .unwrap_or_default();
+        if !behavior.remember_recent {
+            recent.clear();
+            explorer.clear_recent_folders();
+        }
+        explorer.set_recent_folders_enabled(behavior.remember_recent);
         let this = Rc::new(Self {
             window: window.clone(),
             toolbar_view,
@@ -1372,7 +1377,7 @@ impl AppWindow {
             self.open_popover.popdown();
             return;
         }
-        let entries = self.recent.pruned_entries();
+        let entries = self.recent_entries();
         self.fill_open_menu(&entries);
         if let Some(row) = self.open_location_row.borrow().as_ref() {
             row.entry.set_text("");
@@ -1897,11 +1902,11 @@ impl AppWindow {
     }
 
     fn remove_recent_entry(self: &Rc<Self>, path: &Path, index: usize) {
-        self.recent.remove(path);
+        self.remove_recent_path(path);
         if !self.open_popover.is_visible() {
             return;
         }
-        let entries = self.recent.pruned_entries();
+        let entries = self.recent_entries();
         self.fill_open_menu(&entries);
         let rows = self.open_recent_rows.borrow();
         let focus = index.min(rows.len().saturating_sub(1));

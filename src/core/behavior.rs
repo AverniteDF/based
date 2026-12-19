@@ -43,6 +43,7 @@ impl ScratchpadAutosave {
 pub struct Behavior {
     pub remember_tabs: bool,
     pub remember_sidebar: bool,
+    pub remember_recent: bool,
     pub sort_tabs_alphabetically: bool,
     pub auto_indentation: bool,
     pub indentation_character: IndentStyle,
@@ -56,6 +57,7 @@ impl Default for Behavior {
         Self {
             remember_tabs: false,
             remember_sidebar: false,
+            remember_recent: true,
             sort_tabs_alphabetically: false,
             auto_indentation: true,
             indentation_character: IndentStyle::Spaces,
@@ -82,6 +84,11 @@ impl Behavior {
                 Some(("remember-sidebar", value)) => {
                     if let Ok(value) = value.parse() {
                         settings.remember_sidebar = value;
+                    }
+                }
+                Some(("remember-recent", value)) => {
+                    if let Ok(value) = value.parse() {
+                        settings.remember_recent = value;
                     }
                 }
                 Some(("sort-tabs-alphabetically", value)) => {
@@ -131,9 +138,10 @@ impl Behavior {
 
     pub fn save(self, path: &Path) -> io::Result<()> {
         let text = format!(
-            "remember-tabs={}\nremember-sidebar={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
+            "remember-tabs={}\nremember-sidebar={}\nremember-recent={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
             self.remember_tabs,
             self.remember_sidebar,
+            self.remember_recent,
             self.sort_tabs_alphabetically,
             self.auto_indentation,
             self.tab_width,
@@ -170,6 +178,7 @@ mod tests {
         let custom = Behavior {
             remember_tabs: true,
             remember_sidebar: true,
+            remember_recent: false,
             sort_tabs_alphabetically: true,
             auto_indentation: false,
             indentation_character: IndentStyle::Tabs,

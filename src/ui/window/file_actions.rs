@@ -203,7 +203,7 @@ impl AppWindow {
     ) {
         if let Some(existing) = self.tab_for_open_path(path) {
             if let Some(canon) = existing.canonical_path() {
-                self.recent.record(&canon);
+                self.record_recent_path(&canon);
             }
             if reload_if_active && self.is_active_tab(&existing) {
                 self.request_reload_for(&existing);
@@ -247,7 +247,7 @@ impl AppWindow {
         };
         let large = document.text().len() as u64 > LARGE_FILE_WARNING_BYTES;
         if let Some(canonical) = document.path() {
-            self.recent.record(canonical);
+            self.record_recent_path(canonical);
         }
         self.load_document_into(&tab, document);
         if is_new {
@@ -414,7 +414,7 @@ impl AppWindow {
                 if destination.is_some()
                     && let Some(saved) = tab.canonical_path()
                 {
-                    self.recent.record(&saved);
+                    self.record_recent_path(&saved);
                 }
                 tab.flags.dirty.set(false);
                 self.clear_edit_for(tab);

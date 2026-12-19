@@ -991,6 +991,11 @@ together. It is disabled when the settings are already at their defaults.
   folder, whether it was open or collapsed, and its width. Expanded branches
   and selection are not restored. A folder opened from the command line or
    file manager takes precedence over the remembered folder.
+- **Remember recent files and folders** (on by default): list recently opened
+  files and folders in menus and dialogs. Turning it off immediately clears the
+  stored recent-file and recent-folder lists, hides them everywhere, and stops
+  recording new entries; turning it back on resumes recording from an empty
+  list.
 - **Sort tabs alphabetically** (**Tabs** section, off by default): keep open
   tabs sorted in alphabetical order and disable manual tab reordering (both
   dragging and keyboard reorder shortcuts). Open scratchpads stay grouped at

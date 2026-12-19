@@ -309,6 +309,7 @@ fn tab_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     tab_open_and_new_scenario(app, dir, store);
     scratchpad_scenario(app, dir, store);
     behavior_session_scenario(app, dir, store);
+    recent_toggle_scenario(app, dir, store);
 }
 
 fn file_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -6047,6 +6048,15 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         assert!(!switch.is_active());
         switch.set_active(true);
     }
+    let remember_recent = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| row.title() == "Remember recent files and folders")
+        .unwrap();
+    assert!(remember_recent.is_active());
+    remember_recent.set_active(false);
+    assert!(!Behavior::load(&settings_path).remember_recent);
+    remember_recent.set_active(true);
     let auto_indent = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
@@ -6277,6 +6287,114 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
             .is_sensitive()
     );
     explicit_folder.window.destroy();
+}
+
+fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let data_dir = dir.join("recent-toggle");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let recent_state = data_dir.join("recent");
+    let folders_state = data_dir.join("recent-folders");
+    let first_file = dir.join("recent-toggle-first.txt");
+    let second_file = dir.join("recent-toggle-second.txt");
+    let third_file = dir.join("recent-toggle-third.txt");
+    for path in [&first_file, &second_file, &third_file] {
+        std::fs::write(path, "text\n").unwrap();
+    }
+    let folder_a = dir.join("recent-toggle-a");
+    let folder_b = dir.join("recent-toggle-b");
+    std::fs::create_dir_all(&folder_a).unwrap();
+    std::fs::create_dir_all(&folder_b).unwrap();
+    let first = first_file.canonicalize().unwrap();
+    let third = third_file.canonicalize().unwrap();
+    let folder_a = folder_a.canonicalize().unwrap();
+    let folder_b = folder_b.canonicalize().unwrap();
+
+    let window = AppWindow::with_parts(
+        app,
+        store.clone(),
+        crate::core::trash::TrashStore::at(data_dir.join("trash")),
+        false,
+        RecentDocuments::at(recent_state.clone()),
+        data_dir.join("scratchpads"),
+        Some(data_dir.clone()),
+    );
+    window
+        .explorer
+        .set_recent_folders_for_test(RecentDocuments::at(folders_state.clone()));
+    window.window.present();
+    assert!(window.behavior.get().remember_recent);
+
+    AppWindow::open_path(&window, &first_file);
+    window.set_explorer_folder(&folder_a);
+    assert_eq!(window.recent_entries(), vec![first.clone()]);
+    assert_eq!(
+        window.explorer.existing_recent_folders(),
+        vec![folder_a.clone()]
+    );
+    window.open_button.emit_clicked();
+    assert_eq!(window.open_recent_rows.borrow().len(), 1);
+    window.open_popover.popdown();
+
+    window
+        .apply_behavior(Behavior {
+            remember_recent: false,
+            ..window.behavior.get()
+        })
+        .unwrap();
+    assert!(!recent_state.exists());
+    assert!(!folders_state.exists());
+    assert!(window.recent_entries().is_empty());
+    assert!(window.explorer.existing_recent_folders().is_empty());
+
+    // Opening files and folders while disabled neither records them nor
+    // recreates the deleted state files.
+    AppWindow::open_path(&window, &second_file);
+    window.set_explorer_folder(&folder_b);
+    assert!(!recent_state.exists());
+    assert!(!folders_state.exists());
+    window.open_button.emit_clicked();
+    assert!(window.open_recent_rows.borrow().is_empty());
+    window.open_popover.popdown();
+
+    // Re-enabling starts from an empty history and resumes recording.
+    window
+        .apply_behavior(Behavior {
+            remember_recent: true,
+            ..window.behavior.get()
+        })
+        .unwrap();
+    assert!(window.recent_entries().is_empty());
+    assert!(window.explorer.existing_recent_folders().is_empty());
+    AppWindow::open_path(&window, &third_file);
+    window.set_explorer_folder(&folder_a);
+    assert_eq!(window.recent.pruned_entries(), vec![third]);
+    assert_eq!(window.explorer.existing_recent_folders(), vec![folder_a]);
+    window.window.destroy();
+
+    // A persisted off setting clears existing state at startup.
+    let startup_dir = dir.join("recent-toggle-startup");
+    std::fs::create_dir_all(&startup_dir).unwrap();
+    let startup_state = startup_dir.join("recent");
+    RecentDocuments::at(startup_state.clone()).record(&first);
+    assert!(startup_state.exists());
+    Behavior {
+        remember_recent: false,
+        ..Behavior::default()
+    }
+    .save(&startup_dir.join("behavior"))
+    .unwrap();
+    let startup = AppWindow::with_parts(
+        app,
+        store.clone(),
+        crate::core::trash::TrashStore::at(startup_dir.join("trash")),
+        false,
+        RecentDocuments::at(startup_state.clone()),
+        startup_dir.join("scratchpads"),
+        Some(startup_dir),
+    );
+    assert!(!startup_state.exists());
+    assert!(startup.recent_entries().is_empty());
+    startup.window.destroy();
 }
 
 fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -13531,6 +13649,7 @@ fn manage_app_keyboard_navigation_scenario(
     let expected_titles = [
         "Remember open tabs",
         "Remember sidebar state",
+        "Remember recent files and folders",
         "Sort tabs alphabetically",
         "Auto Indentation",
         "Indentation Character",

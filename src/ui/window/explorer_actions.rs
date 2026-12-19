@@ -635,7 +635,7 @@ impl AppWindow {
                 .borrow_mut()
                 .retarget_path(destination, outcome.copied.as_ref());
             if record_recent && plan.kind == MoveKind::File {
-                self.recent.record(&plan.destination);
+                self.record_recent_path(&plan.destination);
             }
             tab.invalidate_baseline_cache();
             tab.refresh_baseline_differs(&self.store);

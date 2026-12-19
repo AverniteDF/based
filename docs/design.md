@@ -244,7 +244,10 @@ are global editing preferences; Sort tabs alphabetically is a tab-bar
 ordering preference (off by default) that groups scratchpads at the start in
 fixed color order, sorts named tabs case-insensitively by display name
 (tie-breaking by path), keeps plain untitled tabs at the end, and disables
-manual tab reordering while enabled.
+manual tab reordering while enabled. **Remember recent files and folders** is
+on by default; turning it off deletes the recent-file and recent-folder state
+files, hides their lists in menus and dialogs, and stops recording until
+re-enabled, when history starts empty.
 The Behavior footer restores all Behavior defaults in one application and
 save. Both Behavior and Appearance disable **Restore Defaults** at their
 defaults; Appearance also accounts for the current dialog's font drafts.

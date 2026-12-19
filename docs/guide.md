@@ -109,8 +109,9 @@ runner.
 ## Tools & Customization
 
 - **Manage App…** (`Ctrl+,`): Configure fonts, color themes (**Appearance**),
-  auto-indentation, tab width, spaces per indent, session restore
-  (**Behavior**), and saved baselines (**Baselines**).
+  auto-indentation, tab width, spaces per indent, session restore and
+  recent-history remembering (**Behavior**), and saved baselines
+  (**Baselines**).
 - **Run Script…** (`F9`): Run local executable scripts against the current
   document or folder, with optional parameter forms, sandboxed execution modes,
   and pinned presets. See [scripts.md](scripts.md) for the script authoring

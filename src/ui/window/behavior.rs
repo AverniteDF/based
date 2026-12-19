@@ -1,5 +1,6 @@
 //! Apply Behavior preferences and remember the layout of a completed session.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -39,8 +40,36 @@ fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
 }
 
 impl AppWindow {
+    pub(super) fn record_recent_path(&self, path: &Path) {
+        if self.behavior.get().remember_recent {
+            self.recent.record(path);
+        }
+    }
+
+    pub(super) fn recent_entries(&self) -> Vec<PathBuf> {
+        if self.behavior.get().remember_recent {
+            self.recent.pruned_entries()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn remove_recent_path(&self, path: &Path) {
+        if self.behavior.get().remember_recent {
+            self.recent.remove(path);
+        }
+    }
+
     pub(super) fn apply_behavior(self: &Rc<Self>, settings: Behavior) -> std::io::Result<()> {
         let previous = self.behavior.replace(settings);
+        if previous.remember_recent != settings.remember_recent {
+            if !settings.remember_recent {
+                self.recent.clear();
+                self.explorer.clear_recent_folders();
+            }
+            self.explorer
+                .set_recent_folders_enabled(settings.remember_recent);
+        }
         for tab in self.tabs.borrow().iter() {
             if previous.indentation_character != settings.indentation_character {
                 tab.editor_view.set_insert_spaces_instead_of_tabs(
