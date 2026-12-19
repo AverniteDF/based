@@ -247,7 +247,10 @@ fixed color order, sorts named tabs case-insensitively by display name
 manual tab reordering while enabled. **Remember recent files and folders** is
 on by default; turning it off deletes the recent-file and recent-folder state
 files, hides their lists in menus and dialogs, and stops recording until
-re-enabled, when history starts empty.
+re-enabled, when history starts empty. Dialogs receive an explicit
+recent-folders visibility flag instead of reading the state files themselves,
+so stale state cannot leak through while the setting is off; deletion errors
+are surfaced to the user.
 The Behavior footer restores all Behavior defaults in one application and
 save. Both Behavior and Appearance disable **Restore Defaults** at their
 defaults; Appearance also accounts for the current dialog's font drafts.

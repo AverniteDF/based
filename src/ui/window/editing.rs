@@ -1006,7 +1006,8 @@ impl AppWindow {
         }
         let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Insert File Path")
             .initial_folder(self.insert_initial_folder(&tab))
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.behavior.get().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
@@ -1023,7 +1024,8 @@ impl AppWindow {
         let request =
             crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Insert Directory Path")
                 .initial_folder(self.insert_initial_folder(&tab))
-                .context_folders(self.chooser_context_folders());
+                .context_folders(self.chooser_context_folders())
+                .show_recent_folders(self.behavior.get().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
@@ -1040,7 +1042,8 @@ impl AppWindow {
         let request =
             crate::ui::file_chooser_dialog::ChooserRequest::open_file("Add Text from File")
                 .initial_folder(self.insert_initial_folder(&tab))
-                .context_folders(self.chooser_context_folders());
+                .context_folders(self.chooser_context_folders())
+                .show_recent_folders(self.behavior.get().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {

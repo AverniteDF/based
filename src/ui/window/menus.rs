@@ -125,6 +125,7 @@ impl AppWindow {
                 &this.window,
                 folder,
                 true,
+                this.behavior.get().remember_recent,
                 query,
                 super::dirty_open_buffers,
                 move |path, jump| {

@@ -12,7 +12,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Manage App… → Behavior** now has a **Remember recent files and folders**
   switch, on by default. Turning it off immediately clears the stored recent
   lists, hides them in menus and dialogs, and stops recording new recent files
-  or folders; turning it back on starts from an empty history.
+  or folders; turning it back on starts from an empty history. Failure to remove
+  the stored lists is reported with a warning toast.
 - In the editor, **Ctrl+Space** and **Ctrl+Shift+Space** now select the next or
   previous occurrence of the whitespace issue currently advertised by the
   status-bar indicator, wrapping at either end; holding Alt targets the

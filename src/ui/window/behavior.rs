@@ -62,10 +62,15 @@ impl AppWindow {
 
     pub(super) fn apply_behavior(self: &Rc<Self>, settings: Behavior) -> std::io::Result<()> {
         let previous = self.behavior.replace(settings);
+        let mut clear_error = None;
         if previous.remember_recent != settings.remember_recent {
             if !settings.remember_recent {
-                self.recent.clear();
-                self.explorer.clear_recent_folders();
+                if let Err(err) = self.recent.clear() {
+                    clear_error = Some(err);
+                }
+                if let Err(err) = self.explorer.clear_recent_folders() {
+                    clear_error.get_or_insert(err);
+                }
             }
             self.explorer
                 .set_recent_folders_enabled(settings.remember_recent);
@@ -100,6 +105,12 @@ impl AppWindow {
         }
         if let Some(dir) = &self.behavior_dir {
             settings.save(&dir.join("behavior"))?;
+        }
+        if let Some(err) = clear_error {
+            return Err(std::io::Error::new(
+                err.kind(),
+                format!("could not clear recent history: {err}"),
+            ));
         }
         Ok(())
     }

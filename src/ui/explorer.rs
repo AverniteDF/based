@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -1756,8 +1757,8 @@ impl ExplorerPanel {
         self.recent_folders_enabled.set(enabled);
     }
 
-    pub(crate) fn clear_recent_folders(&self) {
-        self.recent_folders.borrow().clear();
+    pub(crate) fn clear_recent_folders(&self) -> io::Result<()> {
+        self.recent_folders.borrow().clear()
     }
 
     #[cfg(test)]

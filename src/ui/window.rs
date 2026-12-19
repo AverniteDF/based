@@ -497,9 +497,14 @@ impl AppWindow {
             .as_ref()
             .map(|dir| Behavior::load(&dir.join("behavior")))
             .unwrap_or_default();
+        let mut clear_error = None;
         if !behavior.remember_recent {
-            recent.clear();
-            explorer.clear_recent_folders();
+            if let Err(err) = recent.clear() {
+                clear_error = Some(err);
+            }
+            if let Err(err) = explorer.clear_recent_folders() {
+                clear_error.get_or_insert(err);
+            }
         }
         explorer.set_recent_folders_enabled(behavior.remember_recent);
         let this = Rc::new(Self {
@@ -565,6 +570,12 @@ impl AppWindow {
         });
 
         *explorer_owner.borrow_mut() = Some(Rc::downgrade(&this));
+        if let Some(err) = clear_error {
+            this.toast(
+                ToastKind::Warning,
+                &format!("Could not clear recent history: {err}"),
+            );
+        }
 
         Self::connect_signals(&this, &diff_button);
         Self::connect_markdown_actions(&this);
@@ -1247,7 +1258,8 @@ impl AppWindow {
         });
         let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Open Folder")
             .initial_folder(initial_folder)
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.behavior.get().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
             if let Some(path) = result {
@@ -2136,6 +2148,7 @@ impl AppWindow {
             &self.window,
             current_file,
             sidebar_root,
+            self.behavior.get().remember_recent,
             initial_preset,
             move || {
                 if let Some(this) = weak_docs.upgrade() {

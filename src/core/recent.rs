@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::baseline_store::{LivePathState, live_path_state};
@@ -104,12 +105,18 @@ impl RecentDocuments {
         pruned
     }
 
-    /// Forget every remembered path by deleting the state file.
-    pub fn clear(&self) {
+    /// Forget every remembered path by deleting the state file. A missing
+    /// state file is already clear; other deletion errors are returned so a
+    /// disabled history setting can report that it could not clean up.
+    pub fn clear(&self) -> io::Result<()> {
         let Some(state) = &self.path else {
-            return;
+            return Ok(());
         };
-        let _ = fs::remove_file(state);
+        match fs::remove_file(state) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
     }
 
     /// Remove one remembered path. The state file is deleted when the list
@@ -350,13 +357,18 @@ mod tests {
         recent.record(&path);
         assert!(state.exists());
 
-        recent.clear();
+        recent.clear().unwrap();
         assert!(!state.exists());
         assert!(recent.pruned_entries().is_empty());
 
         // Clearing an already-empty or disabled store is harmless.
-        recent.clear();
-        RecentDocuments::disabled().clear();
+        recent.clear().unwrap();
+        RecentDocuments::disabled().clear().unwrap();
+
+        // Deletion failures are reported instead of being swallowed.
+        let blocked = dir.join("blocked-state");
+        fs::create_dir_all(&blocked).unwrap();
+        assert!(RecentDocuments::at(blocked).clear().is_err());
 
         let _ = fs::remove_dir_all(dir);
     }

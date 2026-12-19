@@ -55,6 +55,7 @@ pub(super) fn present(
     parent: &adw::ApplicationWindow,
     initial_folder: PathBuf,
     use_remembered_folder: bool,
+    show_recent_folders: bool,
     initial_query: Option<String>,
     capture_dirty_buffers: impl Fn() -> HashMap<PathBuf, String> + 'static,
     on_open_match: impl Fn(&Path, SearchJump) -> bool + 'static,
@@ -63,6 +64,7 @@ pub(super) fn present(
         parent,
         initial_folder,
         use_remembered_folder,
+        show_recent_folders,
         initial_query,
         Box::new(capture_dirty_buffers),
         Box::new(on_open_match),
@@ -83,6 +85,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         DialogState::new(
             parent,
             glib::home_dir(),
+            true,
             true,
             None,
             Box::new(HashMap::new),
@@ -106,6 +109,7 @@ pub(super) fn close_for_smoke(parent: &adw::ApplicationWindow) -> impl Fn() -> b
         parent,
         PathBuf::from("/clicked"),
         false,
+        true,
         None,
         Box::new(HashMap::new),
         Box::new(|_, _| false),
@@ -155,6 +159,7 @@ struct DialogState {
     whole_word: gtk::ToggleButton,
     folder_entry: gtk::Entry,
     initial_folder: PathBuf,
+    show_recent_folders: bool,
     recursive: gtk::CheckButton,
     browse_button: gtk::Button,
     include_entry: gtk::Entry,
@@ -175,6 +180,7 @@ impl DialogState {
         _parent: &adw::ApplicationWindow,
         initial_folder: PathBuf,
         use_remembered_folder: bool,
+        show_recent_folders: bool,
         initial_query: Option<String>,
         capture_dirty_buffers: DirtyBuffersCallback,
         on_open_match: MatchCallback,
@@ -390,6 +396,7 @@ impl DialogState {
             status_label,
             spinner,
             initial_folder,
+            show_recent_folders,
             running_cancel: RefCell::new(None),
             capture_dirty_buffers,
             on_open_match,
@@ -502,7 +509,8 @@ impl DialogState {
         };
         let request =
             crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Search Folder")
-                .initial_folder(Some(initial));
+                .initial_folder(Some(initial))
+                .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |res| {
             if let (Some(this), Some(path)) = (weak.upgrade(), res) {

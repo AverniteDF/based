@@ -73,6 +73,7 @@ pub fn present(
     parent: &adw::ApplicationWindow,
     current_file: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
+    show_recent_folders: bool,
     initial_preset: Option<(PathBuf, String)>,
     on_open_docs: impl Fn() + 'static,
     on_open_script: impl Fn(&Path) + 'static,
@@ -83,6 +84,7 @@ pub fn present(
         parent,
         current_file,
         sidebar_root,
+        show_recent_folders,
         ScriptStateStore::default(),
         Box::new(on_open_docs),
         Box::new(on_open_script),
@@ -411,6 +413,7 @@ echo ok
         parent,
         None,
         None,
+        true,
         ScriptStateStore::at(state_path.clone()),
         Box::new(|| {}),
         Box::new(|_| {}),
@@ -571,6 +574,7 @@ echo ok
         parent,
         None,
         None,
+        true,
         ScriptStateStore::at(state_path),
         Box::new(|| {}),
         Box::new(move |path| opened_scripts_cb.borrow_mut().push(path.to_path_buf())),
@@ -1495,6 +1499,7 @@ struct DialogState {
     current_file: Option<PathBuf>,
     current_dir: Option<PathBuf>,
     sidebar_root: Option<PathBuf>,
+    show_recent_folders: bool,
     writable_dir_override: RefCell<Option<PathBuf>>,
     bwrap_ok: bool,
     scripts: RefCell<Vec<DiscoveredScript>>,
@@ -1567,6 +1572,20 @@ fn writable_dest_outside_allowed(
         })
 }
 
+fn recent_writable_dirs(
+    show: bool,
+    current: Option<&Path>,
+    load: impl FnOnce() -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    if !show {
+        return Vec::new();
+    }
+    load()
+        .into_iter()
+        .filter(|dir| current != Some(dir.as_path()))
+        .collect()
+}
+
 /// True when a `dir`/`file` entry's text is empty (optional fields may stay
 /// blank) or resolves to an existing folder/file, matching the existence
 /// check `validate_paths` applies at launch.
@@ -1587,6 +1606,7 @@ impl DialogState {
         _parent: &adw::ApplicationWindow,
         current_file: Option<PathBuf>,
         sidebar_root: Option<PathBuf>,
+        show_recent_folders: bool,
         state_store: ScriptStateStore,
         on_open_docs: OpenDocsCallback,
         on_open_script: OpenScriptCallback,
@@ -1811,6 +1831,7 @@ impl DialogState {
             current_file,
             current_dir,
             sidebar_root,
+            show_recent_folders,
             writable_dir_override: RefCell::new(initial_writable),
             bwrap_ok,
             scripts: RefCell::new(Vec::new()),
@@ -2478,7 +2499,8 @@ impl DialogState {
         };
         let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Choose Script")
             .initial_folder(Some(start))
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
             let (Some(this), Some(dest_path)) = (weak.upgrade(), result) else {
@@ -5605,7 +5627,8 @@ impl DialogState {
             let request =
                 crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Select Folder")
                     .initial_folder(Some(self.initial_folder()))
-                    .context_folders(self.chooser_context_folders());
+                    .context_folders(self.chooser_context_folders())
+                    .show_recent_folders(self.show_recent_folders);
             crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
                 if let Some(path) = result {
                     entry.set_text(&path.display().to_string());
@@ -5614,7 +5637,8 @@ impl DialogState {
         } else {
             let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Select File")
                 .initial_folder(Some(self.initial_folder()))
-                .context_folders(self.chooser_context_folders());
+                .context_folders(self.chooser_context_folders())
+                .show_recent_folders(self.show_recent_folders);
             crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
                 if let Some(path) = result {
                     entry.set_text(&path.display().to_string());
@@ -5637,7 +5661,8 @@ impl DialogState {
         };
         let request = crate::ui::file_chooser_dialog::ChooserRequest::open_multiple(title)
             .initial_folder(Some(self.initial_folder()))
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_files(&self.dialog, request, move |result| {
             let (Some(this), Some(selected)) = (weak.upgrade(), result) else {
@@ -5672,7 +5697,8 @@ impl DialogState {
         };
         let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder(title)
             .initial_folder(Some(self.initial_folder()))
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
             if let (Some(this), Some(path)) = (weak.upgrade(), result) {
@@ -5698,7 +5724,8 @@ impl DialogState {
         };
         let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Choose Script")
             .initial_folder(Some(start))
-            .context_folders(self.chooser_context_folders());
+            .context_folders(self.chooser_context_folders())
+            .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_file(&self.dialog, request, move |result| {
             let (Some(this), Some(path)) = (weak.upgrade(), result) else {
@@ -5825,11 +5852,10 @@ impl DialogState {
         location_row.append(&browse_btn);
         content.append(&location_row);
 
-        let recent_dirs: Vec<PathBuf> = RecentDocuments::default_folders()
-            .pruned_directories()
-            .into_iter()
-            .filter(|dir| current.as_ref() != Some(dir))
-            .collect();
+        let recent_dirs =
+            recent_writable_dirs(self.show_recent_folders, current.as_deref(), || {
+                RecentDocuments::default_folders().pruned_directories()
+            });
         if !recent_dirs.is_empty() {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let recent_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -5908,7 +5934,8 @@ impl DialogState {
             "Allow Writing to Folder",
         )
         .initial_folder(Some(current))
-        .context_folders(self.chooser_context_folders());
+        .context_folders(self.chooser_context_folders())
+        .show_recent_folders(self.show_recent_folders);
         let weak = Rc::downgrade(self);
         crate::ui::file_chooser_dialog::choose_folder(&self.dialog, request, move |result| {
             if let (Some(this), Some(path)) = (weak.upgrade(), result) {
@@ -7208,6 +7235,18 @@ mod tests {
         ]));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disabled_recent_writable_dirs_skip_stale_state() {
+        use super::recent_writable_dirs;
+        use std::path::{Path, PathBuf};
+        let stale = vec![PathBuf::from("/stale/one"), PathBuf::from("/stale/two")];
+        assert!(recent_writable_dirs(false, None, || stale.clone()).is_empty());
+        assert_eq!(
+            recent_writable_dirs(true, Some(Path::new("/stale/two")), || stale.clone()),
+            vec![PathBuf::from("/stale/one")]
+        );
     }
 
     #[test]

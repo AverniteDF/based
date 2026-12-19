@@ -995,7 +995,8 @@ together. It is disabled when the settings are already at their defaults.
   files and folders in menus and dialogs. Turning it off immediately clears the
   stored recent-file and recent-folder lists, hides them everywhere, and stops
   recording new entries; turning it back on resumes recording from an empty
-  list.
+  list. If the stored lists cannot be removed, a warning toast reports the
+  cleanup failure.
 - **Sort tabs alphabetically** (**Tabs** section, off by default): keep open
   tabs sorted in alphabetical order and disable manual tab reordering (both
   dragging and keyboard reorder shortcuts). Open scratchpads stay grouped at

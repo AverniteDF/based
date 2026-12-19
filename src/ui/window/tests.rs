@@ -6395,6 +6395,34 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     assert!(!startup_state.exists());
     assert!(startup.recent_entries().is_empty());
     startup.window.destroy();
+
+    // A state path that cannot be removed reports the cleanup failure.
+    let blocked_dir = dir.join("recent-toggle-blocked");
+    std::fs::create_dir_all(&blocked_dir).unwrap();
+    let blocked_state = blocked_dir.join("recent");
+    std::fs::create_dir_all(&blocked_state).unwrap();
+    let blocked = AppWindow::with_parts(
+        app,
+        store.clone(),
+        crate::core::trash::TrashStore::at(blocked_dir.join("trash")),
+        false,
+        RecentDocuments::at(blocked_state),
+        blocked_dir.join("scratchpads"),
+        Some(blocked_dir),
+    );
+    let err = blocked
+        .apply_behavior(Behavior {
+            remember_recent: false,
+            ..Behavior::default()
+        })
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .starts_with("could not clear recent history:")
+    );
+    assert!(!blocked.behavior.get().remember_recent);
+    assert!(blocked.recent_entries().is_empty());
+    blocked.window.destroy();
 }
 
 fn recent_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -13102,6 +13130,42 @@ fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &Base
     cancel_btn.emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
     assert_eq!(*result.borrow(), Some(None));
+
+    // 1b. With recent folders disabled, the Places sidebar omits the Recent
+    // Folders section even if stored recent-folder state exists.
+    let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Open File")
+        .initial_folder(Some(chooser_dir.clone()))
+        .show_recent_folders(false);
+    let dialog = crate::ui::file_chooser_dialog::choose_file(&window.window, request, |_| {});
+    wait_for(|| dialog.is_mapped());
+    let content = dialog.child().unwrap();
+    let sidebar = widgets(&content)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::ListBox>().ok())
+        .find(|list| list.has_css_class("navigation-sidebar"))
+        .unwrap();
+    let mut sidebar_labels = Vec::new();
+    let mut row = sidebar.first_child();
+    while let Some(current) = row {
+        if let Ok(row) = current.clone().downcast::<gtk::ListBoxRow>()
+            && let Some(child) = row.child()
+        {
+            for widget in widgets(&child) {
+                if let Ok(label) = widget.downcast::<gtk::Label>() {
+                    sidebar_labels.push(label.text().to_string());
+                }
+            }
+        }
+        row = current.next_sibling();
+    }
+    assert!(!sidebar_labels.iter().any(|label| label == "Recent Folders"));
+    let cancel_btn = widgets(&content)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|b| b.label().as_deref() == Some("Cancel"))
+        .unwrap();
+    cancel_btn.emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
 
     // 2. Select folder chooser: clicking Select returns the current folder.
     let folder_result: Rc<std::cell::RefCell<Option<Option<PathBuf>>>> =

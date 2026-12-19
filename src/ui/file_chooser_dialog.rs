@@ -52,6 +52,10 @@ pub enum ChooserMode {
     SelectFolder,
 }
 
+fn recent_folders_for(show: bool, load: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    if show { load() } else { Vec::new() }
+}
+
 #[derive(Clone, Debug)]
 pub struct ChooserRequest {
     pub title: String,
@@ -61,6 +65,7 @@ pub struct ChooserRequest {
     pub initial_file: Option<PathBuf>,
     pub initial_name: Option<String>,
     pub context_folders: Vec<(String, PathBuf)>,
+    pub show_recent_folders: bool,
 }
 
 impl ChooserRequest {
@@ -73,6 +78,7 @@ impl ChooserRequest {
             initial_file: None,
             initial_name: None,
             context_folders: Vec::new(),
+            show_recent_folders: true,
         }
     }
 
@@ -85,6 +91,7 @@ impl ChooserRequest {
             initial_file: None,
             initial_name: None,
             context_folders: Vec::new(),
+            show_recent_folders: true,
         }
     }
 
@@ -97,6 +104,7 @@ impl ChooserRequest {
             initial_file: None,
             initial_name: None,
             context_folders: Vec::new(),
+            show_recent_folders: true,
         }
     }
 
@@ -109,6 +117,7 @@ impl ChooserRequest {
             initial_file: None,
             initial_name: None,
             context_folders: Vec::new(),
+            show_recent_folders: true,
         }
     }
 
@@ -134,6 +143,11 @@ impl ChooserRequest {
 
     pub fn context_folders(mut self, folders: Vec<(String, PathBuf)>) -> Self {
         self.context_folders = folders;
+        self
+    }
+
+    pub fn show_recent_folders(mut self, show: bool) -> Self {
+        self.show_recent_folders = show;
         self
     }
 
@@ -455,7 +469,9 @@ impl ChooserState {
         filter_revealer.set_child(Some(&filter_bar));
 
         // Left Places sidebar.
-        let recent_folders = RecentDocuments::default_folders().pruned_directories();
+        let recent_folders = recent_folders_for(request.show_recent_folders, || {
+            RecentDocuments::default_folders().pruned_directories()
+        });
         let places = file_chooser::discover_places(
             &home,
             Path::new(CHROMEOS_MOUNT_ROOT),
@@ -1769,4 +1785,16 @@ fn build_row_factory(mode: ChooserMode) -> gtk::SignalListItemFactory {
     });
 
     factory
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_recent_folders_skip_stale_state() {
+        let stale = vec![PathBuf::from("/stale/folder")];
+        assert!(recent_folders_for(false, || stale.clone()).is_empty());
+        assert_eq!(recent_folders_for(true, || stale.clone()), stale);
+    }
 }
