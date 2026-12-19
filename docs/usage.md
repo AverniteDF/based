@@ -154,10 +154,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   for batch **Open** (files only), **Cut**,
   **Copy**, **Paste**, **Restore** (in Trash), and
    two-click armed **Move to Trash** / **Delete Permanently** (nested descendants of a
-  selected folder are automatically deduplicated). Double-clicking or pressing
-  **Enter** or **Space** opens a file (or all selected files when multiple files
-  are selected) in tabs (or focuses existing tabs) while keeping keyboard focus
-  in the sidebar, or expands/collapses a single folder (**Right** / **Left**
+  selected folder are automatically deduplicated). Double-clicking a file or
+  pressing **Enter** or **Space** on a file opens it in a tab (or focuses an
+  existing tab), and with multiple files selected, **Enter** or **Space** opens
+  every one of them in tabs, keeping keyboard focus in the sidebar.
+  Double-clicking a folder or pressing **Enter** on it makes that folder the
+  sidebar root, while **Space** expands/collapses it (**Right** / **Left**
   expand and collapse folders, with **Left** moving to the parent folder from a
   file or collapsed folder, and clicking a folder's disclosure arrow
   expands/collapses and focuses it in one click). The active tab's
@@ -173,7 +175,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
    **Copy**, **Create Baselines…** when no selected item is in Trash,
    **Restore** in Trash, and armed **Move to Trash (N)** /
     **Delete Permanently (N)**).
-  Right-clicking a folder adds **Open as Root**, **Open in Terminal**,
+  Right-clicking a folder adds **Open in Terminal**,
   **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
   **Create Baselines…**. **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the

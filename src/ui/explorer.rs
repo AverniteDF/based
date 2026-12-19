@@ -595,8 +595,10 @@ impl ExplorerPanel {
                         sync_selection_icons_for(&this.list_view, sel, false);
                     }
                     let handled = match key {
-                        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
-                            this.activate_selected() || key == gdk::Key::space
+                        gdk::Key::Return | gdk::Key::KP_Enter => this.activate_selected(),
+                        gdk::Key::space => {
+                            this.activate_selected_with_space();
+                            true
                         }
                         gdk::Key::Right | gdk::Key::KP_Right => {
                             this.expand_or_collapse_selected(true)
@@ -2121,13 +2123,23 @@ impl ExplorerPanel {
             (entry.path.clone(), entry.is_dir)
         };
         if is_dir {
-            row.set_expanded(!row.is_expanded());
-            self.list_view
-                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-            self.focus_tree();
+            (self.on_action)(ExplorerAction::OpenAsRoot(path));
         } else {
             (self.on_open_file)(&path);
         }
+    }
+
+    fn toggle_row_expansion(&self, pos: u32) {
+        let Some(tree_model) = self.tree_model.borrow().clone() else {
+            return;
+        };
+        let Some(row) = tree_model.row(pos) else {
+            return;
+        };
+        row.set_expanded(!row.is_expanded());
+        self.list_view
+            .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+        self.focus_tree();
     }
 
     /// Mark the row matching `path` (or clear the mark when `None`) as the
@@ -2518,13 +2530,28 @@ impl ExplorerPanel {
         true
     }
 
-    /// Handle Enter or Space in the sidebar: for a single selected row, toggle
-    /// folder expansion or open the file; for multiple selected files, open
-    /// every one of them in a tab.
+    /// Handle Enter or double-click in the sidebar: a folder becomes the
+    /// sidebar root; a file opens in a tab (or all selected files when multiple
+    /// files are selected).
     pub(crate) fn activate_selected(&self) -> bool {
+        self.activate_selected_impl(false)
+    }
+
+    /// Handle Space in the sidebar: a folder toggles expansion; a file opens in
+    /// a tab (or all selected files when multiple files are selected).
+    pub(crate) fn activate_selected_with_space(&self) -> bool {
+        self.activate_selected_impl(true)
+    }
+
+    fn activate_selected_impl(&self, space: bool) -> bool {
         let selected = self.selected_entries();
         if selected.len() == 1 {
-            self.activate_row(selected[0].0);
+            let (pos, entry) = &selected[0];
+            if space && entry.is_dir {
+                self.toggle_row_expansion(*pos);
+            } else {
+                self.activate_row(*pos);
+            }
             return true;
         }
         if selected.len() > 1 {
@@ -2802,10 +2829,6 @@ impl ExplorerPanel {
         };
 
         if entry.is_dir {
-            add_button(
-                "Open as Root",
-                ExplorerAction::OpenAsRoot(entry.path.clone()),
-            );
             add_button(
                 "Open in Terminal",
                 ExplorerAction::OpenTerminal(entry.path.clone()),

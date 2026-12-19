@@ -743,14 +743,15 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     assert!(window.explorer.open_context_popover_for_selected());
     wait_for(|| window.explorer.item_popover.is_visible());
     let folder_menu = window.explorer.item_popover.child().unwrap();
-    let open_as_root = find_response_button(&folder_menu, "Open as Root").unwrap();
+    assert!(find_response_button(&folder_menu, "Open as Root").is_none());
     let open_in_terminal = find_response_button(&folder_menu, "Open in Terminal").unwrap();
-    assert!(open_as_root.is_focus());
-    assert!(press_menu_key(gdk::Key::Down));
+    let find_in_folder = find_response_button(&folder_menu, "Find in Folder…").unwrap();
     assert!(open_in_terminal.is_focus());
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(find_in_folder.is_focus());
     assert_eq!(
-        open_as_root.next_sibling(),
-        Some(open_in_terminal.upcast::<gtk::Widget>())
+        open_in_terminal.next_sibling(),
+        Some(find_in_folder.upcast::<gtk::Widget>())
     );
     window.explorer.item_popover.popdown();
     wait_for(|| !window.explorer.item_popover.is_visible());
@@ -6853,8 +6854,24 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     // Directory `alpha` first, then `top.md` (`.secret` hidden).
     assert_eq!(model.n_items(), 2);
 
-    // Activating the directory row expands it lazily and reveals `nested.md`.
+    // Activating a directory row makes it the sidebar root instead of
+    // expanding it.
     window.explorer.activate_for_test(0);
+    assert_eq!(window.explorer.folder_button_text(), "alpha/");
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
+    window.set_explorer_folder(&root);
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+
+    // Space expands/collapses the selected directory without changing the
+    // sidebar root.
+    window.explorer.select_path_for_test(&sub);
+    assert!(window.explorer.activate_selected_with_space());
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    let model = window.explorer.tree_model().unwrap();
+    assert_eq!(model.n_items(), 3);
+    assert!(window.explorer.activate_selected_with_space());
+    assert_eq!(model.n_items(), 2);
+    assert!(window.explorer.activate_selected_with_space());
     assert_eq!(model.n_items(), 3);
 
     // Activating `nested.md` (pos 1) opens it in a tab (reusing empty untitled tab).

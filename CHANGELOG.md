@@ -14,6 +14,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The Folder Sidebar **Folder** popover no longer shows a row of child
   subdirectories, leaving just the path breadcrumbs, path entry with
   **Browse…**, and recent folders.
+- In the Folder Sidebar, double-clicking a folder or pressing **Enter** on it
+  now makes that folder the sidebar root instead of expanding it; **Space**
+  expands/collapses a folder, and files still open with double-click, **Enter**,
+  or **Space**.
+- The Folder Sidebar folder context menu no longer offers **Open as Root**.
 
 ## [1.3.0] - 2026-12-18
 
