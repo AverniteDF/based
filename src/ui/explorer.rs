@@ -91,6 +91,8 @@ pub(crate) struct ExplorerPanel {
     pub(crate) trash_popover: gtk::Popover,
     #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
+    #[cfg(test)]
+    pub(crate) up_button: gtk::Button,
     pub(crate) diffs_button: gtk::Button,
     diffs_symbol: gtk::Label,
     diffs_count_label: gtk::Label,
@@ -101,6 +103,7 @@ pub(crate) struct ExplorerPanel {
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
+    shown: Cell<bool>,
     show_hidden: Cell<bool>,
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
     check_mode: Rc<Cell<bool>>,
@@ -164,6 +167,13 @@ impl ExplorerPanel {
         folder_button.set_hexpand(true);
         folder_button.set_halign(gtk::Align::Fill);
         top_bar.append(&folder_button);
+
+        let up_button = gtk::Button::from_icon_name("go-up-symbolic");
+        up_button.add_css_class("flat");
+        up_button.set_focus_on_click(false);
+        up_button.set_valign(gtk::Align::Center);
+        up_button.set_action_name(Some("win.parent-folder"));
+        top_bar.append(&up_button);
 
         let folder_popover = gtk::Popover::new();
         folder_popover.add_css_class("explorer-folder-popover");
@@ -410,6 +420,8 @@ impl ExplorerPanel {
             trash_popover,
             #[cfg(test)]
             folder_button: folder_button.clone(),
+            #[cfg(test)]
+            up_button,
             diffs_button: diffs_button.clone(),
             diffs_symbol,
             diffs_count_label,
@@ -420,6 +432,7 @@ impl ExplorerPanel {
             scroller: scroller.clone(),
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
+            shown: Cell::new(false),
             show_hidden: Cell::new(false),
             selection,
             check_mode,
@@ -646,6 +659,15 @@ impl ExplorerPanel {
                         | gdk::ModifierType::SHIFT_MASK
                         | gdk::ModifierType::ALT_MASK
                         | gdk::ModifierType::SUPER_MASK);
+                if (mods == gdk::ModifierType::ALT_MASK
+                    && matches!(key, gdk::Key::Up | gdk::Key::KP_Up))
+                    || (mods.is_empty() && key == gdk::Key::BackSpace)
+                {
+                    if let Some(this) = weak.upgrade() {
+                        let _ = this.root.activate_action("win.parent-folder", None);
+                    }
+                    return glib::Propagation::Stop;
+                }
                 if mods.is_empty()
                     && key == gdk::Key::Escape
                     && let Some(this) = weak.upgrade()
@@ -667,6 +689,26 @@ impl ExplorerPanel {
 
     pub(crate) fn has_folder(&self) -> bool {
         self.root_folder.borrow().is_some()
+    }
+
+    pub(crate) fn set_shown(&self, shown: bool) {
+        self.shown.set(shown);
+        self.root.set_visible(shown);
+    }
+
+    pub(crate) fn is_shown(&self) -> bool {
+        self.shown.get()
+    }
+
+    /// Return the parent of the sidebar root, or `None` at the filesystem
+    /// root or when the trash root's parent would leave the trash.
+    pub(crate) fn parent_folder(&self) -> Option<PathBuf> {
+        let root = self.root_folder()?;
+        let parent = root.parent()?;
+        if self.trash_store.is_inside_trash(&root) && !self.trash_store.is_inside_trash(parent) {
+            return None;
+        }
+        Some(parent.to_path_buf())
     }
 
     /// True when `widget` is the sidebar file tree (`list_view`) or a row

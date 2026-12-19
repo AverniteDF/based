@@ -87,8 +87,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   is set yet). Pressing **Ctrl+Alt+B** opens the **Open Folder** dialog
   directly at any time (filtering out the currently open root folder from its
   recent list). The sidebar
-  has a top bar aligned with the tab bar containing a full-width current folder
-  button showing the folder name with a trailing `/` (with a tooltip showing the
+  has a top bar aligned with the tab bar containing a current folder button
+  showing the folder name with a trailing `/` (filling the available width, with
+  a tooltip showing the
   full folder name only when ellipsized; clicking it opens a popover with
   clickable horizontal path breadcrumbs, a path entry with **Browse…**
   (`Shift+Ctrl+O`),
@@ -104,7 +105,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Delete** on a focused recent folder row to hide it. Right-clicking
   the current-folder button opens a context menu with **Copy folder name**,
   **Copy full path**, and **Open in Terminal** for that folder. Closing this
-  menu returns keyboard focus to the previously focused work area.
+  menu returns keyboard focus to the previously focused work area. To the
+  right of the folder button is an Up button that moves the sidebar to the
+  parent folder, as do **Alt+Up** and **Backspace** while the Folder Sidebar has
+  focus; it is disabled at the filesystem root and at the Trash root.
   The lazy-loading file tree is
   in the middle
   (automatically checking for folder changes every few seconds while open), and

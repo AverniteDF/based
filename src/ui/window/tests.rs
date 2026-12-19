@@ -214,6 +214,10 @@ fn gtk_window_smoke() {
         ["<Alt>Page_Down"]
     );
     assert!(
+        app.accels_for_action("win.parent-folder").is_empty(),
+        "Parent folder uses sidebar-scoped Alt+Up and Backspace, not a global accel"
+    );
+    assert!(
         app.accels_for_action("win.indent-add-space").is_empty(),
         "Add Space uses Space on multi-line selections, not a global accel"
     );
@@ -6727,12 +6731,30 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert!(!window.explorer.root.is_visible());
     window.set_explorer_visible(true);
     assert!(!window.explorer.root.is_visible());
+    assert!(
+        !window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .is_enabled()
+    );
 
     // Opening a folder expands the panel, shows the folder name button and
     // status bar eye toggle, and loads direct children lazily.
     window.set_explorer_folder(&root);
     let canonical_root = root.canonicalize().unwrap();
     assert!(window.explorer.root.is_visible());
+    assert_eq!(
+        window.explorer.up_button.action_name().as_deref(),
+        Some("win.parent-folder")
+    );
+    assert!(
+        window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .is_enabled()
+    );
 
     // The editor status bar (with Run script hidden, idle, or spinning) and
     // Diff Mode pane bars must stay the same height as the sidebar status bar.
@@ -6848,6 +6870,33 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
     parent_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+
+    // The Up button and sidebar-scoped Alt+Up / Backspace move to the parent
+    // folder.
+    let dir_canon = dir.canonicalize().unwrap();
+    window.explorer.up_button.emit_clicked();
+    assert_eq!(window.explorer.root_folder(), Some(dir_canon));
+    window.set_explorer_folder(&root);
+    let panel_keys = named_key_controller(
+        window.explorer.root.upcast_ref(),
+        "based-explorer-panel-keys",
+    );
+    let press_panel_key =
+        |key, mods| panel_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods]);
+    window.set_explorer_folder(&sub);
+    assert!(press_panel_key(
+        gtk::gdk::Key::Up,
+        gtk::gdk::ModifierType::ALT_MASK
+    ));
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    window.set_explorer_folder(&sub);
+    assert!(press_panel_key(
+        gtk::gdk::Key::BackSpace,
+        gtk::gdk::ModifierType::empty()
+    ));
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
 
     let model = window.explorer.tree_model().unwrap();
@@ -7237,6 +7286,22 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     wait_for(|| recent_window.window.visible_dialog().is_none());
 
     recent_window.window.destroy();
+
+    // Opening a folder before the window is presented still leaves the Up
+    // button active once the sidebar appears.
+    let startup_window = AppWindow::with_store(app, store.clone());
+    startup_window.set_explorer_folder(&root);
+    assert!(
+        startup_window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .is_enabled()
+    );
+    startup_window.window.present();
+    wait_for(|| startup_window.explorer.up_button.is_mapped());
+    assert!(startup_window.explorer.up_button.is_sensitive());
+    startup_window.window.destroy();
 }
 
 fn external_change_in_diff_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {

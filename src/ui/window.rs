@@ -1127,6 +1127,14 @@ impl AppWindow {
         add_action(&this.window, this, "close-explorer", |this| {
             this.set_explorer_visible(false);
         });
+        add_action(&this.window, this, "parent-folder", |this| {
+            let Some(parent) = this.explorer.parent_folder() else {
+                return;
+            };
+            this.explorer.folder_popover.popdown();
+            this.set_explorer_folder(&parent);
+        });
+        this.set_action_enabled("parent-folder", false);
 
         let show_hidden =
             gio::SimpleAction::new_stateful("explorer-show-hidden", None, &false.to_variant());
@@ -1152,9 +1160,10 @@ impl AppWindow {
             self.explorer.item_popover.popdown();
             self.explorer.trash_popover.popdown();
         }
-        self.explorer.root.set_visible(visible);
+        self.explorer.set_shown(visible);
         self.explorer.set_auto_refresh(visible);
         self.update_tab_folder_action();
+        self.update_parent_folder_action();
         if let Some(action) = self.lookup_simple_action("toggle-explorer") {
             action.set_state(&visible.to_variant());
         }
@@ -1723,10 +1732,15 @@ impl AppWindow {
 
     fn update_tab_folder_action(&self) {
         let enabled = self.tab_menu_folder().is_some_and(|folder| {
-            !self.explorer.root.is_visible()
+            !self.explorer.is_shown()
                 || self.explorer.root_folder().as_deref() != Some(folder.as_path())
         });
         self.set_action_enabled("open-tab-folder-in-sidebar", enabled);
+    }
+
+    fn update_parent_folder_action(&self) {
+        let enabled = self.explorer.is_shown() && self.explorer.parent_folder().is_some();
+        self.set_action_enabled("parent-folder", enabled);
     }
 
     pub(super) fn open_tab_folder_in_sidebar(&self) {

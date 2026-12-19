@@ -43,6 +43,8 @@ runner.
 
 - Press `Ctrl+B` to show or hide the Folder Sidebar, or `Ctrl+Shift+O` to open
   a folder.
+- Use the Up button, `Alt+Up`, or `BackSpace` (when the sidebar has focus) to
+  move the sidebar to the parent folder.
 - Use the sidebar status bar to search files in the open folder, toggle hidden
   files, or view/restore items in Trash.
 - Right-click files and folders in the sidebar to create, rename, copy, delete,
@@ -144,6 +146,7 @@ runner.
 | `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
+| `Alt+Up` / `BackSpace` | Move Folder Sidebar to parent folder (sidebar focus) |
 | `Ctrl+Alt+B` | Open Folder dialog (path entry, Browse…, and recent folders) |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |

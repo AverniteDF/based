@@ -7,10 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- The Folder Sidebar top bar now has an Up button, and **Alt+Up** or
+  **Backspace** moves the sidebar to the parent folder while the Folder Sidebar
+  has focus; all are disabled at the filesystem root and at the Trash root.
+
 ### Changed
 
-- The Folder Sidebar top bar no longer has the collapse (`<`) button, giving the
-  current folder button the full width of the sidebar.
+- The Folder Sidebar top bar no longer has the collapse (`<`) button.
 - The Folder Sidebar **Folder** popover no longer shows a row of child
   subdirectories, leaving just the path breadcrumbs, path entry with
   **Browse…**, and recent folders.
