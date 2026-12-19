@@ -8,7 +8,7 @@ use super::fsutil::{atomic_write, data_home, read_utf8_limited};
 /// State files are small; anything larger is ignored at startup.
 const MAX_STATE_BYTES: u64 = 64 * 1024;
 
-pub const DEFAULT_FONT_FAMILY: &str = "JetBrains Mono, monospace";
+pub const DEFAULT_FONT_FAMILY: &str = "JetBrains Mono, Monospace";
 pub const DEFAULT_FONT_SIZE_PT: u32 = 12;
 pub const MIN_FONT_SIZE_PT: u32 = 6;
 pub const MAX_FONT_SIZE_PT: u32 = 48;

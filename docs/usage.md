@@ -1197,7 +1197,7 @@ The font family is a comma-separated list of unquoted names (for example
 `Fira Code, monospace`); the first installed family is used. Names accept letters,
 numbers, spaces, hyphens and underscores, must start with a letter or underscore,
 and must not be empty. The list is limited to 256 UTF-8 bytes. Font size is a whole
-number from 6 to 48 pt. Defaults are `JetBrains Mono, monospace` and 12 pt.
+number from 6 to 48 pt. Defaults are `JetBrains Mono, Monospace` and 12 pt.
 
 **Restore Defaults** at the bottom left immediately restores **Based Dark**,
 **Highlight current line**, and the default font family and size for all windows, and remembers all settings.

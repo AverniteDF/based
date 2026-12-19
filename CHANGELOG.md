@@ -48,6 +48,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   already match the current settings, keeping the **Editor** section directly
   beneath **Fonts**.
 - The **Font family** text field no longer has a tooltip.
+- The default font family is now `JetBrains Mono, Monospace`, matching the
+  generic family name shown in the font chooser.
 
 ### Fixed
 
