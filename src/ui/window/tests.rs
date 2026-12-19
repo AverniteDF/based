@@ -6039,15 +6039,13 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     let rows = widgets(&page);
     let restore = find_response_button(&page, "Restore Defaults").unwrap();
     assert!(!restore.is_sensitive());
-    for title in ["Remember open tabs", "Remember sidebar state"] {
-        let switch = rows
-            .iter()
-            .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
-            .find(|row| row.title() == title)
-            .unwrap();
-        assert!(!switch.is_active());
-        switch.set_active(true);
-    }
+    let remember_session = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| row.title() == "Remember session state")
+        .unwrap();
+    assert!(!remember_session.is_active());
+    remember_session.set_active(true);
     let remember_recent = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
@@ -13711,8 +13709,7 @@ fn manage_app_keyboard_navigation_scenario(
     pump();
 
     let expected_titles = [
-        "Remember open tabs",
-        "Remember sidebar state",
+        "Remember session state",
         "Remember recent files and folders",
         "Sort tabs alphabetically",
         "Auto Indentation",

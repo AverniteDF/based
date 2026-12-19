@@ -120,7 +120,7 @@ impl AppWindow {
         let Some(dir) = &self.behavior_dir else {
             return;
         };
-        if !settings.remember_tabs && !settings.remember_sidebar {
+        if !settings.remember_session {
             return;
         }
         let layout = match SessionLayout::load(&dir.join("session")) {
@@ -135,39 +135,35 @@ impl AppWindow {
         };
 
         let mut skipped = 0;
-        if settings.remember_tabs {
-            let mut first = None;
-            let mut active = None;
-            for (index, identity) in layout.tabs.into_iter().enumerate() {
-                let (tab, view) = match identity {
-                    SessionTab::File { path, view } => (self.restore_file_tab(&path), view),
-                    SessionTab::Scratchpad { pad, view } => (self.load_scratchpad(pad).ok(), view),
-                };
-                if let Some(tab) = tab {
-                    self.set_word_wrap_for(&tab, view.word_wrap);
-                    self.set_read_only_for(&tab, view.read_only);
-                    if view.markdown_preview {
-                        self.enter_markdown_preview_for(&tab);
-                    }
-                    let page = tab.page();
-                    first.get_or_insert_with(|| page.clone());
-                    if layout.active == Some(index) {
-                        active = Some(page.clone());
-                    }
-                } else {
-                    skipped += 1;
+        let mut first = None;
+        let mut active = None;
+        for (index, identity) in layout.tabs.into_iter().enumerate() {
+            let (tab, view) = match identity {
+                SessionTab::File { path, view } => (self.restore_file_tab(&path), view),
+                SessionTab::Scratchpad { pad, view } => (self.load_scratchpad(pad).ok(), view),
+            };
+            if let Some(tab) = tab {
+                self.set_word_wrap_for(&tab, view.word_wrap);
+                self.set_read_only_for(&tab, view.read_only);
+                if view.markdown_preview {
+                    self.enter_markdown_preview_for(&tab);
                 }
+                let page = tab.page();
+                first.get_or_insert_with(|| page.clone());
+                if layout.active == Some(index) {
+                    active = Some(page.clone());
+                }
+            } else {
+                skipped += 1;
             }
-            self.sort_tabs_if_enabled();
-            if let Some(page) = active.or(first) {
-                self.tab_view.set_selected_page(&page);
-                self.sync_active_tab_chrome();
-            }
-            self.reset_tab_history_to_active();
         }
-        if settings.remember_sidebar
-            && let Some(sidebar) = layout.sidebar
-        {
+        self.sort_tabs_if_enabled();
+        if let Some(page) = active.or(first) {
+            self.tab_view.set_selected_page(&page);
+            self.sync_active_tab_chrome();
+        }
+        self.reset_tab_history_to_active();
+        if let Some(sidebar) = layout.sidebar {
             self.paned.set_position(sidebar.width);
             if !explicit_folder {
                 if self.explorer.restore_folder(&sidebar.folder).is_ok() {
@@ -193,7 +189,7 @@ impl AppWindow {
             return;
         }
         let settings = self.behavior.get();
-        let tabs = if settings.remember_tabs {
+        let tabs = if settings.remember_session {
             self.ordered_tabs()
                 .iter()
                 .map(|tab| (tab.id, tab_identity(tab)))
@@ -201,7 +197,7 @@ impl AppWindow {
         } else {
             Vec::new()
         };
-        let sidebar = if settings.remember_sidebar {
+        let sidebar = if settings.remember_session {
             self.explorer.root_folder().map(|folder| SidebarLayout {
                 folder,
                 visible: self.explorer.root.is_visible(),

@@ -223,7 +223,7 @@ Five fixed color IDs identify independent plaintext documents under
 `$XDG_DATA_HOME/based/scratchpads/`. Scratchpad tabs are opened on demand from
 the Open File popover and have no live document path or baseline. Autosave
 debounces edits per tab; closing a tab or the window flushes dirty pads and
-requires an explicit decision if a write fails. With **Remember open tabs**
+requires an explicit decision if a write fails. With **Remember session state**
 enabled, the session stores a scratchpad's color ID.
 
 Each pad has a private UTF-8 checkpoint and optionally an append-only journal.

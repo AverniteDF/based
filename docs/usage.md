@@ -246,7 +246,7 @@ also work with the keyboard: Tab to one and press Space or Enter.
 By default, scratchpads save about five seconds after you stop editing. **Ctrl+S**
 saves immediately; closing a scratchpad tab or quitting saves any pending edits.
 Closing a tab keeps its text. After restarting Based, choose its color again
-to reopen it, or turn on **Remember open tabs** in Behavior to reopen it
+to reopen it, or turn on **Remember session state** in Behavior to reopen it
 automatically. To clear a scratchpad, delete its text and let the empty text
 save. Untitled tabs still use the usual save prompt.
 
@@ -980,17 +980,17 @@ Changes apply immediately and are remembered.
 together. It is disabled when the settings are already at their defaults.
 **Close** dismisses Manage App.
 
-- **Remember open tabs** (off by default): after a completed quit, reopen
+- **Remember session state** (off by default): after a completed quit, reopen
   files and scratchpads in tab order, restore each tab's **Read Only**,
   **Word Wrap**, and **Markdown Preview** state, and select the previously
-  active tab if it is available. Files reopen from disk. Untitled drafts, undo
-  history, and Diff Mode state are not restored. Unavailable items are skipped;
-  if no saved tab can be reopened, Based starts with a fresh Untitled tab. A
-  file opened from the command line or file manager takes focus when it opens.
-- **Remember sidebar state** (off by default): restore the Folder Sidebar's
-  folder, whether it was open or collapsed, and its width. Expanded branches
-  and selection are not restored. A folder opened from the command line or
-   file manager takes precedence over the remembered folder.
+  active tab if it is available. It also restores the Folder Sidebar's folder,
+  whether it was open or collapsed, and its width. Files reopen from disk.
+  Untitled drafts, undo history, Diff Mode state, expanded sidebar branches,
+  and sidebar selection are not restored. Unavailable items are skipped; if no
+  saved tab can be reopened, Based starts with a fresh Untitled tab. A file
+  opened from the command line or file manager takes focus when it opens, and a
+  folder opened from the command line or file manager takes precedence over the
+  remembered folder.
 - **Remember recent files and folders** (on by default): list recently opened
   files and folders in menus and dialogs. Turning it off immediately clears the
   stored recent-file and recent-folder lists, hides them everywhere, and stops

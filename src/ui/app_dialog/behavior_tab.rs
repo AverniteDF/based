@@ -21,18 +21,12 @@ pub(super) fn build(
     let session = adw::PreferencesGroup::builder().title("Session").build();
     groups.append(&session);
 
-    let tabs = adw::SwitchRow::builder()
-        .title("Remember open tabs")
-        .subtitle("Reopen files and scratchpads after quitting Based.")
-        .active(initial.remember_tabs)
+    let session_state = adw::SwitchRow::builder()
+        .title("Remember session state")
+        .subtitle("Reopen tabs, scratchpads, and the Folder Sidebar after quitting Based.")
+        .active(initial.remember_session)
         .build();
-    session.add(&tabs);
-    let sidebar = adw::SwitchRow::builder()
-        .title("Remember sidebar state")
-        .subtitle("Restore the folder, visibility, and width of the Folder Sidebar.")
-        .active(initial.remember_sidebar)
-        .build();
-    session.add(&sidebar);
+    session.add(&session_state);
     let recent = adw::SwitchRow::builder()
         .title("Remember recent files and folders")
         .subtitle("List recently opened files and folders in menus and dialogs.")
@@ -166,12 +160,8 @@ pub(super) fn build(
         })
     };
     let change = apply.clone();
-    tabs.connect_active_notify(move |row| {
-        change(&|settings| settings.remember_tabs = row.is_active());
-    });
-    let change = apply.clone();
-    sidebar.connect_active_notify(move |row| {
-        change(&|settings| settings.remember_sidebar = row.is_active());
+    session_state.connect_active_notify(move |row| {
+        change(&|settings| settings.remember_session = row.is_active());
     });
     let change = apply.clone();
     recent.connect_active_notify(move |row| {
@@ -208,8 +198,7 @@ pub(super) fn build(
     restore.connect_clicked(move |_| {
         let defaults = Behavior::default();
         resetting.set(true);
-        tabs.set_active(defaults.remember_tabs);
-        sidebar.set_active(defaults.remember_sidebar);
+        session_state.set_active(defaults.remember_session);
         recent.set_active(defaults.remember_recent);
         sort_tabs.set_active(defaults.sort_tabs_alphabetically);
         auto_indent.set_active(defaults.auto_indentation);

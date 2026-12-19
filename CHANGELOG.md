@@ -39,6 +39,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   expands/collapses a folder, and files still open with double-click, **Enter**,
   or **Space**.
 - The Folder Sidebar folder context menu no longer offers **Open as Root**.
+- **Manage App… → Behavior** now combines **Remember open tabs** and
+  **Remember sidebar state** into a single **Remember session state** switch
+  (off by default).
 
 ### Fixed
 

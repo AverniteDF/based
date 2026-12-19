@@ -41,8 +41,7 @@ impl ScratchpadAutosave {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Behavior {
-    pub remember_tabs: bool,
-    pub remember_sidebar: bool,
+    pub remember_session: bool,
     pub remember_recent: bool,
     pub sort_tabs_alphabetically: bool,
     pub auto_indentation: bool,
@@ -55,8 +54,7 @@ pub struct Behavior {
 impl Default for Behavior {
     fn default() -> Self {
         Self {
-            remember_tabs: false,
-            remember_sidebar: false,
+            remember_session: false,
             remember_recent: true,
             sort_tabs_alphabetically: false,
             auto_indentation: true,
@@ -76,14 +74,9 @@ impl Behavior {
         };
         for line in text.lines() {
             match line.split_once('=') {
-                Some(("remember-tabs", value)) => {
+                Some(("remember-session", value)) => {
                     if let Ok(value) = value.parse() {
-                        settings.remember_tabs = value;
-                    }
-                }
-                Some(("remember-sidebar", value)) => {
-                    if let Ok(value) = value.parse() {
-                        settings.remember_sidebar = value;
+                        settings.remember_session = value;
                     }
                 }
                 Some(("remember-recent", value)) => {
@@ -138,9 +131,8 @@ impl Behavior {
 
     pub fn save(self, path: &Path) -> io::Result<()> {
         let text = format!(
-            "remember-tabs={}\nremember-sidebar={}\nremember-recent={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
-            self.remember_tabs,
-            self.remember_sidebar,
+            "remember-session={}\nremember-recent={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
+            self.remember_session,
             self.remember_recent,
             self.sort_tabs_alphabetically,
             self.auto_indentation,
@@ -176,8 +168,7 @@ mod tests {
         assert!(!Behavior::default().sort_tabs_alphabetically);
 
         let custom = Behavior {
-            remember_tabs: true,
-            remember_sidebar: true,
+            remember_session: true,
             remember_recent: false,
             sort_tabs_alphabetically: true,
             auto_indentation: false,
