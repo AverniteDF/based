@@ -9,13 +9,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- The Folder Sidebar top bar now has an Up button, and **Alt+Up** or
-  **Backspace** moves the sidebar to the parent folder while the Folder Sidebar
-  has focus; all are disabled at the filesystem root and at the Trash root.
+- The Folder Sidebar top bar now has an Up button, and **Ctrl+Alt+Up** moves
+  the sidebar to the parent folder whenever the sidebar is open without moving
+  keyboard focus away from the editor; both are disabled at the filesystem root
+  and at the Trash root.
 
 ### Changed
 
 - The Folder Sidebar top bar no longer has the collapse (`<`) button.
+- In an editable editor tab, **Alt+Backspace** now directly trims trailing
+  whitespace from the lines touched by the selection (or the whole document)
+  instead of opening the Trim Whitespace menu; **Alt+Del** still opens that
+  menu.
 - The Folder Sidebar **Folder** popover no longer shows a row of child
   subdirectories, leaving just the path breadcrumbs, path entry with
   **Browse…**, and recent folders.

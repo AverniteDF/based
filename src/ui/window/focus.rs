@@ -409,6 +409,28 @@ impl AppWindow {
             if mods != ModifierType::ALT_MASK {
                 return glib::Propagation::Proceed;
             }
+            if key == Key::BackSpace {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return glib::Propagation::Proceed;
+                };
+                if this.window.visible_dialog().is_some()
+                    || !tab.editor_view.is_focus()
+                    || tab.diff_active()
+                    || tab.markdown_active()
+                    || tab.flags.read_only.get()
+                {
+                    return glib::Propagation::Proceed;
+                }
+                this.update_context_menu_actions();
+                if !this
+                    .lookup_simple_action("trim-trailing-whitespace")
+                    .is_some_and(|a| a.is_enabled())
+                {
+                    return glib::Propagation::Proceed;
+                }
+                this.trim_trailing_whitespace();
+                return glib::Propagation::Stop;
+            }
             enum SubmenuTarget {
                 Insert,
                 Format,
@@ -419,7 +441,7 @@ impl AppWindow {
             let target = match key {
                 Key::i | Key::I | Key::Insert | Key::KP_Insert => SubmenuTarget::Insert,
                 Key::f | Key::F => SubmenuTarget::Format,
-                Key::Delete | Key::KP_Delete | Key::BackSpace => SubmenuTarget::Trim,
+                Key::Delete | Key::KP_Delete => SubmenuTarget::Trim,
                 Key::c | Key::C => SubmenuTarget::ChangeCase,
                 Key::Return | Key::KP_Enter | Key::ISO_Enter => SubmenuTarget::Wrap,
                 _ => return glib::Propagation::Proceed,

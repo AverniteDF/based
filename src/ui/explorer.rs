@@ -659,15 +659,6 @@ impl ExplorerPanel {
                         | gdk::ModifierType::SHIFT_MASK
                         | gdk::ModifierType::ALT_MASK
                         | gdk::ModifierType::SUPER_MASK);
-                if (mods == gdk::ModifierType::ALT_MASK
-                    && matches!(key, gdk::Key::Up | gdk::Key::KP_Up))
-                    || (mods.is_empty() && key == gdk::Key::BackSpace)
-                {
-                    if let Some(this) = weak.upgrade() {
-                        let _ = this.root.activate_action("win.parent-folder", None);
-                    }
-                    return glib::Propagation::Stop;
-                }
                 if mods.is_empty()
                     && key == gdk::Key::Escape
                     && let Some(this) = weak.upgrade()

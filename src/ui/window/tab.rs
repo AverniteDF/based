@@ -243,7 +243,7 @@ pub(super) struct DocumentTab {
     /// Standalone Format menu parented to `editor_page` (`Alt+F`).
     pub(super) editor_format_menu: gtk::PopoverMenu,
     pub(super) format_wrap_width_row: menus::WrapWidthRow,
-    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del` / `Alt+Backspace`).
+    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del`).
     pub(super) editor_trim_menu: gtk::PopoverMenu,
     /// Standalone Change Case menu parented to `editor_page` (`Alt+C`).
     pub(super) editor_change_case_menu: gtk::PopoverMenu,

@@ -1128,6 +1128,9 @@ impl AppWindow {
             this.set_explorer_visible(false);
         });
         add_action(&this.window, this, "parent-folder", |this| {
+            if this.window.visible_dialog().is_some() {
+                return;
+            }
             let Some(parent) = this.explorer.parent_folder() else {
                 return;
             };
@@ -1135,6 +1138,14 @@ impl AppWindow {
             this.set_explorer_folder(&parent);
         });
         this.set_action_enabled("parent-folder", false);
+        {
+            let weak = Rc::downgrade(this);
+            this.window.connect_visible_dialog_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_parent_folder_action();
+                }
+            });
+        }
 
         let show_hidden =
             gio::SimpleAction::new_stateful("explorer-show-hidden", None, &false.to_variant());
@@ -1739,7 +1750,9 @@ impl AppWindow {
     }
 
     fn update_parent_folder_action(&self) {
-        let enabled = self.explorer.is_shown() && self.explorer.parent_folder().is_some();
+        let enabled = self.explorer.is_shown()
+            && self.window.visible_dialog().is_none()
+            && self.explorer.parent_folder().is_some();
         self.set_action_enabled("parent-folder", enabled);
     }
 

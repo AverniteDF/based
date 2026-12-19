@@ -141,7 +141,7 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+O` | Open file in a tab |
 | `Shift+Ctrl+O` | Open folder in Folder Sidebar |
 | `Ctrl+B` | Toggle Folder Sidebar |
-| `Alt+Up` / `BackSpace` | Move Folder Sidebar to parent folder (sidebar focus) |
+| `Ctrl+Alt+Up` | Move Folder Sidebar to parent folder (when sidebar is open) |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
 | `F2` | Rename or Move |
 | `Ctrl+,` | Manage App… |

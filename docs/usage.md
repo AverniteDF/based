@@ -107,8 +107,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Copy full path**, and **Open in Terminal** for that folder. Closing this
   menu returns keyboard focus to the previously focused work area. To the
   right of the folder button is an Up button that moves the sidebar to the
-  parent folder, as do **Alt+Up** and **Backspace** while the Folder Sidebar has
-  focus; it is disabled at the filesystem root and at the Trash root.
+  parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
+  open, without moving keyboard focus away from the editor. Both are disabled
+  at the filesystem root and at the Trash root.
   The lazy-loading file tree is
   in the middle
   (automatically checking for folder changes every few seconds while open), and
@@ -507,11 +508,13 @@ notes for details and workarounds.
     - **Decrease** (**Shift+Tab**) removes one step only if every participating
       line has enough indentation; otherwise it silently does nothing. Empty
       lines inside the selection participate and block the operation.
-- **Format → Trim Whitespace** (**Alt+Del** or **Alt+Backspace** in an editable
+- **Format → Trim Whitespace** (**Alt+Del** in an editable
   editor tab when whitespace can be trimmed, or right-click / **Alt+F** — whose
   `< Trim Whitespace` header row shows an `Alt+Del` hint pill) has four
   operations on the lines the
-  selection touches, or on the whole document when nothing is selected. A blank
+  selection touches, or on the whole document when nothing is selected.
+  **Alt+Backspace** directly performs **Trailing** in an editable editor tab.
+  A blank
   line is empty or contains only spaces and tabs. Each item is greyed out when
   it would do nothing; the submenu heading is greyed out when all four are
   unavailable. Each operation is one undo step, reports the affected count in a

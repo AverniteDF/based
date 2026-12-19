@@ -213,9 +213,9 @@ fn gtk_window_smoke() {
         app.accels_for_action("win.nav-forward").as_slice(),
         ["<Alt>Page_Down"]
     );
-    assert!(
-        app.accels_for_action("win.parent-folder").is_empty(),
-        "Parent folder uses sidebar-scoped Alt+Up and Backspace, not a global accel"
+    assert_eq!(
+        app.accels_for_action("win.parent-folder").as_slice(),
+        ["<Control><Alt>Up"]
     );
     assert!(
         app.accels_for_action("win.indent-add-space").is_empty(),
@@ -2979,9 +2979,10 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
         wait_for(editor_focused);
     }
 
-    // Alt+Del / Alt+Backspace, Alt+C, and Alt+Enter open standalone Trim
-    // Whitespace, Change Case, and Wrap Lines menus when applicable, and stay
-    // closed when their submenu has no enabled actions (e.g. empty buffer).
+    // Alt+Del, Alt+C, and Alt+Enter open standalone Trim Whitespace,
+    // Change Case, and Wrap Lines menus when applicable, and stay closed when
+    // their submenu has no enabled actions (e.g. empty buffer). Alt+Backspace
+    // trims trailing whitespace directly instead of opening the Trim menu.
     let press_alt = |key: gdk::Key| {
         format_shortcut
             .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::ALT_MASK])
@@ -2993,12 +2994,13 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
     assert!(!press_alt(gdk::Key::Return));
 
     tab.editor_buffer.set_text("hello   \n");
-    for key in [gdk::Key::Delete, gdk::Key::BackSpace] {
-        assert!(press_alt(key));
-        wait_for(|| tab.editor_trim_menu.is_mapped());
-        tab.editor_trim_menu.popdown();
-        wait_for(editor_focused);
-    }
+    assert!(press_alt(gdk::Key::Delete));
+    wait_for(|| tab.editor_trim_menu.is_mapped());
+    tab.editor_trim_menu.popdown();
+    wait_for(editor_focused);
+    assert!(press_alt(gdk::Key::BackSpace));
+    assert_eq!(window.current_text(), "hello\n");
+    assert!(!tab.editor_trim_menu.is_mapped());
     assert!(press_alt(gdk::Key::c));
     wait_for(|| tab.editor_change_case_menu.is_mapped());
     tab.editor_change_case_menu.popdown();
@@ -6872,32 +6874,24 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert!(!window.explorer.folder_popover.is_visible());
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
 
-    // The Up button and sidebar-scoped Alt+Up / Backspace move to the parent
-    // folder.
+    // The Up button and window-wide Ctrl+Alt+Up move to the parent folder,
+    // leaving keyboard focus in the editor.
     let dir_canon = dir.canonicalize().unwrap();
     window.explorer.up_button.emit_clicked();
     assert_eq!(window.explorer.root_folder(), Some(dir_canon));
     window.set_explorer_folder(&root);
-    let panel_keys = named_key_controller(
-        window.explorer.root.upcast_ref(),
-        "based-explorer-panel-keys",
-    );
-    let press_panel_key =
-        |key, mods| panel_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods]);
+    let editor = window.active_tab().editor_view.clone();
+    editor.grab_focus();
+    wait_for(|| editor.is_focus());
     window.set_explorer_folder(&sub);
-    assert!(press_panel_key(
-        gtk::gdk::Key::Up,
-        gtk::gdk::ModifierType::ALT_MASK
-    ));
+    window
+        .window
+        .lookup_action("parent-folder")
+        .unwrap()
+        .activate(None);
     assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
-    window.set_explorer_folder(&sub);
-    assert!(press_panel_key(
-        gtk::gdk::Key::BackSpace,
-        gtk::gdk::ModifierType::empty()
-    ));
-    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert!(editor.is_focus());
 
     let model = window.explorer.tree_model().unwrap();
     // Directory `alpha` first, then `top.md` (`.secret` hidden).

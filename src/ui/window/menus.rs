@@ -665,7 +665,7 @@ pub(super) fn build_standalone_header(title: &str) -> gtk::Label {
 }
 
 /// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row
-/// (opened via `Alt+Del` / `Alt+Backspace`).
+/// (opened via `Alt+Del`).
 pub(super) fn build_trim_whitespace_menu() -> gio::Menu {
     let trim = gio::Menu::new();
     trim.append(Some("Leading"), Some("win.trim-leading-whitespace"));
@@ -883,6 +883,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.open-folder", &["<Ctrl><Shift>o"]);
     app.set_accels_for_action("win.toggle-explorer", &["<Ctrl>b"]);
     app.set_accels_for_action("win.folder-menu", &["<Alt>b"]);
+    app.set_accels_for_action("win.parent-folder", &["<Control><Alt>Up"]);
     app.set_accels_for_action("win.recent-folders-dialog", &["<Ctrl><Alt>b"]);
     app.set_accels_for_action("win.save", &["<Ctrl>s"]);
     app.set_accels_for_action("win.save-as", &["<Ctrl><Shift>s"]);

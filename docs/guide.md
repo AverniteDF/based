@@ -43,8 +43,8 @@ runner.
 
 - Press `Ctrl+B` to show or hide the Folder Sidebar, or `Ctrl+Shift+O` to open
   a folder.
-- Use the Up button, `Alt+Up`, or `BackSpace` (when the sidebar has focus) to
-  move the sidebar to the parent folder.
+- Use the Up button or `Ctrl+Alt+Up` (whenever the sidebar is open) to move the
+  sidebar to the parent folder without changing keyboard focus.
 - Use the sidebar status bar to search files in the open folder, toggle hidden
   files, or view/restore items in Trash.
 - Right-click files and folders in the sidebar to create, rename, copy, delete,
@@ -89,8 +89,10 @@ runner.
   **Emoji** (`Ctrl+.`), **Symbol…** (`Alt+.`), **File Path…**, **Folder Path…**,
   and **Text from File…**.
 - Open **Format** (`Alt+F` in the editor, or right-click → **Format**) for
-  **Edit Indentation**, **Trim Whitespace** (`Alt+Del` / `Alt+Backspace`),
+  **Edit Indentation**, **Trim Whitespace** (`Alt+Del`),
   **Change Case** (`Alt+C`), and **Wrap Lines** (`Alt+Enter`).
+- Press `Alt+Backspace` in the editor to trim trailing whitespace directly from
+  the selected lines or the whole document.
 
 ### Status Bar Indicators
 
@@ -146,7 +148,7 @@ runner.
 | `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
-| `Alt+Up` / `BackSpace` | Move Folder Sidebar to parent folder (sidebar focus) |
+| `Ctrl+Alt+Up` | Move Folder Sidebar to parent folder (when sidebar is open) |
 | `Ctrl+Alt+B` | Open Folder dialog (path entry, Browse…, and recent folders) |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |
@@ -174,7 +176,8 @@ runner.
 | `Alt+.` | Insert Symbol |
 | `Alt+I` / `Alt+Ins` | Open the Insert menu (in an editable editor tab) |
 | `Alt+F` | Open the Format menu (in an editable editor tab) |
-| `Alt+Del` / `Alt+Backspace` | Open the Trim Whitespace menu (in an editable editor tab) |
+| `Alt+Del` | Open the Trim Whitespace menu (in an editable editor tab) |
+| `Alt+Backspace` | Trim trailing whitespace (in an editable editor tab) |
 | `Alt+C` | Open the Change Case menu (in an editable editor tab) |
 | `Alt+Enter` | Open the Wrap Lines menu (in an editable editor tab) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
