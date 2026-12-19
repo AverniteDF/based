@@ -472,6 +472,16 @@ listview.navigation-sidebar.explorer-tree {
     padding: 2px 6px;
 }
 
+/* Fade the Folder popover's single-line subdirectory row where more entries
+   can be scrolled into view. The fade strips are non-interactive overlays. */
+.folder-subdirs-fade-left {
+    background-image: linear-gradient(to right, @popover_bg_color 0%, transparent 100%);
+}
+
+.folder-subdirs-fade-right {
+    background-image: linear-gradient(to left, @popover_bg_color 0%, transparent 100%);
+}
+
 popover.explorer-diffs-popover button.explorer-diff-item {
     min-height: 32px;
     padding: 0 12px;

@@ -53,7 +53,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - The Folder Sidebar **Folder** popover now sizes to its contents instead of
   reserving a blank row beneath short subdirectory lists and limiting recent
-  folders to a small capped scroll area.
+  folders to a small capped scroll area; its subdirectories occupy one
+  sideways-scrolling row without a visible scrollbar, with edge fades where
+  more entries lie off-screen and **Home**/**End** jumping to the left-most/
+  right-most subdirectory when one is focused (unless already there).
 
 ## [1.2.0] - 2026-12-17
 

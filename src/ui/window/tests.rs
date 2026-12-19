@@ -6840,19 +6840,25 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
-    let mut ancestor = alpha_btn.parent();
-    let mut in_scroller = false;
-    while let Some(widget) = ancestor {
-        if widget.is::<gtk::ScrolledWindow>() {
-            in_scroller = true;
-            break;
+    let subdir_scroller = {
+        let mut ancestor = alpha_btn.parent();
+        let mut found = None;
+        while let Some(widget) = ancestor {
+            if let Some(scroller) = widget.downcast_ref::<gtk::ScrolledWindow>() {
+                found = Some(scroller.clone());
+                break;
+            }
+            ancestor = widget.parent();
         }
-        ancestor = widget.parent();
-    }
-    assert!(
-        !in_scroller,
-        "short subdirectory lists should not be wrapped in an always-present scroller"
+        found.expect("subdirectory list should have a horizontal scroller")
+    };
+    assert_eq!(
+        subdir_scroller.hscrollbar_policy(),
+        gtk::PolicyType::External
     );
+    assert_eq!(subdir_scroller.vscrollbar_policy(), gtk::PolicyType::Never);
+    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-left").is_some());
+    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-right").is_some());
     alpha_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
     assert_eq!(window.explorer.folder_button_text(), "alpha/");
