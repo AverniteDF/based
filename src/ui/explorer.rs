@@ -4820,7 +4820,7 @@ fn scroll_horizontal_to_reveal(
     let start = f64::from(bounds.x());
     let end = start + f64::from(bounds.width());
     let current = adjustment.value();
-    let margin = 8.0;
+    let margin = f64::from(FOLDER_SUBDIRS_FADE_WIDTH) + 4.0;
     let lower = adjustment.lower();
     let upper = (adjustment.upper() - page).max(lower);
     let target = if start < current + margin {

@@ -7110,6 +7110,102 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert!(press_escape(&panel_keys));
     wait_for(editor_is_focused);
 
+    // An overflowing subdirectory row scrolls sideways: edge fades track the
+    // scrollable sides, focus reveal clears the fade width, and Home/End jump
+    // to the ends unless already there (then falling back to row navigation).
+    let overflow_root = dir.join("explorer-overflow-root");
+    std::fs::create_dir_all(&overflow_root).unwrap();
+    for index in 0..6 {
+        std::fs::create_dir_all(
+            overflow_root.join(format!("long-subdirectory-name-{index:02}-for-overflow")),
+        )
+        .unwrap();
+    }
+    window.set_explorer_folder(&overflow_root);
+    window.explorer.folder_button.emit_clicked();
+    assert!(window.explorer.folder_popover.is_visible());
+    let overflow_popover = window.explorer.folder_popover.child().unwrap();
+    let overflow_subdirs: Vec<gtk::Button> = widgets(&overflow_popover)
+        .into_iter()
+        .filter(|widget| widget.has_css_class("explorer-subdir-button"))
+        .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+        .collect();
+    assert_eq!(overflow_subdirs.len(), 6);
+    wait_for(|| overflow_subdirs[0].is_mapped());
+    let overflow_scroller = super::find_ancestor_scrolled_window(
+        overflow_subdirs[0].upcast_ref(),
+        overflow_popover.upcast_ref(),
+    )
+    .expect("overflowing subdirectory row should have a scroller");
+    let overflow_box = overflow_subdirs[0].parent().expect("subdirectories box");
+    let left_fade =
+        find_widget_with_class(&overflow_popover, "folder-subdirs-fade-left").expect("left fade");
+    let right_fade =
+        find_widget_with_class(&overflow_popover, "folder-subdirs-fade-right").expect("right fade");
+    let overflow_hadj = overflow_scroller.hadjustment();
+    wait_for(|| {
+        overflow_hadj.upper() - overflow_hadj.page_size() > 100.0
+            && !left_fade.is_visible()
+            && right_fade.is_visible()
+    });
+    let folder_nav = widgets(window.explorer.folder_popover.upcast_ref())
+        .into_iter()
+        .find_map(|widget| {
+            let controllers = widget.observe_controllers();
+            (0..controllers.n_items())
+                .filter_map(|index| controllers.item(index))
+                .filter_map(|obj| obj.downcast::<gtk::EventControllerKey>().ok())
+                .find(|controller| controller.name().as_deref() == Some("based-folder-popover-nav"))
+        })
+        .expect("folder popover navigation controller");
+    let press_folder_nav = |key: gtk::gdk::Key| {
+        folder_nav.emit_by_name::<bool>(
+            "key-pressed",
+            &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
+        )
+    };
+
+    overflow_subdirs[0].grab_focus();
+    wait_for(|| overflow_subdirs[0].is_focus());
+    let mut focus_index = 0;
+    while overflow_hadj.value() <= 0.5 {
+        focus_index += 1;
+        assert!(
+            focus_index < overflow_subdirs.len(),
+            "overflowing subdirectory row should scroll while stepping right"
+        );
+        assert!(press_folder_nav(gtk::gdk::Key::Right));
+        wait_for(|| overflow_subdirs[focus_index].is_focus());
+    }
+    wait_for(|| left_fade.is_visible() && right_fade.is_visible());
+    let visible_right = overflow_hadj.value() + overflow_hadj.page_size();
+    let focused_bounds = overflow_subdirs[focus_index]
+        .compute_bounds(&overflow_box)
+        .expect("focused subdirectory bounds");
+    let focused_right = f64::from(focused_bounds.x()) + f64::from(focused_bounds.width());
+    assert!(
+        visible_right - focused_right >= 20.0,
+        "focus reveal margin must clear the edge fade (got {})",
+        visible_right - focused_right
+    );
+
+    assert!(press_folder_nav(gtk::gdk::Key::End));
+    wait_for(|| overflow_subdirs.last().unwrap().is_focus());
+    wait_for(|| {
+        let max = (overflow_hadj.upper() - overflow_hadj.page_size()).max(overflow_hadj.lower());
+        (overflow_hadj.value() - max).abs() < 0.5
+            && left_fade.is_visible()
+            && !right_fade.is_visible()
+    });
+    assert!(press_folder_nav(gtk::gdk::Key::Home));
+    wait_for(|| overflow_subdirs[0].is_focus());
+    wait_for(|| overflow_hadj.value() <= 0.5 && !left_fade.is_visible() && right_fade.is_visible());
+    assert!(press_folder_nav(gtk::gdk::Key::End));
+    wait_for(|| overflow_subdirs.last().unwrap().is_focus());
+    assert!(press_folder_nav(gtk::gdk::Key::End));
+    wait_for(|| overflow_subdirs.iter().all(|button| !button.is_focus()));
+    window.explorer.folder_popover.popdown();
+
     // Closing via the spacer collapse button hides the panel; toggling
     // `win.toggle-explorer` (Ctrl+B) re-opens and hides it directly.
     window.explorer.collapse_button.emit_clicked();
