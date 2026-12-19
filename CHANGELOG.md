@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving now checks the full file identity (`device`, `inode`, size, `mtime`
+  and `ctime`) before replacing a live file, catching timestamp-preserving
+  edits and concurrent changes made between the check and the write.
+- A complete-length scratchpad journal record that fails its SHA-256 checksum
+  is now treated as corruption and preserved instead of being silently
+  discarded; truncated final records still recover automatically.
+- Trusted unsandboxed script presets now re-check their content hash
+  immediately before launch.
+
 ## [1.4.0] - 2026-12-19
 
 ### Added

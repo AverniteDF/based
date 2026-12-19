@@ -11,7 +11,7 @@
 ## 1. Overview
 
 `based` is a single-window, tabbed desktop text editor with an optional,
-collapsible folder-scoped File Explorer sidebar. Each tab behaves as an
+collapsible folder-scoped Folder Sidebar. Each tab behaves as an
 ordinary text editor until the user enters **Diff Mode** (`F5`), a per-tab
 lazily instantiated split view comparing the live document against a single
 saved baseline. The live document is on the left and read-only. The baseline is
@@ -47,7 +47,7 @@ The baseline is a save point, not a history. There is at most one per canonical 
 | Text widget | GtkSourceView 5 | Via the `sourceview5` crate; plain-text editing with search, line numbers, current-line highlighting and bracket matching |
 | Diff engine | `similar` crate | Line diffs plus inline (word-level) refinement |
 | File I/O | `std::fs`, `libc` | Atomic temp-then-rename; baselines never use a direct-write fallback. Linux no-replace rename protects destinations for live-file moves and baseline links |
-| Persistence | Plain files only | No database; an app-written state file (`$XDG_DATA_HOME/based/appearance`) holds the validated content font family and size; another (`$XDG_DATA_HOME/based/theme`, written by the app) remembers the chosen theme; `$XDG_DATA_HOME/based/recent` holds the recent-document paths; `$XDG_DATA_HOME/based/script-state` remembers the Run Script selection and per-script parameter drafts |
+| Persistence | Plain files only | No database; under `$XDG_DATA_HOME/based/`: `appearance` (content font family and size), `theme` (chosen theme), `recent` and `recent-folders` (recent file and folder paths), `script-state` (Run Script selection, parameter drafts and presets), `session` (open tabs, active tab and Folder Sidebar state), `scratchpads/` (private checkpoints and bounded append-only journals), and `baselines/` (private baseline store) |
 
 ### 3.3 Module layout
 
@@ -181,8 +181,8 @@ A document’s identity is its **canonical absolute path**, with symlinks resolv
 
 - All baseline writes use a short-lived sibling temporary file and a rename. There is no direct-write fallback for baselines. Linking and copying use no-replace rename, including if the destination appears during the write.
 - Baseline files are created with user-only permissions (at most `0600`) and new directories within the store use at most `0700`. The store root is made private before writing; a failure to secure it aborts the write. Users should also check their existing stores and backups, rather than relying on a future write to secure an old store.
-- Ordinary replacement uses a short-named temporary file, preserving existing permission bits when supported. A failed temporary write leaves the existing file untouched.
-- Live-file saves also use atomic replace. Only when the rename itself is rejected by a shared mount does the write fall back to a direct write.
+- Ordinary replacement uses a short-named temporary file, preserving existing permission bits when supported. Ownership, ACLs, extended attributes, file capabilities and hard links are not preserved. A failed temporary write leaves the existing file untouched.
+- Live-file saves verify the destination still matches the file version (`device`, `inode`, size, `mtime`, `ctime`) observed when opened, reloaded or confirmed for overwrite, and record the new timestamp and version directly from the written file handle. Only when the rename itself is rejected by a shared mount does the write fall back to a direct write.
 - Baselines are never modified outside Diff Mode, except by **Create Baseline** (which writes the first baseline for a file), **Rename or Move** (which moves the baseline along with the file), **Save As** (which copies the baseline to the new file on request) and explicit actions in Manage App… → Baselines (delete, link, copy). Link and Copy act immediately; deletion requires confirmation. Moving a baseline always writes the destination first and removes the source afterwards, so a failure never loses it.
 
 ### 4.4 Chromebook storage notes

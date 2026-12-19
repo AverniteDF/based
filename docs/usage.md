@@ -750,7 +750,9 @@ notes for details and workarounds.
   during quit stay closed.
 
 Files are read and written as UTF-8. CRLF, LF and mixed endings are preserved
-exactly. Files containing a NUL byte are refused. Files above 1 MiB show a
+exactly. Atomic saves and cross-device moves preserve permission bits where
+supported; ownership, ACLs, extended attributes, file capabilities and hard
+links are not preserved. Files containing a NUL byte are refused. Files above 1 MiB show a
 warning at open and reload because diffing runs in-process. Files above 16 MiB
 are refused at open and reload, and a buffer that grows above 16 MiB cannot be
 saved until text is removed. Inserted line breaks, including Enter, are

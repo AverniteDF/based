@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use adw::prelude::*;
 use gtk::glib;
@@ -352,10 +351,10 @@ impl AppWindow {
             return;
         }
 
-        let disk = tab.doc.borrow().read_disk_with_mtime();
+        let disk = tab.doc.borrow().read_disk_with_meta();
         match disk {
-            Ok((text, observed)) if text == tab.current_text() => {
-                tab.doc.borrow_mut().adopt_disk_mtime(observed);
+            Ok((text, observed, version)) if text == tab.current_text() => {
+                tab.doc.borrow_mut().adopt_disk_version(observed, version);
                 self.toast(
                     ToastKind::Info,
                     "Document is identical with its file on disk",
@@ -453,8 +452,8 @@ impl AppWindow {
 
         let change = tab.doc.borrow_mut().disk_change();
         match change {
-            DiskChange::Unchanged => self.save_now_for(tab, then),
-            DiskChange::Modified(time) => self.confirm_overwrite_save_for(tab, time, then),
+            DiskChange::Unchanged => self.save_now_for(tab, None, then),
+            DiskChange::Modified(version) => self.confirm_overwrite_save_for(tab, version, then),
             DiskChange::Unavailable(err) => {
                 self.cancel_pending_close(then.as_ref());
                 self.show_error(
@@ -465,8 +464,35 @@ impl AppWindow {
         }
     }
 
-    fn save_now_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, then: Option<PendingAction>) {
-        match self.persist_for(tab, None) {
+    fn save_now_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        expected_override: Option<fsutil::FileVersion>,
+        then: Option<PendingAction>,
+    ) {
+        let result = match expected_override {
+            Some(expected) => {
+                let text = tab.current_text();
+                let mut doc = tab.doc.borrow_mut();
+                match doc.save_live_expected(text, Some(expected)) {
+                    Ok(()) => {
+                        drop(doc);
+                        tab.break_editor_group();
+                        tab.flags.dirty.set(false);
+                        self.clear_edit_for(tab);
+                        self.update_title_for(tab);
+                        if self.is_active_tab(tab) {
+                            self.update_diff_button();
+                        }
+                        self.refresh_explorer_diffs();
+                        Ok(())
+                    }
+                    Err(err) => Err(err.to_string()),
+                }
+            }
+            None => self.persist_for(tab, None),
+        };
+        match result {
             Ok(()) => {
                 if tab.diff_active() {
                     self.update_diff_timestamps_for(tab);
@@ -485,7 +511,7 @@ impl AppWindow {
     fn confirm_overwrite_save_for(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
-        observed: SystemTime,
+        observed: fsutil::FileVersion,
         then: Option<PendingAction>,
     ) {
         if tab.flags.external_dialog_open.replace(true) {
@@ -509,12 +535,16 @@ impl AppWindow {
             tab.flags.external_dialog_open.set(false);
             if response == "overwrite" {
                 let current = tab.doc.borrow_mut().disk_change();
-                if matches!(current, DiskChange::Modified(time) if time == observed)
-                    || matches!(current, DiskChange::Unchanged)
-                {
-                    this.save_now_for(&tab, then);
-                } else {
-                    glib::idle_add_local_once(move || this.save_then_for(&tab, then));
+                match current {
+                    DiskChange::Modified(version) if version == observed => {
+                        this.save_now_for(&tab, Some(version), then);
+                    }
+                    DiskChange::Unchanged => {
+                        this.save_now_for(&tab, None, then);
+                    }
+                    _ => {
+                        glib::idle_add_local_once(move || this.save_then_for(&tab, then));
+                    }
                 }
             } else {
                 this.cancel_pending_close(then.as_ref());

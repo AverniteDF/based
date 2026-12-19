@@ -404,4 +404,36 @@ mod tests {
         assert_eq!(fs::read(pad.journal_path(&root)).unwrap(), journal);
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn truncated_tail_recovers_while_corrupt_complete_tail_is_preserved() {
+        let root = test_dir();
+        let pad = Scratchpad::Green;
+        let base = "a".repeat(4096);
+        let first_edit = format!("{base}1");
+        let second_edit = format!("{first_edit}2");
+        pad.save(&root, "", &base).unwrap();
+        pad.save(&root, &base, &first_edit).unwrap();
+        let after_first = fs::read(pad.journal_path(&root)).unwrap();
+        pad.save(&root, &first_edit, &second_edit).unwrap();
+        let full_journal = fs::read(pad.journal_path(&root)).unwrap();
+
+        // A genuinely truncated final frame recovers to the last complete edit.
+        let truncated = &full_journal[..full_journal.len() - 1];
+        assert!(truncated.len() > after_first.len());
+        fs::write(pad.journal_path(&root), truncated).unwrap();
+        assert_eq!(
+            pad.load(&root).unwrap().as_deref(),
+            Some(first_edit.as_str())
+        );
+
+        // A complete-length final frame with a bad checksum fails and stays intact.
+        let mut damaged = full_journal.clone();
+        *damaged.last_mut().unwrap() ^= 0xff;
+        fs::write(pad.journal_path(&root), &damaged).unwrap();
+        assert!(pad.load(&root).is_err());
+        assert!(pad.save(&root, &first_edit, "new text").is_err());
+        assert_eq!(fs::read(pad.journal_path(&root)).unwrap(), damaged);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

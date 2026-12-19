@@ -29,14 +29,44 @@ pub fn atomic_write(path: &Path, contents: &str, create_parent: bool) -> io::Res
         fs::create_dir_all(parent)?;
     }
 
-    replace(path, contents.as_bytes(), WriteMode::Ordinary)
+    replace(path, contents.as_bytes(), WriteMode::Ordinary).map(|_| ())
+}
+
+/// Atomically replace `path` with `contents`, refusing to overwrite if `path`
+/// no longer matches `expected` when `expected` is `Some`.
+///
+/// Returns the metadata of the written file handle so callers do not race a
+/// post-rename path lookup against concurrent writes.
+pub fn atomic_write_expected(
+    path: &Path,
+    contents: &str,
+    expected: Option<FileVersion>,
+) -> io::Result<WrittenFile> {
+    replace(path, contents.as_bytes(), WriteMode::Expected(expected))
 }
 
 #[derive(Clone, Copy)]
 enum WriteMode<'a> {
     Ordinary,
+    Expected(Option<FileVersion>),
     Private { replace: bool },
     SaveAs(&'a SaveTarget),
+}
+
+/// Metadata captured directly from the file handle written by a replacement.
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenFile {
+    pub version: Option<FileVersion>,
+    pub mtime: Option<SystemTime>,
+}
+
+impl WrittenFile {
+    fn from_file(file: &fs::File) -> Self {
+        let meta = file.metadata().ok();
+        let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+        let version = meta.as_ref().map(FileVersion::of);
+        Self { version, mtime }
+    }
 }
 
 /// The destination observed before a Save As overwrite prompt is shown.
@@ -47,8 +77,8 @@ pub struct SaveTarget {
     existing: Option<FileVersion>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct FileVersion {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileVersion {
     device: u64,
     inode: u64,
     length: u64,
@@ -98,14 +128,14 @@ impl SaveTarget {
         io::Error::other("The destination changed. Choose it again before saving.")
     }
 
-    pub fn write(&self, contents: &str) -> io::Result<()> {
+    pub fn write_with_meta(&self, contents: &str) -> io::Result<WrittenFile> {
         self.verify()?;
         replace(&self.path, contents.as_bytes(), WriteMode::SaveAs(self))
     }
 }
 
 impl FileVersion {
-    fn of(meta: &fs::Metadata) -> Self {
+    pub fn of(meta: &fs::Metadata) -> Self {
         Self {
             device: meta.dev(),
             inode: meta.ino(),
@@ -114,6 +144,10 @@ impl FileVersion {
             changed: (meta.ctime(), meta.ctime_nsec()),
         }
     }
+}
+
+fn live_file_changed() -> io::Error {
+    io::Error::other("The file changed on disk before it could be saved.")
 }
 
 /// Atomically write private text without a direct-write fallback.
@@ -132,7 +166,7 @@ pub(super) fn write_private_bytes(
         .recursive(true)
         .mode(0o700)
         .create(parent_dir(path).unwrap_or(root))?;
-    replace(path, contents, WriteMode::Private { replace: overwrite })
+    replace(path, contents, WriteMode::Private { replace: overwrite }).map(|_| ())
 }
 
 pub(super) fn open_directory(path: &Path) -> io::Result<fs::File> {
@@ -156,10 +190,10 @@ pub(super) fn create_private_directory(root: &Path) -> io::Result<fs::File> {
     Ok(directory)
 }
 
-fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<()> {
+fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<WrittenFile> {
     let parent = parent_dir(path).unwrap_or_else(|| Path::new("."));
     let existing_permissions = match mode {
-        WriteMode::Ordinary | WriteMode::SaveAs(_) => {
+        WriteMode::Ordinary | WriteMode::Expected(_) | WriteMode::SaveAs(_) => {
             fs::metadata(path).ok().map(|meta| meta.permissions())
         }
         WriteMode::Private { .. } => None,
@@ -215,10 +249,15 @@ fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<()> 
         if let Some(permissions) = &existing_permissions {
             let _ = file.set_permissions(permissions.clone());
         }
-        drop(file);
 
         let renamed = match mode {
             WriteMode::Private { replace: false } => rename_noreplace(&temp_path, path),
+            WriteMode::Expected(Some(expected)) => match file_version(path) {
+                Ok(current) if current == expected => fs::rename(&temp_path, path),
+                Ok(_) => Err(live_file_changed()),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Err(live_file_changed()),
+                Err(err) => Err(err),
+            },
             WriteMode::SaveAs(target) => target.verify().and_then(|()| {
                 if target.exists() {
                     fs::rename(&temp_path, path)
@@ -236,10 +275,16 @@ fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<()> 
         };
         match renamed {
             Ok(()) => {
+                // Read metadata from the still-open handle after rename so the
+                // recorded timestamp and ctime belong to this inode rather than
+                // a concurrent replacement at `path`.
+                let written = WrittenFile::from_file(&file);
+                drop(file);
                 sync_parent_dir(parent);
-                return Ok(());
+                return Ok(written);
             }
             Err(err) => {
+                drop(file);
                 let _ = fs::remove_file(&temp_path);
                 let retry = matches!(
                     err.kind(),
@@ -264,16 +309,17 @@ fn replace(path: &Path, contents: &[u8], mode: WriteMode<'_>) -> io::Result<()> 
     // The temporary file was written successfully and the rename was rejected
     // by the mount. A direct write is not atomic, but it is the only option for
     // those filesystems. Any failure is reported as a normal write failure.
-    match mode {
+    let written = match mode {
         WriteMode::Ordinary => direct_write(path, contents, None)?,
+        WriteMode::Expected(expected) => direct_write(path, contents, expected.as_ref())?,
         WriteMode::SaveAs(target) if target.exists() => {
             target.verify()?;
-            direct_write(path, contents, target.existing.as_ref())?;
+            direct_write(path, contents, target.existing.as_ref())?
         }
         _ => return Err(rename_error),
-    }
+    };
     sync_parent_dir(parent);
-    Ok(())
+    Ok(written)
 }
 
 /// Like [`atomic_write`], but skip the write when `path` already holds exactly
@@ -313,7 +359,11 @@ fn sync_parent_dir(parent: &Path) {
     let _ = fs::File::open(parent).and_then(|directory| directory.sync_all());
 }
 
-fn direct_write(path: &Path, contents: &[u8], expected: Option<&FileVersion>) -> io::Result<()> {
+fn direct_write(
+    path: &Path,
+    contents: &[u8],
+    expected: Option<&FileVersion>,
+) -> io::Result<WrittenFile> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(expected.is_none())
@@ -332,7 +382,8 @@ fn direct_write(path: &Path, contents: &[u8], expected: Option<&FileVersion>) ->
     }
     file.set_len(0)?;
     file.write_all(contents)?;
-    file.sync_all()
+    file.sync_all()?;
+    Ok(WrittenFile::from_file(&file))
 }
 
 /// Read a UTF-8 text file, refusing files above `max_bytes`.
@@ -345,15 +396,17 @@ pub fn read_utf8_limited(path: &Path, max_bytes: u64) -> Result<String, ReadErro
     Ok(text)
 }
 
-/// Like [`read_utf8_limited`], returning the modification time of the opened
-/// file handle so callers do not race a second `stat` against external writes.
-pub fn read_utf8_limited_with_mtime(
+/// Like [`read_utf8_limited`], returning the modification time and full
+/// [`FileVersion`] of the opened file handle so callers do not race a second
+/// `stat` against external writes.
+pub fn read_utf8_limited_with_meta(
     path: &Path,
     max_bytes: u64,
-) -> Result<(String, SystemTime), ReadError> {
+) -> Result<(String, SystemTime, FileVersion), ReadError> {
     let (text, metadata) = read_utf8_limited_meta(path, max_bytes)?;
     let mtime = metadata.modified().map_err(ReadError::Io)?;
-    Ok((text, mtime))
+    let version = FileVersion::of(&metadata);
+    Ok((text, mtime, version))
 }
 
 fn read_utf8_limited_meta(
@@ -469,6 +522,19 @@ pub fn canonical_target(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn file_mtime(path: &Path) -> io::Result<SystemTime> {
+    file_meta(path)?.modified()
+}
+
+pub fn file_version(path: &Path) -> io::Result<FileVersion> {
+    file_meta(path).map(|meta| FileVersion::of(&meta))
+}
+
+pub fn file_mtime_and_version(path: &Path) -> io::Result<(SystemTime, FileVersion)> {
+    let meta = file_meta(path)?;
+    Ok((meta.modified()?, FileVersion::of(&meta)))
+}
+
+fn file_meta(path: &Path) -> io::Result<fs::Metadata> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() {
         return Err(io::Error::new(
@@ -476,7 +542,7 @@ pub fn file_mtime(path: &Path) -> io::Result<SystemTime> {
             "not a regular file",
         ));
     }
-    meta.modified()
+    Ok(meta)
 }
 
 /// `$XDG_DATA_HOME`, falling back to `~/.local/share`.
@@ -739,11 +805,11 @@ mod tests {
         let path = dir.join("document");
         let new = SaveTarget::observe(&path).unwrap();
         fs::write(&path, "created elsewhere").unwrap();
-        assert!(new.write("draft").is_err());
+        assert!(new.write_with_meta("draft").is_err());
 
         let approved = SaveTarget::observe(&path).unwrap();
         fs::write(&path, "edited elsewhere").unwrap();
-        assert!(approved.write("draft").is_err());
+        assert!(approved.write_with_meta("draft").is_err());
 
         let other = dir.join("other");
         let alias = dir.join("alias");
@@ -752,11 +818,14 @@ mod tests {
         let approved = SaveTarget::observe(&alias).unwrap();
         fs::remove_file(&alias).unwrap();
         symlink(&other, &alias).unwrap();
-        assert!(approved.write("draft").is_err());
+        assert!(approved.write_with_meta("draft").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "edited elsewhere");
         assert_eq!(fs::read_to_string(&other).unwrap(), "other document");
 
-        SaveTarget::observe(&alias).unwrap().write("draft").unwrap();
+        SaveTarget::observe(&alias)
+            .unwrap()
+            .write_with_meta("draft")
+            .unwrap();
         assert_eq!(fs::read_to_string(&other).unwrap(), "draft");
         assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
         fs::remove_dir_all(dir).unwrap();

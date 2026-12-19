@@ -330,11 +330,11 @@ impl ScriptMetadata {
     }
 }
 
-/// Content hash binding a trusted preset to the exact code it approved:
-/// FNV-1a 64 over the script file, then each declared dependency file
+/// Content hash used as a pre-launch accidental-change check for trusted
+/// presets: FNV-1a 64 over the script file, then each declared dependency file
 /// (name + bytes). `None` when the script or a dependency cannot be read
 /// as a regular file. Non-cryptographic by design: it detects accidental
-/// change, not forgery by someone who can also rewrite Based's state.
+/// change before launch, not forgery or modification between check and exec.
 pub fn trusted_content_hash(script_path: &Path, metadata: &ScriptMetadata) -> Option<String> {
     fn update(hasher: &mut u64, bytes: &[u8]) {
         for &byte in bytes {

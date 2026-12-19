@@ -333,9 +333,11 @@ without a sandbox?** prompt to proceed. The one exception is a named preset
 the user previously trusted in that prompt (**Don't ask again for this
 preset**): later unsandboxed runs of that exact preset skip the prompt while
 bubblewrap is available and the preset is unchanged; editing and re-saving
-the preset, or deleting it, ends the trust. Trust is stored with a hash of
-the script file and its declared dependencies, so changing any of them also
-ends it until the preset is trusted again in the prompt.
+the preset, or deleting it, ends the trust. Trust is stored with a non-cryptographic hash of
+the script file and its declared dependencies, re-checked immediately before
+launching, so accidental changes end trust until the preset is trusted again
+in the prompt. This is a pre-launch accidental-change check, not a guarantee
+against modification between verification and execution.
 
 **Only run scripts you trust.** These modes restrict direct filesystem writes,
 not reads, the inherited environment, the network, or desktop session services.

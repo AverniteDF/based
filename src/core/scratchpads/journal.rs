@@ -233,11 +233,7 @@ fn read_frame(bytes: &[u8], at: usize) -> io::Result<Option<(&[u8], usize)>> {
         return Ok(None);
     };
     if remaining[8..FRAME_HEADER_SIZE] != hash(payload) {
-        return if payload_end == remaining.len() {
-            Ok(None)
-        } else {
-            Err(corrupt())
-        };
+        return Err(corrupt());
     }
     Ok(Some((payload, at + payload_end)))
 }

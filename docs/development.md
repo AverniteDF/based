@@ -124,7 +124,7 @@ src/
     diff_page.rs        persistent full/inspection view pairs, tags, independent
                         scrolling and anchor placement, toolbar and pane headers
     diff_toolbar.rs     GTK-free toolbar state derived from the review session
-    explorer.rs         optional, collapsible folder-scoped File Explorer sidebar
+    explorer.rs         optional, collapsible folder-scoped Folder Sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
     file_chooser_dialog.rs custom themed adw::Dialog file and folder chooser
     gutter_selection.rs whole-line selection from left line-number gutters
@@ -310,7 +310,7 @@ shared helpers in `src/ui/mod.rs`):
     `crate::ui::wrap_menu_with_header`) so GTK renders the native separator.
     Headed custom popovers, custom action-list popovers (Run Script
     script actions, presets and install lists, writable-folder picker,
-    status-bar whitespace finds, Explorer item menus), and Folder Sidebar
+    status-bar whitespace finds, Folder Sidebar item menus), and Folder Sidebar
     table popovers (Folder, Unsynced baselines, Search, Trash) zero the
     generic popover contents padding (`based-trim-popover`) and keep
     their own content margins with 2px row spacing (the Unsynced

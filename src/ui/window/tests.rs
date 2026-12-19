@@ -13200,7 +13200,7 @@ fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &Base
         .initial_name(Some("hello.txt".to_string()));
     let dialog =
         crate::ui::file_chooser_dialog::choose_save(&window.window, request, move |picked| {
-            picked.unwrap().write("draft\n").unwrap();
+            picked.unwrap().write_with_meta("draft\n").unwrap();
             written_cb.set(true);
         });
     wait_for(|| dialog.is_mapped());

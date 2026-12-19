@@ -259,6 +259,14 @@ pub fn run_pinned_preset(
                 );
                 return;
             }
+            if trusted && scripts::trusted_content_hash(&script_path, &meta) != params.trusted_hash
+            {
+                on_toast(
+                    ToastKind::Warning,
+                    "The pinned script changed. Launch the preset again.",
+                );
+                return;
+            }
         }
         if let Some(message) = missing_dependency_message(&meta.missing_dependencies(&script_path))
         {

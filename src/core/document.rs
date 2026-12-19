@@ -7,7 +7,8 @@ use std::time::SystemTime;
 
 use super::MAX_OPEN_BYTES;
 use super::fsutil::{
-    ReadError, SaveTarget, atomic_write, file_mtime, read_utf8_limited_with_mtime,
+    FileVersion, ReadError, SaveTarget, atomic_write_expected, file_mtime, file_mtime_and_version,
+    read_utf8_limited_with_meta,
 };
 use super::textstats::{LineEnding, detect_line_ending};
 
@@ -17,12 +18,13 @@ pub struct Document {
     text: String,
     saved_chars: usize,
     last_mtime: Option<SystemTime>,
+    last_version: Option<FileVersion>,
     line_ending: LineEnding,
 }
 
 pub enum DiskChange {
     Unchanged,
-    Modified(SystemTime),
+    Modified(FileVersion),
     Unavailable(io::Error),
 }
 
@@ -33,13 +35,15 @@ impl Document {
 
     pub fn open(path: &Path) -> Result<Self, ReadError> {
         let canonical = fs::canonicalize(path).map_err(ReadError::Io)?;
-        let (text, last_mtime) = read_utf8_limited_with_mtime(&canonical, MAX_OPEN_BYTES)?;
+        let (text, last_mtime, last_version) =
+            read_utf8_limited_with_meta(&canonical, MAX_OPEN_BYTES)?;
         Ok(Self {
             path: Some(canonical),
             line_ending: detect_line_ending(&text),
             saved_chars: text.chars().count(),
             text,
             last_mtime: Some(last_mtime),
+            last_version: Some(last_version),
         })
     }
 
@@ -85,29 +89,44 @@ impl Document {
     #[cfg(test)]
     pub fn set_last_mtime(&mut self, mtime: Option<SystemTime>) {
         self.last_mtime = mtime;
+        self.last_version = None;
     }
 
-    /// Save the draft to the current path.
+    /// Save the draft to the current path, verifying it still matches the
+    /// last known file version.
     pub fn save_live(&mut self, text: String) -> io::Result<()> {
+        self.save_live_expected(text, self.last_version)
+    }
+
+    /// Save the draft to the current path, verifying it still matches
+    /// `expected` when provided (used when overwriting an externally modified
+    /// file that the user already approved).
+    pub fn save_live_expected(
+        &mut self,
+        text: String,
+        expected: Option<FileVersion>,
+    ) -> io::Result<()> {
         let path = self
             .path
             .clone()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "document has no path"))?;
         ensure_save_size(&text)?;
-        atomic_write(&path, &text, false)?;
+        let written = atomic_write_expected(&path, &text, expected)?;
         self.record_saved_text(text);
-        self.last_mtime = file_mtime(&path).ok();
+        self.last_mtime = written.mtime;
+        self.last_version = written.version;
         Ok(())
     }
 
     /// Save to the destination observed and approved by the caller.
     pub fn save_to(&mut self, destination: &SaveTarget, text: String) -> io::Result<()> {
         ensure_save_size(&text)?;
-        destination.write(&text)?;
+        let written = destination.write_with_meta(&text)?;
         let canonical = destination.path().to_path_buf();
-        self.path = Some(canonical.clone());
+        self.path = Some(canonical);
         self.record_saved_text(text);
-        self.last_mtime = file_mtime(&canonical).ok();
+        self.last_mtime = written.mtime;
+        self.last_version = written.version;
         Ok(())
     }
 
@@ -133,6 +152,9 @@ impl Document {
         } else {
             None
         };
+        // The destination inode differs after a cross-device copy; clear the
+        // cached version so the next check verifies identity before saving.
+        self.last_version = None;
     }
 
     pub fn reload(&mut self) -> Result<(), ReadError> {
@@ -140,11 +162,12 @@ impl Document {
             .path
             .clone()
             .ok_or_else(|| ReadError::Io(io::Error::from(io::ErrorKind::NotFound)))?;
-        let (text, last_mtime) = read_utf8_limited_with_mtime(&path, MAX_OPEN_BYTES)?;
+        let (text, last_mtime, last_version) = read_utf8_limited_with_meta(&path, MAX_OPEN_BYTES)?;
         self.line_ending = detect_line_ending(&text);
         self.saved_chars = text.chars().count();
         self.text = text;
         self.last_mtime = Some(last_mtime);
+        self.last_version = Some(last_version);
         Ok(())
     }
 
@@ -154,33 +177,42 @@ impl Document {
             .is_some_and(|time| Some(time) != self.last_mtime)
     }
 
-    /// Use the timestamp as a fast path. When it changes, only acknowledge
-    /// a new timestamp after verifying the file still contains the saved text.
+    /// Use the full file version (device, inode, size, mtime, ctime) as a fast
+    /// path. When it changes, only acknowledge the new version after verifying
+    /// the file still contains the saved text.
     pub fn disk_change(&mut self) -> DiskChange {
         let Some(path) = &self.path else {
             return DiskChange::Unchanged;
         };
-        let time = match file_mtime(path) {
-            Ok(time) if Some(time) == self.last_mtime => return DiskChange::Unchanged,
-            Ok(time) => time,
+        let (_time, version) = match file_mtime_and_version(path) {
+            Ok((time, version))
+                if Some(time) == self.last_mtime && Some(version) == self.last_version =>
+            {
+                return DiskChange::Unchanged;
+            }
+            Ok(meta) => meta,
             Err(err) => return DiskChange::Unavailable(err),
         };
         // A file larger than the saved text cannot be identical.
-        match read_utf8_limited_with_mtime(path, self.text.len() as u64) {
-            Ok((text, observed)) if text == self.text => match file_mtime(path) {
-                Ok(current) if current == observed => {
-                    self.adopt_disk_mtime(observed);
-                    DiskChange::Unchanged
+        match read_utf8_limited_with_meta(path, self.text.len() as u64) {
+            Ok((text, observed_time, observed_version)) if text == self.text => {
+                match file_mtime_and_version(path) {
+                    Ok((current_time, current_version))
+                        if current_time == observed_time && current_version == observed_version =>
+                    {
+                        self.adopt_disk_version(observed_time, observed_version);
+                        DiskChange::Unchanged
+                    }
+                    Ok((_, current_version)) => DiskChange::Modified(current_version),
+                    Err(err) => DiskChange::Unavailable(err),
                 }
-                Ok(current) => DiskChange::Modified(current),
-                Err(err) => DiskChange::Unavailable(err),
-            },
-            Ok((_, observed)) => DiskChange::Modified(observed),
+            }
+            Ok((_, _, observed_version)) => DiskChange::Modified(observed_version),
             Err(ReadError::Io(err)) => DiskChange::Unavailable(err),
             Err(ReadError::NotRegularFile) => {
                 DiskChange::Unavailable(io::Error::other("not a regular file"))
             }
-            Err(_) => DiskChange::Modified(time),
+            Err(_) => DiskChange::Modified(version),
         }
     }
 
@@ -188,18 +220,21 @@ impl Document {
         self.path.as_deref().and_then(|path| file_mtime(path).ok())
     }
 
-    /// Remember the timestamp of the text already verified to be identical.
-    pub fn adopt_disk_mtime(&mut self, observed: SystemTime) {
+    /// Remember the timestamp and version of text already verified to be
+    /// identical.
+    pub fn adopt_disk_version(&mut self, observed: SystemTime, version: FileVersion) {
         self.last_mtime = Some(observed);
+        self.last_version = Some(version);
     }
 
-    /// Read the file and its timestamp without changing this document.
-    pub fn read_disk_with_mtime(&self) -> Result<(String, SystemTime), ReadError> {
+    /// Read the file, its timestamp and its identity without changing this
+    /// document.
+    pub fn read_disk_with_meta(&self) -> Result<(String, SystemTime, FileVersion), ReadError> {
         let path = self
             .path
             .as_deref()
             .ok_or_else(|| ReadError::Io(io::Error::from(io::ErrorKind::NotFound)))?;
-        read_utf8_limited_with_mtime(path, MAX_OPEN_BYTES)
+        read_utf8_limited_with_meta(path, MAX_OPEN_BYTES)
     }
 }
 
@@ -265,9 +300,9 @@ mod tests {
         fs::write(&path, "old\n").unwrap();
         let doc = Document::open(&path).unwrap();
         fs::write(&path, "new\n").unwrap();
-        assert_eq!(doc.read_disk_with_mtime().unwrap().0, "new\n");
+        assert_eq!(doc.read_disk_with_meta().unwrap().0, "new\n");
         assert_eq!(doc.text(), "old\n");
-        assert!(Document::new().read_disk_with_mtime().is_err());
+        assert!(Document::new().read_disk_with_meta().is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -423,6 +458,35 @@ mod tests {
         fs::write(&path, "a\rb").unwrap();
         doc.reload().unwrap();
         assert_eq!(doc.line_ending(), LineEnding::Mixed);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn disk_change_detects_same_mtime_replacement_and_save_refuses_stale_version() {
+        let dir = test_dir();
+        let path = dir.join("race.md");
+        fs::write(&path, "one\n").unwrap();
+        let mtime = file_mtime(&path).unwrap();
+        let mut doc = Document::open(&path).unwrap();
+
+        // Replace contents via a new inode while restoring the exact mtime.
+        let replacement = dir.join("replacement.tmp");
+        fs::write(&replacement, "two\n").unwrap();
+        fs::File::open(&replacement)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        fs::rename(&replacement, &path).unwrap();
+
+        assert!(matches!(doc.disk_change(), DiskChange::Modified(_)));
+        // Ordinary save refuses to overwrite the unexpected version.
+        assert!(doc.save_live("mine\n".into()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
+
+        // Reloading adopts the new version, allowing subsequent saves.
+        doc.reload().unwrap();
+        doc.save_live("mine\n".into()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine\n");
         let _ = fs::remove_dir_all(dir);
     }
 }
