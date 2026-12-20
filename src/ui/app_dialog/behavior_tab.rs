@@ -323,12 +323,25 @@ fn build_spell_language_row(
         content.add_controller(nav_keys);
     }
 
-    // Focus Filter and lock allocated width/height on the first rendered frame
-    // after opening; reset on close.
+    // Focus Filter, suppress outer viewport scroll-to-focus so Up/Down inside
+    // the popover cannot scroll the Behavior tab behind it, and lock allocated
+    // width/height on the first rendered frame after opening; reset on close.
+    let disabled_viewport: Rc<RefCell<Option<gtk::glib::WeakRef<gtk::Viewport>>>> =
+        Rc::new(RefCell::new(None));
     {
         let entry_weak = filter_entry.downgrade();
+        let row_weak = row.downgrade();
         let lock_size = lock_allocated_size.clone();
+        let disabled_viewport = disabled_viewport.clone();
         popover.connect_map(move |pop| {
+            if let Some(row) = row_weak.upgrade()
+                && let Some(viewport) = row
+                    .ancestor(gtk::Viewport::static_type())
+                    .and_downcast::<gtk::Viewport>()
+            {
+                viewport.set_scroll_to_focus(false);
+                *disabled_viewport.borrow_mut() = Some(viewport.downgrade());
+            }
             if let Some(entry) = entry_weak.upgrade() {
                 entry.grab_focus();
             }
@@ -349,6 +362,13 @@ fn build_spell_language_row(
         let locked_size = locked_size.clone();
         popover.connect_closed(move |_| {
             locked_size.set(false);
+            if let Some(viewport) = disabled_viewport
+                .borrow_mut()
+                .take()
+                .and_then(|weak| weak.upgrade())
+            {
+                viewport.set_scroll_to_focus(true);
+            }
             if let Some(content) = content_weak.upgrade() {
                 content.set_size_request(-1, -1);
             }
