@@ -3997,7 +3997,7 @@ fn quit_save_failure_scenario(app: &adw::Application, dir: &Path, store: &Baseli
                 dialog.is_mapped() && dialog.heading().as_deref() == Some("Could not save")
             })
     });
-    assert!(!window.closing_window.get());
+    assert!(!window.close_state.get().is_closing_window());
     assert_eq!(window.current_text(), "unsaved draft");
     window.window.visible_dialog().unwrap().force_close();
     wait_for(|| window.window.visible_dialog().is_none());
@@ -6140,7 +6140,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     find_response_button(prompt.upcast_ref(), "Discard Changes")
         .unwrap()
         .emit_clicked();
-    wait_for(|| window.allow_close.get());
+    wait_for(|| window.close_state.get().is_close_allowed());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "last saved");
     let layout = SessionLayout::load(&session_dir).unwrap();
     assert_eq!(
@@ -13078,9 +13078,13 @@ fn tab_history_scenario(app: &adw::Application, dir: &Path, store: &BaselineStor
     window.tab_view.set_selected_page(other_tab.page());
     // History now has ... -> untitled_tab -> scratch_tab -> other_tab.
     // Force-close scratch_tab; going Back from other_tab skips closed scratch_tab.
-    window.closing_tab_force.set(true);
+    let mut close_state = window.close_state.get();
+    close_state.replace_force_closing_tab(true);
+    window.close_state.set(close_state);
     window.tab_view.close_page(scratch_tab.page());
-    window.closing_tab_force.set(false);
+    let mut close_state = window.close_state.get();
+    close_state.replace_force_closing_tab(false);
+    window.close_state.set(close_state);
     pump();
     assert!(window.tab_by_id(scratch_tab.id).is_none());
     assert!(window.navigate_tab_history_back());

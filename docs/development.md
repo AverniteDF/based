@@ -63,8 +63,8 @@ src/
                         strikethrough, task lists) for Markdown Preview
     orphan_folders.rs   compacted virtual folder tree derived from orphaned
                         baseline paths, recursive counts and filter reconciliation
-    pending.rs          PendingAction: actions that wait for a save;
-                        ExternalCheck: what follows an external-change check
+    pending.rs          PendingAction, CloseState, WindowCloseCommand, SaveRoute and
+                        ExternalCheck: save/close workflow decisions
     process.rs          shared bubblewrap sandbox command builder and process-group helpers
     process_stream.rs   streaming process runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
     recent.rs           bounded recent-document paths, line state and lazy

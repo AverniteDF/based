@@ -53,7 +53,7 @@ use gtk::{gio, glib};
 use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
-use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck};
+use crate::core::pending::{CloseState, CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
@@ -182,10 +182,7 @@ pub struct AppWindow {
     focus_action_chosen: Rc<Cell<bool>>,
     last_focus: glib::WeakRef<gtk::Widget>,
     alt_keys: Cell<(bool, bool)>,
-    allow_close: Cell<bool>,
-    closing_window: Cell<bool>,
-    closing_tab_force: Cell<bool>,
-    selecting_tab_for_close: Cell<bool>,
+    close_state: Cell<CloseState>,
     persist_settings: bool,
     manage_app_page: Cell<crate::ui::app_dialog::Page>,
     wrap_max_width: Cell<u32>,
@@ -546,10 +543,7 @@ impl AppWindow {
             focus_action_chosen: Rc::new(Cell::new(false)),
             last_focus: glib::WeakRef::new(),
             alt_keys: Cell::new((false, false)),
-            allow_close: Cell::new(false),
-            closing_window: Cell::new(false),
-            closing_tab_force: Cell::new(false),
-            selecting_tab_for_close: Cell::new(false),
+            close_state: Cell::new(CloseState::default()),
             persist_settings,
             manage_app_page: Cell::new(crate::ui::app_dialog::Page::default()),
             wrap_max_width: Cell::new(crate::core::wrap::DEFAULT_MAX_WIDTH),
@@ -774,7 +768,7 @@ impl AppWindow {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
-                if this.closing_tab_force.get() {
+                if this.close_state.get().is_force_closing_tab() {
                     if let Some(tab) = this.tab_for_page(page)
                         && this.is_sole_tab()
                     {
@@ -828,10 +822,7 @@ impl AppWindow {
                     // clean up cleanly.
                     drop(removed);
 
-                    if tab_view.n_pages() == 0
-                        && !this.closing_window.get()
-                        && !this.allow_close.get()
-                    {
+                    if tab_view.n_pages() == 0 && this.close_state.get().should_keep_sole_tab() {
                         let fresh = this.create_tab();
                         tab_view.set_selected_page(fresh.page());
                         this.on_selected_page_changed();
@@ -875,8 +866,10 @@ impl AppWindow {
 
         if self.window.is_active() {
             self.resume_last_edit_for(&tab);
-            if !self.selecting_tab_for_close.get()
-                && !self.closing_window.get()
+            if !self
+                .close_state
+                .get()
+                .should_skip_external_check_on_select()
                 && tab.doc.borrow().path().is_some()
                 && !tab.flags.external_dialog_open.get()
             {
@@ -903,7 +896,7 @@ impl AppWindow {
     }
 
     fn is_sole_tab(&self) -> bool {
-        self.tab_view.n_pages() == 1 && !self.closing_window.get() && !self.allow_close.get()
+        self.tab_view.n_pages() == 1 && self.close_state.get().should_keep_sole_tab()
     }
 
     /// Clear the sole remaining tab in place to a clean untitled document

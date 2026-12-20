@@ -14,7 +14,10 @@ use crate::core::LARGE_FILE_WARNING_BYTES;
 use crate::core::baseline_store::LinkMode;
 use crate::core::document::{DiskChange, Document};
 use crate::core::fsutil;
-use crate::core::pending::{CloseStep, CloseTarget, ExternalCheck, PendingAction};
+use crate::core::pending::{
+    CloseStep, CloseTarget, ExternalCheck, PendingAction, SaveRoute, TabCloseObs,
+    WindowCloseCommand, next_window_close_command, save_route,
+};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
@@ -107,7 +110,7 @@ impl AppWindow {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
-                if this.allow_close.get() {
+                if this.close_state.get().is_close_allowed() {
                     return glib::Propagation::Proceed;
                 }
                 if this.request_close_window_inner() {
@@ -128,7 +131,7 @@ impl AppWindow {
                     return;
                 };
                 this.update_diff_button();
-                if !this.closing_window.get()
+                if !this.close_state.get().is_closing_window()
                     && let Some(tab) = this.try_active_tab()
                     && !tab.flags.external_dialog_open.get()
                 {
@@ -444,20 +447,27 @@ impl AppWindow {
         tab: &Rc<DocumentTab>,
         then: Option<PendingAction>,
     ) {
-        if tab.scratchpad.get().is_some() {
-            match (self.save_scratchpad(tab), then) {
-                (Ok(()), Some(action)) => self.run_pending_for(tab, action),
-                (Ok(()), None) => {}
-                (Err(err), Some(PendingAction::Close(target))) => {
-                    self.confirm_scratchpad_close_failure(tab, target, &err);
+        let route = save_route(
+            tab.scratchpad.get().is_some(),
+            tab.doc.borrow().path().is_some(),
+        );
+        match route {
+            SaveRoute::Scratchpad => {
+                match (self.save_scratchpad(tab), then) {
+                    (Ok(()), Some(action)) => self.run_pending_for(tab, action),
+                    (Ok(()), None) => {}
+                    (Err(err), Some(PendingAction::Close(target))) => {
+                        self.confirm_scratchpad_close_failure(tab, target, &err);
+                    }
+                    (Err(err), _) => self.show_error("Could not save scratchpad", &err),
                 }
-                (Err(err), _) => self.show_error("Could not save scratchpad", &err),
+                return;
             }
-            return;
-        }
-        if tab.doc.borrow().path().is_none() {
-            self.save_as_then_for(tab, then);
-            return;
+            SaveRoute::SaveAs => {
+                self.save_as_then_for(tab, then);
+                return;
+            }
+            SaveRoute::WriteCurrent => {}
         }
 
         let change = tab.doc.borrow_mut().disk_change();
@@ -890,15 +900,20 @@ impl AppWindow {
 
     /// Returns true if the window can close immediately with no prompts.
     fn request_close_window_inner(self: &Rc<Self>) -> bool {
-        if self.window.visible_dialog().is_some() || self.closing_window.replace(true) {
+        if self.window.visible_dialog().is_some() {
             return false;
         }
+        let mut close_state = self.close_state.get();
+        if !close_state.begin_window_close() {
+            return false;
+        }
+        self.close_state.set(close_state);
         self.capture_quitting_session();
         self.continue_window_close_inner()
     }
 
     pub(super) fn continue_window_close(self: &Rc<Self>) {
-        if !self.closing_window.get() {
+        if !self.close_state.get().is_closing_window() {
             return;
         }
         if self.continue_window_close_inner() {
@@ -907,55 +922,83 @@ impl AppWindow {
     }
 
     fn continue_window_close_inner(self: &Rc<Self>) -> bool {
-        for tab in self.ordered_tabs() {
-            match self.close_step_for(&tab) {
-                CloseStep::Finish => {}
-                CloseStep::FlushScratchpad => {
-                    if let Err(err) = self.save_scratchpad(&tab) {
-                        self.select_tab_for_close(&tab);
-                        self.confirm_scratchpad_close_failure(&tab, CloseTarget::Window, &err);
-                        return false;
+        let tabs = self.ordered_tabs();
+        let observations: Vec<TabCloseObs> = tabs
+            .iter()
+            .map(|tab| TabCloseObs {
+                id: tab.id,
+                dirty: tab.flags.dirty.get(),
+                scratchpad: tab.scratchpad.get().is_some(),
+                accepted_review: tab.has_accepted_diff(),
+                running_process: tab.is_process_running(),
+            })
+            .collect();
+        let has_running_bg_script = self.first_running_bg_script_name().is_some();
+
+        match next_window_close_command(&observations, has_running_bg_script) {
+            WindowCloseCommand::FlushScratchpad { tab_id } => {
+                if let Some(tab) = tabs.iter().find(|tab| tab.id == tab_id) {
+                    match self.save_scratchpad(tab) {
+                        Ok(()) => self.continue_window_close_inner(),
+                        Err(err) => {
+                            self.select_tab_for_close(tab);
+                            self.confirm_scratchpad_close_failure(tab, CloseTarget::Window, &err);
+                            false
+                        }
                     }
-                }
-                step => {
-                    self.select_tab_for_close(&tab);
-                    self.advance_close_for(&tab, CloseTarget::Window, step);
-                    return false;
+                } else {
+                    self.continue_window_close_inner()
                 }
             }
+            WindowCloseCommand::PromptTab { tab_id, step } => {
+                if let Some(tab) = tabs.iter().find(|tab| tab.id == tab_id) {
+                    self.select_tab_for_close(tab);
+                    self.advance_close_for(tab, CloseTarget::Window, step);
+                }
+                false
+            }
+            WindowCloseCommand::AskStopBackgroundScripts => {
+                let name = self.first_running_bg_script_name().unwrap_or_default();
+                let this = self.clone();
+                dialogs::ask(
+                    &self.window,
+                    "Stop running script?",
+                    &format!("“{name}” is still running. Closing Based will stop the process."),
+                    &[
+                        Response::new("cancel", "Cancel"),
+                        Response::destructive("stop", "Stop and Close"),
+                    ],
+                    "cancel",
+                    "cancel",
+                    move |response| {
+                        if response == "stop" {
+                            this.stop_all_background_scripts();
+                            this.continue_window_close();
+                        } else {
+                            this.cancel_close_for(CloseTarget::Window);
+                        }
+                    },
+                );
+                false
+            }
+            WindowCloseCommand::FinishWindowClose => {
+                self.save_quitting_session();
+                let mut close_state = self.close_state.get();
+                close_state.allow_window_close();
+                self.close_state.set(close_state);
+                true
+            }
         }
-        if let Some(name) = self.first_running_bg_script_name() {
-            let this = self.clone();
-            dialogs::ask(
-                &self.window,
-                "Stop running script?",
-                &format!("“{name}” is still running. Closing Based will stop the process."),
-                &[
-                    Response::new("cancel", "Cancel"),
-                    Response::destructive("stop", "Stop and Close"),
-                ],
-                "cancel",
-                "cancel",
-                move |response| {
-                    if response == "stop" {
-                        this.stop_all_background_scripts();
-                        this.continue_window_close();
-                    } else {
-                        this.cancel_close_for(CloseTarget::Window);
-                    }
-                },
-            );
-            return false;
-        }
-        self.save_quitting_session();
-        self.allow_close.set(true);
-        true
     }
 
     pub(super) fn select_tab_for_close(&self, tab: &DocumentTab) {
-        let previous = self.selecting_tab_for_close.replace(true);
+        let mut close_state = self.close_state.get();
+        let previous = close_state.replace_selecting_for_close(true);
+        self.close_state.set(close_state);
         self.tab_view.set_selected_page(tab.page());
-        self.selecting_tab_for_close.set(previous);
+        let mut close_state = self.close_state.get();
+        close_state.replace_selecting_for_close(previous);
+        self.close_state.set(close_state);
     }
 
     pub(super) fn close_step_for(&self, tab: &DocumentTab) -> CloseStep {
@@ -1030,7 +1073,9 @@ impl AppWindow {
             CloseTarget::Tab(id) => self.finish_close_tab(id, false),
             CloseTarget::Window => {
                 self.quitting_session.borrow_mut().take();
-                self.closing_window.set(false);
+                let mut close_state = self.close_state.get();
+                close_state.cancel_window_close();
+                self.close_state.set(close_state);
             }
         }
     }
@@ -1047,9 +1092,13 @@ impl AppWindow {
     }
 
     pub(super) fn close_tab_immediately(&self, tab: &DocumentTab) {
-        let prev = self.closing_tab_force.replace(true);
+        let mut close_state = self.close_state.get();
+        let prev = close_state.replace_force_closing_tab(true);
+        self.close_state.set(close_state);
         self.tab_view.close_page(tab.page());
-        self.closing_tab_force.set(prev);
+        let mut close_state = self.close_state.get();
+        close_state.replace_force_closing_tab(prev);
+        self.close_state.set(close_state);
     }
 
     /// Rename or Move for the current keyboard focus: the Folder Sidebar's
