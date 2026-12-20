@@ -1030,11 +1030,14 @@ together. It is disabled when the settings are already at their defaults.
 - **Spell Check Language** (**Off** by default): choose **Off** or an installed
   system dictionary language to enable the editor context menu's **Spelling**
   submenu (see **Spelling suggestions** above). Languages come from installed
-  hunspell/aspell dictionary packages, and the dropdown lists their names in
-  full; its filter field narrows the list by case-insensitive substring as you
-  type. If the chosen language descriptor is ellipsized in the row, hovering
-  over the selected value shows the full name as a tooltip. Changes apply
-  immediately; a saved
+  hunspell/aspell dictionary packages, and the dropdown keeps its initial width
+  and height while open so it never jumps during filtering; its plain
+  **Filter** field narrows the list by case-insensitive substring as you type,
+  showing **No matching languages** at the top when nothing matches. **Up** and
+  **Down** move between **Filter** and the results list, and **Esc** clears the
+  filter first before closing the dropdown. If the chosen language descriptor
+  is ellipsized in the row, hovering over the selected value shows the full
+  name as a tooltip. Changes apply immediately; a saved
   language whose dictionary is no longer installed behaves as **Off** rather
   than substituting another language. **Restore Defaults** resets it to
   **Off**.

@@ -12,171 +12,376 @@ use crate::ui::toast::{self, ToastKind};
 
 use super::cleanup_dialog::settings_page;
 
-/// Maximum width, in characters, of the language names inside the dropdown
-/// popover and of the selected descriptor in the Behavior row. AdwComboRow's
-/// default factory caps both at 20 characters; the popover is widened so long
-/// dictionary names fit, while the inline value stays narrower so it does not
-/// crowd the row's title and subtitle.
+/// Maximum width, in characters, of the language names inside the picker
+/// popover and of the selected descriptor in the Behavior row.
 const SPELL_LANGUAGE_POPOVER_MAX_CHARS: i32 = 48;
 const SPELL_LANGUAGE_ROW_MAX_CHARS: i32 = 24;
+/// Vertical ceiling for the scrolled language list inside the Behavior dialog
+/// so the popover stays compact and always fits inside the dialog window.
+const SPELL_LANGUAGE_LIST_HEIGHT: i32 = 260;
 
 fn configure_spell_language_label(label: &gtk::Label, max_width_chars: i32) {
     label.set_xalign(0.0);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label.set_max_width_chars(max_width_chars);
-    label.set_width_chars(1);
     label.set_valign(gtk::Align::Center);
+    // GtkButton / GtkMenuButton apply bold text by default in libadwaita;
+    // keep language descriptors regular weight like AdwComboRow labels.
+    let attrs = gtk::pango::AttrList::new();
+    attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Normal));
+    label.set_attributes(Some(&attrs));
 }
 
-/// Factory for the selected language displayed inline in the ComboRow.
-fn spell_language_current_factory(
-    current_label: Rc<RefCell<gtk::glib::WeakRef<gtk::Label>>>,
-) -> gtk::SignalListItemFactory {
-    let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(move |_, obj| {
-        let Some(list_item) = obj.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let label = gtk::Label::new(None);
-        configure_spell_language_label(&label, SPELL_LANGUAGE_ROW_MAX_CHARS);
-        row.append(&label);
-        list_item.set_child(Some(&row));
-    });
-    factory.connect_bind(move |_, obj| {
-        let Some(list_item) = obj.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let Some(item) = list_item
-            .item()
-            .and_then(|item| item.downcast::<gtk::StringObject>().ok())
-        else {
-            return;
-        };
-        let Some(label) = list_item
-            .child()
-            .and_then(|widget| widget.first_child())
-            .and_then(|widget| widget.downcast::<gtk::Label>().ok())
-        else {
-            return;
-        };
-        label.set_text(&item.string());
-        *current_label.borrow_mut() = label.downgrade();
-    });
-    factory
+struct SpellLanguageOption {
+    code: Option<String>,
+    name: String,
+    name_lower: String,
+    button: gtk::Button,
+    check: gtk::Image,
 }
 
-fn sync_spell_language_check(row: &adw::ComboRow, row_box: &gtk::Box) {
-    let selected = row
-        .selected_item()
-        .and_then(|item| item.downcast::<gtk::StringObject>().ok())
-        .map(|item| item.string().to_string());
-    let current = row_box
-        .first_child()
-        .and_then(|widget| widget.downcast::<gtk::Label>().ok())
-        .map(|label| label.text().to_string());
-    let is_selected = selected.is_some() && selected == current;
-    if let Some(icon) = row_box
-        .last_child()
-        .and_then(|widget| widget.downcast::<gtk::Image>().ok())
-    {
-        icon.set_opacity(if is_selected { 1.0 } else { 0.0 });
+/// Build the **Spell Check Language** row using an `adw::ActionRow` with a
+/// plain `gtk::MenuButton` + `gtk::Popover` we own directly, mirroring the
+/// **Run Script** popover: a plain `Filter` entry (no icons), Esc
+/// clear-then-close, Up/Down row traversal with wraparound, stable width and
+/// height while filtering, and a **No matching languages** placeholder.
+type SyncLanguageFn = Rc<dyn Fn(Option<&str>)>;
+
+fn build_spell_language_row(
+    languages: &[spelling::SpellLanguage],
+    initial_code: Option<&str>,
+    on_select: impl Fn(Option<String>) + 'static,
+) -> (adw::ActionRow, SyncLanguageFn) {
+    let row = adw::ActionRow::builder()
+        .title("Spell Check Language")
+        .subtitle("Offer suggestions for the selected word in the editor context menu.")
+        .build();
+
+    let value_label = gtk::Label::new(None);
+    configure_spell_language_label(&value_label, SPELL_LANGUAGE_ROW_MAX_CHARS);
+    let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
+    let button_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    button_content.append(&value_label);
+    button_content.append(&arrow);
+
+    let menu_button = gtk::MenuButton::builder()
+        .valign(gtk::Align::Center)
+        .child(&button_content)
+        .build();
+    menu_button.add_css_class("flat");
+
+    let popover = gtk::Popover::new();
+    popover.set_has_arrow(false);
+    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_halign(gtk::Align::End);
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    popover.set_child(Some(&content));
+    menu_button.set_popover(Some(&popover));
+
+    let filter_entry = gtk::Entry::builder()
+        .placeholder_text("Filter")
+        .hexpand(true)
+        .build();
+    content.append(&filter_entry);
+
+    let list_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(0)
+        .build();
+    let empty_label = gtk::Label::builder()
+        .label("No matching languages")
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
+        .margin_end(12)
+        .visible(false)
+        .build();
+    empty_label.add_css_class("dim-label");
+    list_box.append(&empty_label);
+
+    let mut choices: Vec<(Option<String>, String)> = Vec::with_capacity(languages.len() + 1);
+    choices.push((None, "Off".to_string()));
+    for language in languages {
+        choices.push((Some(language.code.clone()), language.name.clone()));
     }
-}
 
-/// Factory for the language choices inside the dropdown popover. It mirrors
-/// AdwComboRow's default box (label plus selected checkmark) with a wider
-/// label cap so long dictionary names fit.
-fn spell_language_list_factory(
-    row: gtk::glib::WeakRef<adw::ComboRow>,
-) -> gtk::SignalListItemFactory {
-    let factory = gtk::SignalListItemFactory::new();
-    let row_setup = row.clone();
-    factory.connect_setup(move |_, obj| {
-        let Some(list_item) = obj.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let label = gtk::Label::new(None);
-        configure_spell_language_label(&label, SPELL_LANGUAGE_POPOVER_MAX_CHARS);
-        row_box.append(&label);
-        let icon = gtk::Image::from_icon_name("object-select-symbolic");
-        icon.set_opacity(0.0);
-        row_box.append(&icon);
-        list_item.set_child(Some(&row_box));
+    let options: Rc<Vec<SpellLanguageOption>> = Rc::new(
+        choices
+            .into_iter()
+            .map(|(code, name)| {
+                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let label = gtk::Label::new(Some(&name));
+                configure_spell_language_label(&label, SPELL_LANGUAGE_POPOVER_MAX_CHARS);
+                label.set_hexpand(true);
+                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                check.set_opacity(0.0);
+                row_box.append(&label);
+                row_box.append(&check);
 
-        if let Some(row) = row_setup.upgrade() {
-            let weak_box = row_box.downgrade();
-            row.connect_selected_notify(move |row| {
-                if let Some(row_box) = weak_box.upgrade() {
-                    sync_spell_language_check(row, &row_box);
+                let button = gtk::Button::builder()
+                    .child(&row_box)
+                    .halign(gtk::Align::Fill)
+                    .build();
+                button.add_css_class("flat");
+                list_box.append(&button);
+
+                SpellLanguageOption {
+                    code,
+                    name_lower: name.to_lowercase(),
+                    name,
+                    button,
+                    check,
+                }
+            })
+            .collect(),
+    );
+
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .max_content_height(SPELL_LANGUAGE_LIST_HEIGHT)
+        .child(&list_box)
+        .build();
+    content.append(&scroller);
+
+    // Lock both width and height to the popover's actual allocated size on the
+    // first rendered frame while open, disabling natural-size propagation so
+    // GTK4 cannot shrink or grow any edge while filtering. Reset on close so
+    // reopening after resizing the window re-fits cleanly.
+    let locked_size = Rc::new(Cell::new(false));
+    let lock_allocated_size = {
+        let locked_size = locked_size.clone();
+        let content_weak = content.downgrade();
+        let scroller_weak = scroller.downgrade();
+        let pop_weak = popover.downgrade();
+        move || {
+            let (Some(content), Some(scroller), Some(pop)) = (
+                content_weak.upgrade(),
+                scroller_weak.upgrade(),
+                pop_weak.upgrade(),
+            ) else {
+                return false;
+            };
+            if locked_size.get() {
+                return true;
+            }
+            if !pop.is_visible() || !pop.is_mapped() {
+                return false;
+            }
+            let cw = content.width();
+            let ch = content.height();
+            let sw = scroller.width();
+            let sh = scroller.height();
+            if cw > 0 && ch > 0 && sw > 0 && sh > 0 {
+                locked_size.set(true);
+                scroller.set_propagate_natural_width(false);
+                scroller.set_propagate_natural_height(false);
+                scroller.set_min_content_width(sw);
+                scroller.set_max_content_width(sw);
+                scroller.set_min_content_height(sh);
+                scroller.set_max_content_height(sh);
+                content.set_size_request(cw, ch);
+                return true;
+            }
+            false
+        }
+    };
+
+    let selected_code: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let sync_selection: SyncLanguageFn = {
+        let options = options.clone();
+        let value_label = value_label.clone();
+        let selected_code = selected_code.clone();
+        Rc::new(move |code: Option<&str>| {
+            let normalized = code.filter(|c| {
+                options
+                    .iter()
+                    .any(|option| option.code.as_deref() == Some(*c))
+            });
+            *selected_code.borrow_mut() = normalized.map(str::to_owned);
+            let display_name = options
+                .iter()
+                .find(|option| option.code.as_deref() == normalized)
+                .map_or("Off", |option| option.name.as_str());
+            value_label.set_text(display_name);
+            for option in options.iter() {
+                let is_selected = option.code.as_deref() == normalized;
+                option
+                    .check
+                    .set_opacity(if is_selected { 1.0 } else { 0.0 });
+            }
+        })
+    };
+    sync_selection(initial_code);
+
+    let on_select = Rc::new(on_select);
+    for option in options.iter() {
+        let code = option.code.clone();
+        let sync = sync_selection.clone();
+        let on_select = on_select.clone();
+        let pop_weak = popover.downgrade();
+        option.button.connect_clicked(move |_| {
+            sync(code.as_deref());
+            on_select(code.clone());
+            if let Some(pop) = pop_weak.upgrade() {
+                pop.popdown();
+            }
+        });
+    }
+
+    // Filter rows by case-insensitive substring; scroller min width/height stay
+    // locked to the initial opened size.
+    {
+        let options = options.clone();
+        let empty = empty_label.clone();
+        let lock_size = lock_allocated_size.clone();
+        filter_entry.connect_changed(move |entry| {
+            let _ = lock_size();
+            let query = entry.text().trim().to_lowercase();
+            let mut any_visible = false;
+            for option in options.iter() {
+                let visible = query.is_empty() || option.name_lower.contains(&query);
+                option.button.set_visible(visible);
+                if visible {
+                    any_visible = true;
+                }
+            }
+            empty.set_visible(!any_visible);
+        });
+    }
+
+    // Enter activates the first visible match.
+    {
+        let options = options.clone();
+        filter_entry.connect_activate(move |_| {
+            if let Some(option) = options.iter().find(|option| option.button.is_visible()) {
+                option.button.emit_clicked();
+            }
+        });
+    }
+
+    // Esc clears non-empty filter text first, and closes the popover when
+    // empty — matching the Run Script popover.
+    {
+        let entry_weak = filter_entry.downgrade();
+        let pop_weak = popover.downgrade();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_name(Some("based-spell-filter-esc"));
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape {
+                if let Some(entry) = entry_weak.upgrade()
+                    && !entry.text().is_empty()
+                {
+                    entry.set_text("");
+                    return gtk::glib::Propagation::Stop;
+                }
+                if let Some(pop) = pop_weak.upgrade() {
+                    pop.popdown();
+                    return gtk::glib::Propagation::Stop;
+                }
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        filter_entry.add_controller(keys);
+    }
+
+    // Up/Down navigation across Filter and visible language buttons.
+    {
+        let filter_entry = filter_entry.clone();
+        let options = options.clone();
+        let nav_keys = gtk::EventControllerKey::new();
+        nav_keys.set_name(Some("based-spell-filter-nav"));
+        nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        nav_keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
+                return gtk::glib::Propagation::Proceed;
+            }
+            let mut rows: Vec<Vec<gtk::Widget>> = vec![vec![filter_entry.clone().upcast()]];
+            for option in options.iter() {
+                if option.button.get_visible() && option.button.is_sensitive() {
+                    rows.push(vec![option.button.clone().upcast()]);
+                }
+            }
+            crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
+        });
+        content.add_controller(nav_keys);
+    }
+
+    // Focus Filter and lock allocated width/height on the first rendered frame
+    // after opening; reset on close.
+    {
+        let entry_weak = filter_entry.downgrade();
+        let lock_size = lock_allocated_size.clone();
+        popover.connect_map(move |pop| {
+            if let Some(entry) = entry_weak.upgrade() {
+                entry.grab_focus();
+            }
+            let lock_size = lock_size.clone();
+            pop.add_tick_callback(move |pop, _| {
+                if !pop.is_visible() || !pop.is_mapped() || lock_size() {
+                    gtk::glib::ControlFlow::Break
+                } else {
+                    gtk::glib::ControlFlow::Continue
                 }
             });
-        }
-    });
-    factory.connect_bind(move |_, obj| {
-        let Some(list_item) = obj.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let Some(item) = list_item
-            .item()
-            .and_then(|item| item.downcast::<gtk::StringObject>().ok())
-        else {
-            return;
-        };
-        let Some(row_box) = list_item
-            .child()
-            .and_then(|widget| widget.downcast::<gtk::Box>().ok())
-        else {
-            return;
-        };
-        let Some(label) = row_box
-            .first_child()
-            .and_then(|widget| widget.downcast::<gtk::Label>().ok())
-        else {
-            return;
-        };
-        label.set_text(&item.string());
-        if let Some(row) = row.upgrade() {
-            sync_spell_language_check(&row, &row_box);
-        }
-    });
-    factory
-}
-
-fn find_spell_language_popover(row: &adw::ComboRow) -> Option<gtk::Popover> {
-    let mut widgets = vec![row.clone().upcast::<gtk::Widget>()];
-    while let Some(widget) = widgets.pop() {
-        if let Ok(popover) = widget.clone().downcast::<gtk::Popover>() {
-            return Some(popover);
-        }
-        let mut child = widget.first_child();
-        while let Some(next) = child {
-            child = next.next_sibling();
-            widgets.push(next);
-        }
+        });
     }
-    None
-}
-
-/// The ComboRow's suffix container holding the selected value and dropdown
-/// arrow. The inline label's GtkListView has `can-target=false`, so the
-/// tooltip belongs on the suffix box that actually receives pointer events.
-fn find_spell_language_suffixes(row: &adw::ComboRow) -> Option<gtk::Box> {
-    let mut widgets = vec![row.clone().upcast::<gtk::Widget>()];
-    while let Some(widget) = widgets.pop() {
-        if widget.has_css_class("suffixes")
-            && let Ok(suffixes) = widget.clone().downcast::<gtk::Box>()
-        {
-            return Some(suffixes);
-        }
-        let mut child = widget.first_child();
-        while let Some(next) = child {
-            child = next.next_sibling();
-            widgets.push(next);
-        }
+    {
+        let entry_weak = filter_entry.downgrade();
+        let content_weak = content.downgrade();
+        let scroller_weak = scroller.downgrade();
+        let locked_size = locked_size.clone();
+        popover.connect_closed(move |_| {
+            locked_size.set(false);
+            if let Some(content) = content_weak.upgrade() {
+                content.set_size_request(-1, -1);
+            }
+            if let Some(scroller) = scroller_weak.upgrade() {
+                scroller.set_min_content_width(-1);
+                scroller.set_max_content_width(-1);
+                scroller.set_min_content_height(-1);
+                scroller.set_max_content_height(SPELL_LANGUAGE_LIST_HEIGHT);
+                scroller.set_propagate_natural_width(true);
+                scroller.set_propagate_natural_height(true);
+            }
+            if let Some(entry) = entry_weak.upgrade() {
+                entry.set_text("");
+            }
+        });
     }
-    None
+
+    // Show the full language name as a tooltip only when the inline descriptor
+    // is ellipsized, and suppress it while the popover is open.
+    menu_button.set_has_tooltip(true);
+    {
+        let label_weak = value_label.downgrade();
+        menu_button.connect_query_tooltip(move |_, _, _, _, tooltip| {
+            let Some(label) = label_weak.upgrade() else {
+                return false;
+            };
+            let Some(text) = crate::ui::ellipsized_tooltip_text(&label) else {
+                return false;
+            };
+            tooltip.set_text(Some(text.as_str()));
+            true
+        });
+    }
+    crate::ui::suppress_query_tooltip_while_popover_open(&menu_button, &popover);
+
+    row.add_suffix(&menu_button);
+    row.set_activatable_widget(Some(&menu_button));
+    (row, sync_selection)
 }
 
 pub(super) fn build(
@@ -247,69 +452,17 @@ pub(super) fn build(
     editing.add(&tab_width);
 
     let spelling_languages = Rc::new(spelling::languages());
-    let mut spelling_names = vec!["Off".to_string()];
-    spelling_names.extend(
+    let has_saved_language = initial.spell_check_language.as_deref().is_some_and(|code| {
         spelling_languages
             .iter()
-            .map(|language| language.name.clone()),
-    );
-    let spelling_refs: Vec<&str> = spelling_names.iter().map(String::as_str).collect();
-    let spelling_choices = gtk::StringList::new(&spelling_refs);
-    let spelling_selected = initial
-        .spell_check_language
-        .as_deref()
-        .and_then(|code| {
-            spelling_languages
-                .iter()
-                .position(|language| language.code == code)
-        })
-        .map_or(0, |index| index as u32 + 1);
-    if spelling_selected == 0 {
+            .any(|language| language.code == code)
+    });
+    if !has_saved_language {
         // A saved language whose dictionary is no longer installed behaves as
         // Off. Normalize the dialog state to Off so changing another setting
         // does not carry the stale code forward.
         initial.spell_check_language = None;
     }
-    let spell_check_language = adw::ComboRow::builder()
-        .title("Spell Check Language")
-        .subtitle("Offer suggestions for the selected word in the editor context menu.")
-        .build();
-    if let Some(popover) = find_spell_language_popover(&spell_check_language) {
-        let current_label = Rc::new(RefCell::new(gtk::glib::WeakRef::new()));
-        let current_factory = spell_language_current_factory(current_label.clone());
-        let list_factory = spell_language_list_factory(spell_check_language.downgrade());
-        spell_check_language.set_factory(Some(&current_factory));
-        spell_check_language.set_list_factory(Some(&list_factory));
-
-        // Filter installed languages by case-insensitive substring in the
-        // popover's built-in search entry.
-        let expression = gtk::PropertyExpression::new(
-            gtk::StringObject::static_type(),
-            None::<&gtk::Expression>,
-            "string",
-        );
-        spell_check_language.set_expression(Some(&expression));
-        spell_check_language.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
-        spell_check_language.set_enable_search(true);
-
-        if let Some(suffixes) = find_spell_language_suffixes(&spell_check_language) {
-            suffixes.set_has_tooltip(true);
-            suffixes.connect_query_tooltip(move |_, _, _, _, tooltip| {
-                let Some(label) = current_label.borrow().upgrade() else {
-                    return false;
-                };
-                let Some(text) = crate::ui::ellipsized_tooltip_text(&label) else {
-                    return false;
-                };
-                tooltip.set_text(Some(text.as_str()));
-                true
-            });
-            crate::ui::suppress_query_tooltip_while_popover_open(&suffixes, &popover);
-        }
-    }
-    spell_check_language.set_model(Some(&spelling_choices));
-    spell_check_language.set_selected(spelling_selected);
-    editing.add(&spell_check_language);
 
     let scratchpads = adw::PreferencesGroup::builder()
         .title("Scratchpads")
@@ -393,6 +546,16 @@ pub(super) fn build(
             refresh_restore();
         })
     };
+
+    let (spell_check_language, sync_spell_language) = {
+        let change = apply.clone();
+        let initial_code = current.borrow().spell_check_language.clone();
+        build_spell_language_row(&spelling_languages, initial_code.as_deref(), move |code| {
+            change(&|settings| settings.spell_check_language = code.clone());
+        })
+    };
+    editing.add(&spell_check_language);
+
     let change = apply.clone();
     session_state.connect_active_notify(move |row| {
         change(&|settings| settings.remember_session = row.is_active());
@@ -424,19 +587,6 @@ pub(super) fn build(
     tab_width.connect_value_notify(move |row| {
         change(&|settings| settings.tab_width = row.value().round() as u32);
     });
-    {
-        let change = apply.clone();
-        let spelling_languages = spelling_languages.clone();
-        spell_check_language.connect_selected_notify(move |row| {
-            let language = match row.selected() {
-                0 => None,
-                index => spelling_languages
-                    .get(index as usize - 1)
-                    .map(|language| language.code.clone()),
-            };
-            change(&|settings| settings.spell_check_language = language.clone());
-        });
-    }
     autosave.connect_selected_notify(move |row| {
         if let Some(option) = ScratchpadAutosave::OPTIONS.get(row.selected() as usize) {
             apply(&|settings| settings.scratchpad_autosave = *option);
@@ -456,7 +606,7 @@ pub(super) fn build(
         spaces_per_indent.set_text(&defaults.spaces_per_indent.to_string());
         tab_width.set_value(f64::from(defaults.tab_width));
         tab_width.set_text(&defaults.tab_width.to_string());
-        spell_check_language.set_selected(0);
+        sync_spell_language(None);
         autosave.set_selected(
             ScratchpadAutosave::OPTIONS
                 .iter()

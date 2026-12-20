@@ -243,14 +243,19 @@ commits only on completed quit.
   trimming and suggestion normalization; `ui::spelling` owns the shared lazy
   `libspelling::Checker` and language list. If a saved language's dictionary
   is unavailable, it behaves as Off without substituting another language.
-  The Behavior combo uses custom list factories: its dropdown popover shows
-  long language names up to 48 characters (the default AdwComboRow factory caps
-  them at 20) and has a search field that filters installed languages by
-  case-insensitive substring, while the inline selected descriptor is capped at
-  24 characters so it does not crowd the row's title and subtitle. If the
-  selected descriptor is ellipsized in the row, the suffix container holding
-  the value and arrow (the pointer target for that area) shows the full name as
-  a tooltip, suppressed while the popover is open.
+  The Behavior row uses an `adw::ActionRow` with a custom `gtk::MenuButton` and
+  `gtk::Popover` (mirroring the **Run Script** popover): it locks its width and
+  allocated height while open (resetting the height lock on close so window
+  resizes re-fit) so none of its corners move during filtering, shows long
+  language names up to 48 characters in regular weight, and has a plain
+  **Filter** entry (no icons; **Esc** clears non-empty text before closing,
+  **Up**/**Down** traverses **Filter** and visible language rows with
+  wraparound) that filters installed languages by case-insensitive substring
+  (showing a top-aligned **No matching languages** placeholder when nothing
+  matches), while the inline selected descriptor is capped at 24 characters so
+  it does not crowd the row's title and subtitle. If the selected descriptor is
+  ellipsized in the row, the menu button shows the full name as a tooltip,
+  suppressed while the popover is open.
 - **Format → Wrap Lines** (right-click context menu, **Alt+F**, or standalone **Wrap Lines** menu via **Alt+Enter**, with an `Alt+Enter` hint pill on `< Wrap Lines`; **Change Case** likewise opens standalone via **Alt+C** with an `Alt+C` hint pill on `< Change Case`) is a submenu (`win.wrap-lines-menu`, grouped with **Edit Indentation**, **Trim Whitespace**, and **Change Case** under **Format**, `win.format-menu`; pressing **Alt+F** with focus in an editable editor opens a standalone popover at the caret containing those four submenus without the `< Format` back row and clears Alt-held transient UI, while the regular context menu's `< Format` back row shows a styled `Alt+F` hint pill beside `Format`) with an inline **Max Width** row (a non-focusable label beside a focusable, non-selectable numeric button, default `80`, remembered for the session on `AppWindow`) and **Unwrap** (`win.unwrap-lines`). Both operate on the lines the selection touches, or every line when nothing is selected, as a single undo step, and are unavailable for empty or read-only documents, in Diff Mode, and in Markdown Preview. Clicking the width field focuses it without closing the menu; typing digits, **Backspace**, **+**, or **-** while it is focused updates the width without touching X11 PRIMARY selection or modifying the document until **Max Width** (outside the field) is clicked or **Enter** / **Space** is pressed. `core::wrap` handles plain-text paragraph splitting (by blank lines), indentation and literal-tab preservation (measuring tabs using `Behavior::tab_width`), overlong-word preservation, and line-ending preservation.
 - **Status bar:** a bar under the editing area shows `bytes: <n>  chars: <n>  lines: <n> | Ln: <line>  Col: <col>  Pos: <pos>` on the left, and the line-ending style, `UTF-8` and the mode on the right. Every numeric field uses comma thousands separators (`bytes: 12,507`). `bytes` is the UTF-8 byte size of the current buffer text (unsaved edits included) and `chars` is its character count (Unicode scalar values). Both come from `core::textstats::text_stats`. The editor caches the string returned by GTK along with its whole-text measurement, so the status bar can refresh without making a second full-text copy into a Rust `String`. Cursor and selection moves reuse that measurement until the buffer changes. The bar also remembers the last measurement it displayed and ignores an identical one, so those refreshes do not re-format its labels or restyle the trailing-whitespace dot.
 

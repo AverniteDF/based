@@ -841,7 +841,7 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     build_context_menu_with_spelling(multiline_selection, &[])
 }
 
-/// The editor context menu with an optional leading **Spelling** submenu
+/// The editor context menu with an optional trailing **Spelling** submenu
 /// listing the suggestions for the selected word.
 pub(super) fn build_context_menu_with_spelling(
     multiline_selection: bool,

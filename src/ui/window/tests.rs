@@ -394,135 +394,231 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     wait_for(|| page.is_mapped());
     let row = widgets(&page)
         .into_iter()
-        .filter_map(|widget| widget.downcast::<adw::ComboRow>().ok())
+        .filter_map(|widget| widget.downcast::<adw::ActionRow>().ok())
         .find(|row| row.title() == "Spell Check Language")
         .unwrap();
-    let suffixes = widgets(row.upcast_ref())
+    let menu_button = widgets(row.upcast_ref())
         .into_iter()
-        .find(|widget| widget.has_css_class("suffixes") && widget.is::<gtk::Box>())
-        .expect("ComboRow suffix container");
+        .find_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .expect("Spell Check Language menu button");
+    let popover = menu_button.popover().expect("Spell Check Language popover");
 
     let languages = crate::ui::spelling::languages();
-    let (longest_index, longest) = languages
+    let longest = languages
         .iter()
-        .enumerate()
-        .max_by_key(|(_, language)| language.name.chars().count())
+        .max_by_key(|language| language.name.chars().count())
         .expect("at least one installed dictionary");
-    let longest_choice = longest_index as u32 + 1;
-    row.set_selected(longest_choice);
 
-    let current_label = || {
-        widgets(row.upcast_ref())
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-            .find(|label| {
-                label.is_mapped() && label.width() > 0 && label.text() == longest.name.as_str()
-            })
-    };
-    wait_for(|| current_label().is_some());
-    let label = current_label().unwrap();
-    assert!(label.max_width_chars() > 20);
-    assert!(suffixes.has_tooltip());
-    assert!(!row.has_tooltip());
-    // Pointer events over the inline value resolve to the suffix container,
-    // so the tooltip is scoped to the dropdown/value area rather than the row.
-    if let Some(bounds) = label.compute_bounds(&row) {
-        let picked = row.pick(
-            bounds.x() as f64 + f64::from(bounds.width()) / 2.0,
-            bounds.y() as f64 + f64::from(bounds.height()) / 2.0,
-            gtk::PickFlags::DEFAULT,
-        );
-        assert_eq!(picked, Some(suffixes.clone()));
+    // Open the popover via the row's menu button and verify it stays open
+    // across main-loop iterations.
+    menu_button.popup();
+    wait_for(|| popover.is_visible() && popover.is_mapped());
+    let main_context = gtk::glib::MainContext::default();
+    for _ in 0..10 {
+        main_context.iteration(false);
     }
-    if label.layout().is_ellipsized() {
-        assert_eq!(
-            crate::ui::ellipsized_tooltip_text(&label).as_deref(),
-            Some(longest.name.as_str())
-        );
-    } else {
-        assert!(crate::ui::ellipsized_tooltip_text(&label).is_none());
-    }
+    assert!(popover.is_visible());
+    assert!(popover.is_mapped());
+    assert!(!menu_button.has_tooltip());
 
-    // The dropdown popover is wide enough to show the longest language name
-    // in full rather than ellipsizing it at the old 20-character cap.
-    let popover = widgets(row.upcast_ref())
-        .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::Popover>().ok())
-        .expect("ComboRow dropdown popover");
-    popover.popup();
-    wait_for(|| popover.is_visible());
     let search = widgets(popover.upcast_ref())
         .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::SearchEntry>().ok())
+        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
         .expect("language filter field");
+    assert_eq!(search.placeholder_text().as_deref(), Some("Filter"));
+    assert!(search.primary_icon_name().is_none());
+    assert!(search.secondary_icon_name().is_none());
     wait_for(|| search.is_mapped());
-    search.set_text("kingdom");
-    wait_for(|| {
-        let labels: Vec<gtk::Label> = widgets(popover.upcast_ref())
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-            .filter(gtk::prelude::WidgetExt::is_mapped)
-            .collect();
-        !labels.is_empty()
-            && labels
-                .iter()
-                .all(|label| label.text().contains("United Kingdom"))
-            && labels
-                .iter()
-                .any(|label| label.text() == "English (United Kingdom)")
-    });
-    search.set_text("");
-    wait_for(|| {
+
+    assert!(!popover.has_arrow());
+    assert_eq!(popover.position(), gtk::PositionType::Bottom);
+    let content = popover.child().unwrap();
+    let unfiltered_width = content.width();
+    let unfiltered_height = content.height();
+    assert!(unfiltered_width > 0);
+    assert!(unfiltered_height > 0);
+
+    let find_button = |name: &str| {
         widgets(popover.upcast_ref())
             .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-            .any(|label| label.is_mapped() && label.text() == "Off")
-    });
-    let popup_label = || {
-        widgets(popover.upcast_ref())
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-            .find(|label| label.is_mapped() && label.text() == longest.name.as_str())
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .find(|btn| {
+                widgets(btn.upcast_ref())
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                    .any(|l| l.text() == name)
+            })
     };
-    if let Some(list) = widgets(popover.upcast_ref())
-        .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::ListView>().ok())
-    {
-        list.scroll_to(longest_choice - 1, gtk::ListScrollFlags::empty(), None);
+
+    // Derive the filter query from an installed language so this scenario works
+    // in CI (which only installs hunspell-en-us) as well as richer machines.
+    // Type progressively and backspace to verify the popover never grows.
+    let filter_target = longest.name.clone();
+    let filter_query = filter_target.to_lowercase();
+    for partial in ["e", "en", "e", filter_query.as_str()] {
+        search.set_text(partial);
+        let main_context = gtk::glib::MainContext::default();
+        for _ in 0..4 {
+            main_context.iteration(false);
+        }
+        assert_eq!(content.width(), unfiltered_width);
+        assert_eq!(content.height(), unfiltered_height);
     }
-    wait_for(|| popup_label().is_some());
-    let popup_label = popup_label().unwrap();
-    assert!(popup_label.max_width_chars() > 20);
-    assert!(popup_label.max_width_chars() > label.max_width_chars());
-    assert!(!popup_label.layout().is_ellipsized());
-    popover.popdown();
-    wait_for(|| !popover.is_visible());
+    wait_for(|| {
+        let buttons: Vec<gtk::Button> = widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .filter(gtk::prelude::WidgetExt::is_visible)
+            .collect();
+        !buttons.is_empty() && find_button(&filter_target).is_some_and(|btn| btn.is_visible())
+    });
+    assert_eq!(content.width(), unfiltered_width);
+    assert_eq!(content.height(), unfiltered_height);
+
+    // Down from Filter moves focus into the matching button; Up from that
+    // button returns focus to Filter.
+    let find_key_controller = |widget: &gtk::Widget, name: &str| -> gtk::EventControllerKey {
+        let controllers = widget.observe_controllers();
+        (0..controllers.n_items())
+            .filter_map(|index| {
+                controllers
+                    .item(index)
+                    .and_downcast::<gtk::EventControllerKey>()
+            })
+            .find(|controller| controller.name().as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("missing EventControllerKey {name}"))
+    };
+    let nav_keys = find_key_controller(&content, "based-spell-filter-nav");
+    let esc_keys = find_key_controller(search.upcast_ref(), "based-spell-filter-esc");
+    search.grab_focus();
+    wait_for(|| {
+        GtkWindowExt::focus(&window.window)
+            .as_ref()
+            .is_some_and(|w| {
+                w == search.upcast_ref::<gtk::Widget>()
+                    || w.is_ancestor(search.upcast_ref::<gtk::Widget>())
+            })
+    });
+    let target_btn = find_button(&filter_target).unwrap();
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Down,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    wait_for(|| {
+        GtkWindowExt::focus(&window.window)
+            .as_ref()
+            .is_some_and(|w| {
+                w == target_btn.upcast_ref::<gtk::Widget>()
+                    || w.is_ancestor(target_btn.upcast_ref::<gtk::Widget>())
+            })
+    });
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gtk::gdk::Key::Up, &0u32, &gtk::gdk::ModifierType::empty()],
+    ));
+    wait_for(|| {
+        GtkWindowExt::focus(&window.window)
+            .as_ref()
+            .is_some_and(|w| {
+                w == search.upcast_ref::<gtk::Widget>()
+                    || w.is_ancestor(search.upcast_ref::<gtk::Widget>())
+            })
+    });
+
+    // Zero matches show the top-aligned placeholder while keeping width and
+    // height locked to the initial opened size.
+    search.set_text("zzzz-no-such-language");
+    let find_empty_label = || {
+        widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .find(|label| label.is_visible() && label.text() == "No matching languages")
+    };
+    wait_for(|| find_empty_label().is_some());
+    let empty_label = find_empty_label().unwrap();
+    assert_eq!(empty_label.halign(), gtk::Align::Center);
+    assert_eq!(empty_label.valign(), gtk::Align::Start);
+    assert_eq!(content.width(), unfiltered_width);
+    assert_eq!(content.height(), unfiltered_height);
+
+    // First Esc clears the filter while keeping the popover open; second Esc
+    // closes it.
+    assert!(esc_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Escape,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
     wait_for(|| search.text().is_empty());
+    assert!(popover.is_visible());
+    wait_for(|| find_button("Off").is_some_and(|btn| btn.is_visible()));
+    assert_eq!(content.width(), unfiltered_width);
+    assert_eq!(content.height(), unfiltered_height);
+
+    // The popover displays the longest language name in full.
+    let popup_label = widgets(find_button(&longest.name).unwrap().upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Label>().ok())
+        .expect("longest language label in popover");
+    assert!(popup_label.max_width_chars() > 20);
+    assert!(!popup_label.layout().is_ellipsized());
+
+    // Selecting the longest language updates the row's inline label and closes
+    // the popover, restoring tooltip eligibility on the menu button.
+    find_button(&longest.name).unwrap().emit_clicked();
+    wait_for(|| !popover.is_visible());
+    wait_for(|| menu_button.has_tooltip());
+    let inline_label = widgets(menu_button.upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+        .find(|label| label.is_mapped() && label.text() == longest.name.as_str())
+        .expect("inline selected language label");
+    assert!(inline_label.max_width_chars() > 20);
+    assert!(popup_label.max_width_chars() > inline_label.max_width_chars());
+    assert!(!row.has_tooltip());
 
     // Forcing the selected label narrower ellipsizes it and makes the tooltip
-    // report the full descriptor; switching to Off clears it.
-    label.set_max_width_chars(5);
+    // report the full descriptor; selecting Off clears it.
+    inline_label.set_max_width_chars(5);
     wait_for(|| {
-        label.layout().is_ellipsized()
-            && crate::ui::ellipsized_tooltip_text(&label).as_deref() == Some(longest.name.as_str())
+        inline_label.layout().is_ellipsized()
+            && crate::ui::ellipsized_tooltip_text(&inline_label).as_deref()
+                == Some(longest.name.as_str())
     });
-    // The tooltip is suppressed while the language dropdown is open and
-    // restored after it closes.
-    popover.popup();
+
+    // Reopen and verify Esc closes immediately when the filter is empty.
+    menu_button.popup();
     wait_for(|| popover.is_visible());
-    assert!(!suffixes.has_tooltip());
-    popover.popdown();
+    assert!(!menu_button.has_tooltip());
+    assert!(esc_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Escape,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
     wait_for(|| !popover.is_visible());
-    wait_for(|| suffixes.has_tooltip());
-    row.set_selected(0);
+    wait_for(|| menu_button.has_tooltip());
+
+    // Selecting Off resets the inline label and clears ellipsized tooltip text.
+    menu_button.popup();
+    wait_for(|| popover.is_visible());
+    find_button("Off").unwrap().emit_clicked();
+    wait_for(|| !popover.is_visible());
     wait_for(|| {
-        widgets(row.upcast_ref())
+        widgets(menu_button.upcast_ref())
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
             .any(|label| {
                 label.is_mapped()
                     && label.text() == "Off"
-                    && label.width() > 0
                     && crate::ui::ellipsized_tooltip_text(&label).is_none()
             })
     });
@@ -6350,27 +6446,41 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     assert_eq!(Behavior::load(&settings_path).tab_width, 8);
     let spell_check = rows
         .iter()
-        .filter_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .filter_map(|w| w.clone().downcast::<adw::ActionRow>().ok())
         .find(|row| row.title() == "Spell Check Language")
         .unwrap();
-    let spell_choices = spell_check
-        .model()
-        .unwrap()
-        .downcast::<gtk::StringList>()
-        .unwrap();
-    assert_eq!(spell_check.selected(), 0);
-    assert_eq!(spell_choices.string(0).as_deref(), Some("Off"));
+    let spell_button = widgets(spell_check.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::MenuButton>().ok())
+        .expect("Spell Check Language menu button");
+    let spell_popover = spell_button
+        .popover()
+        .expect("Spell Check Language popover");
+    let find_spell_button = |name: &str| {
+        widgets(spell_popover.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|btn| {
+                widgets(btn.upcast_ref())
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                    .any(|label| label.text() == name)
+            })
+    };
+    let spell_inline_text = || {
+        widgets(spell_button.upcast_ref())
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::Label>().ok())
+            .map(|label| label.text().to_string())
+    };
+    assert_eq!(spell_inline_text().as_deref(), Some("Off"));
+    assert!(find_spell_button("Off").is_some());
     let languages = crate::ui::spelling::languages();
     let english = languages
         .iter()
-        .position(|language| language.code == "en_US")
-        .expect("English (United States) dictionary installed") as u32
-        + 1;
-    assert_eq!(
-        spell_choices.string(english).as_deref(),
-        Some(languages[(english - 1) as usize].name.as_str())
-    );
-    spell_check.set_selected(english);
+        .find(|language| language.code == "en_US")
+        .expect("English (United States) dictionary installed");
+    find_spell_button(&english.name).unwrap().emit_clicked();
     assert_eq!(
         Behavior::load(&settings_path)
             .spell_check_language
@@ -6378,10 +6488,10 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         Some("en_US")
     );
     assert!(window.spelling.borrow().is_enabled());
-    spell_check.set_selected(0);
+    find_spell_button("Off").unwrap().emit_clicked();
     assert_eq!(Behavior::load(&settings_path).spell_check_language, None);
     assert!(!window.spelling.borrow().is_enabled());
-    spell_check.set_selected(english);
+    find_spell_button(&english.name).unwrap().emit_clicked();
     let spaces = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
@@ -14092,7 +14202,7 @@ fn manage_app_keyboard_navigation_scenario(
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(
         current_focus()
-            .downcast_ref::<adw::ComboRow>()
+            .downcast_ref::<adw::ActionRow>()
             .map(|r| r.title().to_string())
             .as_deref(),
         Some("Spell Check Language")
