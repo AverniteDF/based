@@ -259,6 +259,12 @@ pub(super) struct DocumentTab {
     pub(super) wrap_menu_width_row: menus::WrapWidthRow,
     pub(super) editor_context_actions: gio::SimpleActionGroup,
     context_menu_mode: Cell<ContextMenuMode>,
+    /// Suggestions currently shown in the context menu's **Spelling** submenu.
+    context_menu_spelling: RefCell<Vec<String>>,
+    /// The trimmed selection targeted by the next spelling suggestion action.
+    pub(super) spelling_target: RefCell<Option<crate::core::spelling::WordSelection>>,
+    /// Shared libspelling checker driven by the Behavior language setting.
+    pub(super) speller: Rc<RefCell<crate::ui::spelling::Speller>>,
     format_menu_multiline: Cell<bool>,
     pub(super) status: StatusBar,
     pub(super) status_state: status::StatusState,
@@ -289,7 +295,11 @@ pub(super) struct DocumentTab {
 }
 
 impl DocumentTab {
-    pub(super) fn new(pool: Rc<RefCell<HistoryPool>>, behavior: Behavior) -> Rc<Self> {
+    pub(super) fn new(
+        pool: Rc<RefCell<HistoryPool>>,
+        behavior: Behavior,
+        speller: Rc<RefCell<crate::ui::spelling::Speller>>,
+    ) -> Rc<Self> {
         let editor_buffer = make_editor_buffer();
         let editor_view = history::editor_view(&editor_buffer);
         theme::apply_content_view(&editor_view);
@@ -509,6 +519,9 @@ impl DocumentTab {
             wrap_menu_width_row,
             editor_context_actions,
             context_menu_mode: Cell::new(ContextMenuMode::EditorSingleLine),
+            context_menu_spelling: RefCell::new(Vec::new()),
+            spelling_target: RefCell::new(None),
+            speller,
             format_menu_multiline: Cell::new(false),
             status,
             status_state: status::StatusState::default(),
@@ -1042,26 +1055,11 @@ impl DocumentTab {
         } else {
             ContextMenuMode::EditorSingleLine
         };
-        let prev_mode = self.context_menu_mode.replace(next_mode);
+        let prev_mode = self.context_menu_mode.get();
         if prev_mode != next_mode {
-            if prev_mode.is_editor() {
-                self.editor_context_menu
-                    .remove_child(&self.wrap_width_row.root);
-            }
-            let model = match next_mode {
-                ContextMenuMode::EditorSingleLine => menus::build_context_menu(false),
-                ContextMenuMode::EditorMultiLine => menus::build_context_menu(true),
-                ContextMenuMode::ProcessReadOnly => crate::ui::build_readonly_context_menu(None),
-                ContextMenuMode::ProcessClearable => crate::ui::build_readonly_context_menu(Some(
-                    ("Clear", "ctx.clear", Some("<Control>Delete")),
-                )),
-            };
-            self.editor_context_menu.set_menu_model(Some(&model));
-            if next_mode.is_editor() {
-                self.editor_context_menu
-                    .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-                menus::decorate_context_submenu_headers(&self.editor_context_menu);
-            }
+            self.context_menu_mode.set(next_mode);
+            self.spelling_target.replace(None);
+            self.rebuild_context_menu(prev_mode, next_mode, &[]);
         }
         let editable =
             self.editor_view.is_editable() && !self.diff_active() && !self.markdown_active();
@@ -1123,6 +1121,80 @@ impl DocumentTab {
         }
     }
 
+    /// Rebuild the editor context menu for `mode` and the given spelling
+    /// suggestions, managing the inline **Max Width** child row.
+    fn rebuild_context_menu(
+        &self,
+        previous: ContextMenuMode,
+        mode: ContextMenuMode,
+        spelling_suggestions: &[String],
+    ) {
+        if previous.is_editor() {
+            self.editor_context_menu
+                .remove_child(&self.wrap_width_row.root);
+        }
+        let model =
+            match mode {
+                ContextMenuMode::EditorSingleLine => {
+                    menus::build_context_menu_with_spelling(false, spelling_suggestions)
+                }
+                ContextMenuMode::EditorMultiLine => {
+                    menus::build_context_menu_with_spelling(true, spelling_suggestions)
+                }
+                ContextMenuMode::ProcessReadOnly => crate::ui::build_readonly_context_menu(None),
+                ContextMenuMode::ProcessClearable => crate::ui::build_readonly_context_menu(Some(
+                    ("Clear", "ctx.clear", Some("<Control>Delete")),
+                )),
+            };
+        self.editor_context_menu.set_menu_model(Some(&model));
+        if mode.is_editor() {
+            self.editor_context_menu
+                .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&self.editor_context_menu);
+        }
+        self.context_menu_spelling
+            .replace(spelling_suggestions.to_vec());
+    }
+
+    /// The trimmed single word currently selected in an editable editor tab
+    /// with a spelling language selected.
+    pub(super) fn spelling_candidate(&self) -> Option<crate::core::spelling::WordSelection> {
+        let enabled = self.speller.borrow().is_enabled();
+        let editable = self.editor_view.is_editable()
+            && !self.flags.read_only.get()
+            && !self.diff_active()
+            && !self.markdown_active()
+            && !self.is_process_tab();
+        if !enabled || !editable {
+            return None;
+        }
+        let (start, end) = self.selection_offsets()?;
+        let text = self.current_text();
+        crate::ui::spelling::selected_word(enabled, editable, &text, start, end)
+    }
+
+    /// Compute suggestions for the current selection and rebuild the editor
+    /// context menu's **Spelling** submenu when the list changed.
+    fn refresh_spelling_menu(&self) {
+        let mode = self.context_menu_mode.get();
+        if !mode.is_editor() {
+            return;
+        }
+        let target = self.spelling_candidate();
+        let suggestions = match &target {
+            Some(target) => self.speller.borrow_mut().suggestions(&target.word),
+            None => Vec::new(),
+        };
+        if suggestions.is_empty() {
+            self.spelling_target.replace(None);
+        } else {
+            self.spelling_target.replace(target);
+        }
+        if *self.context_menu_spelling.borrow() != suggestions {
+            self.rebuild_context_menu(mode, mode, &suggestions);
+        }
+    }
+
     fn editor_menu_anchor_rect(&self, at: Option<(f64, f64)>) -> gtk::gdk::Rectangle {
         let (vx, vy) = if let Some((x, y)) = at {
             (x as f32, y as f32)
@@ -1149,6 +1221,7 @@ impl DocumentTab {
     /// `at`, or at the current caret location when triggered from the keyboard.
     pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
         self.sync_context_menu_actions();
+        self.refresh_spelling_menu();
         let rect = self.editor_menu_anchor_rect(at);
         self.editor_context_menu.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.editor_context_menu, None);

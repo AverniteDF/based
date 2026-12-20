@@ -294,6 +294,7 @@ fn editor_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     plain_text_scenario(app, dir, store);
     document_state_scenario(app, dir, store);
     editor_history_scenario(app, dir, store);
+    spelling_scenario(app, store);
 }
 
 fn tab_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -374,6 +375,118 @@ fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     async_dialog_ownership_scenario(app, store);
     script_output_tab_scenario(app, dir, store);
     find_in_files_jump_scenario(app, dir, store);
+    spelling_language_picker_scenario(app, store);
+}
+
+fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    window
+        .window
+        .lookup_action("manage-app")
+        .unwrap()
+        .activate(None);
+    let dialog = window.window.visible_dialog().unwrap();
+    let stack = app_data_stack(&dialog);
+    stack.set_visible_child_name("behavior");
+    let page = stack.child_by_name("behavior").unwrap();
+    wait_for(|| page.is_mapped());
+    let row = widgets(&page)
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<adw::ComboRow>().ok())
+        .find(|row| row.title() == "Spell Check Language")
+        .unwrap();
+
+    let languages = crate::ui::spelling::languages();
+    let (longest_index, longest) = languages
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, language)| language.name.chars().count())
+        .expect("at least one installed dictionary");
+    let longest_choice = longest_index as u32 + 1;
+    row.set_selected(longest_choice);
+
+    let current_label = || {
+        widgets(row.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .find(|label| {
+                label.is_mapped() && label.width() > 0 && label.text() == longest.name.as_str()
+            })
+    };
+    wait_for(|| current_label().is_some());
+    let label = current_label().unwrap();
+    assert!(label.max_width_chars() > 20);
+    assert!(row.has_tooltip());
+    if label.layout().is_ellipsized() {
+        assert_eq!(
+            crate::ui::ellipsized_tooltip_text(&label).as_deref(),
+            Some(longest.name.as_str())
+        );
+    } else {
+        assert!(crate::ui::ellipsized_tooltip_text(&label).is_none());
+    }
+
+    // The dropdown popover is wide enough to show the longest language name
+    // in full rather than ellipsizing it at the old 20-character cap.
+    let popover = widgets(row.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .expect("ComboRow dropdown popover");
+    popover.popup();
+    wait_for(|| popover.is_visible());
+    let popup_label = || {
+        widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .find(|label| label.is_mapped() && label.text() == longest.name.as_str())
+    };
+    if let Some(list) = widgets(popover.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::ListView>().ok())
+    {
+        list.scroll_to(longest_choice - 1, gtk::ListScrollFlags::empty(), None);
+    }
+    wait_for(|| popup_label().is_some());
+    let popup_label = popup_label().unwrap();
+    assert!(popup_label.max_width_chars() > 20);
+    assert!(popup_label.max_width_chars() > label.max_width_chars());
+    assert!(!popup_label.layout().is_ellipsized());
+    popover.popdown();
+    wait_for(|| !popover.is_visible());
+
+    // Forcing the selected label narrower ellipsizes it and makes the tooltip
+    // report the full descriptor; switching to Off clears it.
+    label.set_max_width_chars(5);
+    wait_for(|| {
+        label.layout().is_ellipsized()
+            && crate::ui::ellipsized_tooltip_text(&label).as_deref() == Some(longest.name.as_str())
+    });
+    // The tooltip is suppressed while the language dropdown is open and
+    // restored after it closes.
+    popover.popup();
+    wait_for(|| popover.is_visible());
+    assert!(!row.has_tooltip());
+    popover.popdown();
+    wait_for(|| !popover.is_visible());
+    wait_for(|| row.has_tooltip());
+    row.set_selected(0);
+    wait_for(|| {
+        widgets(row.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .any(|label| {
+                label.is_mapped()
+                    && label.text() == "Off"
+                    && label.width() > 0
+                    && crate::ui::ellipsized_tooltip_text(&label).is_none()
+            })
+    });
+
+    find_response_button(&page, "Close").unwrap().emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    window.window.destroy();
 }
 
 fn create_baselines_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -3631,6 +3744,96 @@ fn plain_text_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     window.window.destroy();
 }
 
+fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    let tab = window.active_tab();
+    let buffer = tab.editor_buffer.clone();
+
+    // Off by default: a misspelled selection never gets a Spelling submenu.
+    window.set_editor_text("  teh  ");
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(7));
+    open_editor_context_menu(&window);
+    let context = editor_context_menu(&tab.editor_view).unwrap();
+    assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
+    close_editor_context_menu(&window);
+
+    // Selecting a language makes suggestions available for the next menu.
+    window
+        .apply_behavior(Behavior {
+            spell_check_language: Some("en_US".to_string()),
+            ..Behavior::default()
+        })
+        .unwrap();
+    open_editor_context_menu(&window);
+    let spelling_row = context_menu_model_button(context.upcast_ref(), "Spelling")
+        .expect("Spelling submenu for a misspelled selection");
+    assert_eq!(
+        crate::ui::enabled_popover_menu_items(&context)
+            .last()
+            .cloned(),
+        Some(spelling_row.clone())
+    );
+    assert!(spelling_row.activate());
+    wait_for(|| context_menu_model_button(context.upcast_ref(), "the").is_some());
+    let suggestion =
+        context_menu_model_button(context.upcast_ref(), "the").expect("English suggestion");
+    assert!(suggestion.activate());
+    wait_for(|| !context.is_visible());
+    // Only the trimmed word is replaced; surrounding whitespace is preserved
+    // and the cursor lands immediately after the replacement.
+    assert_eq!(window.current_text(), "  the  ");
+    assert_eq!(buffer.cursor_position(), 5);
+    assert!(!buffer.has_selection());
+    window.settle_dirty();
+    assert!(tab.flags.dirty.get());
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "  teh  ");
+
+    // A correctly spelled word has no submenu, and neither does a multi-word
+    // selection.
+    window.set_editor_text("the");
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(3));
+    open_editor_context_menu(&window);
+    assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
+    close_editor_context_menu(&window);
+    window.set_editor_text("teh word");
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(8));
+    open_editor_context_menu(&window);
+    assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
+    close_editor_context_menu(&window);
+
+    // Read-only tabs and Markdown Preview never offer spelling actions.
+    window.set_editor_text("teh");
+    window.set_read_only(true);
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(3));
+    open_editor_context_menu(&window);
+    assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
+    close_editor_context_menu(&window);
+    window.set_read_only(false);
+    buffer.select_range(&buffer.iter_at_offset(0), &buffer.iter_at_offset(3));
+    assert!(tab.spelling_candidate().is_some());
+    window.enter_markdown_preview_for(&tab);
+    assert!(tab.markdown_active());
+    assert!(tab.spelling_candidate().is_none());
+    let markdown_menu = tab.markdown.borrow().as_ref().unwrap().context_menu.clone();
+    assert!(context_menu_model_button(markdown_menu.upcast_ref(), "Spelling").is_none());
+    window.leave_markdown_preview_for(&tab);
+
+    // Switching spelling off removes the submenu again.
+    window
+        .apply_behavior(Behavior {
+            spell_check_language: None,
+            ..Behavior::default()
+        })
+        .unwrap();
+    open_editor_context_menu(&window);
+    assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
+    close_editor_context_menu(&window);
+    window.window.destroy();
+}
+
 fn undo_editor(window: &AppWindow) {
     window
         .active_tab()
@@ -6034,7 +6237,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         )
     };
     let window = make_window();
-    assert_eq!(window.behavior.get(), Behavior::default());
+    assert_eq!(window.behavior.borrow().clone(), Behavior::default());
     window.window.present();
     window.open_path_in_tab(&file, false);
     let original = window.active_tab();
@@ -6102,6 +6305,40 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     );
     assert!(!Behavior::load(&settings_path).auto_indentation);
     assert_eq!(Behavior::load(&settings_path).tab_width, 8);
+    let spell_check = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::ComboRow>().ok())
+        .find(|row| row.title() == "Spell Check Language")
+        .unwrap();
+    let spell_choices = spell_check
+        .model()
+        .unwrap()
+        .downcast::<gtk::StringList>()
+        .unwrap();
+    assert_eq!(spell_check.selected(), 0);
+    assert_eq!(spell_choices.string(0).as_deref(), Some("Off"));
+    let languages = crate::ui::spelling::languages();
+    let english = languages
+        .iter()
+        .position(|language| language.code == "en_US")
+        .expect("English (United States) dictionary installed") as u32
+        + 1;
+    assert_eq!(
+        spell_choices.string(english).as_deref(),
+        Some(languages[(english - 1) as usize].name.as_str())
+    );
+    spell_check.set_selected(english);
+    assert_eq!(
+        Behavior::load(&settings_path)
+            .spell_check_language
+            .as_deref(),
+        Some("en_US")
+    );
+    assert!(window.spelling.borrow().is_enabled());
+    spell_check.set_selected(0);
+    assert_eq!(Behavior::load(&settings_path).spell_check_language, None);
+    assert!(!window.spelling.borrow().is_enabled());
+    spell_check.set_selected(english);
     let spaces = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
@@ -6228,7 +6465,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     assert!(!reopened.explorer.root.is_visible());
     assert_eq!(reopened.paned.position(), 312);
     assert_eq!(
-        reopened.behavior.get().scratchpad_autosave,
+        reopened.behavior.borrow().clone().scratchpad_autosave,
         ScratchpadAutosave::OnClose
     );
 
@@ -6273,7 +6510,10 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     assert!(restore.is_sensitive());
     restore.emit_clicked();
     assert!(!restore.is_sensitive());
-    assert_eq!(explicit_folder.behavior.get(), Behavior::default());
+    assert_eq!(
+        explicit_folder.behavior.borrow().clone(),
+        Behavior::default()
+    );
     assert_eq!(Behavior::load(&settings_path), Behavior::default());
     assert_eq!(SessionLayout::load(&session_dir).unwrap(), layout);
     assert!(explicit_folder.active_tab().editor_view.is_auto_indent());
@@ -6340,7 +6580,7 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         .explorer
         .set_recent_folders_for_test(RecentDocuments::at(folders_state.clone()));
     window.window.present();
-    assert!(window.behavior.get().remember_recent);
+    assert!(window.behavior.borrow().clone().remember_recent);
 
     AppWindow::open_path(&window, &first_file);
     window.set_explorer_folder(&folder_a);
@@ -6353,10 +6593,11 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     assert_eq!(window.open_recent_rows.borrow().len(), 1);
     window.open_popover.popdown();
 
+    let settings = window.behavior.borrow().clone();
     window
         .apply_behavior(Behavior {
             remember_recent: false,
-            ..window.behavior.get()
+            ..settings
         })
         .unwrap();
     assert!(!recent_state.exists());
@@ -6375,10 +6616,11 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     window.open_popover.popdown();
 
     // Re-enabling starts from an empty history and resumes recording.
+    let settings = window.behavior.borrow().clone();
     window
         .apply_behavior(Behavior {
             remember_recent: true,
-            ..window.behavior.get()
+            ..settings
         })
         .unwrap();
     assert!(window.recent_entries().is_empty());
@@ -6438,7 +6680,7 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         err.to_string()
             .starts_with("could not clear recent history:")
     );
-    assert!(!blocked.behavior.get().remember_recent);
+    assert!(!blocked.behavior.borrow().clone().remember_recent);
     assert!(blocked.recent_entries().is_empty());
     blocked.window.destroy();
 }
@@ -13319,7 +13561,7 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
 
     let reorder_shortcuts = adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_UP
         | adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_DOWN;
-    assert!(!window.behavior.get().sort_tabs_alphabetically);
+    assert!(!window.behavior.borrow().clone().sort_tabs_alphabetically);
     assert!(window.tab_view.shortcuts().contains(reorder_shortcuts));
 
     // Open files, scratchpads, and plain untitled tabs out of order.
@@ -13352,7 +13594,7 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
         .unwrap();
     assert!(!sort_switch.is_active());
     sort_switch.set_active(true);
-    assert!(window.behavior.get().sort_tabs_alphabetically);
+    assert!(window.behavior.borrow().clone().sort_tabs_alphabetically);
     assert!(!window.tab_view.shortcuts().intersects(reorder_shortcuts));
 
     let ordered_labels = || -> Vec<String> {
@@ -13472,7 +13714,7 @@ fn sort_tabs_alphabetically_scenario(app: &adw::Application, dir: &Path, store: 
 
     // Disabling re-enables reorder shortcuts and permits manual reordering.
     sort_switch.set_active(false);
-    assert!(!window.behavior.get().sort_tabs_alphabetically);
+    assert!(!window.behavior.borrow().clone().sort_tabs_alphabetically);
     assert!(window.tab_view.shortcuts().contains(reorder_shortcuts));
     window.tab_view.reorder_page(alpha_tab.page(), 0);
     assert_eq!(ordered_labels()[0], "sort-tabs-smoke/Alpha.txt".to_string());
@@ -13779,7 +14021,8 @@ fn manage_app_keyboard_navigation_scenario(
         );
     }
     // Down enters Spaces per Indent (SpinRow): +/- step its value, and Down
-    // navigates through Tab Width -> Scratchpad autosave -> Close -> Behavior tab.
+    // navigates through Tab Width -> Spell Check Language -> Scratchpad
+    // autosave -> Close -> Behavior tab.
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     let spaces_row = current_focus()
         .clone()
@@ -13802,6 +14045,14 @@ fn manage_app_keyboard_navigation_scenario(
             .ancestor(adw::SpinRow::static_type())
             .is_some()
             || current_focus().is::<adw::SpinRow>()
+    );
+    assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
+    assert_eq!(
+        current_focus()
+            .downcast_ref::<adw::ComboRow>()
+            .map(|r| r.title().to_string())
+            .as_deref(),
+        Some("Spell Check Language")
     );
     assert_eq!(send(Key::Down, ModifierType::empty()), Propagation::Stop);
     assert_eq!(

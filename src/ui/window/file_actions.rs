@@ -397,7 +397,7 @@ impl AppWindow {
             .initial_folder(initial_folder)
             .initial_file(file.map(Path::to_path_buf))
             .context_folders(self.chooser_context_folders())
-            .show_recent_folders(self.behavior.get().remember_recent);
+            .show_recent_folders(self.behavior.borrow().clone().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             Self::finish_open_dialog(&this, result)
@@ -603,7 +603,7 @@ impl AppWindow {
             .initial_folder(initial_folder)
             .initial_name(Some(initial_name))
             .context_folders(self.chooser_context_folders())
-            .show_recent_folders(self.behavior.get().remember_recent);
+            .show_recent_folders(self.behavior.borrow().clone().remember_recent);
 
         let this = self.clone();
         let tab = tab.clone();
@@ -1206,7 +1206,7 @@ impl AppWindow {
                         .map(ToOwned::to_owned),
                 )
                 .context_folders(self.chooser_context_folders())
-                .show_recent_folders(self.behavior.get().remember_recent);
+                .show_recent_folders(self.behavior.borrow().clone().remember_recent);
 
         let entry = entry.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {

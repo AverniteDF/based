@@ -19,7 +19,8 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends \
             build-essential pkg-config \
-            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev \
+            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev libspelling-1-dev \
+            hunspell-en-us \
             xvfb xauth dbus dbus-x11 libgl1-mesa-dri fonts-dejavu-core
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -46,6 +47,6 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends \
             build-essential pkg-config \
-            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev libspelling-1-dev
       - uses: dtolnay/rust-toolchain@1.92.0
       - run: cargo check --locked

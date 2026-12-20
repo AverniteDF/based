@@ -101,7 +101,7 @@ impl AppWindow {
                 this.store.clone(),
                 this.current_document(),
                 this.persist_settings,
-                this.behavior.get(),
+                this.behavior.borrow().clone(),
                 this.manage_app_page.get(),
                 move |settings| {
                     behavior_window
@@ -125,7 +125,7 @@ impl AppWindow {
                 &this.window,
                 folder,
                 true,
-                this.behavior.get().remember_recent,
+                this.behavior.borrow().clone().remember_recent,
                 query,
                 super::dirty_open_buffers,
                 move |path, jump| {
@@ -838,6 +838,15 @@ pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
 /// When `multiline_selection` is true, **Edit Indentation** also lists the
 /// single-space and step-indent commands with their keyboard hints.
 pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
+    build_context_menu_with_spelling(multiline_selection, &[])
+}
+
+/// The editor context menu with an optional leading **Spelling** submenu
+/// listing the suggestions for the selected word.
+pub(super) fn build_context_menu_with_spelling(
+    multiline_selection: bool,
+    spelling_suggestions: &[String],
+) -> gio::Menu {
     let append_with_accel = |menu: &gio::Menu, label: &str, action: &str, accel: &str| {
         let item = gio::MenuItem::new(Some(label), Some(action));
         item.set_attribute_value("accel", Some(&accel.to_variant()));
@@ -873,6 +882,20 @@ pub(super) fn build_context_menu(multiline_selection: bool) -> gio::Menu {
     menu.append_section(None, &clipboard);
     menu.append_section(None, &selection);
     menu.append_section(None, &tools);
+    if !spelling_suggestions.is_empty() {
+        let spelling_section = gio::Menu::new();
+        let spelling = gio::Menu::new();
+        for suggestion in spelling_suggestions {
+            let item = gio::MenuItem::new(Some(suggestion), None);
+            item.set_action_and_target_value(
+                Some("win.spelling-suggestion"),
+                Some(&suggestion.to_variant()),
+            );
+            spelling.append_item(&item);
+        }
+        spelling_section.append_submenu(Some("Spelling"), &spelling);
+        menu.append_section(None, &spelling_section);
+    }
     menu
 }
 
@@ -925,6 +948,42 @@ pub(super) fn install_accels(app: &adw::Application) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_menu_spelling_submenu_lists_suggestions_last() {
+        let menu = build_context_menu_with_spelling(false, &["the".to_string(), "tee".to_string()]);
+        assert_eq!(menu.n_items(), 5);
+        let spelling_section = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(spelling_section.n_items(), 1);
+        let label = spelling_section
+            .item_attribute_value(0, gio::MENU_ATTRIBUTE_LABEL, None)
+            .and_then(|value| value.get::<String>());
+        assert_eq!(label.as_deref(), Some("Spelling"));
+        let submenu = spelling_section
+            .item_link(0, gio::MENU_LINK_SUBMENU)
+            .unwrap();
+        assert_eq!(submenu.n_items(), 2);
+        for (index, suggestion) in ["the", "tee"].iter().enumerate() {
+            let index = index as i32;
+            let label = submenu
+                .item_attribute_value(index, gio::MENU_ATTRIBUTE_LABEL, None)
+                .and_then(|value| value.get::<String>());
+            assert_eq!(label.as_deref(), Some(*suggestion));
+            let action = submenu
+                .item_attribute_value(index, gio::MENU_ATTRIBUTE_ACTION, None)
+                .and_then(|value| value.get::<String>());
+            assert_eq!(action.as_deref(), Some("win.spelling-suggestion"));
+            let target = submenu
+                .item_attribute_value(index, gio::MENU_ATTRIBUTE_TARGET, None)
+                .and_then(|value| value.get::<String>());
+            assert_eq!(target.as_deref(), Some(*suggestion));
+        }
+        // The existing sections stay in place above Spelling; without
+        // suggestions the menu keeps its four-section layout.
+        let history = menu.item_link(0, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(history.n_items(), 2);
+        assert_eq!(build_context_menu(false).n_items(), 4);
+    }
 
     #[test]
     fn context_menu_orders_insert_edit_and_trim_actions() {

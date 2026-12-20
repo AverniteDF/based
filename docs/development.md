@@ -7,13 +7,15 @@ for user-facing behaviour.
 
 - Rust 1.92 or newer, installed with rustup. Debian trixie’s `apt` Rust is
   1.85; the GTK bindings and edition-2024 let-chains need a newer toolchain.
-- GTK 4.18+, libadwaita 1.7+ and GtkSourceView 5.16+ development packages.
-  Ubuntu 24.04 is too old.
+- GTK 4.18+, libadwaita 1.7+, GtkSourceView 5.16+ and libspelling 0.4+
+  development packages. Ubuntu 24.04 is too old. Context-menu spelling
+  suggestions need installed system dictionaries (for example
+  `hunspell-en-us` for English; the smoke test expects `en_US`).
 - On Debian 13:
 
 ```sh
 sudo apt install build-essential pkg-config \
-  libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+  libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev libspelling-1-dev
 ```
 
 ## Architecture
@@ -22,7 +24,7 @@ sudo apt install build-essential pkg-config \
 src/
   core/
     appearance.rs       validated, app-written content font preferences
-    behavior.rs         editing, session restoration and scratchpad autosave preferences
+    behavior.rs         editing, session restoration, spell check language and scratchpad autosave preferences
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline
@@ -76,6 +78,7 @@ src/
                          baseline outcomes and cross-filesystem copy timestamps
     scratchpads.rs      fixed color slots, private checkpoints and journal compaction
     scratchpads/journal.rs  bounded UTF-8 edit records and crash recovery
+    spelling.rs         trimmed single-word context-menu selection and bounded suggestions
     script_state.rs     persistent Run Script selection, per-script parameter
                         drafts and sandbox overrides (`script-state`)
     scripts.rs          script metadata header parsing, discovery and trust content hashing
@@ -96,12 +99,14 @@ src/
     window.rs           singleton main window: shared chrome, TabBar/TabView,
                         Explorer integration and tab lifecycle
     window/
-      tab.rs            DocumentTab: per-tab editor, search bar, status bar,
-                        document/baseline state and lazy DiffPage
+      tab.rs            DocumentTab: per-tab editor, context-menu spelling,
+                        search bar, status bar, document/baseline state and
+                        lazy DiffPage
       clipboard.rs      header Copy Selected Text button and focused-pane tracking
       editing.rs        insert filter for document line endings, Tab
                         key, indentation editing, trailing-whitespace find and trim,
-                        EOL conversion, file insertion, word wrap, read-only state
+                        EOL conversion, file insertion, word wrap, spelling
+                        suggestion replacement, read-only state
       file_actions.rs   open and reload, including canonical-path deduplication,
                         save with external-change protection, Save As, rename
                         or move, and save/close continuations
@@ -143,7 +148,7 @@ src/
       baselines_tab.rs  Baselines tab: orphan review, folder and path filtering, deletion and linking
       folder_filter_dialog.rs Filter by Folder modal dialog over the virtual orphan folder tree
       appearance_tab.rs theme picker and content font controls
-      behavior_tab.rs   session restoration and scratchpad autosave controls
+      behavior_tab.rs   editing, session restoration, spell check language and scratchpad autosave controls
       font_controls.rs  staged font editing, global apply and persistence
     about_dialog.rs     About dialog
     create_baselines_dialog.rs Create Baselines modal dialog for batch creation
@@ -152,6 +157,7 @@ src/
     run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
     run_script_dialog/launch.rs shared launch, cancellation and completion
                          for the dialog and pinned presets
+    spelling.rs         on-demand libspelling checker, language list and suggestions
     dialogs.rs          shared AlertDialog builder and response helpers
     status_bar.rs       status bar widget for the editor and the diff panes
     toast.rs            shared toast construction
@@ -365,7 +371,12 @@ cargo test
 One ignored UI smoke test runs feature groups on the same GTK thread with
 a temporary baseline store. It covers
 literal tab insertion, save/reload, Diff Mode and session restoration,
-editing preferences, read-only mode, Find/Replace,
+editing preferences (including **Spell Check Language** and its Off option),
+read-only mode, Find/Replace, context-menu spelling suggestions (trimmed word
+replacement, preserved whitespace, cursor placement, undo, no submenu for
+correct or multi-word selections, read-only or Markdown Preview, final
+section placement, language-picker popover sizing, and ellipsized-label
+tooltip/suppression),
 EOL conversion, all four indentation
 operations, the whitespace indicator (including direct Alt switching,
 popover opening and dismissal, and the find actions), settings defaults,
@@ -417,7 +428,8 @@ On a ChromeOS/Sommelier host whose Wayland bridge drops the display, force X11:
 
 The GitHub Actions workflow runs formatting, clippy with `-D warnings`, the
 unit tests, the ignored smoke test under Xvfb plus a DBus session, and a
-separate `cargo check` on Rust 1.92.
+separate `cargo check` on Rust 1.92. The workflow installs `libspelling-1-dev`
+and the `hunspell-en-us` dictionary for the spelling smoke scenario.
 
 ## Production builds
 

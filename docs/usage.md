@@ -404,6 +404,18 @@ notes for details and workarounds.
     style. Files over 1 MiB ask for confirmation. Files over 16 MiB, folders and
     non-UTF-8 files are refused. An empty file inserts nothing.
   All **Insert** actions are unavailable in read-only documents and in Diff Mode.
+- **Spelling suggestions** (editor context menu): select a word and right-click
+  (or press **Menu** / **Shift+F10**). If **Manage App… → Behavior → Spell
+  Check Language** is set to a dictionary language and the trimmed selection
+  is a single word with suggestions, a **Spelling** submenu is added at the
+  bottom of the menu in its own section with up to ten suggestions. Whitespace around the selection
+  is trimmed only for lookup: choosing a suggestion replaces just the word,
+  preserves that whitespace, puts the cursor after the replacement, and is one
+  undo step. Correctly spelled words, multi-word selections, read-only tabs and
+  Markdown Preview have no **Spelling** action; Diff Mode panes and process
+  output keep their own menus. Spelling is suggestions only: there are no
+  red underlines, background checks, **Add to Dictionary** or **Ignore**
+  entries.
 - Find with **Ctrl+F**; if a short single-line selection exists in the editor,
   it pre-populates the Find field (selected so typing immediately replaces it).
   All matches are highlighted live while the bar is open, with a match counter
@@ -1015,6 +1027,15 @@ together. It is disabled when the settings are already at their defaults.
   Tab keypress inserts in Space mode and the step for space-indented lines.
 - **Tab Width** (2 by default, range 1–32): sets the columns between tab stops
   in the editor and both Diff Mode views. It affects display only.
+- **Spell Check Language** (**Off** by default): choose **Off** or an installed
+  system dictionary language to enable the editor context menu's **Spelling**
+  submenu (see **Spelling suggestions** above). Languages come from installed
+  hunspell/aspell dictionary packages, and the dropdown lists their names in
+  full. If the chosen language descriptor is ellipsized in the row, hovering
+  over it shows the full name as a tooltip. Changes apply immediately; a saved
+  language whose dictionary is no longer installed behaves as **Off** rather
+  than substituting another language. **Restore Defaults** resets it to
+  **Off**.
 - **Scratchpad autosave**: choose **After 1 second**, **After 5 seconds**
   (default), **After 60 seconds**, or **On close or quit**. The delay runs
   after the last edit. **Ctrl+S**, closing the scratchpad, and quitting always

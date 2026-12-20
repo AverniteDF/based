@@ -12,6 +12,7 @@ mod insert_symbol_dialog;
 pub(crate) mod line_numbers;
 pub mod markdown_page;
 pub mod run_script_dialog;
+pub(crate) mod spelling;
 pub mod status_bar;
 pub mod theme;
 mod theme_catalog;
@@ -1374,7 +1375,7 @@ pub(crate) fn install_menu_button_popover_navigation(
     });
 }
 
-/// Suppress `target`'s tooltip while `popover` is visible so it cannot appear
+/// Suppress a widget's tooltip while `popover` is visible so it cannot appear
 /// over or obscure the open popover, restoring it once the popover closes.
 ///
 /// Works for both static and dynamically updated `tooltip_text` values:
@@ -1413,6 +1414,41 @@ pub(crate) fn suppress_tooltip_while_popover_open(
             target.set_has_tooltip(false);
         }
     });
+}
+
+/// Suppress a widget whose tooltip is produced dynamically by a
+/// `query-tooltip` handler, restoring tooltip eligibility when the popover
+/// closes.
+pub(crate) fn suppress_query_tooltip_while_popover_open(
+    target: &impl gtk::prelude::IsA<gtk::Widget>,
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+) {
+    use gtk::prelude::*;
+
+    let target = target.as_ref();
+    let popover = popover.as_ref();
+
+    let target_weak = target.downgrade();
+    popover.connect_show(move |_| {
+        if let Some(target) = target_weak.upgrade() {
+            target.set_has_tooltip(false);
+        }
+    });
+
+    let target_weak = target.downgrade();
+    popover.connect_closed(move |_| {
+        if let Some(target) = target_weak.upgrade() {
+            target.set_has_tooltip(true);
+        }
+    });
+}
+
+/// The full text to show as a tooltip for a label only while it is actually
+/// ellipsized (and has been allocated a positive width).
+pub(crate) fn ellipsized_tooltip_text(label: &gtk::Label) -> Option<gtk::glib::GString> {
+    use gtk::prelude::*;
+
+    (label.width() > 0 && label.layout().is_ellipsized()).then(|| label.text())
 }
 
 const POPOVER_FALLBACK_DISPLAY_HEIGHT: i32 = 720;
@@ -1780,6 +1816,7 @@ fn install_readonly_view_context_menu_inner(
 
 pub fn initialize(app: &adw::Application) {
     theme::install();
+    spelling::initialize();
     window::initialize(app);
     theme::apply_appearance(crate::core::appearance::Appearance::load_from(
         &crate::core::appearance::Appearance::default_path(),

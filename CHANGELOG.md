@@ -7,6 +7,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **Manage App… → Behavior** now has a **Spell Check Language** setting, off
+  by default, listing installed system spell-check dictionaries. When a
+  language is selected, right-clicking a selected word in an editable editor
+  tab offers a final **Spelling** section with up to ten suggestions; choosing
+  one replaces the word (keeping surrounding whitespace), places the cursor
+  after it, and is one undo step. There are no underlines or background checks,
+  and read-only tabs and Markdown Preview do not offer it. The language picker
+  lists long dictionary names in full, and shows the chosen name as a tooltip
+  when it is ellipsized in the Behavior row.
+
 ## [1.5.0] - 2026-12-19
 
 ### Changed

@@ -187,8 +187,9 @@ pub struct AppWindow {
     persist_settings: bool,
     manage_app_page: Cell<crate::ui::app_dialog::Page>,
     wrap_max_width: Cell<u32>,
-    behavior: Cell<Behavior>,
+    behavior: RefCell<Behavior>,
     behavior_dir: Option<PathBuf>,
+    spelling: Rc<RefCell<crate::ui::spelling::Speller>>,
     quitting_session: RefCell<Option<behavior::QuittingSession>>,
     store: BaselineStore,
     scratchpad_root: PathBuf,
@@ -508,6 +509,9 @@ impl AppWindow {
             }
         }
         explorer.set_recent_folders_enabled(behavior.remember_recent);
+        let spelling = Rc::new(RefCell::new(crate::ui::spelling::Speller::new(
+            behavior.spell_check_language.clone(),
+        )));
         let this = Rc::new(Self {
             window: window.clone(),
             toolbar_view,
@@ -551,8 +555,9 @@ impl AppWindow {
             persist_settings,
             manage_app_page: Cell::new(crate::ui::app_dialog::Page::default()),
             wrap_max_width: Cell::new(crate::core::wrap::DEFAULT_MAX_WIDTH),
-            behavior: Cell::new(behavior),
+            behavior: RefCell::new(behavior),
             behavior_dir,
+            spelling,
             quitting_session: RefCell::new(None),
             scratchpad_root,
             store,
@@ -620,8 +625,12 @@ impl AppWindow {
         self: &Rc<Self>,
         make_key: impl FnOnce(u64) -> TabSortKey,
     ) -> Rc<DocumentTab> {
-        let tab = DocumentTab::new(self.edit_history.clone(), self.behavior.get());
-        let position = if self.behavior.get().sort_tabs_alphabetically {
+        let tab = DocumentTab::new(
+            self.edit_history.clone(),
+            self.behavior.borrow().clone(),
+            self.spelling.clone(),
+        );
+        let position = if self.behavior.borrow().clone().sort_tabs_alphabetically {
             let key = make_key(tab.id);
             let ordered = self.ordered_tabs();
             ordered
@@ -1031,7 +1040,7 @@ impl AppWindow {
     pub(super) fn sync_tab_reorder_shortcuts(&self) {
         let shortcuts = adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_UP
             | adw::TabViewShortcuts::CONTROL_SHIFT_PAGE_DOWN;
-        if self.behavior.get().sort_tabs_alphabetically {
+        if self.behavior.borrow().clone().sort_tabs_alphabetically {
             self.tab_view.remove_shortcuts(shortcuts);
         } else {
             self.tab_view.add_shortcuts(shortcuts);
@@ -1039,7 +1048,7 @@ impl AppWindow {
     }
 
     pub(super) fn sort_tabs_if_enabled(&self) {
-        if !self.behavior.get().sort_tabs_alphabetically || self.sorting_tabs.get() {
+        if !self.behavior.borrow().clone().sort_tabs_alphabetically || self.sorting_tabs.get() {
             return;
         }
         if self.tab_view.n_pages() <= 1 {
@@ -1263,7 +1272,7 @@ impl AppWindow {
         let request = crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Open Folder")
             .initial_folder(initial_folder)
             .context_folders(self.chooser_context_folders())
-            .show_recent_folders(self.behavior.get().remember_recent);
+            .show_recent_folders(self.behavior.borrow().clone().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
             if let Some(path) = result {
@@ -1506,7 +1515,7 @@ impl AppWindow {
             let active_on_tab = active_on_tab.clone();
             drag.connect_drag_begin(move |_, x, y| {
                 let on_tab = weak.upgrade().is_some_and(|this| {
-                    this.behavior.get().sort_tabs_alphabetically
+                    this.behavior.borrow().clone().sort_tabs_alphabetically
                         && tab_page_at(&this.tab_bar, x, y).is_some()
                 });
                 active_on_tab.set(on_tab);
@@ -1522,7 +1531,7 @@ impl AppWindow {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
-                if !this.behavior.get().sort_tabs_alphabetically {
+                if !this.behavior.borrow().clone().sort_tabs_alphabetically {
                     active_on_tab.set(false);
                     return;
                 }
@@ -2154,7 +2163,7 @@ impl AppWindow {
             &self.window,
             current_file,
             sidebar_root,
-            self.behavior.get().remember_recent,
+            self.behavior.borrow().clone().remember_recent,
             initial_preset,
             move || {
                 if let Some(this) = weak_docs.upgrade() {

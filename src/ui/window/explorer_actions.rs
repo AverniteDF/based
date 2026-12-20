@@ -214,7 +214,7 @@ impl AppWindow {
             &self.window,
             folder,
             false,
-            self.behavior.get().remember_recent,
+            self.behavior.borrow().clone().remember_recent,
             query,
             super::dirty_open_buffers,
             move |path, jump| {
@@ -444,7 +444,7 @@ impl AppWindow {
                         .map(ToOwned::to_owned),
                 )
                 .context_folders(self.chooser_context_folders())
-                .show_recent_folders(self.behavior.get().remember_recent);
+                .show_recent_folders(self.behavior.borrow().clone().remember_recent);
 
         let entry = entry.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {

@@ -47,6 +47,7 @@ require_pkg_version() {
 require_pkg_version gtk4 4.18 "GTK 4"
 require_pkg_version libadwaita-1 1.7 "libadwaita"
 require_pkg_version gtksourceview-5 5.16 "GtkSourceView 5"
+require_pkg_version libspelling-1 0.4 "libspelling"
 
 cargo install --locked --path "$PROJECT_DIR" --force
 [[ -x "$CARGO_BIN" ]] ||

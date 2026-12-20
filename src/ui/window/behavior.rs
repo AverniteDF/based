@@ -41,13 +41,13 @@ fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
 
 impl AppWindow {
     pub(super) fn record_recent_path(&self, path: &Path) {
-        if self.behavior.get().remember_recent {
+        if self.behavior.borrow().clone().remember_recent {
             self.recent.record(path);
         }
     }
 
     pub(super) fn recent_entries(&self) -> Vec<PathBuf> {
-        if self.behavior.get().remember_recent {
+        if self.behavior.borrow().clone().remember_recent {
             self.recent.pruned_entries()
         } else {
             Vec::new()
@@ -55,13 +55,18 @@ impl AppWindow {
     }
 
     pub(super) fn remove_recent_path(&self, path: &Path) {
-        if self.behavior.get().remember_recent {
+        if self.behavior.borrow().clone().remember_recent {
             self.recent.remove(path);
         }
     }
 
     pub(super) fn apply_behavior(self: &Rc<Self>, settings: Behavior) -> std::io::Result<()> {
-        let previous = self.behavior.replace(settings);
+        let previous = self.behavior.replace(settings.clone());
+        if previous.spell_check_language != settings.spell_check_language {
+            self.spelling
+                .borrow_mut()
+                .set_language(settings.spell_check_language.clone());
+        }
         let mut clear_error = None;
         if previous.remember_recent != settings.remember_recent {
             if !settings.remember_recent {
@@ -116,7 +121,7 @@ impl AppWindow {
     }
 
     pub(super) fn restore_session(self: &Rc<Self>, explicit_folder: bool) {
-        let settings = self.behavior.get();
+        let settings = self.behavior.borrow().clone();
         let Some(dir) = &self.behavior_dir else {
             return;
         };
@@ -188,7 +193,7 @@ impl AppWindow {
         if self.behavior_dir.is_none() {
             return;
         }
-        let settings = self.behavior.get();
+        let settings = self.behavior.borrow().clone();
         let tabs = if settings.remember_session {
             self.ordered_tabs()
                 .iter()

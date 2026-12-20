@@ -101,7 +101,7 @@ impl AppWindow {
 
     pub(super) fn schedule_scratchpad_save(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
         tab.cancel_scratchpad_save();
-        let Some(delay) = self.behavior.get().scratchpad_autosave.delay() else {
+        let Some(delay) = self.behavior.borrow().clone().scratchpad_autosave.delay() else {
             return;
         };
         let weak = Rc::downgrade(self);

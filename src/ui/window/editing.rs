@@ -190,6 +190,59 @@ impl AppWindow {
         add_action(window, this, "insert-file", |this| {
             this.request_insert_file()
         });
+
+        let spelling_suggestion =
+            gio::SimpleAction::new("spelling-suggestion", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(this);
+        spelling_suggestion.connect_activate(move |_, parameter| {
+            if let (Some(this), Some(suggestion)) =
+                (weak.upgrade(), parameter.and_then(glib::Variant::str))
+            {
+                this.apply_spelling_suggestion(suggestion);
+            }
+        });
+        window.add_action(&spelling_suggestion);
+    }
+
+    /// Replace the word stored when the context menu opened with `suggestion`,
+    /// leaving any surrounding whitespace untouched and putting the cursor
+    /// immediately after the replacement.
+    fn apply_spelling_suggestion(&self, suggestion: &str) {
+        let tab = self.active_tab();
+        if tab.diff_active()
+            || tab.markdown_active()
+            || tab.flags.read_only.get()
+            || tab.is_process_tab()
+            || !tab.editor_view.is_editable()
+            || suggestion.is_empty()
+            || suggestion.chars().any(char::is_control)
+        {
+            return;
+        }
+        let Some(target) = tab.spelling_target.borrow_mut().take() else {
+            return;
+        };
+        let Some(current) = tab.spelling_candidate() else {
+            return;
+        };
+        if current != target {
+            return;
+        }
+
+        let buffer = &tab.editor_buffer;
+        tab.begin_editor_action();
+        let mut start = buffer.iter_at_offset(target.start as i32);
+        let mut end = buffer.iter_at_offset(target.end as i32);
+        buffer.delete(&mut start, &mut end);
+        let mut insert_at = buffer.iter_at_offset(target.start as i32);
+        buffer.insert(&mut insert_at, suggestion);
+        let cursor = buffer.iter_at_offset(
+            (target.start + suggestion.chars().count()).min(buffer.char_count() as usize) as i32,
+        );
+        buffer.place_cursor(&cursor);
+        buffer.end_user_action();
+        tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+        tab.editor_view.grab_focus();
     }
 
     /// Connect per-tab editing signals (insert filter, undo/redo, Tab key,
@@ -454,7 +507,7 @@ impl AppWindow {
                 buffer.delete(&mut start, &mut end);
             }
         }
-        let behavior = self.behavior.get();
+        let behavior = self.behavior.borrow().clone();
         let style = behavior.indentation_character;
         buffer.insert_at_cursor(
             &style
@@ -595,7 +648,7 @@ impl AppWindow {
         operation: IndentOperation,
         lines: Option<RangeInclusive<usize>>,
     ) {
-        let behavior = self.behavior.get();
+        let behavior = self.behavior.borrow().clone();
         let style = behavior.indentation_character;
         let changes = match indent::plan(
             text,
@@ -842,7 +895,7 @@ impl AppWindow {
         let text = tab.current_text();
         let lines = target_lines_for(&tab, &text);
         let had_selection = lines.is_some();
-        let tab_width = self.behavior.get().tab_width as usize;
+        let tab_width = self.behavior.borrow().clone().tab_width as usize;
         let Some(replacement) = wrap::wrap_lines(&text, lines, max_width as usize, tab_width)
         else {
             self.toast(ToastKind::Info, "Text is already wrapped");
@@ -1007,7 +1060,7 @@ impl AppWindow {
         let request = crate::ui::file_chooser_dialog::ChooserRequest::open_file("Insert File Path")
             .initial_folder(self.insert_initial_folder(&tab))
             .context_folders(self.chooser_context_folders())
-            .show_recent_folders(self.behavior.get().remember_recent);
+            .show_recent_folders(self.behavior.borrow().clone().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
@@ -1025,7 +1078,7 @@ impl AppWindow {
             crate::ui::file_chooser_dialog::ChooserRequest::select_folder("Insert Directory Path")
                 .initial_folder(self.insert_initial_folder(&tab))
                 .context_folders(self.chooser_context_folders())
-                .show_recent_folders(self.behavior.get().remember_recent);
+                .show_recent_folders(self.behavior.borrow().clone().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_folder(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {
@@ -1043,7 +1096,7 @@ impl AppWindow {
             crate::ui::file_chooser_dialog::ChooserRequest::open_file("Add Text from File")
                 .initial_folder(self.insert_initial_folder(&tab))
                 .context_folders(self.chooser_context_folders())
-                .show_recent_folders(self.behavior.get().remember_recent);
+                .show_recent_folders(self.behavior.borrow().clone().remember_recent);
         let this = self.clone();
         crate::ui::file_chooser_dialog::choose_file(&self.window, request, move |result| {
             Self::finish_insert_dialog(&this, &tab, result, |this, tab, p| {

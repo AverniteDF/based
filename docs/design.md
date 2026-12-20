@@ -2,7 +2,7 @@
 
 **Product:** `based`, a single-user desktop text editor for plaintext and Markdown with a baseline-comparison “Diff Mode”.
 
-**Platform:** Linux with GTK 4.18, libadwaita 1.7 and GtkSourceView 5.16 or newer. Developed and tested on Debian 13 (trixie), including the ChromeOS Linux environment. Ubuntu 24.04 is too old for the required GTK features.
+**Platform:** Linux with GTK 4.18, libadwaita 1.7, GtkSourceView 5.16 and libspelling 0.4 or newer. Developed and tested on Debian 13 (trixie), including the ChromeOS Linux environment. Ubuntu 24.04 is too old for the required GTK features.
 
 **Audience:** users and contributors. This document describes the design and the decisions behind it.
 
@@ -33,10 +33,10 @@ The baseline is a save point, not a history. There is at most one per canonical 
 
 ### 3.1 Development environment
 
-- **OS:** Linux with GTK 4.18+, libadwaita 1.7+ and GtkSourceView 5.16+. Debian 13 (trixie) is the reference environment; GTK apps also display through the ChromeOS Linux Wayland bridge.
+- **OS:** Linux with GTK 4.18+, libadwaita 1.7+, GtkSourceView 5.16+ and libspelling 0.4+. Debian 13 (trixie) is the reference environment; GTK apps also display through the ChromeOS Linux Wayland bridge.
 - **Toolchain:** Rust 1.92 or newer via rustup. Debian trixie’s `apt` Rust is 1.85; the GTK bindings and edition-2024 let-chains need a newer toolchain. VS Code with `rust-analyzer` is supported.
 - **Libraries:** confirm with `pkg-config --modversion gtk4 libadwaita-1 gtksourceview-5`.
-- **System packages needed:** `build-essential`, `pkg-config`, `libgtk-4-dev`, `libadwaita-1-dev`, `libgtksourceview-5-dev`. Install these before opening the project in VS Code, since the GTK crates’ build scripts need them and `rust-analyzer` will otherwise report build-script errors.
+- **System packages needed:** `build-essential`, `pkg-config`, `libgtk-4-dev`, `libadwaita-1-dev`, `libgtksourceview-5-dev` and `libspelling-1-dev`. Install these before opening the project in VS Code, since the GTK crates’ build scripts need them and `rust-analyzer` will otherwise report build-script errors. Spell-check languages come from installed system dictionaries (`hunspell-<language>` or `aspell-<language>` packages).
 
 ### 3.2 Technology choices
 
@@ -45,9 +45,10 @@ The baseline is a save point, not a history. There is at most one per canonical 
 | Language | Rust (2024 edition) | Core invariants are well suited to Rust’s type system and test tooling. The `edition` in `Cargo.toml` is the Rust language edition, not a Based edition |
 | UI toolkit | GTK4 + libadwaita | Via the `gtk4` and `libadwaita` crates |
 | Text widget | GtkSourceView 5 | Via the `sourceview5` crate; plain-text editing with search, line numbers, current-line highlighting and bracket matching |
+| Spelling suggestions | libspelling + Enchant-2 | Via the `libspelling` crate; on-demand context-menu suggestions only, with no text tags, underlines or background checking |
 | Diff engine | `similar` crate | Line diffs plus inline (word-level) refinement |
 | File I/O | `std::fs`, `libc` | Atomic temp-then-rename; baselines never use a direct-write fallback. Linux no-replace rename protects destinations for live-file moves and baseline links |
-| Persistence | Plain files only | No database; under `$XDG_DATA_HOME/based/`: `appearance` (content font family and size), `theme` (chosen theme), `recent` and `recent-folders` (recent file and folder paths), `script-state` (Run Script selection, parameter drafts and presets), `session` (open tabs, active tab and Folder Sidebar state), `scratchpads/` (private checkpoints and bounded append-only journals), and `baselines/` (private baseline store) |
+| Persistence | Plain files only | No database; under `$XDG_DATA_HOME/based/`: `appearance` (content font family and size), `theme` (chosen theme), `behavior` (editing, spell-check language and session preferences), `recent` and `recent-folders` (recent file and folder paths), `script-state` (Run Script selection, parameter drafts and presets), `session` (open tabs, active tab and Folder Sidebar state), `scratchpads/` (private checkpoints and bounded append-only journals), and `baselines/` (private baseline store) |
 
 ### 3.3 Module layout
 
@@ -149,7 +150,9 @@ the source of truth.
 ### 4.7 Behavior and session layout
 
 Behavior preferences are saved immediately to `$XDG_DATA_HOME/based/behavior`.
-Auto Indentation, Tab Width, Spaces per Indent, and Indentation Character
+The optional spell-check language is stored in the same file as an Enchant
+dictionary code; absent/empty is **Off**, the default. Auto Indentation, Tab
+Width, Spaces per Indent, and Indentation Character
 are global editing preferences; Sort tabs alphabetically is a tab-bar
 ordering preference (off by default) that groups scratchpads at the start in
 fixed color order, sorts named tabs case-insensitively by display name
@@ -225,6 +228,27 @@ commits only on completed quit.
   documents and Diff Mode.
 
 - **Format → Trim Whitespace** (right-click context menu, **Alt+F**, or standalone **Trim Whitespace** menu via **Alt+Del**, with an `Alt+Del` hint pill on the `< Trim Whitespace` back row; **Alt+Backspace** directly performs **Trailing** in an editable editor tab) is a submenu with **Leading** (`win.trim-leading-whitespace`), **Trailing** (`win.trim-trailing-whitespace`), **Blank Lines (strip)** (`win.trim-blank-lines-strip`) and **Blank Lines (remove)** (`win.trim-blank-lines-remove`). All four operate on the lines the selection touches, or every line when nothing is selected. Leading and Trailing remove leading or trailing ASCII spaces and tabs. Blank Lines (strip) keeps each blank line but removes all its ASCII spaces and tabs, leaving the line break. Blank Lines (remove) deletes every blank line, where blank means empty or containing only spaces and tabs. The synthetic empty line after a final newline is not treated as a blank line. Each operation is one undo step and shows a success toast with counts, using singular/plural and thousands separators (for example “5 leading whitespace characters were removed”, “3 blank lines were removed”, or “3 blank lines were stripped of 5 whitespace characters”). Each item is greyed out when it would do nothing; the submenu heading (`win.trim-whitespace-menu`, a no-op sensitivity action) is greyed out when all four are unavailable. Invoking an action directly when it has nothing to do reports the matching “No …” message. The actions are disabled for read-only documents and do nothing in Diff Mode. `core::whitespace` supplies `trim_leading_plan`, `trim_trailing_plan`, `blank_line_remove_plan` and `blank_line_strip_plan`, plus the corresponding `has_*` checks used when the context menu opens.
+- **Spelling suggestions:** **Manage App… → Behavior → Spell Check Language**
+  selects an installed Enchant dictionary from libspelling's provider; **Off**
+  is the default. There are no underlines, text tags or background checks. In
+  an editable editor tab, right-clicking a selection whose trimmed text is a
+  single word with dictionary suggestions adds a final **Spelling** section
+  with a submenu listing up to ten suggestions (clean words, multi-word
+  selections, read-only tabs and Markdown Preview never get it; Diff Mode panes
+  and process output use other menus). Leading/trailing whitespace is trimmed
+  only for lookup: choosing a suggestion replaces just the trimmed word range,
+  preserving that whitespace, leaves the document dirty with the cursor after
+  the replacement, and is one undo step through the editor history. Suggestions
+  only are offered (no add/ignore actions). `core::spelling` owns selection
+  trimming and suggestion normalization; `ui::spelling` owns the shared lazy
+  `libspelling::Checker` and language list. If a saved language's dictionary
+  is unavailable, it behaves as Off without substituting another language.
+  The Behavior combo uses custom list factories: its dropdown popover shows
+  long language names up to 48 characters (the default AdwComboRow factory caps
+  them at 20), while the inline selected descriptor is capped at 24 characters
+  so it does not crowd the row's title and subtitle. If the selected descriptor
+  is ellipsized in the row, the clickable row shows the full name as a tooltip
+  that is suppressed while the popover is open.
 - **Format → Wrap Lines** (right-click context menu, **Alt+F**, or standalone **Wrap Lines** menu via **Alt+Enter**, with an `Alt+Enter` hint pill on `< Wrap Lines`; **Change Case** likewise opens standalone via **Alt+C** with an `Alt+C` hint pill on `< Change Case`) is a submenu (`win.wrap-lines-menu`, grouped with **Edit Indentation**, **Trim Whitespace**, and **Change Case** under **Format**, `win.format-menu`; pressing **Alt+F** with focus in an editable editor opens a standalone popover at the caret containing those four submenus without the `< Format` back row and clears Alt-held transient UI, while the regular context menu's `< Format` back row shows a styled `Alt+F` hint pill beside `Format`) with an inline **Max Width** row (a non-focusable label beside a focusable, non-selectable numeric button, default `80`, remembered for the session on `AppWindow`) and **Unwrap** (`win.unwrap-lines`). Both operate on the lines the selection touches, or every line when nothing is selected, as a single undo step, and are unavailable for empty or read-only documents, in Diff Mode, and in Markdown Preview. Clicking the width field focuses it without closing the menu; typing digits, **Backspace**, **+**, or **-** while it is focused updates the width without touching X11 PRIMARY selection or modifying the document until **Max Width** (outside the field) is clicked or **Enter** / **Space** is pressed. `core::wrap` handles plain-text paragraph splitting (by blank lines), indentation and literal-tab preservation (measuring tabs using `Behavior::tab_width`), overlong-word preservation, and line-ending preservation.
 - **Status bar:** a bar under the editing area shows `bytes: <n>  chars: <n>  lines: <n> | Ln: <line>  Col: <col>  Pos: <pos>` on the left, and the line-ending style, `UTF-8` and the mode on the right. Every numeric field uses comma thousands separators (`bytes: 12,507`). `bytes` is the UTF-8 byte size of the current buffer text (unsaved edits included) and `chars` is its character count (Unicode scalar values). Both come from `core::textstats::text_stats`. The editor caches the string returned by GTK along with its whole-text measurement, so the status bar can refresh without making a second full-text copy into a Rust `String`. Cursor and selection moves reuse that measurement until the buffer changes. The bar also remembers the last measurement it displayed and ignores an identical one, so those refreshes do not re-format its labels or restyle the trailing-whitespace dot.
 
@@ -493,7 +517,7 @@ To discard a change in the live text instead of accepting it, the user leaves Di
 - **Chromebook display:** high-DPI scaling under the container’s Wayland bridge can make fonts, window decorations and the file chooser sensitive to the real display scale.
 - **Launching:** `install.sh` installs the release binary and `io.github.AverniteDF.Based.desktop` in the user's applications directory, matching the Wayland application ID. The desktop entry passes every selected file through `%F`, and its `Icon` uses the installed themed name `io.github.AverniteDF.Based`. It installs a bold blue **B** on a charcoal disc (circular artwork with transparent corners, which ChromeOS displays at full size rather than shrinking onto a white circle) in the hicolor theme, both as scalable SVG and 128-pixel PNG, under the same application ID. Icon and desktop caches are refreshed when the relevant utilities are available. `uninstall.sh` reverses the installation without touching baselines or settings.
 - **Transient focus:** `window/focus.rs` restores content focus on idle when the main menu, the Open menu, the tab context menu or the editor context menu is dismissed without choosing an action, and after either copy action, which only writes the clipboard and flashes the copy button. The editor context menu is created lazily by `GtkTextView` as a child of the text view; the window keeps an observer on the view's children and hooks that popover's close signal when it first appears. It also restores focus when the last Adwaita dialog closes (including Cancel/Escape on save prompts and closing Manage App…). It respects an existing/new modal dialog, Find/Replace and the visible Diff Mode pane. Stateless menu action activation is tracked so menu closure does not override a new dialog or file chooser; the two copy actions are excluded from that tracking, and stateful display toggles retain GTK's default activation behavior. This uses only in-window widget focus and does not attempt to activate the application at the compositor level.
-- **Dependencies:** no backend and no database. System GTK4, libadwaita and GtkSourceView 5 libraries, plus the Rust crates `gtk4`, `libadwaita`, `sourceview5`, `similar` and `libc`.
+- **Dependencies:** no backend and no database. System GTK4, libadwaita, GtkSourceView 5, libspelling and Enchant-2 libraries, plus the Rust crates `gtk4`, `libadwaita`, `sourceview5`, `libspelling`, `similar` and `libc`.
 
 ## 9. Summary of Design Choices
 

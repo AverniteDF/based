@@ -38,6 +38,11 @@ the right, with changed lines and words highlighted.
   that persists between launches.
 - Optional tab and Folder Sidebar restoration, scratchpad autosave delay,
   and indentation and tab display settings in **Manage App… → Behavior**.
+- **On-demand spelling suggestions**: choose a dictionary language under
+  **Manage App… → Behavior → Spell Check Language** (off by default), then
+  right-click a selected word in an editable tab and choose from the
+  **Spelling** submenu. Suggestions come from installed system dictionaries;
+  there are no underlines or background checks.
 - Full-path title tooltip and a right-click title menu for copying the file name
   or full path.
 - **Per-tab Diff Mode (`F5`)**: compare the live file against a saved baseline,
@@ -65,15 +70,17 @@ the right, with changed lines and words highlighted.
 
 - Rust **1.92 or newer**, installed with [rustup](https://rustup.rs).
   Debian trixie’s packaged Rust is 1.85; the GTK bindings need a newer toolchain.
-- GTK **4.18+**, libadwaita **1.7+** and GtkSourceView **5.16+** development
-  packages. Debian 13 (trixie) is the reference environment. Ubuntu 24.04 is
-  too old.
+- GTK **4.18+**, libadwaita **1.7+**, GtkSourceView **5.16+** and
+  libspelling **0.4+** development packages. Debian 13 (trixie) is the
+  reference environment. Ubuntu 24.04 is too old.
+  Spell-check languages come from installed system dictionaries
+  (`hunspell-<language>` or `aspell-<language>` packages).
 
 On Debian 13:
 
 ```sh
 sudo apt install build-essential pkg-config \
-  libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+  libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev libspelling-1-dev
 ```
 
 ## Install

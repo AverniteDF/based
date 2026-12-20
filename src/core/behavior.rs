@@ -39,7 +39,7 @@ impl ScratchpadAutosave {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Behavior {
     pub remember_session: bool,
     pub remember_recent: bool,
@@ -49,6 +49,9 @@ pub struct Behavior {
     pub spaces_per_indent: u32,
     pub tab_width: u32,
     pub scratchpad_autosave: ScratchpadAutosave,
+    /// Enchant/libspelling language code for context-menu spelling
+    /// suggestions; `None` is **Off**.
+    pub spell_check_language: Option<String>,
 }
 
 impl Default for Behavior {
@@ -62,6 +65,7 @@ impl Default for Behavior {
             spaces_per_indent: 2,
             tab_width: DEFAULT_TAB_WIDTH,
             scratchpad_autosave: ScratchpadAutosave::default(),
+            spell_check_language: None,
         }
     }
 }
@@ -123,15 +127,22 @@ impl Behavior {
                         settings.scratchpad_autosave = option;
                     }
                 }
+                Some(("spell-check-language", value)) => {
+                    if value.is_empty() {
+                        settings.spell_check_language = None;
+                    } else if value.chars().count() <= 64 && !value.chars().any(char::is_control) {
+                        settings.spell_check_language = Some(value.to_owned());
+                    }
+                }
                 _ => {}
             }
         }
         settings
     }
 
-    pub fn save(self, path: &Path) -> io::Result<()> {
+    pub fn save(&self, path: &Path) -> io::Result<()> {
         let text = format!(
-            "remember-session={}\nremember-recent={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\n",
+            "remember-session={}\nremember-recent={}\nsort-tabs-alphabetically={}\nauto-indentation={}\ntab-width={}\nindentation-character={}\nspaces-per-indent={}\nscratchpad-autosave={}\nspell-check-language={}\n",
             self.remember_session,
             self.remember_recent,
             self.sort_tabs_alphabetically,
@@ -142,6 +153,7 @@ impl Behavior {
             self.scratchpad_autosave
                 .delay()
                 .map_or(0, |delay| delay.as_secs()),
+            self.spell_check_language.as_deref().unwrap_or(""),
         );
         fsutil::atomic_write_if_changed(path, &text, true).map(|_| ())
     }
@@ -167,6 +179,7 @@ mod tests {
         assert_eq!(Behavior::load(&path), Behavior::default());
         assert!(Behavior::default().remember_session);
         assert!(!Behavior::default().sort_tabs_alphabetically);
+        assert_eq!(Behavior::default().spell_check_language, None);
 
         let custom = Behavior {
             remember_session: false,
@@ -177,9 +190,17 @@ mod tests {
             spaces_per_indent: 4,
             tab_width: 8,
             scratchpad_autosave: ScratchpadAutosave::OnClose,
+            spell_check_language: Some("en_US".to_string()),
         };
         custom.save(&path).unwrap();
         assert_eq!(Behavior::load(&path), custom);
+
+        let disabled = Behavior {
+            spell_check_language: None,
+            ..custom
+        };
+        disabled.save(&path).unwrap();
+        assert_eq!(Behavior::load(&path), disabled);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
