@@ -636,6 +636,9 @@ impl AppWindow {
             tab.doc
                 .borrow_mut()
                 .retarget_path(destination, outcome.copied.as_ref());
+            self.workspace
+                .borrow_mut()
+                .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
             if record_recent && plan.kind == MoveKind::File {
                 self.record_recent_path(&plan.destination);
             }

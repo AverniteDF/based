@@ -53,6 +53,8 @@ src/
                         blank-line detection, the next wrapped trailing or
                         blank-line run, leading/trailing trim plans, and
                         blank-line remove/strip plans
+    workspace.rs        tab workspace model: open tab IDs, active selection,
+                        canonical path uniqueness and open-path decisions
     wrap.rs             plain-text paragraph hard-wrapping and unwrapping with
                         indentation, tab-width measurement, and EOL preservation
     inline.rs           byte-exact word, line-ending and fallback change units,

@@ -57,6 +57,7 @@ use crate::core::pending::{CloseState, CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
+use crate::core::workspace::TabWorkspace;
 use crate::ui::app_dialog::baselines_tab::{CurrentDocument, LinkTarget};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerPanel;
@@ -159,11 +160,11 @@ pub struct AppWindow {
     tab_popover_tab_id: Cell<Option<u64>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    workspace: RefCell<TabWorkspace>,
     sorting_tabs: Cell<bool>,
     tab_history: RefCell<crate::core::tab_history::TabHistory>,
     navigating_tab_history: Cell<bool>,
     edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
-    active_tab_id: Cell<u64>,
     new_button: gtk::Button,
     open_button: gtk::Button,
     open_popover: gtk::PopoverMenu,
@@ -520,11 +521,11 @@ impl AppWindow {
             tab_popover_tab_id: Cell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
+            workspace: RefCell::new(TabWorkspace::new()),
             sorting_tabs: Cell::new(false),
             tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
             navigating_tab_history: Cell::new(false),
             edit_history: Rc::default(),
-            active_tab_id: Cell::new(0),
             new_button: new_button.clone(),
             open_button: open_button.clone(),
             open_popover: open_popover.clone(),
@@ -630,6 +631,13 @@ impl AppWindow {
         let page = self.tab_view.insert(&tab.stack, position);
         tab.set_page(page);
         self.tabs.borrow_mut().push(tab.clone());
+        {
+            let mut workspace = self.workspace.borrow_mut();
+            workspace.insert(tab.id, None);
+            if workspace.active_id().is_none() {
+                workspace.set_active(Some(tab.id));
+            }
+        }
 
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
@@ -805,6 +813,7 @@ impl AppWindow {
                             .map(|index| tabs.remove(index))
                     };
                     if let Some(tab) = &removed {
+                        this.workspace.borrow_mut().remove(tab.id);
                         tab.cancel_scratchpad_save();
                         tab.history.clear(tab.id);
                         this.remove_tab_from_history(tab.id);
@@ -845,7 +854,7 @@ impl AppWindow {
     }
 
     fn on_selected_page_changed(self: &Rc<Self>) {
-        let prev_id = self.active_tab_id.get();
+        let prev_id = self.workspace.borrow().active_id().unwrap_or(0);
         if let Some(prev) = self.tab_by_id(prev_id) {
             prev.status_state.cancel_timer();
             prev.status.set_alt_held(false);
@@ -853,11 +862,11 @@ impl AppWindow {
         }
 
         let Some(tab) = self.try_active_tab() else {
-            self.active_tab_id.set(0);
+            self.workspace.borrow_mut().set_active(None);
             self.update_tab_history_ui();
             return;
         };
-        self.active_tab_id.set(tab.id);
+        self.workspace.borrow_mut().set_active(Some(tab.id));
         self.record_tab_visit(tab.id);
         self.sync_active_tab_chrome();
         if self.window.is_visible() && !self.scroll_active_tab_into_view(true) {
@@ -931,6 +940,7 @@ impl AppWindow {
             tab.page().set_icon(None::<&gio::Icon>);
         }
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        self.workspace.borrow_mut().sync_path(tab.id, None);
         tab.untitled_name.borrow_mut().take();
         tab.set_editor_text("");
         tab.reset_cursor_to_top();
@@ -1045,13 +1055,11 @@ impl AppWindow {
     }
 
     fn tab_for_canonical_path(&self, canonical: &Path) -> Option<Rc<DocumentTab>> {
-        self.tabs
-            .borrow()
-            .iter()
-            .find(|tab| tab.doc.borrow().path() == Some(canonical))
-            .cloned()
+        let id = self.workspace.borrow().tab_for_path(canonical)?;
+        self.tab_by_id(id)
     }
 
+    #[cfg(test)]
     fn tab_for_open_path(&self, path: &Path) -> Option<Rc<DocumentTab>> {
         let canonical = path.canonicalize().ok()?;
         self.tab_for_canonical_path(&canonical)

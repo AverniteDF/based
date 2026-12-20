@@ -18,6 +18,7 @@ use crate::core::pending::{
     CloseStep, CloseTarget, ExternalCheck, PendingAction, SaveRoute, TabCloseObs,
     WindowCloseCommand, next_window_close_command, save_route,
 };
+use crate::core::workspace::OpenPathDecision;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::toast::ToastKind;
 
@@ -153,6 +154,9 @@ impl AppWindow {
     fn load_document_into(&self, tab: &DocumentTab, document: Document) {
         tab.clear_process_state();
         *tab.doc.borrow_mut() = document;
+        self.workspace
+            .borrow_mut()
+            .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
         *tab.untitled_name.borrow_mut() = None;
         self.show_document_text_for(tab);
         self.set_read_only_for(tab, false);
@@ -203,19 +207,28 @@ impl AppWindow {
         reload_if_active: bool,
         on_loaded: impl FnOnce(&Rc<Self>, &Rc<DocumentTab>) + 'static,
     ) {
-        if let Some(existing) = self.tab_for_open_path(path) {
-            if let Some(canon) = existing.canonical_path() {
-                self.record_recent_path(&canon);
-            }
-            if reload_if_active && self.is_active_tab(&existing) {
-                self.request_reload_for(&existing);
-            } else {
-                self.tab_view.set_selected_page(existing.page());
-                if existing.doc.borrow().path().is_some() {
-                    on_loaded(self, &existing);
+        if let Ok(canonical) = path.canonicalize() {
+            let decision = self.workspace.borrow().open_path_decision(&canonical);
+            match decision {
+                OpenPathDecision::ReloadActive(id) if reload_if_active => {
+                    if let Some(existing) = self.tab_by_id(id) {
+                        self.record_recent_path(&canonical);
+                        self.request_reload_for(&existing);
+                        return;
+                    }
                 }
+                OpenPathDecision::ReloadActive(id) | OpenPathDecision::FocusExisting(id) => {
+                    if let Some(existing) = self.tab_by_id(id) {
+                        self.record_recent_path(&canonical);
+                        self.tab_view.set_selected_page(existing.page());
+                        if existing.doc.borrow().path().is_some() {
+                            on_loaded(self, &existing);
+                        }
+                        return;
+                    }
+                }
+                OpenPathDecision::OpenNew => {}
             }
-            return;
         }
 
         let document = match Document::open(path) {
@@ -423,6 +436,9 @@ impl AppWindow {
         match result {
             Ok(()) => {
                 drop(doc);
+                self.workspace
+                    .borrow_mut()
+                    .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
                 tab.break_editor_group();
                 if destination.is_some()
                     && let Some(saved) = tab.canonical_path()

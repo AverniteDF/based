@@ -643,6 +643,7 @@ impl AppWindow {
             old.stop_and_cleanup();
         }
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
+        self.workspace.borrow_mut().sync_path(tab.id, None);
         *tab.untitled_name.borrow_mut() = None;
         tab.clear_process_log();
         tab.status
