@@ -256,7 +256,7 @@ impl ExplorerPanel {
         item_popover.set_position(gtk::PositionType::Right);
         item_popover.add_css_class("explorer-item-popover");
         item_popover.add_css_class("based-trim-popover");
-        item_popover.set_parent(&scroller);
+        item_popover.set_parent(&root);
         let item_popover_action_chosen = Rc::new(Cell::new(false));
         {
             let root_weak = root.downgrade();
@@ -298,7 +298,7 @@ impl ExplorerPanel {
         crate::ui::install_popover_menu_navigation(&item_popover, Some("based-sidebar-menu-keys"));
         {
             let popover = item_popover.clone();
-            scroller.connect_destroy(move |_| {
+            root.connect_destroy(move |_| {
                 if popover.parent().is_some() {
                     popover.unparent();
                 }
@@ -3389,7 +3389,20 @@ impl ExplorerPanel {
             .build();
         self.item_popover_action_chosen.set(false);
         self.item_popover.set_child(Some(&scroller));
-        self.item_popover.set_pointing_to(Some(rect));
+        let (rx, ry) = self
+            .scroller
+            .compute_point(
+                &self.root,
+                &gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32),
+            )
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+            .unwrap_or((rect.x(), rect.y()));
+        self.item_popover.set_pointing_to(Some(&gdk::Rectangle::new(
+            rx,
+            ry,
+            rect.width(),
+            rect.height(),
+        )));
         let initial_widget = initial_action.map(|button| button.upcast::<gtk::Widget>());
         crate::ui::popup_menu_popover(&self.item_popover, initial_widget.as_ref());
     }

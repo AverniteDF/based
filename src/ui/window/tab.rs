@@ -114,6 +114,7 @@ const TAG_PROCESS_STATUS: &str = "based-process-status";
 /// process tab, shown inside `editor_content_stack` when the user toggles
 /// **Log**.
 pub(super) struct ProcessLogView {
+    pub(super) root: gtk::Box,
     pub(super) scroller: gtk::ScrolledWindow,
     pub(super) view: sourceview5::View,
     pub(super) buffer: sourceview5::Buffer,
@@ -157,7 +158,13 @@ impl ProcessLogView {
         scroller.set_vexpand(true);
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&scroller);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+
         Rc::new(Self {
+            root,
             scroller,
             view,
             buffer,
@@ -580,7 +587,7 @@ impl DocumentTab {
         }
         let log_view = ProcessLogView::new(&self.search_controls.settings);
         self.editor_content_stack
-            .add_named(&log_view.scroller, Some("log"));
+            .add_named(&log_view.root, Some("log"));
         *self.process_log.borrow_mut() = Some(Rc::clone(&log_view));
         log_view
     }

@@ -4156,9 +4156,15 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     window.active_tab().editor_view.grab_focus();
     assert!(editor_focused());
     window.window.set_focus_visible(false);
+    let tab_menu_ready = || {
+        context_menu_model_button(window.tab_popover.upcast_ref(), "Copy file name").is_some()
+            && context_menu_model_button(window.tab_popover.upcast_ref(), "Copy full path")
+                .is_some()
+    };
     assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
     wait_for(|| window.tab_popover.is_visible());
     gtk::test_widget_wait_for_draw(&window.window);
+    wait_for(tab_menu_ready);
     for w in widgets(window.tab_popover.upcast_ref()) {
         if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
             wait_for(|| {
@@ -4174,6 +4180,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
     wait_for(|| window.tab_popover.is_visible());
     gtk::test_widget_wait_for_draw(&window.window);
+    wait_for(tab_menu_ready);
     for w in widgets(window.tab_popover.upcast_ref()) {
         if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
             wait_for(|| {
@@ -10189,7 +10196,9 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     // row (including hidden/reserved labels) between them.
     let toolbar = window.diff().root.first_child().unwrap();
     assert!(toolbar.has_css_class("diff-toolbar"));
-    assert!(toolbar.next_sibling().unwrap().next_sibling().is_none());
+    let panes = toolbar.next_sibling().unwrap();
+    assert!(!panes.is::<gtk::Popover>());
+    assert!(panes.next_sibling().is_none_or(|w| w.is::<gtk::Popover>()));
     assert_eq!(
         window.diff().inspect_button.tooltip_text().as_deref(),
         Some("Inspect hunk (Enter)")

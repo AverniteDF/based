@@ -139,7 +139,7 @@ impl MarkdownPage {
         root.set_hexpand(true);
         root.set_vexpand(true);
 
-        let context_menu = crate::ui::install_readonly_view_context_menu(&view, &scroller);
+        let context_menu = crate::ui::install_readonly_view_context_menu(&view, &root);
 
         let page = Rc::new(Self {
             root,

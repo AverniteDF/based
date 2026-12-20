@@ -298,7 +298,7 @@ impl AppWindow {
             let weak_tab_visible = Rc::downgrade(tab);
             let context_menus = crate::ui::install_readonly_view_context_menu_with_clear(
                 &log.view,
-                &log.scroller,
+                &log.root,
                 "Clear",
                 true,
                 move || {

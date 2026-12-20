@@ -17,8 +17,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   discarded; truncated final records still recover automatically.
 - Trusted unsandboxed script presets now re-check their content hash
   immediately before launch.
-- The tab header context menu now sizes to show all action rows without
-  vertical scrolling when the tab bar is not overflowing.
+- Context menus with section separators now size to show all action rows
+  without vertical scrolling, including the tab header context menu when the
+  tab bar is not overflowing.
 
 ## [1.4.0] - 2026-12-19
 

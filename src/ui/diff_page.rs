@@ -354,16 +354,10 @@ impl DiffPage {
         root.set_vexpand(true);
 
         let context_menus = [
-            crate::ui::install_readonly_view_context_menu(&left_view, &left_scroller),
-            crate::ui::install_readonly_view_context_menu(&right_view, &right_scroller),
-            crate::ui::install_readonly_view_context_menu(
-                &inspection_left,
-                &inspection_left_scroller,
-            ),
-            crate::ui::install_readonly_view_context_menu(
-                &inspection_right,
-                &inspection_right_scroller,
-            ),
+            crate::ui::install_readonly_view_context_menu(&left_view, &root),
+            crate::ui::install_readonly_view_context_menu(&right_view, &root),
+            crate::ui::install_readonly_view_context_menu(&inspection_left, &root),
+            crate::ui::install_readonly_view_context_menu(&inspection_right, &root),
         ];
 
         let page = Rc::new(Self {
