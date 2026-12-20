@@ -397,6 +397,10 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         .filter_map(|widget| widget.downcast::<adw::ComboRow>().ok())
         .find(|row| row.title() == "Spell Check Language")
         .unwrap();
+    let suffixes = widgets(row.upcast_ref())
+        .into_iter()
+        .find(|widget| widget.has_css_class("suffixes") && widget.is::<gtk::Box>())
+        .expect("ComboRow suffix container");
 
     let languages = crate::ui::spelling::languages();
     let (longest_index, longest) = languages
@@ -418,7 +422,18 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     wait_for(|| current_label().is_some());
     let label = current_label().unwrap();
     assert!(label.max_width_chars() > 20);
-    assert!(row.has_tooltip());
+    assert!(suffixes.has_tooltip());
+    assert!(!row.has_tooltip());
+    // Pointer events over the inline value resolve to the suffix container,
+    // so the tooltip is scoped to the dropdown/value area rather than the row.
+    if let Some(bounds) = label.compute_bounds(&row) {
+        let picked = row.pick(
+            bounds.x() as f64 + f64::from(bounds.width()) / 2.0,
+            bounds.y() as f64 + f64::from(bounds.height()) / 2.0,
+            gtk::PickFlags::DEFAULT,
+        );
+        assert_eq!(picked, Some(suffixes.clone()));
+    }
     if label.layout().is_ellipsized() {
         assert_eq!(
             crate::ui::ellipsized_tooltip_text(&label).as_deref(),
@@ -436,6 +451,33 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         .expect("ComboRow dropdown popover");
     popover.popup();
     wait_for(|| popover.is_visible());
+    let search = widgets(popover.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::SearchEntry>().ok())
+        .expect("language filter field");
+    wait_for(|| search.is_mapped());
+    search.set_text("kingdom");
+    wait_for(|| {
+        let labels: Vec<gtk::Label> = widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .filter(gtk::prelude::WidgetExt::is_mapped)
+            .collect();
+        !labels.is_empty()
+            && labels
+                .iter()
+                .all(|label| label.text().contains("United Kingdom"))
+            && labels
+                .iter()
+                .any(|label| label.text() == "English (United Kingdom)")
+    });
+    search.set_text("");
+    wait_for(|| {
+        widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .any(|label| label.is_mapped() && label.text() == "Off")
+    });
     let popup_label = || {
         widgets(popover.upcast_ref())
             .into_iter()
@@ -455,6 +497,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     assert!(!popup_label.layout().is_ellipsized());
     popover.popdown();
     wait_for(|| !popover.is_visible());
+    wait_for(|| search.text().is_empty());
 
     // Forcing the selected label narrower ellipsizes it and makes the tooltip
     // report the full descriptor; switching to Off clears it.
@@ -467,10 +510,10 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     // restored after it closes.
     popover.popup();
     wait_for(|| popover.is_visible());
-    assert!(!row.has_tooltip());
+    assert!(!suffixes.has_tooltip());
     popover.popdown();
     wait_for(|| !popover.is_visible());
-    wait_for(|| row.has_tooltip());
+    wait_for(|| suffixes.has_tooltip());
     row.set_selected(0);
     wait_for(|| {
         widgets(row.upcast_ref())

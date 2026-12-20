@@ -1031,8 +1031,10 @@ together. It is disabled when the settings are already at their defaults.
   system dictionary language to enable the editor context menu's **Spelling**
   submenu (see **Spelling suggestions** above). Languages come from installed
   hunspell/aspell dictionary packages, and the dropdown lists their names in
-  full. If the chosen language descriptor is ellipsized in the row, hovering
-  over it shows the full name as a tooltip. Changes apply immediately; a saved
+  full; its filter field narrows the list by case-insensitive substring as you
+  type. If the chosen language descriptor is ellipsized in the row, hovering
+  over the selected value shows the full name as a tooltip. Changes apply
+  immediately; a saved
   language whose dictionary is no longer installed behaves as **Off** rather
   than substituting another language. **Restore Defaults** resets it to
   **Off**.

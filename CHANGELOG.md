@@ -16,8 +16,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   one replaces the word (keeping surrounding whitespace), places the cursor
   after it, and is one undo step. There are no underlines or background checks,
   and read-only tabs and Markdown Preview do not offer it. The language picker
-  lists long dictionary names in full, and shows the chosen name as a tooltip
-  when it is ellipsized in the Behavior row.
+  lists long dictionary names in full, has a filter field, and shows the
+  chosen name as a tooltip when it is ellipsized in the Behavior row.
 
 ## [1.5.0] - 2026-12-19
 

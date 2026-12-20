@@ -375,8 +375,8 @@ editing preferences (including **Spell Check Language** and its Off option),
 read-only mode, Find/Replace, context-menu spelling suggestions (trimmed word
 replacement, preserved whitespace, cursor placement, undo, no submenu for
 correct or multi-word selections, read-only or Markdown Preview, final
-section placement, language-picker popover sizing, and ellipsized-label
-tooltip/suppression),
+section placement, language-picker filtering and popover sizing, and
+ellipsized-value tooltip/suppression),
 EOL conversion, all four indentation
 operations, the whitespace indicator (including direct Alt switching,
 popover opening and dismissal, and the find actions), settings defaults,

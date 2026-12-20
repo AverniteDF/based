@@ -66,12 +66,21 @@ fn spell_language_current_factory(
     factory
 }
 
-fn sync_spell_language_check(row: &gtk::Box, selected: u32, position: u32) {
-    if let Some(icon) = row
+fn sync_spell_language_check(row: &adw::ComboRow, row_box: &gtk::Box) {
+    let selected = row
+        .selected_item()
+        .and_then(|item| item.downcast::<gtk::StringObject>().ok())
+        .map(|item| item.string().to_string());
+    let current = row_box
+        .first_child()
+        .and_then(|widget| widget.downcast::<gtk::Label>().ok())
+        .map(|label| label.text().to_string());
+    let is_selected = selected.is_some() && selected == current;
+    if let Some(icon) = row_box
         .last_child()
         .and_then(|widget| widget.downcast::<gtk::Image>().ok())
     {
-        icon.set_opacity(if selected == position { 1.0 } else { 0.0 });
+        icon.set_opacity(if is_selected { 1.0 } else { 0.0 });
     }
 }
 
@@ -98,11 +107,9 @@ fn spell_language_list_factory(
 
         if let Some(row) = row_setup.upgrade() {
             let weak_box = row_box.downgrade();
-            let weak_item = list_item.downgrade();
             row.connect_selected_notify(move |row| {
-                if let (Some(row_box), Some(list_item)) = (weak_box.upgrade(), weak_item.upgrade())
-                {
-                    sync_spell_language_check(&row_box, row.selected(), list_item.position());
+                if let Some(row_box) = weak_box.upgrade() {
+                    sync_spell_language_check(row, &row_box);
                 }
             });
         }
@@ -131,7 +138,7 @@ fn spell_language_list_factory(
         };
         label.set_text(&item.string());
         if let Some(row) = row.upgrade() {
-            sync_spell_language_check(&row_box, row.selected(), list_item.position());
+            sync_spell_language_check(&row, &row_box);
         }
     });
     factory
@@ -142,6 +149,26 @@ fn find_spell_language_popover(row: &adw::ComboRow) -> Option<gtk::Popover> {
     while let Some(widget) = widgets.pop() {
         if let Ok(popover) = widget.clone().downcast::<gtk::Popover>() {
             return Some(popover);
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            widgets.push(next);
+        }
+    }
+    None
+}
+
+/// The ComboRow's suffix container holding the selected value and dropdown
+/// arrow. The inline label's GtkListView has `can-target=false`, so the
+/// tooltip belongs on the suffix box that actually receives pointer events.
+fn find_spell_language_suffixes(row: &adw::ComboRow) -> Option<gtk::Box> {
+    let mut widgets = vec![row.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = widgets.pop() {
+        if widget.has_css_class("suffixes")
+            && let Ok(suffixes) = widget.clone().downcast::<gtk::Box>()
+        {
+            return Some(suffixes);
         }
         let mut child = widget.first_child();
         while let Some(next) = child {
@@ -254,21 +281,31 @@ pub(super) fn build(
         spell_check_language.set_factory(Some(&current_factory));
         spell_check_language.set_list_factory(Some(&list_factory));
 
-        // The inline selected label's parent GtkListView has can-target=false,
-        // so attach the conditional tooltip to the clickable ComboRow itself,
-        // which is the widget actually under the pointer.
-        spell_check_language.set_has_tooltip(true);
-        spell_check_language.connect_query_tooltip(move |_, _, _, _, tooltip| {
-            let Some(label) = current_label.borrow().upgrade() else {
-                return false;
-            };
-            let Some(text) = crate::ui::ellipsized_tooltip_text(&label) else {
-                return false;
-            };
-            tooltip.set_text(Some(text.as_str()));
-            true
-        });
-        crate::ui::suppress_query_tooltip_while_popover_open(&spell_check_language, &popover);
+        // Filter installed languages by case-insensitive substring in the
+        // popover's built-in search entry.
+        let expression = gtk::PropertyExpression::new(
+            gtk::StringObject::static_type(),
+            None::<&gtk::Expression>,
+            "string",
+        );
+        spell_check_language.set_expression(Some(&expression));
+        spell_check_language.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+        spell_check_language.set_enable_search(true);
+
+        if let Some(suffixes) = find_spell_language_suffixes(&spell_check_language) {
+            suffixes.set_has_tooltip(true);
+            suffixes.connect_query_tooltip(move |_, _, _, _, tooltip| {
+                let Some(label) = current_label.borrow().upgrade() else {
+                    return false;
+                };
+                let Some(text) = crate::ui::ellipsized_tooltip_text(&label) else {
+                    return false;
+                };
+                tooltip.set_text(Some(text.as_str()));
+                true
+            });
+            crate::ui::suppress_query_tooltip_while_popover_open(&suffixes, &popover);
+        }
     }
     spell_check_language.set_model(Some(&spelling_choices));
     spell_check_language.set_selected(spelling_selected);
