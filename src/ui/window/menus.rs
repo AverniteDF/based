@@ -773,7 +773,8 @@ pub(super) fn build_insert_menu() -> gio::Menu {
 }
 
 /// Append shortcut hint pills beside submenu titles on `< Insert`, `< Format`,
-/// `< Trim Whitespace`, `< Change Case`, and `< Wrap Lines` back rows.
+/// `< Trim Whitespace`, `< Change Case`, `< Wrap Lines`, and `< Spelling` back
+/// rows.
 pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
     fn walk(widget: &gtk::Widget) {
         if widget.css_name() == "modelbutton"
@@ -787,6 +788,7 @@ pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
                 Some("Trim Whitespace") => Some(("<Alt>Delete", "Alt+Del")),
                 Some("Change Case") => Some(("<Alt>c", "Alt+C")),
                 Some("Wrap Lines") => Some(("<Alt>Return", "Alt+Enter")),
+                Some("Spelling") => Some(("F12", "F12")),
                 _ => None,
             };
             if let Some((accel, display)) = hint {
@@ -920,6 +922,8 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.find-in-files", &["<Ctrl><Shift>f"]);
     app.set_accels_for_action("win.find-next", &["F3"]);
     app.set_accels_for_action("win.find-previous", &["<Shift>F3"]);
+    app.set_accels_for_action("win.next-misspelled-word", &["F12"]);
+    app.set_accels_for_action("win.previous-misspelled-word", &["<Shift>F12"]);
     app.set_accels_for_action("win.replace", &["<Ctrl>h"]);
     app.set_accels_for_action("win.goto-line", &["<Ctrl>g", "<Ctrl>l"]);
     app.set_accels_for_action("win.insert-symbol", &["<Alt>period"]);

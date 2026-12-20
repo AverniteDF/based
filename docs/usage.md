@@ -408,12 +408,18 @@ notes for details and workarounds.
   (or press **Menu** / **Shift+F10**). If **Manage App… → Behavior → Spell
   Check Language** is set to a dictionary language and the trimmed selection
   is a single word with suggestions, a **Spelling** submenu is added at the
-  bottom of the menu in its own section with up to ten suggestions. Whitespace around the selection
+  bottom of the menu in its own section with up to ten suggestions (its submenu
+  header shows an **F12** hint pill). Whitespace around the selection
   is trimmed only for lookup: choosing a suggestion replaces just the word,
   preserves that whitespace, puts the cursor after the replacement, and is one
   undo step. Correctly spelled words, multi-word selections, read-only tabs and
   Markdown Preview have no **Spelling** action; Diff Mode panes and process
-  output keep their own menus. Spelling is suggestions only: there are no
+  output keep their own menus. Press **F12** to select the next unrecognized
+  word and **Shift+F12** for the previous one (wrapping around silently); URLs,
+  paths, email addresses, tokens with digits or underscores, and mixed-case
+  identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
+  **Spell Check Language** is **Off**, in read-only tabs, Diff Mode, Markdown
+  Preview or process output. Spelling is suggestions only: there are no
   red underlines, background checks, **Add to Dictionary** or **Ignore**
   entries.
 - Find with **Ctrl+F**; if a short single-line selection exists in the editor,

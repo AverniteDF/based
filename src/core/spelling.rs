@@ -104,6 +104,158 @@ fn byte_offset(text: &str, char_offset: usize) -> Option<usize> {
     (chars == char_offset).then_some(text.len())
 }
 
+/// Find the next or previous word in `text` for which `is_correct` returns
+/// `false`, wrapping around once.
+///
+/// Forward searches start at or after the end of `(selection_start,
+/// selection_end)`; backward searches end at or before its start. Both
+/// offsets are character offsets matching `GtkTextIter`.
+pub fn find_misspelled_word(
+    text: &str,
+    selection_start: usize,
+    selection_end: usize,
+    forward: bool,
+    mut is_correct: impl FnMut(&str) -> bool,
+) -> Option<WordSelection> {
+    let (sel_start, sel_end) = if selection_start <= selection_end {
+        (selection_start, selection_end)
+    } else {
+        (selection_end, selection_start)
+    };
+    let words = word_candidates(text);
+    if forward {
+        let split = words.partition_point(|candidate| candidate.start < sel_end);
+        words[split..]
+            .iter()
+            .chain(words[..split].iter())
+            .find(|candidate| !is_correct(&candidate.word))
+            .cloned()
+    } else {
+        let split = words.partition_point(|candidate| candidate.end <= sel_start);
+        words[..split]
+            .iter()
+            .rev()
+            .chain(words[split..].iter().rev())
+            .find(|candidate| !is_correct(&candidate.word))
+            .cloned()
+    }
+}
+
+/// Extract spell-checkable word candidates with character offsets into `text`.
+///
+/// URLs, filesystem paths, email addresses, tokens containing digits or
+/// underscores (such as `snake_case` or `v2`), mixed-case identifiers (such as
+/// `camelCase` or `GtkSourceView`), and words longer than [`MAX_WORD_CHARS`]
+/// are skipped.
+pub fn word_candidates(text: &str) -> Vec<WordSelection> {
+    let mut out = Vec::new();
+    let mut chars = text.char_indices().enumerate().peekable();
+
+    while let Some(&(start_char, (start_byte, ch))) = chars.peek() {
+        if is_segment_delimiter(ch) {
+            chars.next();
+            continue;
+        }
+        let mut end_byte = start_byte;
+        while let Some(&(_, (byte, c))) = chars.peek() {
+            if is_segment_delimiter(c) {
+                break;
+            }
+            end_byte = byte + c.len_utf8();
+            chars.next();
+        }
+        let segment = &text[start_byte..end_byte];
+        if is_skipped_segment(segment) {
+            continue;
+        }
+        push_segment_words(segment, start_char, &mut out);
+    }
+
+    out
+}
+
+fn is_segment_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '(' | ')' | '[' | ']' | '<' | '>' | '{' | '}' | '"')
+}
+
+fn is_skipped_segment(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    lower.contains("://")
+        || lower.starts_with("www.")
+        || lower.starts_with("mailto:")
+        || segment.contains('/')
+        || segment.contains('\\')
+        || segment.contains('@')
+}
+
+fn is_word_body_char(ch: char) -> bool {
+    ch.is_alphabetic() || ch.is_ascii_digit() || matches!(ch, '_' | '\'' | '’')
+}
+
+fn is_apostrophe(ch: char) -> bool {
+    matches!(ch, '\'' | '’')
+}
+
+fn push_segment_words(segment: &str, segment_start_char: usize, out: &mut Vec<WordSelection>) {
+    let mut chars = segment.char_indices().enumerate().peekable();
+    while let Some(&(rel_start, (start_byte, ch))) = chars.peek() {
+        if !is_word_body_char(ch) {
+            chars.next();
+            continue;
+        }
+        let mut end_byte = start_byte;
+        while let Some(&(_, (byte, c))) = chars.peek() {
+            if !is_word_body_char(c) {
+                break;
+            }
+            end_byte = byte + c.len_utf8();
+            chars.next();
+        }
+        let raw = &segment[start_byte..end_byte];
+        let leading_trimmed = raw.trim_start_matches(is_apostrophe);
+        let leading_bytes = raw.len() - leading_trimmed.len();
+        let trimmed = leading_trimmed.trim_end_matches(is_apostrophe);
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !is_checkable_word(trimmed) {
+            continue;
+        }
+        let start = segment_start_char + rel_start + raw[..leading_bytes].chars().count();
+        let word_chars = trimmed.chars().count();
+        out.push(WordSelection {
+            start,
+            end: start + word_chars,
+            word: trimmed.to_owned(),
+        });
+    }
+}
+
+fn is_checkable_word(word: &str) -> bool {
+    let mut has_alpha = false;
+    let mut prev_lower = false;
+    let mut count = 0usize;
+    for ch in word.chars() {
+        count += 1;
+        if count > MAX_WORD_CHARS {
+            return false;
+        }
+        if ch.is_ascii_digit() || ch == '_' {
+            return false;
+        }
+        if ch.is_alphabetic() {
+            has_alpha = true;
+            if prev_lower && ch.is_uppercase() {
+                return false;
+            }
+            prev_lower = ch.is_lowercase();
+        } else {
+            prev_lower = false;
+        }
+    }
+    has_alpha
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +332,71 @@ mod tests {
 
         let many = (0..20).map(|index| format!("word{index}"));
         assert_eq!(normalize_suggestions("typo", many).len(), MAX_SUGGESTIONS);
+    }
+
+    #[test]
+    fn word_candidates_skips_urls_paths_emails_and_identifiers() {
+        let text = "Visit [teh](https://example.com/bad_url) or /usr/local/bin/fooo \
+                    or C:\\temp\\baad or mail@exmple.org, snake_case, camelCase, \
+                    GtkSourceView, sha256, v2, don't, 'quoted', well-knwn.";
+        let got: Vec<String> = word_candidates(text)
+            .into_iter()
+            .map(|candidate| candidate.word)
+            .collect();
+        let expected = [
+            "Visit", "teh", "or", "or", "or", "don't", "quoted", "well", "knwn",
+        ];
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn word_candidates_preserves_unicode_char_offsets() {
+        let text = "é  wörd  ü";
+        let words = word_candidates(text);
+        assert_eq!(words.len(), 3);
+        assert_eq!(words[1].word, "wörd");
+        assert_eq!((words[1].start, words[1].end), (3, 7));
+    }
+
+    #[test]
+    fn find_misspelled_word_moves_forward_backward_and_wraps() {
+        let text = "ok teh good recieve fine";
+        let is_correct = |word: &str| !matches!(word, "teh" | "recieve");
+
+        let first = find_misspelled_word(text, 0, 0, true, is_correct).unwrap();
+        assert_eq!(first.word, "teh");
+        assert_eq!((first.start, first.end), (3, 6));
+
+        let second = find_misspelled_word(text, first.start, first.end, true, is_correct).unwrap();
+        assert_eq!(second.word, "recieve");
+
+        // Forward from second wraps to first.
+        let wrapped =
+            find_misspelled_word(text, second.start, second.end, true, is_correct).unwrap();
+        assert_eq!(wrapped.word, "teh");
+
+        // Backward from first wraps to second.
+        let back_wrap =
+            find_misspelled_word(text, first.start, first.end, false, is_correct).unwrap();
+        assert_eq!(back_wrap.word, "recieve");
+
+        // Backward from second finds first.
+        let prev = find_misspelled_word(text, second.start, second.end, false, is_correct).unwrap();
+        assert_eq!(prev.word, "teh");
+
+        // Reversed selection offsets are normalized.
+        let norm = find_misspelled_word(text, first.end, first.start, true, is_correct).unwrap();
+        assert_eq!(norm.word, "recieve");
+
+        // All words correct -> None.
+        assert_eq!(find_misspelled_word(text, 0, 0, true, |_| true), None);
+    }
+
+    #[test]
+    fn find_misspelled_word_respects_max_word_chars() {
+        let long = "a".repeat(MAX_WORD_CHARS + 1);
+        let text = format!("{long} teh");
+        let found = find_misspelled_word(&text, 0, 0, true, |_| false).unwrap();
+        assert_eq!(found.word, "teh");
     }
 }

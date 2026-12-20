@@ -233,15 +233,23 @@ commits only on completed quit.
   is the default. There are no underlines, text tags or background checks. In
   an editable editor tab, right-clicking a selection whose trimmed text is a
   single word with dictionary suggestions adds a final **Spelling** section
-  with a submenu listing up to ten suggestions (clean words, multi-word
+  with a submenu listing up to ten suggestions (its `< Spelling` back row
+  carries an `F12` hint pill; clean words, multi-word
   selections, read-only tabs and Markdown Preview never get it; Diff Mode panes
   and process output use other menus). Leading/trailing whitespace is trimmed
   only for lookup: choosing a suggestion replaces just the trimmed word range,
   preserving that whitespace, leaves the document dirty with the cursor after
-  the replacement, and is one undo step through the editor history. Suggestions
+  the replacement, and is one undo step through the editor history. Pressing
+  **F12** (`win.next-misspelled-word`) or **Shift+F12**
+  (`win.previous-misspelled-word`) in an editable editor tab with a language
+  selected scans on demand via `core::spelling::find_misspelled_word` and
+  `Speller::check_word`, wrapping around silently while skipping URLs, paths,
+  email addresses, tokens with digits or underscores, and mixed-case
+  identifiers; it is a no-op when spelling is **Off**, read-only, Diff Mode,
+  Markdown Preview or process output. Suggestions
   only are offered (no add/ignore actions). `core::spelling` owns selection
-  trimming and suggestion normalization; `ui::spelling` owns the shared lazy
-  `libspelling::Checker` and language list. If a saved language's dictionary
+  trimming, word scanning and suggestion normalization; `ui::spelling` owns the
+  shared lazy `libspelling::Checker` and language list. If a saved language's dictionary
   is unavailable, it behaves as Off without substituting another language.
   The Behavior row uses an `adw::ActionRow` with a plain suffix box and
   `gtk::Popover` (mirroring the **Run Script** popover): it locks its width and

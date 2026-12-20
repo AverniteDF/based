@@ -4021,8 +4021,27 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
             .cloned(),
         Some(spelling_row.clone())
     );
+    let has_hint_pill = |row: &gtk::Widget| -> Option<String> {
+        let mut child = row.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if next.has_css_class("based-submenu-hint-pill") {
+                return next
+                    .downcast::<gtk::Label>()
+                    .ok()
+                    .map(|label| label.text().to_string());
+            }
+        }
+        None
+    };
+    assert_eq!(has_hint_pill(&spelling_row), None);
     assert!(spelling_row.activate());
     wait_for(|| context_menu_model_button(context.upcast_ref(), "the").is_some());
+    let spelling_header = crate::ui::enabled_popover_menu_items(&context)
+        .into_iter()
+        .find(|row| row.has_css_class("title"))
+        .expect("Spelling submenu back row");
+    assert_eq!(has_hint_pill(&spelling_header).as_deref(), Some("F12"));
     let suggestion =
         context_menu_model_button(context.upcast_ref(), "the").expect("English suggestion");
     assert!(suggestion.activate());
@@ -4067,13 +4086,65 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     assert!(context_menu_model_button(markdown_menu.upcast_ref(), "Spelling").is_none());
     window.leave_markdown_preview_for(&tab);
 
-    // Switching spelling off removes the submenu again.
+    // F12 / Shift+F12 jump forward/backward between unrecognized words,
+    // wrapping around, and skip read-only tabs.
+    window.set_editor_text("good teh word recieve https://example.com/baad snake_case camelCase");
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "teh");
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "recieve");
+    // Wraps past skipped URL/identifier tokens back to "teh".
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "teh");
+    // Previous wraps back to "recieve".
+    window
+        .window
+        .lookup_action("previous-misspelled-word")
+        .unwrap()
+        .activate(None);
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "recieve");
+    // Read-only tab: no-op.
+    window.set_read_only(true);
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    assert!(buffer.selection_bounds().is_none());
+    window.set_read_only(false);
+
+    // Switching spelling off removes the submenu again and disables F12 navigation.
     window
         .apply_behavior(Behavior {
             spell_check_language: None,
             ..Behavior::default()
         })
         .unwrap();
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    assert!(buffer.selection_bounds().is_none());
     open_editor_context_menu(&window);
     assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
     close_editor_context_menu(&window);

@@ -93,13 +93,8 @@ impl Speller {
         }
     }
 
-    /// Suggestions for `word` in the selected language, or an empty list when
-    /// spelling is off, the word is spelled correctly, or no dictionary is
-    /// available. Loading the dictionary happens on the first request.
-    pub(crate) fn suggestions(&mut self, word: &str) -> Vec<String> {
-        let Some(language) = self.language.as_deref() else {
-            return Vec::new();
-        };
+    fn ensure_checker(&mut self) -> Option<&Checker> {
+        let language = self.language.as_deref()?;
         if self.checker.is_none() && !self.unavailable {
             let provider = Provider::default();
             if provider.supports_language(language) {
@@ -108,10 +103,31 @@ impl Speller {
                 self.unavailable = true;
             }
         }
-        let Some(checker) = self.checker.as_ref() else {
+        let checker = self.checker.as_ref()?;
+        if checker.language().as_deref() != Some(language) {
+            return None;
+        }
+        Some(checker)
+    }
+
+    /// True if `word` is recognized by the active dictionary, or when no
+    /// checker is available. Loading the dictionary happens on the first
+    /// request.
+    pub(crate) fn check_word(&mut self, word: &str) -> bool {
+        match self.ensure_checker() {
+            Some(checker) => checker.check_word(word),
+            None => true,
+        }
+    }
+
+    /// Suggestions for `word` in the selected language, or an empty list when
+    /// spelling is off, the word is spelled correctly, or no dictionary is
+    /// available. Loading the dictionary happens on the first request.
+    pub(crate) fn suggestions(&mut self, word: &str) -> Vec<String> {
+        let Some(checker) = self.ensure_checker() else {
             return Vec::new();
         };
-        if checker.language().as_deref() != Some(language) || checker.check_word(word) {
+        if checker.check_word(word) {
             return Vec::new();
         }
         spelling::normalize_suggestions(
