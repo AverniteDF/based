@@ -1034,8 +1034,11 @@ together. It is disabled when the settings are already at their defaults.
   and height while open so it never jumps during filtering; its plain
   **Filter** field narrows the list by case-insensitive substring as you type,
   showing **No matching languages** at the top when nothing matches. **Up** and
-  **Down** move between **Filter** and the results list, and **Esc** clears the
-  filter first before closing the dropdown. If the chosen language descriptor
+  **Down** move between **Filter** and the results list, **PgUp**/**PgDn**
+  move focus by a page of rows, **Home** jumps to the first row (and then
+  **Filter** when pressed again), **End** from the end of **Filter** jumps to
+  the last row, and **Esc** clears the filter first before closing the
+  dropdown. If the chosen language descriptor
   is ellipsized in the row, hovering over the selected value shows the full
   name as a tooltip. Changes apply immediately; a saved
   language whose dictionary is no longer installed behaves as **Off** rather

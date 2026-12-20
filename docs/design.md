@@ -250,7 +250,10 @@ commits only on completed quit.
   language names up to 48 characters in regular weight, and has a plain
   **Filter** entry (no icons; **Esc** clears non-empty text before closing,
   **Up**/**Down** traverses **Filter** and visible language rows with
-  wraparound) that filters installed languages by case-insensitive substring
+  wraparound, **PgUp**/**PgDn** moves focus by a page of rows, **Home** steps
+  to the first row and then **Filter**, and **End** at the end of **Filter**
+  jumps to the last row) that filters installed languages by case-insensitive
+  substring
   (showing a top-aligned **No matching languages** placeholder when nothing
   matches), while the inline selected descriptor is capped at 24 characters so
   it does not crowd the row's title and subtitle. If the selected descriptor is

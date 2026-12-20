@@ -301,10 +301,19 @@ fn build_spell_language_row(
         filter_entry.add_controller(keys);
     }
 
-    // Up/Down navigation across Filter and visible language buttons.
+    // Up/Down/Home/End/Page_Up/Page_Down navigation across Filter and visible
+    // language buttons.
+    // - Home on a language row jumps to the first visible row; if already on
+    //   the first row, moves focus up to Filter.
+    // - End in Filter moves the caret to the end when that isn't a no-op;
+    //   otherwise jumps focus to the last visible row.
+    // - Page_Up/Page_Down move focus by one visible page of rows (Page_Up from
+    //   the first row steps up to Filter; Page_Down from Filter enters a page
+    //   down).
     {
         let filter_entry = filter_entry.clone();
         let options = options.clone();
+        let scroller_weak = scroller.downgrade();
         let nav_keys = gtk::EventControllerKey::new();
         nav_keys.set_name(Some("based-spell-filter-nav"));
         nav_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -312,11 +321,90 @@ fn build_spell_language_row(
             if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
                 return gtk::glib::Propagation::Proceed;
             }
-            let mut rows: Vec<Vec<gtk::Widget>> = vec![vec![filter_entry.clone().upcast()]];
-            for option in options.iter() {
-                if option.button.get_visible() && option.button.is_sensitive() {
-                    rows.push(vec![option.button.clone().upcast()]);
+            let visible_buttons: Vec<gtk::Button> = options
+                .iter()
+                .filter(|option| option.button.get_visible() && option.button.is_sensitive())
+                .map(|option| option.button.clone())
+                .collect();
+            let entry_focused = crate::ui::widget_is_focused(filter_entry.upcast_ref());
+            let focused_index = visible_buttons
+                .iter()
+                .position(|btn| crate::ui::widget_is_focused(btn.upcast_ref()));
+
+            let focus_row = |widget: &gtk::Widget| {
+                widget.grab_focus();
+                if let Some(window) = widget.root().and_downcast::<gtk::Window>() {
+                    window.set_focus_visible(true);
                 }
+            };
+            let page_step = || -> usize {
+                let Some(scroller) = scroller_weak.upgrade() else {
+                    return 1;
+                };
+                let view_h = scroller.height();
+                let row_h = visible_buttons
+                    .first()
+                    .map_or(0, gtk::prelude::WidgetExt::height);
+                if view_h > 0 && row_h > 0 {
+                    (view_h / row_h).max(1) as usize
+                } else {
+                    1
+                }
+            };
+
+            match key {
+                gtk::gdk::Key::Home | gtk::gdk::Key::KP_Home if !entry_focused => {
+                    if let Some(index) = focused_index {
+                        if index == 0 {
+                            focus_row(filter_entry.upcast_ref());
+                        } else if let Some(first) = visible_buttons.first() {
+                            focus_row(first.upcast_ref());
+                        }
+                        return gtk::glib::Propagation::Stop;
+                    }
+                }
+                gtk::gdk::Key::End | gtk::gdk::Key::KP_End if entry_focused => {
+                    let len = filter_entry.text().chars().count() as i32;
+                    let at_end =
+                        filter_entry.selection_bounds().is_none() && filter_entry.position() >= len;
+                    if at_end && let Some(last) = visible_buttons.last() {
+                        focus_row(last.upcast_ref());
+                        return gtk::glib::Propagation::Stop;
+                    }
+                    return gtk::glib::Propagation::Proceed;
+                }
+                gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => {
+                    if !visible_buttons.is_empty() {
+                        let last = visible_buttons.len() - 1;
+                        let step = page_step();
+                        let target = if entry_focused {
+                            step.saturating_sub(1).min(last)
+                        } else if let Some(index) = focused_index {
+                            index.saturating_add(step).min(last)
+                        } else {
+                            0
+                        };
+                        focus_row(visible_buttons[target].upcast_ref());
+                    }
+                    return gtk::glib::Propagation::Stop;
+                }
+                gtk::gdk::Key::Page_Up | gtk::gdk::Key::KP_Page_Up => {
+                    if let Some(index) = focused_index {
+                        if index == 0 {
+                            focus_row(filter_entry.upcast_ref());
+                        } else {
+                            let target = index.saturating_sub(page_step());
+                            focus_row(visible_buttons[target].upcast_ref());
+                        }
+                    }
+                    return gtk::glib::Propagation::Stop;
+                }
+                _ => {}
+            }
+
+            let mut rows: Vec<Vec<gtk::Widget>> = vec![vec![filter_entry.clone().upcast()]];
+            for btn in visible_buttons {
+                rows.push(vec![btn.upcast()]);
             }
             crate::ui::handle_row_grid_navigation(&rows, key, modifiers)
         });
