@@ -245,10 +245,11 @@ also work with the keyboard: Tab to one and press Space or Enter.
 
 By default, scratchpads save about five seconds after you stop editing. **Ctrl+S**
 saves immediately; closing a scratchpad tab or quitting saves any pending edits.
-Closing a tab keeps its text. After restarting Based, choose its color again
-to reopen it, or turn on **Remember session state** in Behavior to reopen it
-automatically. To clear a scratchpad, delete its text and let the empty text
-save. Untitled tabs still use the usual save prompt.
+Closing a tab keeps its text. After restarting Based, scratchpads reopen
+automatically while **Remember session state** in Behavior is on (the default);
+with it off, choose the color again to reopen a scratchpad. To clear a
+scratchpad, delete its text and let the empty text save. Untitled tabs still use
+the usual save prompt.
 
 **Save a Copy…** (**Ctrl+Shift+S**) writes the current text to an ordinary file
 and leaves the scratchpad open. It suggests a name like `Red Tab.txt`.
@@ -982,7 +983,7 @@ Changes apply immediately and are remembered.
 together. It is disabled when the settings are already at their defaults.
 **Close** dismisses Manage App.
 
-- **Remember session state** (off by default): after a completed quit, reopen
+- **Remember session state** (on by default): after a completed quit, reopen
   files and scratchpads in tab order, restore each tab's **Read Only**,
   **Word Wrap**, and **Markdown Preview** state, and select the previously
   active tab if it is available. It also restores the Folder Sidebar's folder,

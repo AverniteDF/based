@@ -54,7 +54,7 @@ pub struct Behavior {
 impl Default for Behavior {
     fn default() -> Self {
         Self {
-            remember_session: false,
+            remember_session: true,
             remember_recent: true,
             sort_tabs_alphabetically: false,
             auto_indentation: true,
@@ -165,10 +165,11 @@ mod tests {
         let path = dir.join("behavior");
 
         assert_eq!(Behavior::load(&path), Behavior::default());
+        assert!(Behavior::default().remember_session);
         assert!(!Behavior::default().sort_tabs_alphabetically);
 
         let custom = Behavior {
-            remember_session: true,
+            remember_session: false,
             remember_recent: false,
             sort_tabs_alphabetically: true,
             auto_indentation: false,

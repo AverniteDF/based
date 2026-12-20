@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- **Remember session state** in **Manage App… → Behavior** is now on by
+  default.
+
 ### Fixed
 
 - Saving now checks the full file identity (`device`, `inode`, size, `mtime`

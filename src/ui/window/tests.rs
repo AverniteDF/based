@@ -6061,8 +6061,11 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
         .find(|row| row.title() == "Remember session state")
         .unwrap();
-    assert!(!remember_session.is_active());
+    assert!(remember_session.is_active());
+    remember_session.set_active(false);
+    assert!(!Behavior::load(&settings_path).remember_session);
     remember_session.set_active(true);
+    assert!(Behavior::load(&settings_path).remember_session);
     let remember_recent = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SwitchRow>().ok())
