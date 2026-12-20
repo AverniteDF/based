@@ -397,15 +397,16 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         .filter_map(|widget| widget.downcast::<adw::ActionRow>().ok())
         .find(|row| row.title() == "Spell Check Language")
         .unwrap();
-    let menu_button = widgets(row.upcast_ref())
+    let popover = widgets(row.upcast_ref())
         .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
-        .expect("Spell Check Language menu button");
-    let tooltip_target = menu_button.parent().expect("tooltip suffix box");
-    assert!(!menu_button.can_target());
-    assert!(!menu_button.is_focusable());
+        .find_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .expect("Spell Check Language popover");
+    let tooltip_target = widgets(row.upcast_ref())
+        .into_iter()
+        .find(|widget| widget.has_css_class("suffixes") && widget.is::<gtk::Box>())
+        .and_then(|suffixes| suffixes.first_child())
+        .expect("tooltip suffix box");
     assert!(row.is_activatable());
-    let popover = menu_button.popover().expect("Spell Check Language popover");
 
     let languages = crate::ui::spelling::languages();
     let longest = languages
@@ -578,7 +579,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     find_button(&longest.name).unwrap().emit_clicked();
     wait_for(|| !popover.is_visible());
     wait_for(|| tooltip_target.has_tooltip());
-    let inline_label = widgets(menu_button.upcast_ref())
+    let inline_label = widgets(tooltip_target.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
         .find(|label| label.is_mapped() && label.text() == longest.name.as_str())
@@ -612,12 +613,12 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     wait_for(|| tooltip_target.has_tooltip());
 
     // Selecting Off resets the inline label and clears ellipsized tooltip text.
-    menu_button.popup();
+    adw::prelude::ActionRowExt::activate(&row);
     wait_for(|| popover.is_visible());
     find_button("Off").unwrap().emit_clicked();
     wait_for(|| !popover.is_visible());
     wait_for(|| {
-        widgets(menu_button.upcast_ref())
+        widgets(tooltip_target.upcast_ref())
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
             .any(|label| {
@@ -6453,13 +6454,15 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         .filter_map(|w| w.clone().downcast::<adw::ActionRow>().ok())
         .find(|row| row.title() == "Spell Check Language")
         .unwrap();
-    let spell_button = widgets(spell_check.upcast_ref())
+    let spell_popover = widgets(spell_check.upcast_ref())
         .into_iter()
-        .find_map(|w| w.downcast::<gtk::MenuButton>().ok())
-        .expect("Spell Check Language menu button");
-    let spell_popover = spell_button
-        .popover()
+        .find_map(|w| w.downcast::<gtk::Popover>().ok())
         .expect("Spell Check Language popover");
+    let spell_suffix = widgets(spell_check.upcast_ref())
+        .into_iter()
+        .find(|widget| widget.has_css_class("suffixes") && widget.is::<gtk::Box>())
+        .and_then(|suffixes| suffixes.first_child())
+        .expect("tooltip suffix box");
     let find_spell_button = |name: &str| {
         widgets(spell_popover.upcast_ref())
             .into_iter()
@@ -6472,7 +6475,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
             })
     };
     let spell_inline_text = || {
-        widgets(spell_button.upcast_ref())
+        widgets(spell_suffix.upcast_ref())
             .into_iter()
             .find_map(|w| w.downcast::<gtk::Label>().ok())
             .map(|label| label.text().to_string())

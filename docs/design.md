@@ -243,7 +243,7 @@ commits only on completed quit.
   trimming and suggestion normalization; `ui::spelling` owns the shared lazy
   `libspelling::Checker` and language list. If a saved language's dictionary
   is unavailable, it behaves as Off without substituting another language.
-  The Behavior row uses an `adw::ActionRow` with a custom `gtk::MenuButton` and
+  The Behavior row uses an `adw::ActionRow` with a plain suffix box and
   `gtk::Popover` (mirroring the **Run Script** popover): it locks its width and
   allocated height while open (resetting the height lock on close so window
   resizes re-fit) so none of its corners move during filtering, shows long

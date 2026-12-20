@@ -60,23 +60,10 @@ fn build_spell_language_row(
     let value_label = gtk::Label::new(None);
     configure_spell_language_label(&value_label, SPELL_LANGUAGE_ROW_MAX_CHARS);
     let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-    let button_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    button_content.append(&value_label);
-    button_content.append(&arrow);
-
-    let menu_button = gtk::MenuButton::builder()
-        .valign(gtk::Align::Center)
-        .can_target(false)
-        .focusable(false)
-        .child(&button_content)
-        .build();
-    menu_button.add_css_class("flat");
-    // Wrap the non-targeting MenuButton in a suffix box that owns tooltip
-    // queries without adding separate button hover/active highlights, matching
-    // AdwComboRow's uniform row highlight.
-    let suffix_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let suffix_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     suffix_box.set_valign(gtk::Align::Center);
-    suffix_box.append(&menu_button);
+    suffix_box.append(&value_label);
+    suffix_box.append(&arrow);
 
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
@@ -91,7 +78,18 @@ fn build_spell_language_row(
         .margin_end(6)
         .build();
     popover.set_child(Some(&content));
-    menu_button.set_popover(Some(&popover));
+    // Parent to `row` (not `suffix_box`) and anchor via `pointing_to` so the
+    // visible popover never affects `suffix_box`'s alignment in the row, and
+    // there is no MenuButton to acquire a `:checked` highlight while open.
+    popover.set_parent(&row);
+    {
+        let pop_weak = popover.downgrade();
+        row.connect_destroy(move |_| {
+            if let Some(pop) = pop_weak.upgrade() {
+                pop.unparent();
+            }
+        });
+    }
 
     let filter_entry = gtk::Entry::builder()
         .placeholder_text("Filter")
@@ -126,10 +124,9 @@ fn build_spell_language_row(
         choices
             .into_iter()
             .map(|(code, name)| {
-                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 let label = gtk::Label::new(Some(&name));
                 configure_spell_language_label(&label, SPELL_LANGUAGE_POPOVER_MAX_CHARS);
-                label.set_hexpand(true);
                 let check = gtk::Image::from_icon_name("object-select-symbolic");
                 check.set_opacity(0.0);
                 row_box.append(&label);
@@ -390,10 +387,22 @@ fn build_spell_language_row(
     row.add_suffix(&suffix_box);
     row.set_activatable(true);
     {
-        let button_weak = menu_button.downgrade();
-        row.connect_activated(move |_| {
-            if let Some(button) = button_weak.upgrade() {
-                button.popup();
+        let pop_weak = popover.downgrade();
+        let suffix_weak = suffix_box.downgrade();
+        row.connect_activated(move |row| {
+            if let Some(pop) = pop_weak.upgrade() {
+                if let Some(suffix) = suffix_weak.upgrade()
+                    && let Some(bounds) = suffix.compute_bounds(row)
+                {
+                    let rect = gtk::gdk::Rectangle::new(
+                        bounds.x().round() as i32,
+                        bounds.y().round() as i32,
+                        bounds.width().round() as i32,
+                        bounds.height().round() as i32,
+                    );
+                    pop.set_pointing_to(Some(&rect));
+                }
+                pop.popup();
             }
         });
     }
