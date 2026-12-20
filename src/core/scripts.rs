@@ -1,63 +1,39 @@
-//! Script metadata parsing, discovery, invocation building and sandboxed execution (no GTK).
+//! Script metadata parsing, discovery, catalog, launch planning and sandboxed
+//! execution (no GTK).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::process::Command;
 
-use super::fsutil::{copy_file_noreplace, data_home, write_bytes_atomic};
 pub use super::process::is_executable_file;
-use super::process::{SandboxBuildError, build_sandboxed_command, find_in_path};
-use super::process_stream::{StreamEvent, run_streaming_prepared};
 
-/// A bundled example script embedded in the binary so it can be restored or
-/// reinstalled from Run Script even when the source repository is absent.
-#[derive(Clone, Copy, Debug)]
-pub struct BundledScript {
-    pub filename: &'static str,
-    pub bytes: &'static [u8],
-}
+mod catalog;
+mod form;
+mod launch_plan;
+mod rules;
+mod runner;
 
-impl BundledScript {
-    /// Display name parsed from the bundled script's metadata, falling back to its filename.
-    pub fn display_name(&self) -> String {
-        std::str::from_utf8(self.bytes)
-            .ok()
-            .and_then(|text| parse_metadata(text, Path::new(self.filename)).ok())
-            .map(|meta| meta.name)
-            .unwrap_or_else(|| self.filename.to_string())
-    }
-}
-
-pub const BUNDLED_SCRIPTS: &[BundledScript] = &[
-    BundledScript {
-        filename: "coding-project-report.py",
-        bytes: include_bytes!("../../examples/scripts/coding-project-report.py"),
-    },
-    BundledScript {
-        filename: "create-archive.sh",
-        bytes: include_bytes!("../../examples/scripts/create-archive.sh"),
-    },
-    BundledScript {
-        filename: "prompt-packer.py",
-        bytes: include_bytes!("../../examples/scripts/prompt-packer.py"),
-    },
-    BundledScript {
-        filename: "shell-command.sh",
-        bytes: include_bytes!("../../examples/scripts/shell-command.sh"),
-    },
-];
-
-/// Bundled scripting guide embedded in the binary so bundled presets referencing
-/// `@DOCS_DIR@/scripts.md` can ensure it exists even without running `install.sh`.
-pub const BUNDLED_SCRIPTS_DOC: &str = include_str!("../../docs/scripts.md");
+#[cfg(test)]
+pub use catalog::BUNDLED_SCRIPTS_DOC;
+pub use catalog::{
+    BundledScript, bundled_script, differs_from_bundled, docs_directory,
+    ensure_bundled_scripts_doc, install_bundled_script, install_script, is_installed,
+    missing_bundled_scripts, reinstall_bundled_script, scripts_directory,
+};
+pub use launch_plan::{
+    PresetLaunchOutcome, PresetLaunchRequest, grant_preset_trust, path_field_value_is_valid,
+    plan_pinned_preset, recent_writable_dirs, sandbox_needs_write_warning,
+    verify_unsandboxed_relaunch, writable_dest_outside_allowed,
+};
+use runner::input_env_key;
+pub use runner::{
+    CancelHandle, build_invocation, bwrap_available, parse_list_items, run_streaming_script,
+};
 
 /// Metadata blocks are read from the top of the script file, bounded so large
 /// scripts do not waste I/O during discovery.
@@ -65,114 +41,6 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 
 const START_MARKER: &str = "--- based-script ---";
 const END_MARKER: &str = "--- end-based-script ---";
-
-/// Default user scripts directory (`$XDG_DATA_HOME/based/scripts`).
-pub fn scripts_directory() -> PathBuf {
-    data_home().join("based/scripts")
-}
-
-/// Default user docs directory (`$XDG_DATA_HOME/based/docs`).
-pub fn docs_directory() -> PathBuf {
-    data_home().join("based/docs")
-}
-
-/// Ensure `$XDG_DATA_HOME/based/docs/scripts.md` exists on disk without
-/// overwriting an existing file.
-pub fn ensure_bundled_scripts_doc(docs_dir: &Path) -> io::Result<PathBuf> {
-    let destination = docs_dir.join("scripts.md");
-    if fs::symlink_metadata(&destination).is_ok() {
-        return Ok(destination);
-    }
-    fs::create_dir_all(docs_dir)?;
-    match write_bytes_atomic(&destination, BUNDLED_SCRIPTS_DOC.as_bytes(), 0o644, false) {
-        Ok(()) => Ok(destination),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(destination),
-        Err(err) => Err(err),
-    }
-}
-
-/// Whether this path is an entry in the installed scripts directory.
-pub fn is_installed(path: &Path, directory: &Path) -> bool {
-    path.parent().is_some_and(|parent| {
-        parent == directory
-            || parent.canonicalize().is_ok_and(|parent| {
-                directory
-                    .canonicalize()
-                    .is_ok_and(|directory| directory == parent)
-            })
-    })
-}
-
-/// Install an executable copy under a visible filename, leaving the source intact.
-pub fn install_script(source: &Path, directory: &Path, name: &OsStr) -> io::Result<PathBuf> {
-    if Path::new(name).file_name() != Some(name)
-        || name.as_encoded_bytes().starts_with(b".")
-        || name.to_string_lossy().chars().any(char::is_control)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Enter a visible file name without slashes or control characters.",
-        ));
-    }
-    fs::create_dir_all(directory)?;
-    let destination = directory.join(name);
-    copy_file_noreplace(source, &destination, 0o700)?;
-    Ok(destination)
-}
-
-/// Look up a bundled script by exact filename.
-pub fn bundled_script(filename: &OsStr) -> Option<&'static BundledScript> {
-    BUNDLED_SCRIPTS
-        .iter()
-        .find(|script| OsStr::new(script.filename) == filename)
-}
-
-/// If `path` is an installed script whose filename matches a bundled script and
-/// whose on-disk contents differ from the bundled bytes, return that bundled script.
-pub fn differs_from_bundled(path: &Path, directory: &Path) -> Option<&'static BundledScript> {
-    if !is_installed(path, directory) {
-        return None;
-    }
-    let bundled = bundled_script(path.file_name()?)?;
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    if meta.len() != bundled.bytes.len() as u64 {
-        return Some(bundled);
-    }
-    let bytes = fs::read(path).ok()?;
-    (bytes.as_slice() != bundled.bytes).then_some(bundled)
-}
-
-/// Bundled scripts not currently present in `directory` (in catalog order).
-pub fn missing_bundled_scripts(directory: &Path) -> Vec<&'static BundledScript> {
-    BUNDLED_SCRIPTS
-        .iter()
-        .filter(|script| {
-            matches!(
-                fs::symlink_metadata(directory.join(script.filename)),
-                Err(err) if err.kind() == io::ErrorKind::NotFound
-            )
-        })
-        .collect()
-}
-
-/// Install a missing bundled script into `directory` without replacing an existing file.
-pub fn install_bundled_script(bundled: &BundledScript, directory: &Path) -> io::Result<PathBuf> {
-    fs::create_dir_all(directory)?;
-    let destination = directory.join(bundled.filename);
-    write_bytes_atomic(&destination, bundled.bytes, 0o700, false)?;
-    Ok(destination)
-}
-
-/// Atomically replace an installed script in `directory` with its bundled copy.
-pub fn reinstall_bundled_script(bundled: &BundledScript, directory: &Path) -> io::Result<PathBuf> {
-    fs::create_dir_all(directory)?;
-    let destination = directory.join(bundled.filename);
-    write_bytes_atomic(&destination, bundled.bytes, 0o700, true)?;
-    Ok(destination)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SandboxDefault {
@@ -367,8 +235,6 @@ pub fn trusted_content_hash(script_path: &Path, metadata: &ScriptMetadata) -> Op
     Some(format!("{hasher:016x}"))
 }
 
-mod form;
-mod rules;
 pub use form::{
     FormEvaluation, FormSection, FormTarget, default_int, evaluate, int_max, int_min, normalize,
     normalize_exclude_entry, resolve_existing_path, validate_paths,
@@ -572,26 +438,6 @@ pub struct InvocationContext {
     pub output: OutputMode,
 }
 
-/// Cooperative cancellation handle for a running script.
-#[derive(Clone, Default)]
-pub struct CancelHandle {
-    cancelled: Arc<AtomicBool>,
-}
-
-impl CancelHandle {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
-    }
-}
-
 /// Default display name derived from a script's filename stem.
 pub fn default_script_name(path: &Path) -> String {
     path.file_stem()
@@ -628,36 +474,6 @@ pub fn format_output_filename(script_path: &Path, output_ext: &str, timestamp: &
 /// Whether stderr has any non-whitespace content.
 pub fn has_stderr_content(stderr: &str) -> bool {
     stderr.lines().any(|line| !line.trim().is_empty())
-}
-
-/// Check whether `bwrap` (bubblewrap) is installed and able to create a
-/// user/mount namespace in this environment. Cached once per process.
-pub fn bwrap_available() -> bool {
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        let Some(bwrap) = find_in_path("bwrap") else {
-            return false;
-        };
-        Command::new(bwrap)
-            .args([
-                "--ro-bind",
-                "/",
-                "/",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--",
-                "/bin/true",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    })
 }
 
 /// Add execute permission using the same rules as `chmod +x`, including umask.
@@ -1247,242 +1063,13 @@ fn parse_options(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// Split a `list` field's raw text into individual items (newline or comma separated).
-pub fn parse_list_items(raw: &str) -> Vec<String> {
-    raw.split(['\n', ','])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
-}
-
-/// Build CLI arguments and `BASED_*` environment variables for a script run.
-pub fn build_invocation(
-    metadata: &ScriptMetadata,
-    values: &[(String, FieldValue)],
-    context: &InvocationContext,
-) -> (Vec<String>, Vec<(String, String)>) {
-    let value_map: BTreeMap<&str, &FieldValue> =
-        values.iter().map(|(k, v)| (k.as_str(), v)).collect();
-
-    let mut flag_args = Vec::new();
-    let mut positional_args = Vec::new();
-    let mut env_vars = Vec::new();
-
-    for field in &metadata.fields {
-        let Some(value) = value_map.get(field.id.as_str()) else {
-            continue;
-        };
-
-        let env_key = input_env_key(&field.id);
-        match value {
-            FieldValue::Text(text) => {
-                env_vars.push((env_key, text.clone()));
-                if !text.is_empty() {
-                    if let Some(ref arg) = field.arg {
-                        push_flag_value(&mut flag_args, arg, text);
-                    } else if field.positional {
-                        positional_args.push(text.clone());
-                    }
-                }
-            }
-            FieldValue::Int(n) => {
-                let s = n.to_string();
-                env_vars.push((env_key, s.clone()));
-                if let Some(ref arg) = field.arg {
-                    push_flag_value(&mut flag_args, arg, &s);
-                } else if field.positional {
-                    positional_args.push(s);
-                }
-            }
-            FieldValue::Bool(b) => {
-                env_vars.push((env_key, if *b { "1" } else { "0" }.to_string()));
-                if *b {
-                    if let Some(ref arg) = field.arg {
-                        flag_args.push(arg.clone());
-                    } else if field.positional {
-                        positional_args.push("true".to_string());
-                    }
-                }
-            }
-            FieldValue::List(items) => {
-                let cleaned: Vec<String> = items
-                    .iter()
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .collect();
-                env_vars.push((env_key, cleaned.join("\n")));
-                for item in cleaned {
-                    if let Some(ref arg) = field.arg {
-                        push_flag_value(&mut flag_args, arg, &item);
-                    } else if field.positional {
-                        positional_args.push(item);
-                    }
-                }
-            }
-            FieldValue::Paths { include, exclude } => {
-                let cleaned_include: Vec<String> =
-                    include.iter().filter(|s| !s.is_empty()).cloned().collect();
-                env_vars.push((env_key.clone(), cleaned_include.join("\n")));
-                for item in cleaned_include {
-                    if let Some(ref arg) = field.arg {
-                        push_flag_value(&mut flag_args, arg, &item);
-                    } else if field.positional {
-                        positional_args.push(item);
-                    }
-                }
-                if field.excludes {
-                    let cleaned_exclude: Vec<String> = exclude
-                        .iter()
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned)
-                        .collect();
-                    env_vars.push((format!("{env_key}_EXCLUDE"), cleaned_exclude.join("\n")));
-                    if let Some(ref exclude_arg) = field.exclude_arg {
-                        for item in cleaned_exclude {
-                            push_flag_value(&mut flag_args, exclude_arg, &item);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if let Some(ref file) = context.current_file {
-        env_vars.push((
-            "BASED_CURRENT_FILE".to_string(),
-            file.to_string_lossy().into_owned(),
-        ));
-    }
-    if let Some(ref dir) = context.current_dir {
-        env_vars.push((
-            "BASED_CURRENT_DIR".to_string(),
-            dir.to_string_lossy().into_owned(),
-        ));
-    }
-    env_vars.push((
-        "BASED_SANDBOX".to_string(),
-        context.sandbox.as_env_str().to_string(),
-    ));
-    env_vars.push((
-        "BASED_OUTPUT".to_string(),
-        context.output.as_env_str().to_string(),
-    ));
-    if let SandboxMode::WritableDir(ref dir) = context.sandbox {
-        env_vars.push((
-            "BASED_WRITABLE_DIR".to_string(),
-            dir.to_string_lossy().into_owned(),
-        ));
-    }
-
-    flag_args.extend(positional_args);
-    (flag_args, env_vars)
-}
-
-fn push_flag_value(args: &mut Vec<String>, flag: &str, value: &str) {
-    if flag.ends_with('=') {
-        args.push(format!("{flag}{value}"));
-    } else {
-        args.push(flag.to_string());
-        args.push(value.to_string());
-    }
-}
-
-fn input_env_key(id: &str) -> String {
-    format!("BASED_INPUT_{}", id.to_ascii_uppercase().replace('-', "_"))
-}
-
-/// Build the `std::process::Command` for running `script_path` under `sandbox`.
-pub fn build_command(
-    script_path: &Path,
-    args: &[String],
-    env_vars: &[(String, String)],
-    context: &InvocationContext,
-) -> Result<Command, String> {
-    if !is_executable_file(script_path) {
-        return Err(format!(
-            "{} does not have execute permission.\n\nRun chmod +x on it first.",
-            script_path.display()
-        ));
-    }
-
-    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let mut cmd = build_sandboxed_command(script_path.as_os_str(), &os_args, &context.sandbox)
-        .map_err(|err| match err {
-            SandboxBuildError::MissingSandboxTool => {
-                "bubblewrap (bwrap) was not found in PATH. Install it or choose No Sandbox."
-                    .to_string()
-            }
-            SandboxBuildError::InvalidWritableDir(dir) => {
-                format!("{} is not an existing directory.", dir.display())
-            }
-        })?;
-
-    if let Some(ref dir) = context.current_dir
-        && dir.is_dir()
-    {
-        cmd.current_dir(dir);
-    }
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"BASED_INPUT_")
-            || matches!(
-                key.to_str(),
-                Some(
-                    "BASED_CURRENT_FILE"
-                        | "BASED_CURRENT_DIR"
-                        | "BASED_SANDBOX"
-                        | "BASED_OUTPUT"
-                        | "BASED_WRITABLE_DIR"
-                )
-            )
-        {
-            cmd.env_remove(key);
-        }
-    }
-    for (k, v) in env_vars {
-        cmd.env(k, v);
-    }
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    Ok(cmd)
-}
-
-/// Execute `script_path` on the current thread (call from a dedicated worker
-/// thread), streaming merged sanitized `stdout`/`stderr` chunks to `on_event`
-/// until the process exits or `cancel` is triggered.
-pub fn run_streaming_script(
-    script_path: &Path,
-    args: &[String],
-    env_vars: &[(String, String)],
-    context: &InvocationContext,
-    cancel: &CancelHandle,
-    mut on_event: impl FnMut(StreamEvent),
-) {
-    if cancel.is_cancelled() {
-        on_event(StreamEvent::Exited {
-            code: None,
-            signal: None,
-            stopped: true,
-        });
-        return;
-    }
-    let cmd = match build_command(script_path, args, env_vars, context) {
-        Ok(cmd) => cmd,
-        Err(err) => {
-            on_event(StreamEvent::Error(err));
-            return;
-        }
-    };
-    run_streaming_prepared(cmd, cancel, on_event);
-}
-
 #[cfg(test)]
 mod tests {
+    use super::catalog::BUNDLED_SCRIPTS;
     use super::*;
+    use crate::core::process_stream::StreamEvent;
     use std::env;
+    use std::ffi::OsStr;
     use std::thread;
 
     fn temp_dir(name: &str) -> PathBuf {

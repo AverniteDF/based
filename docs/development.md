@@ -76,10 +76,14 @@ src/
     scratchpads/journal.rs  bounded UTF-8 edit records and crash recovery
     script_state.rs     persistent Run Script selection, per-script parameter
                         drafts and sandbox overrides (`script-state`)
-    scripts.rs          script metadata header parsing, discovery, CLI/env
-                        invocation building and process-group execution
+    scripts.rs          script metadata header parsing, discovery and trust content hashing
+    scripts/catalog.rs  bundled script catalog, installation and script/docs directories
     scripts/form.rs     form schema, normalization, rule evaluation and path checks
+    scripts/launch_plan.rs  pinned-preset launch planning, trust checks, dependency messages
+                        and sandbox/path warning policy
     scripts/rules.rs    bounded, typed expressions for Run Script forms
+    scripts/runner.rs   CLI/env invocation building, sandboxed command construction and
+                        streaming process-group execution
     session.rs          Diff Mode session: focus, inspection, accept, accept all,
                         reversible baseline undo (64 MiB)
     diff/undo.rs        exact inverse of diff updates for Review Changes undo

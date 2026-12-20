@@ -29,7 +29,10 @@ use crate::core::script_state::{
 use crate::core::scripts::FieldValue;
 use crate::core::scripts::{
     self, DiscoveredScript, FieldSpec, FieldType, FormEvaluation, FormTarget, InvocationContext,
-    SandboxDefault, SandboxMode, ScriptMetadata, normalize_exclude_entry, resolve_existing_path,
+    PresetLaunchOutcome, PresetLaunchRequest, SandboxDefault, SandboxMode, ScriptMetadata,
+    grant_preset_trust, normalize_exclude_entry, path_field_value_is_valid, plan_pinned_preset,
+    recent_writable_dirs, resolve_existing_path, sandbox_needs_write_warning,
+    verify_unsandboxed_relaunch, writable_dest_outside_allowed,
 };
 use crate::ui::dialogs::{self, Response};
 use crate::ui::display_path;
@@ -52,19 +55,6 @@ type StreamScriptCallback = Box<dyn Fn(StreamingScriptLaunch)>;
 type OpenDocsCallback = Box<dyn Fn()>;
 type OpenScriptCallback = Box<dyn Fn(&Path)>;
 type PinsChangedCallback = Box<dyn Fn()>;
-
-fn missing_dependency_message(files: &[String]) -> Option<String> {
-    match files {
-        [] => None,
-        [file] => Some(format!(
-            "Missing dependency: “{file}”. Place it in the same folder as this script."
-        )),
-        _ => Some(format!(
-            "Missing dependencies: “{}”. Place them in the same folder as this script.",
-            files.join("”, “")
-        )),
-    }
-}
 
 /// Present the Run Script dialog over `parent`, optionally pre-selecting a
 /// `(script_path, preset_name)` pair.
@@ -118,183 +108,63 @@ pub fn run_pinned_preset(
     on_stream: impl Fn(StreamingScriptLaunch) + 'static,
 ) {
     let state = ScriptStateStore::default().load();
-    let key = script_state::canonical_script_key(&script_path);
-    let Some(params) = state
-        .presets_for(&key)
-        .and_then(|m| m.get(&preset_name))
-        .cloned()
-    else {
-        on_toast(ToastKind::Warning, "Pinned preset no longer exists");
-        return;
-    };
-
     let inspected = scripts::inspect_script(&script_path);
-    if !inspected.executable {
-        on_toast(ToastKind::Warning, "Pinned script is not executable");
-        return;
-    }
-    if let Some(message) = missing_dependency_message(&inspected.missing_dependencies) {
-        on_toast(ToastKind::Warning, &message);
-        return;
-    }
-    let meta = match inspected.metadata {
-        Ok(meta) => meta,
-        Err(error) => {
-            on_toast(
-                ToastKind::Warning,
-                &format!("Pinned script has a header error: {error}"),
-            );
+    let (plan, confirm_unsandboxed) = match plan_pinned_preset(
+        PresetLaunchRequest {
+            script_path,
+            preset_name,
+            state: &state,
+            current_file,
+            sidebar_root,
+            home_dir: glib::home_dir(),
+            bwrap_ok: scripts::bwrap_available(),
+        },
+        &inspected,
+    ) {
+        PresetLaunchOutcome::Refused(message) => {
+            on_toast(ToastKind::Warning, &message);
             return;
         }
+        PresetLaunchOutcome::Ready {
+            plan,
+            confirm_unsandboxed,
+        } => (*plan, confirm_unsandboxed),
     };
 
-    let current_dir = current_file
-        .as_deref()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf);
-    let initial_folder = current_dir
-        .clone()
-        .or_else(|| sidebar_root.clone())
-        .unwrap_or_else(glib::home_dir);
-    let bwrap_ok = scripts::bwrap_available();
-
-    let effective_sandbox = params.sandbox.unwrap_or(meta.sandbox);
-    let sandbox = if !bwrap_ok {
-        SandboxMode::None
-    } else {
-        match effective_sandbox {
-            SandboxDefault::ReadOnly => SandboxMode::ReadOnly,
-            SandboxDefault::WritableDir => {
-                let Some(allowed) = params
-                    .writable_dir
-                    .clone()
-                    .or_else(|| state.writable_dir.clone())
-                else {
-                    on_toast(
-                        ToastKind::Warning,
-                        "Choose an allowed writable folder in Run Script first",
-                    );
-                    return;
-                };
-                if !allowed.is_dir() {
-                    on_toast(ToastKind::Warning, "Allowed writable folder does not exist");
-                    return;
-                }
-                SandboxMode::WritableDir(allowed)
-            }
-            SandboxDefault::None => SandboxMode::None,
-        }
-    };
-
-    let mut form = scripts::evaluate(&meta, |id| params.fields.get(id).cloned());
-    if let Some(error) = form.first_error() {
-        on_toast(
-            ToastKind::Warning,
-            &format!(
-                "Preset “{preset_name}”: {} Right-click the preset to edit it.",
-                error.message
-            ),
-        );
-        return;
+    if let Some(ref warning) = plan.warning {
+        on_toast(ToastKind::Warning, warning);
     }
-    if let Err(error) = scripts::validate_paths(
-        &meta,
-        &mut form.values,
-        &initial_folder,
-        &glib::home_dir(),
-        &sandbox,
-    ) {
-        on_toast(
-            ToastKind::Warning,
-            &format!(
-                "Preset “{preset_name}”: {} Right-click the preset to edit it.",
-                error.message
-            ),
-        );
-        return;
-    }
-    if let Some(warning) = form.diagnostics.first() {
-        on_toast(
-            ToastKind::Warning,
-            &format!("Preset “{preset_name}”: {}", warning.message),
-        );
-    }
-    let values = form.values;
 
-    let unsandboxed = matches!(sandbox, SandboxMode::None);
-    // A preset the user previously trusted skips the confirmation, but only
-    // while bubblewrap is available (a forced `none` confirms again) and the
-    // script (plus dependencies) still hashes to the granted content.
-    let trusted = unsandboxed
-        && params.trusted
-        && bwrap_ok
-        && params.trusted_hash.is_some()
-        && scripts::trusted_content_hash(&script_path, &meta) == params.trusted_hash;
     let grant_trusted = Rc::new(Cell::new(false));
     let grant_cell = grant_trusted.clone();
     let launch = move || {
         if grant_cell.get() {
             let mut new_state = state.clone();
-            if let Some(params) = new_state
-                .presets
-                .get_mut(&key)
-                .and_then(|presets| presets.get_mut(&preset_name))
-            {
-                params.trusted = true;
-                params.trusted_hash = scripts::trusted_content_hash(&script_path, &meta);
-                if let Err(err) = ScriptStateStore::default().try_save(&new_state) {
-                    on_toast(
-                        ToastKind::Warning,
-                        &format!("Could not save trusted preset: {err}"),
-                    );
-                }
-            }
-        }
-        if unsandboxed {
-            let inspected = scripts::inspect_script(&script_path);
-            if !inspected.executable || inspected.metadata.as_ref() != Ok(&meta) {
+            grant_preset_trust(&mut new_state, &plan);
+            if let Err(err) = ScriptStateStore::default().try_save(&new_state) {
                 on_toast(
                     ToastKind::Warning,
-                    "The pinned script changed. Launch the preset again.",
+                    &format!("Could not save trusted preset: {err}"),
                 );
-                return;
-            }
-            if trusted && scripts::trusted_content_hash(&script_path, &meta) != params.trusted_hash
-            {
-                on_toast(
-                    ToastKind::Warning,
-                    "The pinned script changed. Launch the preset again.",
-                );
-                return;
             }
         }
-        if let Some(message) = missing_dependency_message(&meta.missing_dependencies(&script_path))
-        {
+        let relaunch_inspected = scripts::inspect_script(&plan.script_path);
+        if let Err(message) = verify_unsandboxed_relaunch(&plan, &relaunch_inspected) {
             on_toast(ToastKind::Warning, &message);
             return;
         }
-        let effective_output = meta.effective_output(&values);
-        let context = InvocationContext {
-            current_file,
-            current_dir,
-            sandbox,
-            output: effective_output,
-        };
-        let (args, env) = scripts::build_invocation(&meta, &values, &context);
         on_stream(StreamingScriptLaunch {
-            script_path,
-            preset_name: Some(preset_name.clone()),
-            display_name: preset_name,
-            output_ext: meta.output_ext.clone(),
-            args,
-            env,
-            context,
+            script_path: plan.script_path,
+            preset_name: Some(plan.preset_name.clone()),
+            display_name: plan.preset_name,
+            output_ext: plan.metadata.output_ext,
+            args: plan.args,
+            env: plan.env,
+            context: plan.context,
         });
     };
 
-    if trusted {
-        launch();
-    } else if unsandboxed {
+    if confirm_unsandboxed {
         let confirm_cell = grant_trusted.clone();
         launch::confirm_unsandboxed(parent, true, move |trust| {
             confirm_cell.set(trust);
@@ -1524,88 +1394,6 @@ struct DialogState {
     on_open_script: OpenScriptCallback,
     on_stream: StreamScriptCallback,
     on_pins_changed: PinsChangedCallback,
-}
-
-/// True when the active form has a non-empty `writable` output folder but the
-/// sandbox selector is on Read-Only, so running would be rejected. Inactive
-/// (hidden or disabled) fields are absent from `form.values`, matching the
-/// launch-time validation in `scripts::validate_paths`.
-fn sandbox_needs_write_warning(
-    bwrap_ok: bool,
-    selected: u32,
-    metadata: &ScriptMetadata,
-    form: &FormEvaluation,
-) -> bool {
-    bwrap_ok
-        && selected == SANDBOX_RO
-        && metadata
-            .fields
-            .iter()
-            .filter(|field| field.writable)
-            .any(|field| {
-                form.values.iter().any(|(id, value)| {
-                    id == &field.id
-                        && matches!(value, scripts::FieldValue::Text(text) if !text.is_empty())
-                })
-            })
-}
-
-/// True when an active `writable` output folder resolves to an existing
-/// directory outside `allowed`, so running in WritableDir mode would be
-/// rejected. Destinations that do not resolve to an existing folder are not
-/// this mismatch; they fail with their own diagnostic at launch.
-fn writable_dest_outside_allowed(
-    metadata: &ScriptMetadata,
-    form: &FormEvaluation,
-    allowed: &Path,
-    base: &Path,
-    home: &Path,
-) -> bool {
-    let Some(allowed) = allowed.canonicalize().ok() else {
-        return false;
-    };
-    metadata
-        .fields
-        .iter()
-        .filter(|field| field.writable)
-        .any(|field| {
-            form.values.iter().any(|(id, value)| {
-                id == &field.id
-                    && matches!(value, scripts::FieldValue::Text(text)
-                    if !text.is_empty()
-                        && resolve_existing_path(text, base, home).is_some_and(|resolved| {
-                            resolved.is_dir() && !resolved.starts_with(&allowed)
-                        }))
-            })
-        })
-}
-
-fn recent_writable_dirs(
-    show: bool,
-    current: Option<&Path>,
-    load: impl FnOnce() -> Vec<PathBuf>,
-) -> Vec<PathBuf> {
-    if !show {
-        return Vec::new();
-    }
-    load()
-        .into_iter()
-        .filter(|dir| current != Some(dir.as_path()))
-        .collect()
-}
-
-/// True when a `dir`/`file` entry's text is empty (optional fields may stay
-/// blank) or resolves to an existing folder/file, matching the existence
-/// check `validate_paths` applies at launch.
-fn path_field_value_is_valid(is_dir: bool, text: &str, base: &Path, home: &Path) -> bool {
-    text.trim().is_empty()
-        || resolve_existing_path(text, base, home).is_some_and(|resolved| {
-            if is_dir {
-                resolved.is_dir()
-            } else {
-                resolved.is_file()
-            }
-        })
 }
 
 impl DialogState {
@@ -5975,7 +5763,12 @@ impl DialogState {
         form: &FormEvaluation,
     ) -> (bool, bool) {
         let selected = self.sandbox_dropdown.selected();
-        let dropdown = sandbox_needs_write_warning(self.bwrap_ok, selected, metadata, form);
+        let sandbox_default = match selected {
+            SANDBOX_WRITABLE => SandboxDefault::WritableDir,
+            SANDBOX_NONE => SandboxDefault::None,
+            _ => SandboxDefault::ReadOnly,
+        };
+        let dropdown = sandbox_needs_write_warning(self.bwrap_ok, sandbox_default, metadata, form);
         let folder = self.bwrap_ok
             && selected == SANDBOX_WRITABLE
             && self.effective_writable_dir().is_some_and(|dir| {
@@ -7065,247 +6858,6 @@ mod tests {
             None
         );
         assert_eq!(resolve_existing_path("   ", &canon_root, &canon_root), None);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sandbox_needs_write_warning_matches_read_only_writable_mismatch() {
-        use super::scripts;
-        use super::{SANDBOX_NONE, SANDBOX_RO, SANDBOX_WRITABLE, sandbox_needs_write_warning};
-        use crate::core::script_state::SavedFieldValue;
-        use std::collections::HashMap;
-        use std::path::Path;
-
-        let meta = scripts::parse_metadata(
-            "#!/bin/sh\n\
-             # --- based-script ---\n\
-             # [field.dest]\n\
-             # type = dir\n\
-             # writable = true\n\
-             # [field.flag]\n\
-             # type = bool\n\
-             # [field.hidden_dest]\n\
-             # type = dir\n\
-             # writable = true\n\
-             # visible_when = checked(\"flag\")\n\
-             # --- end-based-script ---\n",
-            Path::new("out.sh"),
-        )
-        .unwrap();
-        let evaluate = |values: &[(&str, &str)]| {
-            let saved: HashMap<String, SavedFieldValue> = values
-                .iter()
-                .map(|(id, value)| {
-                    (
-                        (*id).to_string(),
-                        SavedFieldValue::Text((*value).to_string()),
-                    )
-                })
-                .collect();
-            scripts::evaluate(&meta, |id| saved.get(id).cloned())
-        };
-
-        // A filled writable folder under Read-Only warns; the other modes and
-        // a missing bubblewrap do not.
-        let filled = evaluate(&[("dest", "/tmp/out")]);
-        assert!(sandbox_needs_write_warning(
-            true, SANDBOX_RO, &meta, &filled
-        ));
-        assert!(!sandbox_needs_write_warning(
-            true,
-            SANDBOX_WRITABLE,
-            &meta,
-            &filled
-        ));
-        assert!(!sandbox_needs_write_warning(
-            true,
-            SANDBOX_NONE,
-            &meta,
-            &filled
-        ));
-        assert!(!sandbox_needs_write_warning(
-            false, SANDBOX_RO, &meta, &filled
-        ));
-
-        // Empty and whitespace-only writable folders do not warn.
-        assert!(!sandbox_needs_write_warning(
-            true,
-            SANDBOX_RO,
-            &meta,
-            &evaluate(&[("dest", "")])
-        ));
-        assert!(!sandbox_needs_write_warning(
-            true,
-            SANDBOX_RO,
-            &meta,
-            &evaluate(&[("dest", "   ")])
-        ));
-
-        // A hidden writable field is inactive, so it does not warn until shown.
-        assert!(!sandbox_needs_write_warning(
-            true,
-            SANDBOX_RO,
-            &meta,
-            &evaluate(&[("hidden_dest", "/tmp/out")])
-        ));
-        assert!(sandbox_needs_write_warning(
-            true,
-            SANDBOX_RO,
-            &meta,
-            &evaluate(&[("flag", "true"), ("hidden_dest", "/tmp/out")])
-        ));
-
-        // Scripts without writable fields never warn.
-        let plain = scripts::parse_metadata(
-            "#!/bin/sh\n\
-             # --- based-script ---\n\
-             # [field.query]\n\
-             # type = text\n\
-             # --- end-based-script ---\n",
-            Path::new("plain.sh"),
-        )
-        .unwrap();
-        let saved: HashMap<String, SavedFieldValue> = HashMap::from([(
-            "query".to_string(),
-            SavedFieldValue::Text("/tmp/out".to_string()),
-        )]);
-        let form = scripts::evaluate(&plain, |id| saved.get(id).cloned());
-        assert!(!sandbox_needs_write_warning(
-            true, SANDBOX_RO, &plain, &form
-        ));
-    }
-
-    #[test]
-    fn writable_dest_outside_allowed_matches_destination_mismatch() {
-        use super::scripts;
-        use super::writable_dest_outside_allowed;
-        use crate::core::script_state::SavedFieldValue;
-        use std::collections::HashMap;
-        use std::path::Path;
-
-        let root =
-            std::env::temp_dir().join(format!("based-sandbox-dest-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let allowed = root.join("allowed");
-        let inside = allowed.join("sub");
-        let outside = root.join("outside");
-        fs::create_dir_all(&inside).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        let outside_file = outside.join("file.txt");
-        fs::write(&outside_file, "x").unwrap();
-
-        let meta = scripts::parse_metadata(
-            "#!/bin/sh\n\
-             # --- based-script ---\n\
-             # [field.dest]\n\
-             # type = dir\n\
-             # writable = true\n\
-             # [field.flag]\n\
-             # type = bool\n\
-             # [field.hidden_dest]\n\
-             # type = dir\n\
-             # writable = true\n\
-             # visible_when = checked(\"flag\")\n\
-             # --- end-based-script ---\n",
-            Path::new("out.sh"),
-        )
-        .unwrap();
-        let check = |values: &[(&str, &str)]| {
-            let saved: HashMap<String, SavedFieldValue> = values
-                .iter()
-                .map(|(id, value)| {
-                    (
-                        (*id).to_string(),
-                        SavedFieldValue::Text((*value).to_string()),
-                    )
-                })
-                .collect();
-            let form = scripts::evaluate(&meta, |id| saved.get(id).cloned());
-            writable_dest_outside_allowed(&meta, &form, &allowed, &root, &root)
-        };
-
-        // Outside the allowed folder warns; the folder itself and subfolders do not.
-        assert!(check(&[("dest", outside.to_str().unwrap())]));
-        assert!(!check(&[("dest", allowed.to_str().unwrap())]));
-        assert!(!check(&[("dest", inside.to_str().unwrap())]));
-
-        // Unresolved destinations (missing, a file, empty) are not this mismatch.
-        assert!(!check(&[("dest", root.join("missing").to_str().unwrap())]));
-        assert!(!check(&[("dest", outside_file.to_str().unwrap())]));
-        assert!(!check(&[("dest", "")]));
-
-        // A hidden writable field does not warn until shown.
-        assert!(!check(&[("hidden_dest", outside.to_str().unwrap())]));
-        assert!(check(&[
-            ("flag", "true"),
-            ("hidden_dest", outside.to_str().unwrap())
-        ]));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn disabled_recent_writable_dirs_skip_stale_state() {
-        use super::recent_writable_dirs;
-        use std::path::{Path, PathBuf};
-        let stale = vec![PathBuf::from("/stale/one"), PathBuf::from("/stale/two")];
-        assert!(recent_writable_dirs(false, None, || stale.clone()).is_empty());
-        assert_eq!(
-            recent_writable_dirs(true, Some(Path::new("/stale/two")), || stale.clone()),
-            vec![PathBuf::from("/stale/one")]
-        );
-    }
-
-    #[test]
-    fn path_field_value_is_valid_matches_existence_rules() {
-        use super::path_field_value_is_valid;
-
-        let root =
-            std::env::temp_dir().join(format!("based-path-field-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let dir = root.join("dest");
-        fs::create_dir_all(&dir).unwrap();
-        let file = root.join("input.txt");
-        fs::write(&file, "x").unwrap();
-
-        // Empty (including whitespace-only) is valid for optional fields.
-        assert!(path_field_value_is_valid(true, "", &root, &root));
-        assert!(path_field_value_is_valid(false, "   ", &root, &root));
-
-        // Absolute and relative paths resolve against the base folder; `~`
-        // resolves against home.
-        assert!(path_field_value_is_valid(
-            true,
-            dir.to_str().unwrap(),
-            &root,
-            &root
-        ));
-        assert!(path_field_value_is_valid(true, "dest", &root, &root));
-        assert!(path_field_value_is_valid(
-            false,
-            file.to_str().unwrap(),
-            &root,
-            &root
-        ));
-        assert!(path_field_value_is_valid(false, "input.txt", &root, &root));
-
-        // Missing paths and wrong-kind paths (file for dir, folder for file)
-        // are invalid.
-        assert!(!path_field_value_is_valid(
-            true,
-            root.join("missing").to_str().unwrap(),
-            &root,
-            &root
-        ));
-        assert!(!path_field_value_is_valid(true, "input.txt", &root, &root));
-        assert!(!path_field_value_is_valid(false, "dest", &root, &root));
-        assert!(!path_field_value_is_valid(
-            false,
-            root.join("missing.txt").to_str().unwrap(),
-            &root,
-            &root
-        ));
 
         let _ = fs::remove_dir_all(&root);
     }
