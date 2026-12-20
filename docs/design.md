@@ -51,103 +51,13 @@ The baseline is a save point, not a history. There is at most one per canonical 
 
 ### 3.3 Module layout
 
-```
-Based/
-  ui/
-    window            singleton AppWindow, shared chrome and tab lifecycle (section 8)
-      window/editing        inserted line endings, the editor's Tab key, indentation editing,
-                            trailing-whitespace find and trim, EOL conversion, Insert Path,
-                            Add Text from File, word wrap, read-only state
-      window/clipboard      header Copy Selected Text button and checkmark flash, weak last-focused-pane tracking
-      window/file_actions   open, save, save as (baseline carry-over), rename or move,
-                            external-change handling, save-then-continue flow (PendingAction)
-      window/diff_actions   Diff Mode wiring (applies session results to the baseline store and UI),
-                            Diff Mode keys, inspection, Create Baseline, Confirm
-      window/menus          menu models, shared menu actions and accelerators
-      window/flags          DocumentFlags (dirty, read-only, close, external-change and inserted
-                            line-ending flags) and the scoped programmatic-load guard
-      window/flash          FlashState: generation logic for temporary label, copy-checkmark
-                            and Open-location error flashes
-      window/focus          restore editor/search/diff focus after transient UI closes, without
-                            activating toplevel windows or overriding a newly opened dialog
-      window/search         search bar, Find, Replace and Go to Line
-      window/status         StatusState (measured text, last edit, wall-clock edit time, refresh timer)
-                            and the status bar
-                            refresh methods
-      window/tab_history    tab-visit Back/Forward actions, mouse side buttons, and Alt-revealed corner overlay
-      window/theme_keys     hidden Alt+T / Alt+Shift+T theme cycling, repeat suppression and focus-loss reset
-      window/tests          display-dependent GTK smoke scenarios grouped by feature
-    diff_page         persistent full/inspection view pairs, highlight tags, independent scrolling,
-                      anchor placement, toolbar and pane headers
-    diff_toolbar      GTK-free toolbar state derived from the review session
-    gutter_selection  whole-line selection from left line-number gutters
-    app_dialog        Manage App: one dialog with a tab per page (shell, shared toast overlay)
-    app_dialog/cleanup_dialog  shared scaffolding of those tabs: CleanupPage (explanation, scrolling list, counting
-                      delete button, Close), selectable rows, confirm flow, weak-connect and error helpers
-    app_dialog/baselines_tab  Baselines tab (orphan review, cleanup and baseline linking)
-    app_dialog/appearance_tab  Appearance tab (live theme picker and staged font controls)
-    app_dialog/font_controls   font family and size fields, Apply Font and persistence
-    about_dialog      About dialog (name, version, description, copyright and license notice)
-    find_in_files_dialog Find in Files dialog (Ctrl+Shift+F): optionally recursive literal search with globs,
-                      cancellable background execution and click-to-jump results
-    run_script_dialog Run Script dialog (F9): script discovery, dynamic metadata form,
-                      bwrap sandbox controls and asynchronous execution
-    dialogs           shared AlertDialog builder and response helpers (heading, body, responses, default, close)
-    status_bar        status bar widget shared by the editor and diff panes, including
-                       the editor whitespace indicator (presentation only)
-    toast             shared toast construction and category emoji
-    theme_catalog     startup-only owned catalog, isolated scheme managers and load diagnostics
-    theme_palette     fixed/XML review colours, effective-style dirty tint and previews
-    theme             applies the current theme at runtime: forced light or dark appearance, style
-                      schemes of all live buffers, change listeners, content font size and
-                      appearance listeners, and the stylesheet (`assets/based.css`, loaded
-                      with `include_str!`; `stylesheet` fills its placeholders, `install_css`
-                      installs it and a theme change reloads it)
-  core/
-    document          canonical path, saved text and character count, last-known mtime, preferred
-                      line ending, size/NUL-refusing reads, save/reload, rename and exact text
-                      comparison (`differs_from`)
-    appearance        validated font family and size, parsing and app-written state (no GTK)
-    themes            owned built-in/user metadata, strict descriptors, deterministic discovery and
-                      remembered ID in the `theme` state file (no GTK)
-    baseline_store    path to baseline mapping, read, atomic write, delete, link (move/copy), move
-    tab_history       bounded, session-only branching tab-visit history (no GTK)
-    diff              hunk computation, hunk application, word-level ranges and a shared diff deadline
-    inline            atomic word replacements, line endings, inserted/deleted blocks and block fallbacks (byte ranges)
-    undo              in-memory stack of accepted-hunk states
-    session           Diff Mode session state: focus, inspection, accept, accept all, undo (no GTK)
-    textlines         GTK-compatible line breaks, splitting, byte offsets and slices (no GTK)
-    eol               line-ending conversion to LF or CRLF, including lone CR/U+2029 (no GTK)
-    find_in_files     optionally recursive UTF-8 literal search with Match Case, Whole Word, glob filters,
-                       cancellable matching and bounded previews (no GTK)
-    indent            plans for increasing, decreasing, doubling
-                      or halving leading spaces or tabs, plus keyboard variants (no GTK)
-    whitespace        leading/trailing ASCII space/tab detection, non-empty blank-line
-                      detection, the next and previous wrapped whitespace runs, and per-line
-                      leading/trailing trim plans (no GTK)
-    wrap              plain-text paragraph hard-wrapping and unwrapping with indentation,
-                      literal-tab measurement and line-ending preservation (no GTK)
-    insert            preparing a file's text for insertion into the editor: regular-file and size
-                      checks, UTF-8 read, BOM removal, line-ending matching (no GTK)
-    pending           PendingAction: actions that wait for the document to be saved, and their
-                      save-prompt rules; ExternalCheck: what follows an external-change check
-    recent            bounded recent-document paths, UTF-8 line state, lazy existence pruning (no GTK)
-    relink            ranking of baselines that could be linked to a document: same file name,
-                      content similarity, modification time (no GTK)
-    rename            planning a rename or move (name or path) and moving the open file together
-                      with its baseline (no GTK)
-    script_state      persistent Run Script selection, per-script parameter drafts and sandbox overrides (no GTK)
-    scripts           script metadata comment parser, discovery, CLI/env invocation builder and
-                       runner with bounded output and process-group cancellation (no GTK)
-    textstats         status-bar numbers: byte and character counts, GTK line count, line-ending style,
-                      trailing-whitespace and non-empty blank-line flags, cursor position,
-                      selection size, thousands-separator formatting (no GTK)
-    fsutil            atomic replace, UTF-8 reads with NUL/size refusal, path helpers (no GTK)
-    elapsed           text and refresh schedule of the status bar's last-edit field: elapsed time in a
-                      single unit (no GTK)
-```
+See [`development.md#architecture`](development.md#architecture) for the
+authoritative module inventory.
 
-The `core` modules have no GTK dependency, so hunk application, baseline mapping, undo and the Diff Mode session logic (focus, inspection, accept, accept all, undo) can be unit-tested headlessly with `cargo test`. This is where the subtle bugs will be.
+The `core` modules have no GTK dependency, so hunk application, baseline
+mapping, undo and the Diff Mode session logic (focus, inspection, accept,
+accept all, undo) can be unit-tested headlessly with `cargo test`. This is
+where the subtle bugs will be.
 
 ## 4. Storage
 
@@ -601,7 +511,6 @@ To discard a change in the live text instead of accepting it, the user leaves Di
 
 - Automatic re-linking: proposing a link when a document with no baseline is opened or created, or detecting moves via `GFileMonitor`. (Manual linking exists in Manage App… → Baselines.)
 - Hunk rejection (revert `S` content back into `D`) from within Diff Mode.
-- An optional file-tree sidebar.
 - Optional baseline history, if the single-baseline model proves too limiting.
 - A configurable baseline store location, so it can be synced or backed up independently.
 - Per-window zoom (Ctrl+scroll, Ctrl+plus/minus) relative to the persisted application-wide font size, with a reset-to-default action.
