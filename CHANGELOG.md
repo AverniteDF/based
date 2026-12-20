@@ -22,9 +22,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the chosen name as a tooltip when it is ellipsized in the Behavior row.
 - **F12** and **Shift+F12** now select the next and previous unrecognized word
   in editable editor tabs when **Spell Check Language** is enabled, wrapping
-  around silently and skipping URLs, paths, emails, tokens with digits or
-  underscores, and mixed-case identifiers. They are no-ops when spelling is
-  **Off**, in read-only tabs, Diff Mode, Markdown Preview or process output.
+  around silently, opening/reusing the **Spelling** menu in the top-right
+  corner when suggestions exist, and skipping URLs, paths, emails, tokens with
+  digits or underscores, and mixed-case identifiers. They are no-ops when
+  spelling is **Off**, in read-only tabs, Diff Mode, Markdown Preview or process
+  output.
 
 ## [1.5.0] - 2026-12-19
 

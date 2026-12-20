@@ -245,7 +245,11 @@ commits only on completed quit.
   selected scans on demand via `core::spelling::find_misspelled_word` and
   `Speller::check_word`, wrapping around silently while skipping URLs, paths,
   email addresses, tokens with digits or underscores, and mixed-case
-  identifiers; it is a no-op when spelling is **Off**, read-only, Diff Mode,
+  identifiers; when the matched word has suggestions, a standalone top-right
+  `editor_spelling_menu` popover opens (and updates its model in place while
+  already visible to avoid flickering on repeated **F12** / **Shift+F12**
+  presses, with a capture-phase key controller forwarding those keys); it is a
+  no-op when spelling is **Off**, read-only, Diff Mode,
   Markdown Preview or process output. Suggestions
   only are offered (no add/ignore actions). `core::spelling` owns selection
   trimming, word scanning and suggestion normalization; `ui::spelling` owns the

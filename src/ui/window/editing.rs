@@ -245,6 +245,8 @@ impl AppWindow {
             )
         };
         let Some(target) = found else {
+            tab.spelling_target.replace(None);
+            tab.hide_spelling_menu();
             return;
         };
         let start_iter = buffer.iter_at_offset(target.start as i32);
@@ -253,7 +255,15 @@ impl AppWindow {
         let mut scroll_iter = buffer.iter_at_offset(target.start as i32);
         tab.editor_view
             .scroll_to_iter(&mut scroll_iter, 0.1, false, 0.0, 0.3);
-        tab.editor_view.grab_focus();
+        let suggestions = tab.speller.borrow_mut().suggestions(&target.word);
+        if suggestions.is_empty() {
+            tab.spelling_target.replace(None);
+            tab.hide_spelling_menu();
+            tab.editor_view.grab_focus();
+        } else {
+            tab.spelling_target.replace(Some(target));
+            tab.show_spelling_menu(&suggestions);
+        }
     }
 
     /// Replace the word stored when the context menu opened with `suggestion`,
@@ -293,6 +303,7 @@ impl AppWindow {
         );
         buffer.place_cursor(&cursor);
         buffer.end_user_action();
+        tab.hide_spelling_menu();
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
         tab.editor_view.grab_focus();
     }
@@ -301,6 +312,27 @@ impl AppWindow {
     /// read-only feedback). Called when each `DocumentTab` is created.
     pub(super) fn connect_tab_editing(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         Self::connect_read_only_feedback(this, tab);
+
+        // Allow F12 / Shift+F12 to keep stepping while the standalone Spelling
+        // popover is open, reusing the popover without flickering.
+        {
+            let key_controller = gtk::EventControllerKey::new();
+            key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(this);
+            key_controller.connect_key_pressed(move |_, key, _, state| {
+                let mods = state & gtk::accelerator_get_default_mod_mask();
+                if key == gdk::Key::F12
+                    && (mods.is_empty() || mods == gdk::ModifierType::SHIFT_MASK)
+                {
+                    if let Some(this) = weak.upgrade() {
+                        this.jump_to_misspelled_word(mods.is_empty());
+                    }
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            tab.editor_spelling_menu.add_controller(key_controller);
+        }
 
         // Keep inserted line endings consistent with the document.
         {

@@ -176,7 +176,8 @@ expander-widget > box > title {
     transition: none;
 }
 
-popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill {
+popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill,
+popover.based-menu-popover label.based-submenu-hint-pill {
     font-size: 0.78em;
     font-weight: normal;
     padding: 1px 6px;
@@ -186,6 +187,16 @@ popover.based-menu-popover modelbutton.title accelerator.based-submenu-hint-pill
     border: 1px solid alpha(currentColor, 0.3);
     background-color: alpha(currentColor, 0.07);
     opacity: 0.8;
+}
+
+popover.based-menu-popover box.based-standalone-spelling-header label.based-submenu-hint-pill {
+    margin-left: 6px;
+    margin-top: 3px;
+}
+
+popover.based-menu-popover box.based-standalone-spelling-header label.based-popover-header {
+    padding-left: 12px;
+    padding-right: 0;
 }
 
 popover label.based-popover-header {

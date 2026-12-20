@@ -415,7 +415,10 @@ notes for details and workarounds.
   undo step. Correctly spelled words, multi-word selections, read-only tabs and
   Markdown Preview have no **Spelling** action; Diff Mode panes and process
   output keep their own menus. Press **F12** to select the next unrecognized
-  word and **Shift+F12** for the previous one (wrapping around silently); URLs,
+  word and **Shift+F12** for the previous one (wrapping around silently); when
+  the word has suggestions, the **Spelling** menu opens in the top-right corner
+  of the editor and updates in place on repeated **F12** / **Shift+F12**
+  presses without flickering (**Esc** closes it). URLs,
   paths, email addresses, tokens with digits or underscores, and mixed-case
   identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
   **Spell Check Language** is **Off**, in read-only tabs, Diff Mode, Markdown

@@ -664,6 +664,38 @@ pub(super) fn build_standalone_header(title: &str) -> gtk::Label {
     crate::ui::popover_header_label(title)
 }
 
+/// Standalone **Spelling** menu header with an `F12` hint pill beside the title.
+pub(super) fn build_standalone_spelling_header() -> gtk::Box {
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    header.add_css_class("based-standalone-spelling-header");
+    header.set_halign(gtk::Align::Center);
+    header.set_valign(gtk::Align::Center);
+    let title = crate::ui::popover_header_label("Spelling");
+    title.set_margin_start(0);
+    title.set_margin_end(0);
+    let pill = gtk::Label::new(Some("F12"));
+    pill.add_css_class("based-submenu-hint-pill");
+    pill.set_valign(gtk::Align::Center);
+    header.append(&title);
+    header.append(&pill);
+    header
+}
+
+/// Standalone **Spelling** menu listing `win.spelling-suggestion` items for
+/// the selected unrecognized word.
+pub(super) fn build_spelling_menu(suggestions: &[String]) -> gio::Menu {
+    let spelling = gio::Menu::new();
+    for suggestion in suggestions {
+        let item = gio::MenuItem::new(Some(suggestion), None);
+        item.set_action_and_target_value(
+            Some("win.spelling-suggestion"),
+            Some(&suggestion.to_variant()),
+        );
+        spelling.append_item(&item);
+    }
+    spelling
+}
+
 /// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row
 /// (opened via `Alt+Del`).
 pub(super) fn build_trim_whitespace_menu() -> gio::Menu {

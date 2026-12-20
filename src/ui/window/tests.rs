@@ -4087,7 +4087,8 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     window.leave_markdown_preview_for(&tab);
 
     // F12 / Shift+F12 jump forward/backward between unrecognized words,
-    // wrapping around, and skip read-only tabs.
+    // wrapping around, skipping URLs/identifiers, and opening/reusing the
+    // top-right Spelling popover when suggestions exist.
     window.set_editor_text("good teh word recieve https://example.com/baad snake_case camelCase");
     buffer.place_cursor(&buffer.start_iter());
     window
@@ -4097,6 +4098,11 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "teh");
+    wait_for(|| tab.editor_spelling_menu.is_visible());
+    assert!(
+        context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "the").is_some(),
+        "standalone Spelling popover should show suggestions for teh"
+    );
     window
         .window
         .lookup_action("next-misspelled-word")
@@ -4104,6 +4110,10 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "recieve");
+    assert!(tab.editor_spelling_menu.is_visible());
+    wait_for(|| {
+        context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "receive").is_some()
+    });
     // Wraps past skipped URL/identifier tokens back to "teh".
     window
         .window
@@ -4120,6 +4130,8 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "recieve");
+    tab.hide_spelling_menu();
+    wait_for(|| !tab.editor_spelling_menu.is_visible());
     // Read-only tab: no-op.
     window.set_read_only(true);
     buffer.place_cursor(&buffer.start_iter());
@@ -4129,6 +4141,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .unwrap()
         .activate(None);
     assert!(buffer.selection_bounds().is_none());
+    assert!(!tab.editor_spelling_menu.is_visible());
     window.set_read_only(false);
 
     // Switching spelling off removes the submenu again and disables F12 navigation.

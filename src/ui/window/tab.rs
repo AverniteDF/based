@@ -257,6 +257,9 @@ pub(super) struct DocumentTab {
     /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
     pub(super) editor_wrap_menu: gtk::PopoverMenu,
     pub(super) wrap_menu_width_row: menus::WrapWidthRow,
+    /// Standalone top-right Spelling menu reused across `F12` / `Shift+F12`.
+    pub(super) editor_spelling_menu: gtk::PopoverMenu,
+    spelling_menu_suggestions: RefCell<Vec<String>>,
     pub(super) editor_context_actions: gio::SimpleActionGroup,
     context_menu_mode: Cell<ContextMenuMode>,
     /// Suggestions currently shown in the context menu's **Spelling** submenu.
@@ -468,6 +471,21 @@ impl DocumentTab {
         editor_wrap_menu.set_parent(&editor_page);
         crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
 
+        let editor_spelling_menu = gtk::PopoverMenu::from_model(Some(
+            &menus::build_standalone_menu(&menus::build_spelling_menu(&[])),
+        ));
+        editor_spelling_menu.add_child(
+            &menus::build_standalone_spelling_header(),
+            menus::STANDALONE_HEADER_ID,
+        );
+        editor_spelling_menu.set_has_arrow(false);
+        editor_spelling_menu.set_halign(gtk::Align::End);
+        editor_spelling_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(
+            &editor_spelling_menu,
+            Some("based-spelling-menu-keys"),
+        );
+
         {
             let popovers = [
                 editor_context_menu.clone(),
@@ -476,6 +494,7 @@ impl DocumentTab {
                 editor_trim_menu.clone(),
                 editor_change_case_menu.clone(),
                 editor_wrap_menu.clone(),
+                editor_spelling_menu.clone(),
             ];
             editor_page.connect_destroy(move |_| {
                 for popover in &popovers {
@@ -517,6 +536,8 @@ impl DocumentTab {
             editor_change_case_menu,
             editor_wrap_menu,
             wrap_menu_width_row,
+            editor_spelling_menu,
+            spelling_menu_suggestions: RefCell::new(Vec::new()),
             editor_context_actions,
             context_menu_mode: Cell::new(ContextMenuMode::EditorSingleLine),
             context_menu_spelling: RefCell::new(Vec::new()),
@@ -1249,6 +1270,42 @@ impl DocumentTab {
         let rect = self.editor_menu_anchor_rect(None);
         popover.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(popover, None);
+    }
+
+    /// Show or update the standalone **Spelling** popover in the top-right
+    /// corner of `editor_page`, reusing the visible popover to avoid flicker
+    /// when stepping with `F12` / `Shift+F12`.
+    pub(super) fn show_spelling_menu(&self, suggestions: &[String]) {
+        if *self.spelling_menu_suggestions.borrow() != suggestions {
+            let model = menus::build_standalone_menu(&menus::build_spelling_menu(suggestions));
+            self.editor_spelling_menu.set_menu_model(Some(&model));
+            self.editor_spelling_menu.add_child(
+                &menus::build_standalone_spelling_header(),
+                menus::STANDALONE_HEADER_ID,
+            );
+            self.spelling_menu_suggestions.replace(suggestions.to_vec());
+        }
+        let rect = gtk::gdk::Rectangle::new((self.editor_page.width() - 8).max(0), 8, 1, 1);
+        self.editor_spelling_menu.set_pointing_to(Some(&rect));
+        if self.editor_spelling_menu.is_visible() {
+            if let Some(first) =
+                crate::ui::enabled_popover_menu_items(&self.editor_spelling_menu).first()
+            {
+                first.grab_focus();
+                if let Some(window) = first.root().and_downcast::<gtk::Window>() {
+                    window.set_focus_visible(true);
+                }
+            }
+        } else {
+            crate::ui::popup_menu_popover(&self.editor_spelling_menu, None);
+        }
+    }
+
+    /// Close the standalone **Spelling** popover if it is currently visible.
+    pub(super) fn hide_spelling_menu(&self) {
+        if self.editor_spelling_menu.is_visible() {
+            self.editor_spelling_menu.popdown();
+        }
     }
 }
 
