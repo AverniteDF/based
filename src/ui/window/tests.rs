@@ -424,6 +424,12 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     }
     assert!(popover.is_visible());
     assert!(popover.is_mapped());
+    // Outer Behavior viewport disables scroll-to-focus while the popover is open.
+    let outer_viewport = row
+        .ancestor(gtk::Viewport::static_type())
+        .and_downcast::<gtk::Viewport>()
+        .expect("Behavior tab viewport");
+    assert!(!outer_viewport.is_scroll_to_focus());
     assert!(!tooltip_target.has_tooltip());
 
     let search = widgets(popover.upcast_ref())
@@ -534,6 +540,94 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
             })
     });
 
+    // End from the end of Filter moves focus to the last visible row;
+    // Home jumps to the first visible row, then back to Filter on a second press.
+    search.set_text("");
+    wait_for(|| find_button("Off").is_some_and(|btn| btn.is_visible()));
+    search.grab_focus();
+    search.set_position(-1);
+    wait_for(|| {
+        GtkWindowExt::focus(&window.window)
+            .as_ref()
+            .is_some_and(|w| {
+                w == search.upcast_ref::<gtk::Widget>()
+                    || w.is_ancestor(search.upcast_ref::<gtk::Widget>())
+            })
+    });
+    let visible_buttons = || -> Vec<gtk::Button> {
+        widgets(popover.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .filter(|btn| btn.is_visible() && btn.is_sensitive())
+            .collect()
+    };
+    let all_btns = visible_buttons();
+    let first_btn = all_btns.first().unwrap().clone();
+    let last_btn = all_btns.last().unwrap().clone();
+    let is_focused = |widget: &gtk::Widget| {
+        GtkWindowExt::focus(&window.window)
+            .as_ref()
+            .is_some_and(|w| w == widget || w.is_ancestor(widget))
+    };
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gtk::gdk::Key::End, &0u32, &gtk::gdk::ModifierType::empty()],
+    ));
+    wait_for(|| is_focused(last_btn.upcast_ref()));
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Home,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    wait_for(|| is_focused(first_btn.upcast_ref()));
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Home,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    wait_for(|| is_focused(search.upcast_ref()));
+
+    // Page_Down enters the list and Page_Up from row 0 returns to Filter.
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Page_Down,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    wait_for(|| {
+        visible_buttons()
+            .iter()
+            .any(|btn| is_focused(btn.upcast_ref()))
+    });
+    if !is_focused(first_btn.upcast_ref()) {
+        assert!(nav_keys.emit_by_name::<bool>(
+            "key-pressed",
+            &[
+                &gtk::gdk::Key::Home,
+                &0u32,
+                &gtk::gdk::ModifierType::empty()
+            ],
+        ));
+        wait_for(|| is_focused(first_btn.upcast_ref()));
+    }
+    assert!(nav_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Page_Up,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ],
+    ));
+    wait_for(|| is_focused(search.upcast_ref()));
+
     // Zero matches show the top-aligned placeholder while keeping width and
     // height locked to the initial opened size.
     search.set_text("zzzz-no-such-language");
@@ -579,6 +673,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     find_button(&longest.name).unwrap().emit_clicked();
     wait_for(|| !popover.is_visible());
     wait_for(|| tooltip_target.has_tooltip());
+    assert!(outer_viewport.is_scroll_to_focus());
     let inline_label = widgets(tooltip_target.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
@@ -600,6 +695,12 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     // Reopen and verify Esc closes immediately when the filter is empty.
     adw::prelude::ActionRowExt::activate(&row);
     wait_for(|| popover.is_visible());
+    // Outer Behavior viewport disables scroll-to-focus while the popover is open.
+    let outer_viewport = row
+        .ancestor(gtk::Viewport::static_type())
+        .and_downcast::<gtk::Viewport>()
+        .expect("Behavior tab viewport");
+    assert!(!outer_viewport.is_scroll_to_focus());
     assert!(!tooltip_target.has_tooltip());
     assert!(esc_keys.emit_by_name::<bool>(
         "key-pressed",
@@ -611,6 +712,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     ));
     wait_for(|| !popover.is_visible());
     wait_for(|| tooltip_target.has_tooltip());
+    assert!(outer_viewport.is_scroll_to_focus());
 
     // Selecting Off resets the inline label and clears ellipsized tooltip text.
     adw::prelude::ActionRowExt::activate(&row);
