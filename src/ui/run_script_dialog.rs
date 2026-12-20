@@ -2723,8 +2723,10 @@ impl DialogState {
         self.sidebar_list.select_row(Some(row));
         let popover = self.script_actions_popover(path);
         popover.set_has_arrow(false);
-        popover.set_parent(row);
-        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        let (popover_parent, px, py) =
+            crate::ui::popover_parent_and_point(row.upcast_ref::<gtk::Widget>(), x, y);
+        popover.set_parent(&popover_parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(px, py, 1, 1)));
         crate::ui::install_popover_menu_navigation(&popover, Some("based-script-menu-keys"));
         suppress_row_tooltips_while_popover_open(row, &popover);
         popover.connect_closed(|popover| {

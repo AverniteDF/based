@@ -4165,14 +4165,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     wait_for(|| window.tab_popover.is_visible());
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(tab_menu_ready);
-    for w in widgets(window.tab_popover.upcast_ref()) {
-        if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
-            wait_for(|| {
-                let vadj = sw.vadjustment();
-                vadj.upper() <= vadj.page_size() + 0.5
-            });
-        }
-    }
+    assert_popover_fits_vertically(window.window.upcast_ref(), window.tab_popover.upcast_ref());
     // Reopening the exact same menu must also fit without vertical scrolling
     // even when `vadj.upper` does not change between opens.
     window.tab_popover.popdown();
@@ -4181,14 +4174,7 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     wait_for(|| window.tab_popover.is_visible());
     gtk::test_widget_wait_for_draw(&window.window);
     wait_for(tab_menu_ready);
-    for w in widgets(window.tab_popover.upcast_ref()) {
-        if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
-            wait_for(|| {
-                let vadj = sw.vadjustment();
-                vadj.upper() <= vadj.page_size() + 0.5
-            });
-        }
-    }
+    assert_popover_fits_vertically(window.window.upcast_ref(), window.tab_popover.upcast_ref());
     assert!(window.tab_popover.has_css_class("based-menu-popover"));
     assert_eq!(
         window.tab_popover_tab_id.get(),
@@ -11521,6 +11507,24 @@ fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
     result
 }
 
+fn assert_popover_fits_vertically(window: &gtk::Window, popover: &gtk::Popover) {
+    gtk::test_widget_wait_for_draw(window);
+    let mut found_scroller = false;
+    for w in widgets(popover.upcast_ref()) {
+        if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
+            found_scroller = true;
+            wait_for(|| {
+                let vadj = sw.vadjustment();
+                vadj.upper() <= vadj.page_size() + 0.5
+            });
+        }
+    }
+    assert!(
+        found_scroller,
+        "popover should contain a scrolled window for the height check"
+    );
+}
+
 fn restore_appearance_scenario(app: &adw::Application, store: &BaselineStore) {
     use crate::core::appearance::Appearance;
 
@@ -12499,7 +12503,16 @@ fn script_output_tab_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     stdout_tab.search_entry.set_text("skipped");
     let log_view = stdout_tab.process_log_view().unwrap();
     assert!(log_view.view.extra_menu().is_none());
-    assert!(log_view.context_menus.get().is_some());
+    window.window.present();
+    gtk::test_widget_wait_for_draw(&window.window);
+    let clear_menu = log_view.context_menus.get().unwrap()[1].clone();
+    clear_menu.set_pointing_to(Some(&gtk::gdk::Rectangle::new(1, 1, 1, 1)));
+    crate::ui::popup_menu_popover(&clear_menu, None);
+    wait_for(|| clear_menu.is_visible());
+    wait_for(|| context_menu_model_button(clear_menu.upcast_ref(), "Clear").is_some());
+    assert_popover_fits_vertically(window.window.upcast_ref(), clear_menu.upcast_ref());
+    clear_menu.popdown();
+    wait_for(|| !clear_menu.is_visible());
     wait_for(|| log_view.search_context.occurrences_count() == 1);
     assert!(stdout_tab.search_controls.match_count.text().contains("1"));
 

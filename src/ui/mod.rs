@@ -127,6 +127,33 @@ fn suppress_subtree_tooltips(
     saved
 }
 
+/// Return a layout-manager-backed parent for a popover anchored to `widget`
+/// and translate `(x, y)` from `widget` coordinates into that parent's space.
+pub(crate) fn popover_parent_and_point(
+    widget: &gtk::Widget,
+    x: f64,
+    y: f64,
+) -> (gtk::Widget, i32, i32) {
+    use gtk::prelude::*;
+
+    let mut current = Some(widget.clone());
+    let parent = loop {
+        match current {
+            Some(candidate) if candidate.layout_manager().is_some() => break candidate,
+            Some(candidate) => current = candidate.parent(),
+            None => break widget.clone(),
+        }
+    };
+    if parent == *widget {
+        return (parent, x as i32, y as i32);
+    }
+    let (px, py) = widget
+        .compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32))
+        .map(|p| (p.x().round() as i32, p.y().round() as i32))
+        .unwrap_or((x as i32, y as i32));
+    (parent, px, py)
+}
+
 /// Build a native right-click context menu (`Copy file name` / `Copy folder name`
 /// and `Copy full path`) anchored at `(x, y)` inside `parent`. Copies the chosen
 /// text to the display clipboard and calls `on_copied`. An optional action
@@ -161,7 +188,9 @@ pub(crate) fn build_copy_path_popover(
         .unwrap_or_else(|| path.display().to_string());
     let full_text = path.display().to_string();
 
-    let saved_tooltips = suppress_subtree_tooltips(parent.as_ref());
+    let parent_widget = parent.as_ref();
+    let saved_tooltips = suppress_subtree_tooltips(parent_widget);
+    let (popover_parent, px, py) = popover_parent_and_point(parent_widget, x, y);
 
     let menu = gio::Menu::new();
     let copy = gio::Menu::new();
@@ -171,7 +200,7 @@ pub(crate) fn build_copy_path_popover(
 
     let actions = gio::SimpleActionGroup::new();
     let on_copied = Rc::new(on_copied);
-    let display = parent.display();
+    let display = parent_widget.display();
 
     {
         let copy_name = gio::SimpleAction::new("copy-name", None);
@@ -200,10 +229,10 @@ pub(crate) fn build_copy_path_popover(
 
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
     popover.insert_action_group("path", Some(&actions));
-    popover.set_parent(parent);
+    popover.set_parent(&popover_parent);
     popover.set_has_arrow(false);
     popover.set_autohide(true);
-    popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(px, py, 1, 1)));
     install_popover_menu_navigation(&popover, Some("based-copy-path-menu-keys"));
 
     popover.connect_closed(move |pop| {
@@ -314,6 +343,7 @@ pub(crate) fn attach_editable_copy_path_menu(
         let full_text = path.display().to_string();
 
         let saved_tooltips = suppress_subtree_tooltips(target);
+        let (popover_parent, px, py) = popover_parent_and_point(target, x, y);
 
         let menu = gio::Menu::new();
         let edit_section = gio::Menu::new();
@@ -360,10 +390,10 @@ pub(crate) fn attach_editable_copy_path_menu(
 
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.insert_action_group("path", Some(&actions));
-        popover.set_parent(target);
+        popover.set_parent(&popover_parent);
         popover.set_has_arrow(false);
         popover.set_autohide(true);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
         install_popover_menu_navigation(&popover, Some("based-copy-path-menu-keys"));
         popover.connect_closed(move |pop| {
             for (w_weak, prev_text) in &saved_tooltips {
@@ -466,12 +496,13 @@ pub(crate) fn attach_copy_text_menu(
             actions.add_action(&copy_action);
         }
 
+        let (popover_parent, px, py) = popover_parent_and_point(target, x, y);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.insert_action_group("item", Some(&actions));
-        popover.set_parent(target);
+        popover.set_parent(&popover_parent);
         popover.set_has_arrow(false);
         popover.set_autohide(true);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
         install_popover_menu_navigation(&popover, Some("based-copy-text-menu-keys"));
         popover.connect_closed(|pop| {
             let pop_weak = pop.downgrade();

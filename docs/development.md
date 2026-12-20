@@ -254,7 +254,18 @@ shared helpers in `src/ui/mod.rs`):
   allocates the full natural height). That sync runs after `set_child`
   attaches the content, because measuring the detached list at build time
   can understate its height and flip the policy on the first filter
-  keystroke, shrinking the popover slightly and gaining a scrollbar. Action-menu popovers (`gtk::Popover` and
+  keystroke, shrinking the popover slightly and gaining a scrollbar.
+  **Popover parenting:** menu popovers and any popover whose height comes
+  from dynamically populated or multi-section content must be parented to a
+  widget backed by a `GtkLayoutManager` (for example a `GtkBox` or
+  `GtkOverlay`), with `set_pointing_to` translated into that parent's
+  coordinate space. Do not parent them to `GtkScrolledWindow`, `GtkPaned`,
+  `AdwToolbarView`, or `AdwToastOverlay`: GTK 4.18 relies on the parent's
+  layout-manager allocation pass to re-present a popover at full natural
+  height after menu sections populate asynchronously, and the non-layout
+  parents clip the section separators instead. Use
+  `crate::ui::popover_parent_and_point` for popovers built over list rows or
+  other arbitrary targets. Action-menu popovers (`gtk::Popover` and
   `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard
   convention backed by `crate::ui::install_popover_menu_navigation`,
   `crate::ui::install_menu_button_popover_navigation`, and
