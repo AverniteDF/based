@@ -158,7 +158,7 @@ pub struct AppWindow {
     tab_history_overlay: tab_history::TabHistoryOverlay,
     tab_popover: gtk::PopoverMenu,
     tab_popover_tab_id: Cell<Option<u64>>,
-    tab_switcher: RefCell<Option<gtk::Box>>,
+    tab_switcher: Rc<RefCell<Option<gtk::Box>>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
     workspace: RefCell<TabWorkspace>,
     sorting_tabs: Cell<bool>,
@@ -386,7 +386,9 @@ impl AppWindow {
         tab_area.set_hexpand(true);
         tab_area.set_vexpand(true);
         let tab_popover =
-            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false)));
+            gtk::PopoverMenu::from_model(Some(&menus::build_tab_menu(false, None, false, false)));
+        let tab_switcher: Rc<RefCell<Option<gtk::Box>>> = Rc::new(RefCell::new(None));
+        Self::install_tab_popover_autosize(&tab_popover, &tab_switcher);
         crate::ui::install_popover_menu_navigation(&tab_popover, Some("based-tab-menu-keys"));
 
         let explorer_owner: Rc<RefCell<Option<Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
@@ -519,7 +521,7 @@ impl AppWindow {
             tab_history_overlay,
             tab_popover: tab_popover.clone(),
             tab_popover_tab_id: Cell::new(None),
-            tab_switcher: RefCell::new(None),
+            tab_switcher,
             tabs: RefCell::new(Vec::new()),
             workspace: RefCell::new(TabWorkspace::new()),
             sorting_tabs: Cell::new(false),
@@ -1704,13 +1706,16 @@ impl AppWindow {
             self.set_tab_widget_tooltip_enabled(&prev, true);
         }
         self.clear_alt_held_ui();
+        self.tab_popover_tab_id.set(Some(tab.id));
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
+        let show_open_folder = self.update_tab_folder_action();
         if let Some(old_switcher) = self.tab_switcher.take() {
             self.tab_popover.remove_child(&old_switcher);
         }
         self.tab_popover.set_menu_model(Some(&menus::build_tab_menu(
             has_path,
             close_label,
+            show_open_folder,
             show_switcher,
         )));
         if show_switcher {
@@ -1719,8 +1724,11 @@ impl AppWindow {
                 .add_child(&switcher, menus::TAB_SWITCHER_ID);
             self.tab_switcher.replace(Some(switcher));
         }
-        self.tab_popover_tab_id.set(Some(tab.id));
-        self.update_tab_folder_action();
+        // Reset any previous min-content-height before popup(); when the
+        // overflow switcher is omitted, `install_tab_popover_autosize` pins
+        // GtkPopoverMenu's internal ScrolledWindow to `vadj.upper()` so
+        // GTK 4.18 does not clip a section separator's height.
+        Self::reset_tab_popover_min_height(&self.tab_popover);
         self.tab_popover.set_has_arrow(!pointer_corner);
         self.tab_popover.set_halign(if pointer_corner {
             gtk::Align::Start
@@ -1729,6 +1737,15 @@ impl AppWindow {
         });
         self.tab_popover.set_pointing_to(Some(&rect));
         crate::ui::popup_menu_popover(&self.tab_popover, None);
+        if !show_switcher {
+            // If the same menu is reopened, `vadj.upper` may already equal the
+            // new height so `notify::upper` will not fire again.
+            let popover = self.tab_popover.clone();
+            let switcher = self.tab_switcher.clone();
+            glib::idle_add_local_once(move || {
+                Self::apply_tab_popover_min_height(&popover, &switcher, None);
+            });
+        }
         true
     }
 
@@ -1759,12 +1776,13 @@ impl AppWindow {
         path.parent().map(Path::to_path_buf)
     }
 
-    fn update_tab_folder_action(&self) {
+    fn update_tab_folder_action(&self) -> bool {
         let enabled = self.tab_menu_folder().is_some_and(|folder| {
             !self.explorer.is_shown()
                 || self.explorer.root_folder().as_deref() != Some(folder.as_path())
         });
         self.set_action_enabled("open-tab-folder-in-sidebar", enabled);
+        enabled
     }
 
     fn update_parent_folder_action(&self) {
@@ -1816,6 +1834,75 @@ impl AppWindow {
             && let Some(tab) = self.tab_by_id(id)
         {
             self.set_tab_widget_tooltip_enabled(&tab, enabled);
+        }
+    }
+
+    fn find_popover_scrolled_window(popover: &gtk::PopoverMenu) -> Option<gtk::ScrolledWindow> {
+        let mut queue = vec![popover.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = queue.pop() {
+            if let Ok(sw) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+                return Some(sw);
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                queue.push(next);
+            }
+        }
+        None
+    }
+
+    fn apply_tab_popover_min_height(
+        popover: &gtk::PopoverMenu,
+        switcher: &Rc<RefCell<Option<gtk::Box>>>,
+        upper_override: Option<i32>,
+    ) {
+        if switcher.borrow().is_some() {
+            return;
+        }
+        let Some(sw) = Self::find_popover_scrolled_window(popover) else {
+            return;
+        };
+        let upper = upper_override.unwrap_or_else(|| sw.vadjustment().upper().ceil() as i32);
+        if upper > 0 && sw.min_content_height() != upper {
+            sw.set_min_content_height(upper);
+            popover.queue_resize();
+            if popover.is_visible() {
+                popover.present();
+            }
+        }
+    }
+
+    fn install_tab_popover_autosize(
+        popover: &gtk::PopoverMenu,
+        tab_switcher: &Rc<RefCell<Option<gtk::Box>>>,
+    ) {
+        let Some(sw) = Self::find_popover_scrolled_window(popover) else {
+            return;
+        };
+        let weak_pop = popover.downgrade();
+        let switcher = tab_switcher.clone();
+        sw.vadjustment().connect_upper_notify(move |vadj| {
+            if switcher.borrow().is_some() {
+                return;
+            }
+            let upper = vadj.upper().ceil() as i32;
+            if upper <= 0 {
+                return;
+            }
+            let weak_pop = weak_pop.clone();
+            let switcher = switcher.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(popover) = weak_pop.upgrade() {
+                    Self::apply_tab_popover_min_height(&popover, &switcher, Some(upper));
+                }
+            });
+        });
+    }
+
+    fn reset_tab_popover_min_height(popover: &gtk::PopoverMenu) {
+        if let Some(sw) = Self::find_popover_scrolled_window(popover) {
+            sw.set_min_content_height(-1);
         }
     }
 

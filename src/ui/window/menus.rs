@@ -267,6 +267,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
 pub(super) fn build_tab_menu(
     has_path: bool,
     close_label: Option<&str>,
+    show_open_folder: bool,
     show_switcher: bool,
 ) -> gio::Menu {
     let menu = gio::Menu::new();
@@ -281,14 +282,12 @@ pub(super) fn build_tab_menu(
         close.append(Some(label), Some("win.close-other-saved-tabs"));
         menu.append_section(None, &close);
     }
-    if has_path {
+    if show_open_folder {
         let folder = gio::Menu::new();
-        let item = gio::MenuItem::new(
+        folder.append(
             Some("Open folder in sidebar"),
             Some("win.open-tab-folder-in-sidebar"),
         );
-        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
-        folder.append_item(&item);
         menu.append_section(None, &folder);
     }
     if show_switcher {

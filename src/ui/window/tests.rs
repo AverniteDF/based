@@ -4158,6 +4158,30 @@ fn title_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
     window.window.set_focus_visible(false);
     assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
     wait_for(|| window.tab_popover.is_visible());
+    gtk::test_widget_wait_for_draw(&window.window);
+    for w in widgets(window.tab_popover.upcast_ref()) {
+        if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
+            wait_for(|| {
+                let vadj = sw.vadjustment();
+                vadj.upper() <= vadj.page_size() + 0.5
+            });
+        }
+    }
+    // Reopening the exact same menu must also fit without vertical scrolling
+    // even when `vadj.upper` does not change between opens.
+    window.tab_popover.popdown();
+    wait_for(|| !window.tab_popover.is_visible());
+    assert!(window.open_active_tab_menu_at_title_point(1.0, 1.0));
+    wait_for(|| window.tab_popover.is_visible());
+    gtk::test_widget_wait_for_draw(&window.window);
+    for w in widgets(window.tab_popover.upcast_ref()) {
+        if let Ok(sw) = w.downcast::<gtk::ScrolledWindow>() {
+            wait_for(|| {
+                let vadj = sw.vadjustment();
+                vadj.upper() <= vadj.page_size() + 0.5
+            });
+        }
+    }
     assert!(window.tab_popover.has_css_class("based-menu-popover"));
     assert_eq!(
         window.tab_popover_tab_id.get(),
