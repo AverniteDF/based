@@ -681,19 +681,64 @@ pub(super) fn build_standalone_spelling_header() -> gtk::Box {
     header
 }
 
-/// Standalone **Spelling** menu listing `win.spelling-suggestion` items for
-/// the selected unrecognized word.
+pub(super) const SPELLING_WORD_ID: &str = "spelling-word";
+
+/// Row at the top of the standalone **Spelling** popover containing the
+/// non-interactive, dimmed current word on the left and a compact undimmed
+/// **`+`** button on the right to add it to the personal dictionary.
+pub(super) fn build_spelling_word_row(word: &str) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.add_css_class("based-spelling-word-row");
+    row.set_hexpand(true);
+
+    let label = gtk::Label::new(Some(word));
+    label.add_css_class("based-spelling-current-word");
+    label.set_halign(gtk::Align::Start);
+    label.set_hexpand(true);
+    label.set_xalign(0.0);
+    label.set_can_focus(false);
+    label.set_can_target(false);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(32);
+
+    let add_button = gtk::Button::with_label("+");
+    add_button.add_css_class("flat");
+    add_button.add_css_class("based-spelling-add-button");
+    add_button.set_action_name(Some("win.spelling-add"));
+    add_button.set_valign(gtk::Align::Fill);
+    add_button.set_halign(gtk::Align::End);
+
+    row.append(&label);
+    row.append(&add_button);
+    row
+}
+
+/// Standalone **Spelling** menu with a native separator below the header and
+/// the current-word / **`+`** row directly above the suggestions (if any).
 pub(super) fn build_spelling_menu(suggestions: &[String]) -> gio::Menu {
-    let spelling = gio::Menu::new();
+    let menu = gio::Menu::new();
+
+    let header = gio::Menu::new();
+    let header_item = gio::MenuItem::new(None, None);
+    header_item.set_attribute_value("custom", Some(&STANDALONE_HEADER_ID.to_variant()));
+    header.append_item(&header_item);
+    menu.append_section(None, &header);
+
+    let body = gio::Menu::new();
+    let word_item = gio::MenuItem::new(None, None);
+    word_item.set_attribute_value("custom", Some(&SPELLING_WORD_ID.to_variant()));
+    body.append_item(&word_item);
     for suggestion in suggestions {
         let item = gio::MenuItem::new(Some(suggestion), None);
         item.set_action_and_target_value(
             Some("win.spelling-suggestion"),
             Some(&suggestion.to_variant()),
         );
-        spelling.append_item(&item);
+        body.append_item(&item);
     }
-    spelling
+    menu.append_section(None, &body);
+
+    menu
 }
 
 /// Standalone Trim Whitespace menu without a `< Trim Whitespace` back row

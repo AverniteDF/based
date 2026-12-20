@@ -199,6 +199,23 @@ popover.based-menu-popover box.based-standalone-spelling-header label.based-popo
     padding-right: 0;
 }
 
+popover.based-menu-popover label.based-spelling-current-word {
+    padding: 0 4px 0 12px;
+    opacity: 0.55;
+}
+
+popover.based-menu-popover button.based-spelling-add-button {
+    min-height: 32px;
+    min-width: 0;
+    padding: 0 12px;
+    margin: 0;
+}
+
+popover.based-menu-popover button.based-spelling-add-button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
+    outline-offset: -2px;
+}
+
 popover label.based-popover-header {
     font-size: 0.78em;
     font-weight: 600;

@@ -23,10 +23,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **F12** and **Shift+F12** now select the next and previous unrecognized word
   in editable editor tabs when **Spell Check Language** is enabled, wrapping
   around silently, opening/reusing the **Spelling** menu in the top-right
-  corner when suggestions exist, and skipping URLs, paths, emails, tokens with
-  digits or underscores, and mixed-case identifiers. They are no-ops when
-  spelling is **Off**, in read-only tabs, Diff Mode, Markdown Preview or process
-  output.
+  corner (showing the current word dimmed at the top with a **+** button beside
+  it to add the word to your personal dictionary and advance, followed by
+  suggestions if any), and skipping URLs, paths, emails, tokens with digits or
+  underscores, and mixed-case identifiers. They are no-ops when spelling is
+  **Off**, in read-only tabs, Diff Mode, Markdown Preview or process output.
 
 ## [1.5.0] - 2026-12-19
 

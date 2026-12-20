@@ -120,6 +120,14 @@ impl Speller {
         }
     }
 
+    /// Add `word` to the active dictionary's personal word list via Enchant.
+    /// No-op when spelling is off or no dictionary is available.
+    pub(crate) fn add_word(&mut self, word: &str) {
+        if let Some(checker) = self.ensure_checker() {
+            checker.add_word(word);
+        }
+    }
+
     /// Suggestions for `word` in the selected language, or an empty list when
     /// spelling is off, the word is spelled correctly, or no dictionary is
     /// available. Loading the dictionary happens on the first request.

@@ -259,7 +259,9 @@ pub(super) struct DocumentTab {
     pub(super) wrap_menu_width_row: menus::WrapWidthRow,
     /// Standalone top-right Spelling menu reused across `F12` / `Shift+F12`.
     pub(super) editor_spelling_menu: gtk::PopoverMenu,
-    spelling_menu_suggestions: RefCell<Vec<String>>,
+    spelling_menu_state: RefCell<(String, Vec<String>)>,
+    /// Direction of the most recent `F12` (`true`) / `Shift+F12` (`false`) step.
+    pub(super) last_spell_nav_forward: Cell<bool>,
     pub(super) editor_context_actions: gio::SimpleActionGroup,
     context_menu_mode: Cell<ContextMenuMode>,
     /// Suggestions currently shown in the context menu's **Spelling** submenu.
@@ -471,13 +473,14 @@ impl DocumentTab {
         editor_wrap_menu.set_parent(&editor_page);
         crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
 
-        let editor_spelling_menu = gtk::PopoverMenu::from_model(Some(
-            &menus::build_standalone_menu(&menus::build_spelling_menu(&[])),
-        ));
+        let editor_spelling_menu =
+            gtk::PopoverMenu::from_model(Some(&menus::build_spelling_menu(&[])));
         editor_spelling_menu.add_child(
             &menus::build_standalone_spelling_header(),
             menus::STANDALONE_HEADER_ID,
         );
+        editor_spelling_menu
+            .add_child(&menus::build_spelling_word_row(""), menus::SPELLING_WORD_ID);
         editor_spelling_menu.set_has_arrow(false);
         editor_spelling_menu.set_halign(gtk::Align::End);
         editor_spelling_menu.set_parent(&editor_page);
@@ -537,7 +540,8 @@ impl DocumentTab {
             editor_wrap_menu,
             wrap_menu_width_row,
             editor_spelling_menu,
-            spelling_menu_suggestions: RefCell::new(Vec::new()),
+            spelling_menu_state: RefCell::new((String::new(), Vec::new())),
+            last_spell_nav_forward: Cell::new(true),
             editor_context_actions,
             context_menu_mode: Cell::new(ContextMenuMode::EditorSingleLine),
             context_menu_spelling: RefCell::new(Vec::new()),
@@ -1275,29 +1279,64 @@ impl DocumentTab {
     /// Show or update the standalone **Spelling** popover in the top-right
     /// corner of `editor_page`, reusing the visible popover to avoid flicker
     /// when stepping with `F12` / `Shift+F12`.
-    pub(super) fn show_spelling_menu(&self, suggestions: &[String]) {
-        if *self.spelling_menu_suggestions.borrow() != suggestions {
-            let model = menus::build_standalone_menu(&menus::build_spelling_menu(suggestions));
+    pub(super) fn show_spelling_menu(&self, word: &str, suggestions: &[String]) {
+        let mut state = self.spelling_menu_state.borrow_mut();
+        if state.0 != word || state.1 != suggestions {
+            let model = menus::build_spelling_menu(suggestions);
             self.editor_spelling_menu.set_menu_model(Some(&model));
             self.editor_spelling_menu.add_child(
                 &menus::build_standalone_spelling_header(),
                 menus::STANDALONE_HEADER_ID,
             );
-            self.spelling_menu_suggestions.replace(suggestions.to_vec());
+            self.editor_spelling_menu.add_child(
+                &menus::build_spelling_word_row(word),
+                menus::SPELLING_WORD_ID,
+            );
+            state.0.clear();
+            state.0.push_str(word);
+            state.1 = suggestions.to_vec();
         }
+        drop(state);
         let rect = gtk::gdk::Rectangle::new((self.editor_page.width() - 8).max(0), 8, 1, 1);
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
-        if self.editor_spelling_menu.is_visible() {
-            if let Some(first) =
-                crate::ui::enabled_popover_menu_items(&self.editor_spelling_menu).first()
-            {
-                first.grab_focus();
-                if let Some(window) = first.root().and_downcast::<gtk::Window>() {
+        let focus_first = |popover: &gtk::PopoverMenu| {
+            let items = crate::ui::enabled_popover_menu_items(popover);
+            let target = items
+                .iter()
+                .find(|item| item.css_name() == "modelbutton")
+                .or_else(|| items.first());
+            if let Some(target) = target {
+                target.grab_focus();
+                if let Some(window) = target.root().and_downcast::<gtk::Window>() {
                     window.set_focus_visible(true);
                 }
             }
+        };
+        if self.editor_spelling_menu.is_visible() {
+            focus_first(&self.editor_spelling_menu);
         } else {
-            crate::ui::popup_menu_popover(&self.editor_spelling_menu, None);
+            let initial_target = crate::ui::enabled_popover_menu_items(&self.editor_spelling_menu)
+                .into_iter()
+                .find(|item| item.css_name() == "modelbutton");
+            crate::ui::popup_menu_popover(&self.editor_spelling_menu, initial_target.as_ref());
+            let weak = self.editor_spelling_menu.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(popover) = weak.upgrade()
+                    && popover.is_visible()
+                {
+                    let items = crate::ui::enabled_popover_menu_items(&popover);
+                    let target = items
+                        .iter()
+                        .find(|item| item.css_name() == "modelbutton")
+                        .or_else(|| items.first());
+                    if let Some(target) = target {
+                        target.grab_focus();
+                        if let Some(window) = target.root().and_downcast::<gtk::Window>() {
+                            window.set_focus_visible(true);
+                        }
+                    }
+                }
+            });
         }
     }
 

@@ -209,6 +209,31 @@ impl AppWindow {
         add_action(window, this, "previous-misspelled-word", |this| {
             this.jump_to_misspelled_word(false)
         });
+        add_action(window, this, "spelling-add", |this| {
+            this.add_spelling_word()
+        });
+    }
+
+    /// Add the currently targeted unrecognized word to the personal dictionary
+    /// and advance to the next unrecognized word in the last navigation
+    /// direction.
+    fn add_spelling_word(&self) {
+        let tab = self.active_tab();
+        if tab.diff_active()
+            || tab.markdown_active()
+            || tab.flags.read_only.get()
+            || tab.is_process_tab()
+            || !tab.editor_view.is_editable()
+            || !tab.speller.borrow().is_enabled()
+        {
+            return;
+        }
+        let Some(target) = tab.spelling_target.borrow_mut().take() else {
+            return;
+        };
+        tab.speller.borrow_mut().add_word(&target.word);
+        let forward = tab.last_spell_nav_forward.get();
+        self.jump_to_misspelled_word(forward);
     }
 
     /// Move to and select the next or previous unrecognized word in an
@@ -225,6 +250,7 @@ impl AppWindow {
         {
             return;
         }
+        tab.last_spell_nav_forward.set(forward);
         let buffer = &tab.editor_buffer;
         let (sel_start, sel_end) = match buffer.selection_bounds() {
             Some((start, end)) => (start.offset() as usize, end.offset() as usize),
@@ -256,14 +282,9 @@ impl AppWindow {
         tab.editor_view
             .scroll_to_iter(&mut scroll_iter, 0.1, false, 0.0, 0.3);
         let suggestions = tab.speller.borrow_mut().suggestions(&target.word);
-        if suggestions.is_empty() {
-            tab.spelling_target.replace(None);
-            tab.hide_spelling_menu();
-            tab.editor_view.grab_focus();
-        } else {
-            tab.spelling_target.replace(Some(target));
-            tab.show_spelling_menu(&suggestions);
-        }
+        let word = target.word.clone();
+        tab.spelling_target.replace(Some(target));
+        tab.show_spelling_menu(&word, &suggestions);
     }
 
     /// Replace the word stored when the context menu opened with `suggestion`,

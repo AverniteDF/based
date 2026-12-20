@@ -245,13 +245,16 @@ commits only on completed quit.
   selected scans on demand via `core::spelling::find_misspelled_word` and
   `Speller::check_word`, wrapping around silently while skipping URLs, paths,
   email addresses, tokens with digits or underscores, and mixed-case
-  identifiers; when the matched word has suggestions, a standalone top-right
-  `editor_spelling_menu` popover opens (and updates its model in place while
+  identifiers; a standalone top-right `editor_spelling_menu` popover opens
+  even when there are no suggestions (and updates its model in place while
   already visible to avoid flickering on repeated **F12** / **Shift+F12**
-  presses, with a capture-phase key controller forwarding those keys); it is a
-  no-op when spelling is **Off**, read-only, Diff Mode,
-  Markdown Preview or process output. Suggestions
-  only are offered (no add/ignore actions). `core::spelling` owns selection
+  presses, with a capture-phase key controller forwarding those keys). It
+  shows a dimmed non-focusable current-word row with an undimmed **+** button
+  (`win.spelling-add`, calling `libspelling::Checker::add_word` and advancing
+  in the last navigation direction) beside it, followed by up to ten
+  suggestions. Navigation is a no-op when spelling is **Off**, read-only, Diff Mode,
+  Markdown Preview or process output. The right-click **Spelling** submenu
+  remains suggestions only (no underlines or background checks). `core::spelling` owns selection
   trimming, word scanning and suggestion normalization; `ui::spelling` owns the
   shared lazy `libspelling::Checker` and language list. If a saved language's dictionary
   is unavailable, it behaves as Off without substituting another language.

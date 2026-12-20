@@ -415,16 +415,18 @@ notes for details and workarounds.
   undo step. Correctly spelled words, multi-word selections, read-only tabs and
   Markdown Preview have no **Spelling** action; Diff Mode panes and process
   output keep their own menus. Press **F12** to select the next unrecognized
-  word and **Shift+F12** for the previous one (wrapping around silently); when
-  the word has suggestions, the **Spelling** menu opens in the top-right corner
-  of the editor and updates in place on repeated **F12** / **Shift+F12**
-  presses without flickering (**Esc** closes it). URLs,
+  word and **Shift+F12** for the previous one (wrapping around silently); the
+  **Spelling** menu opens in the top-right corner of the editor and updates in
+  place on repeated **F12** / **Shift+F12** presses without flickering (**Esc**
+  closes it). Its first row shows the selected word dimmed (non-clickable and
+  non-focusable) with a compact undimmed **+** button beside it to add the word
+  to your personal dictionary and advance to the next unrecognized word,
+  followed by up to ten suggestions (if any). URLs,
   paths, email addresses, tokens with digits or underscores, and mixed-case
   identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
   **Spell Check Language** is **Off**, in read-only tabs, Diff Mode, Markdown
-  Preview or process output. Spelling is suggestions only: there are no
-  red underlines, background checks, **Add to Dictionary** or **Ignore**
-  entries.
+  Preview or process output. The right-click **Spelling** submenu remains
+  suggestions only (no underlines or background checks).
 - Find with **Ctrl+F**; if a short single-line selection exists in the editor,
   it pre-populates the Find field (selected so typing immediately replaces it).
   All matches are highlighted live while the bar is open, with a match counter

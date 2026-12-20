@@ -4103,6 +4103,38 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "the").is_some(),
         "standalone Spelling popover should show suggestions for teh"
     );
+    fn has_spelling_add_button(widget: &gtk::Widget) -> bool {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>()
+            && button.has_css_class("based-spelling-add-button")
+            && button.label().as_deref() == Some("+")
+        {
+            return true;
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            if has_spelling_add_button(&next) {
+                return true;
+            }
+        }
+        false
+    }
+    assert!(
+        has_spelling_add_button(tab.editor_spelling_menu.upcast_ref()),
+        "standalone Spelling popover should show + (Add) button beside the current word"
+    );
+    // The current-word label is non-focusable, and initial focus lands on
+    // the top suggestion rather than the word itself or the `+` button.
+    let first_spelling_item = crate::ui::enabled_popover_menu_items(&tab.editor_spelling_menu)
+        .into_iter()
+        .find(|item| item.css_name() == "modelbutton")
+        .expect("first suggestion item in Spelling popover");
+    assert_eq!(
+        first_spelling_item
+            .property::<Option<String>>("text")
+            .as_deref(),
+        Some("the")
+    );
     window
         .window
         .lookup_action("next-misspelled-word")
