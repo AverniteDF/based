@@ -66,9 +66,17 @@ fn build_spell_language_row(
 
     let menu_button = gtk::MenuButton::builder()
         .valign(gtk::Align::Center)
+        .can_target(false)
+        .focusable(false)
         .child(&button_content)
         .build();
     menu_button.add_css_class("flat");
+    // Wrap the non-targeting MenuButton in a suffix box that owns tooltip
+    // queries without adding separate button hover/active highlights, matching
+    // AdwComboRow's uniform row highlight.
+    let suffix_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    suffix_box.set_valign(gtk::Align::Center);
+    suffix_box.append(&menu_button);
 
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
@@ -363,10 +371,10 @@ fn build_spell_language_row(
 
     // Show the full language name as a tooltip only when the inline descriptor
     // is ellipsized, and suppress it while the popover is open.
-    menu_button.set_has_tooltip(true);
+    suffix_box.set_has_tooltip(true);
     {
         let label_weak = value_label.downgrade();
-        menu_button.connect_query_tooltip(move |_, _, _, _, tooltip| {
+        suffix_box.connect_query_tooltip(move |_, _, _, _, tooltip| {
             let Some(label) = label_weak.upgrade() else {
                 return false;
             };
@@ -377,10 +385,18 @@ fn build_spell_language_row(
             true
         });
     }
-    crate::ui::suppress_query_tooltip_while_popover_open(&menu_button, &popover);
+    crate::ui::suppress_query_tooltip_while_popover_open(&suffix_box, &popover);
 
-    row.add_suffix(&menu_button);
-    row.set_activatable_widget(Some(&menu_button));
+    row.add_suffix(&suffix_box);
+    row.set_activatable(true);
+    {
+        let button_weak = menu_button.downgrade();
+        row.connect_activated(move |_| {
+            if let Some(button) = button_weak.upgrade() {
+                button.popup();
+            }
+        });
+    }
     (row, sync_selection)
 }
 

@@ -401,6 +401,10 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
         .expect("Spell Check Language menu button");
+    let tooltip_target = menu_button.parent().expect("tooltip suffix box");
+    assert!(!menu_button.can_target());
+    assert!(!menu_button.is_focusable());
+    assert!(row.is_activatable());
     let popover = menu_button.popover().expect("Spell Check Language popover");
 
     let languages = crate::ui::spelling::languages();
@@ -409,9 +413,9 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         .max_by_key(|language| language.name.chars().count())
         .expect("at least one installed dictionary");
 
-    // Open the popover via the row's menu button and verify it stays open
-    // across main-loop iterations.
-    menu_button.popup();
+    // Open the popover by activating the row and verify it stays open across
+    // main-loop iterations.
+    adw::prelude::ActionRowExt::activate(&row);
     wait_for(|| popover.is_visible() && popover.is_mapped());
     let main_context = gtk::glib::MainContext::default();
     for _ in 0..10 {
@@ -419,7 +423,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     }
     assert!(popover.is_visible());
     assert!(popover.is_mapped());
-    assert!(!menu_button.has_tooltip());
+    assert!(!tooltip_target.has_tooltip());
 
     let search = widgets(popover.upcast_ref())
         .into_iter()
@@ -570,10 +574,10 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     assert!(!popup_label.layout().is_ellipsized());
 
     // Selecting the longest language updates the row's inline label and closes
-    // the popover, restoring tooltip eligibility on the menu button.
+    // the popover, restoring tooltip eligibility on the suffix box.
     find_button(&longest.name).unwrap().emit_clicked();
     wait_for(|| !popover.is_visible());
-    wait_for(|| menu_button.has_tooltip());
+    wait_for(|| tooltip_target.has_tooltip());
     let inline_label = widgets(menu_button.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
@@ -593,9 +597,9 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     });
 
     // Reopen and verify Esc closes immediately when the filter is empty.
-    menu_button.popup();
+    adw::prelude::ActionRowExt::activate(&row);
     wait_for(|| popover.is_visible());
-    assert!(!menu_button.has_tooltip());
+    assert!(!tooltip_target.has_tooltip());
     assert!(esc_keys.emit_by_name::<bool>(
         "key-pressed",
         &[
@@ -605,7 +609,7 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
         ],
     ));
     wait_for(|| !popover.is_visible());
-    wait_for(|| menu_button.has_tooltip());
+    wait_for(|| tooltip_target.has_tooltip());
 
     // Selecting Off resets the inline label and clears ellipsized tooltip text.
     menu_button.popup();
