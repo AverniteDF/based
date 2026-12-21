@@ -4232,12 +4232,22 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         })
         .unwrap();
     buffer.place_cursor(&buffer.start_iter());
+    window.last_toast.replace(None);
     window
         .window
         .lookup_action("next-misspelled-word")
         .unwrap()
         .activate(None);
     assert!(buffer.selection_bounds().is_none());
+    assert_toast(&window, ToastKind::Warning, "Spell Check Language is Off");
+    window.last_toast.replace(None);
+    window
+        .window
+        .lookup_action("previous-misspelled-word")
+        .unwrap()
+        .activate(None);
+    assert!(buffer.selection_bounds().is_none());
+    assert_toast(&window, ToastKind::Warning, "Spell Check Language is Off");
     window.last_toast.replace(None);
     window
         .window

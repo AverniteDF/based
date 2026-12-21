@@ -427,8 +427,10 @@ notes for details and workarounds.
   and advance to the next unrecognized word,
   followed by up to ten suggestions (if any). URLs,
   paths, email addresses, tokens with digits or underscores, and mixed-case
-  identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
-  **Spell Check Language** is **Off**, in read-only tabs, Diff Mode, Markdown
+  identifiers (such as `camelCase`) are skipped. Pressing **F12** or
+  **Shift+F12** in an editable editor tab while **Spell Check Language** is
+  **Off** shows a **Spell Check Language is Off** warning toast; navigation is a
+  no-op in read-only tabs, Diff Mode, Markdown
   Preview or process output. Press **Ctrl+F12** to open the active language's
   personal dictionary in a tab (or show a **Spell Check Language is Off**
   warning toast when spelling is **Off**). The right-click **Spelling** submenu

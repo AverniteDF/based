@@ -37,8 +37,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   corner (showing the current word dimmed at the top with a **+** button beside
   it to add the word to your personal dictionary and advance, followed by
   suggestions if any), and skipping URLs, paths, emails, tokens with digits or
-  underscores, and mixed-case identifiers. They are no-ops when spelling is
-  **Off**, in read-only tabs, Diff Mode, Markdown Preview or process output.
+  underscores, and mixed-case identifiers. Pressing **F12** or **Shift+F12**
+  in an editable editor tab while **Spell Check Language** is **Off** shows a
+  **Spell Check Language is Off** warning toast; they are no-ops in read-only
+  tabs, Diff Mode, Markdown Preview or process output.
   Adding a word with **+** shows a confirmation toast, **Manage App… →
   Behavior → Personal Dictionary** provides an **Edit** button (enabled when a
   language is selected) that opens Enchant's `.dic` file in a tab and reloads

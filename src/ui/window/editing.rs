@@ -317,8 +317,11 @@ impl AppWindow {
             || tab.flags.read_only.get()
             || tab.is_process_tab()
             || !tab.editor_view.is_editable()
-            || !tab.speller.borrow().is_enabled()
         {
+            return;
+        }
+        if !tab.speller.borrow().is_enabled() {
+            self.toast(ToastKind::Warning, "Spell Check Language is Off");
             return;
         }
         tab.last_spell_nav_forward.set(forward);
