@@ -1825,10 +1825,13 @@ impl AppWindow {
         can_close.then_some("Close other saved tabs")
     }
 
-    fn tab_menu_folder(&self) -> Option<PathBuf> {
+    fn tab_menu_path(&self) -> Option<PathBuf> {
         let tab = self.tab_by_id(self.tab_popover_tab_id.get()?)?;
-        let path = tab.canonical_path()?;
-        path.parent().map(Path::to_path_buf)
+        tab.canonical_path()
+    }
+
+    fn tab_menu_folder(&self) -> Option<PathBuf> {
+        self.tab_menu_path()?.parent().map(Path::to_path_buf)
     }
 
     fn update_tab_folder_action(&self) -> bool {
@@ -1847,8 +1850,11 @@ impl AppWindow {
         self.set_action_enabled("parent-folder", enabled);
     }
 
-    pub(super) fn open_tab_folder_in_sidebar(&self) {
-        let Some(folder) = self.tab_menu_folder() else {
+    pub(super) fn open_tab_folder_in_sidebar(self: &Rc<Self>) {
+        let Some(path) = self.tab_menu_path() else {
+            return;
+        };
+        let Some(folder) = path.parent().map(Path::to_path_buf) else {
             return;
         };
         if self.explorer.root_folder().as_deref() == Some(folder.as_path()) {
@@ -1856,6 +1862,19 @@ impl AppWindow {
         } else {
             self.set_explorer_folder(&folder);
         }
+        if !self.explorer.is_shown()
+            || self.explorer.root_folder().as_deref() != Some(folder.as_path())
+        {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade()
+                && this.explorer.root_folder().as_deref() == Some(folder.as_path())
+            {
+                this.explorer.focus_path_or_tree(&path);
+            }
+        });
     }
 
     pub(super) fn close_other_saved_tabs(&self) {

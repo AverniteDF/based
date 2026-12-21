@@ -2414,6 +2414,14 @@ impl ExplorerPanel {
         positions
     }
 
+    #[cfg(test)]
+    pub(crate) fn selected_paths_for_test(&self) -> Vec<PathBuf> {
+        self.selected_entries()
+            .into_iter()
+            .map(|(_, entry)| entry.path)
+            .collect()
+    }
+
     fn open_context_popover_at(&self, x: f64, y: f64) -> bool {
         if self.item_popover.is_visible() {
             self.item_popover.popdown();
@@ -2537,6 +2545,40 @@ impl ExplorerPanel {
 
     pub(crate) fn focus_tree(&self) {
         self.list_view.grab_focus();
+    }
+
+    /// Select and focus the row for `path`, falling back to the tree when the
+    /// file is not present in the current listing (for example because it is
+    /// hidden or was deleted).
+    pub(crate) fn focus_path_or_tree(&self, path: &Path) {
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            self.focus_tree();
+            return;
+        };
+        for pos in 0..tree_model.n_items() {
+            let Some(row) = tree_model.row(pos) else {
+                continue;
+            };
+            let Some(entry) = entry_from_tree_row(&row) else {
+                continue;
+            };
+            let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
+            if entry_canon != target {
+                continue;
+            }
+            self.check_mode.set(false);
+            selection.select_item(pos, true);
+            sync_selection_icons_for(&self.list_view, &selection, false);
+            self.list_view
+                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+            self.focus_tree();
+            return;
+        }
+        self.focus_tree();
     }
 
     fn expand_or_collapse_selected(&self, expand: bool) -> bool {

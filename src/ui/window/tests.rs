@@ -5838,6 +5838,12 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
         .lookup_action("open-tab-folder-in-sidebar")
         .unwrap();
     let parent = dir.canonicalize().unwrap();
+    let canonical_path_a = path_a.canonicalize().unwrap();
+    let tree_focused = || {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    };
+    let selected_a = || window.explorer.selected_paths_for_test() == [canonical_path_a.clone()];
     assert!(!window.explorer.root.is_visible());
     show_tab_menu();
     assert!(open_folder.is_enabled());
@@ -5849,6 +5855,13 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     );
     assert!(!open_folder.is_enabled());
     hide_tab_menu();
+    wait_for(|| tree_focused() && selected_a());
+    assert_eq!(window.active_tab().id, tab_untitled.id);
+    window
+        .explorer
+        .focus_path_or_tree(&dir.join("tab-menu-missing.md"));
+    assert!(tree_focused());
+    assert!(selected_a());
 
     let model = window.explorer.selection_model().unwrap();
     window.set_explorer_visible(false);
@@ -5858,6 +5871,7 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     assert!(window.explorer.root.is_visible());
     assert_eq!(window.explorer.selection_model().unwrap(), model);
     hide_tab_menu();
+    wait_for(|| tree_focused() && selected_a());
 
     let other_folder = dir.join("tab-menu-other-folder");
     std::fs::create_dir(&other_folder).unwrap();
@@ -5871,6 +5885,7 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     );
     assert_eq!(window.active_tab().id, tab_untitled.id);
     hide_tab_menu();
+    wait_for(|| tree_focused() && selected_a());
     window.set_explorer_visible(false);
 
     // An untitled tab and a dirty saved tab don't offer anything to close.

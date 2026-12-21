@@ -49,9 +49,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   another saved tab stays open solely because it has unconfirmed accepted
   changes.
   **Open folder in sidebar** shows the clicked tab's containing folder without switching
-  tabs. It is omitted when the sidebar is already visible at that exact
-  folder. When the tab bar requires scrolling, the menu lists all regular
-  tabs below these actions, sorted alphabetically ignoring change markers and
+  tabs, then selects and focuses the tab's file row. If that row is absent
+  (for example because the file is hidden or was deleted), focus moves to the
+  file tree without clearing its current selection. It is omitted when the
+  sidebar is already visible at that exact folder. When the tab bar requires
+  scrolling, the menu lists all regular tabs below these actions, sorted
+  alphabetically ignoring change markers and
   letter case. Single-line titles are vertically centered. Same-named files
   show their folders on a smaller, dimmer second line. Open scratchpads share a
   full-width swatch row below a divider.

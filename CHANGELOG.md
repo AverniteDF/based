@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- **Open folder in sidebar** now selects and focuses the tab's file row
+  without switching tabs, falling back to the file tree when the row is not
+  shown.
+
 ## [1.7.0] - 2026-12-21
 
 ### Changed
