@@ -444,10 +444,10 @@ fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineSto
     assert!(!popover.has_arrow());
     assert_eq!(popover.position(), gtk::PositionType::Bottom);
     let content = popover.child().unwrap();
+    // The popover can be mapped before its first allocation lands.
+    wait_for(|| content.width() > 0 && content.height() > 0);
     let unfiltered_width = content.width();
     let unfiltered_height = content.height();
-    assert!(unfiltered_width > 0);
-    assert!(unfiltered_height > 0);
 
     let find_button = |name: &str| {
         widgets(popover.upcast_ref())
@@ -14414,6 +14414,21 @@ fn manage_app_keyboard_navigation_scenario(
     })
     .and_then(|w| w.downcast::<gtk::Entry>().ok())
     .expect("orphan filter entry");
+    // Row-based Left/Right navigation relies on allocated bounds.
+    wait_for(|| {
+        let (Some(select_all), Some(folder)) = (
+            select_all_btn.compute_bounds(&baselines_page),
+            folder_btn.compute_bounds(&baselines_page),
+        ) else {
+            return false;
+        };
+        select_all.width() > 0.0
+            && folder.width() > 0.0
+            && select_all.y() < folder.y() + folder.height() - 2.0
+            && folder.y() < select_all.y() + select_all.height() - 2.0
+            && (select_all.x() + select_all.width() <= folder.x() + 2.0
+                || folder.x() + folder.width() <= select_all.x() + 2.0)
+    });
     filter_entry.set_text("orphan");
     pump();
     select_all_btn.grab_focus();
