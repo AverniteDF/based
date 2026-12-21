@@ -244,7 +244,13 @@ shared helpers in `src/ui/mod.rs`):
   `Shift+F10` inside an open popover dismisses it instead of letting an
   embedded `gtk::Entry` open GTK's default text context menu on top of it
   (because `gtk::Popover` is a `gtk::Native`, key events do not propagate past
-  it to an ancestor window or dialog). Every scrollable list popover wraps its
+  it to an ancestor window or dialog). For every new main-window popover that
+  should return focus on dismiss, register it with
+  `AppWindow::connect_popover_focus` in `src/ui/window/focus.rs`, and add any
+  stateless `win.*` action that does not open a dialog or claim focus elsewhere
+  (especially actions that reuse or hide an open popover) to
+  `FOCUS_NEUTRAL_ACTIONS` so `focus_action_chosen` does not suppress focus
+  restoration when the popover closes. Every scrollable list popover wraps its
   list in a `gtk::ScrolledWindow` with `propagate_natural_height(true)` and
   caps `max_content_height` via `crate::ui::popover_max_list_height` so total
   popover height stays within two-thirds of the display height
