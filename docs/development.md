@@ -56,7 +56,9 @@ src/
                         blank-line run, leading/trailing trim plans, and
                         blank-line remove/strip plans
     workspace.rs        tab workspace model: open tab IDs, active selection,
-                        canonical path uniqueness and open-path decisions
+                        checked canonical-path uniqueness (`set_path`,
+                        transactional `set_paths`), open-path decisions, and
+                        GTK-free `TabModeState` / `TabCapabilities`
     wrap.rs             plain-text paragraph hard-wrapping and unwrapping with
                         indentation, tab-width measurement, and EOL preservation
     inline.rs           byte-exact word, line-ending and fallback change units,
@@ -112,7 +114,8 @@ src/
                         suggestion replacement, read-only state
       file_actions.rs   open and reload, including canonical-path deduplication,
                         save with external-change protection, Save As, rename
-                        or move, and save/close continuations
+                        or move, and save/close continuations guarded by
+                        `PendingFlow`
       diff_actions.rs   Diff Mode wiring: applies session results to the
                         baseline store and the UI, Diff Mode keys, Create
                         Baseline and Confirm
@@ -387,6 +390,31 @@ shared helpers in `src/ui/mod.rs`):
   reworked. The GTK smoke test covers F12 selection, popover dismissal,
   cursor collapse, and a first-attempt undo.
 
+## Window Shell Conventions
+
+- **Canonical path ownership:** Update `TabWorkspace` only through
+  `AppWindow::sync_tab_path` (single tab) or `AppWindow::sync_tab_paths`
+  (transactional batch for directory renames via `TabWorkspace::set_paths`).
+  Both helpers panic if another tab already owns a target path, so new
+  path-mutating flows must precheck ownership before mutating `Document`.
+- **Action capabilities & chrome reconciliation:** Derive file, Markdown
+  Preview, editing, and search action enablement from
+  `core::workspace::TabCapabilities` (via `DocumentTab::capabilities()`).
+  Reconcile chrome through `AppWindow::reconcile_tab_chrome(tab)` instead of
+  invoking hand-picked subsets of `update_*` helpers. Keep
+  `update_title_for`, `update_diff_button`, and `update_file_actions` free of
+  cross-cutting side effects so refresh order stays explicit.
+- **Save and close continuations:** In `file_actions.rs`, thread
+  `PendingAction` through `PendingFlow` across save, Save As, overwrite
+  confirmation, and baseline-copy callbacks. Dropping an unconsumed
+  `PendingFlow` (cancellation or early return) automatically cancels any
+  pending close transaction. Standalone close confirmation dialogs
+  (`confirm_scratchpad_close_failure`, `require_saved_for`, and
+  `diff_actions.rs`) still call `cancel_close_for` directly.
+- **Tab history overlay layout:** `update_tab_history_overlay_visibility()`
+  updates `tab_history_overlay.revealer`'s `margin-top` whenever visibility is
+  refreshed so top-right alignment never depends on unrelated action updates.
+
 ## Tests
 
 ```sh
@@ -450,6 +478,10 @@ to see which group is running. The default runs every group.
 
 On a ChromeOS/Sommelier host whose Wayland bridge drops the display, force X11:
 `GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1 dbus-run-session -- cargo test --locked gtk_window_smoke -- --ignored`.
+
+Two pre-existing warnings are harmless during smoke runs: a `GtkLabel`
+measurement notice (324 vs 339 px) and GtkSourceView's `No match style defined
+nor 'search-match' style available` notice.
 
 The GitHub Actions workflow runs formatting, clippy with `-D warnings`, the
 unit tests, the ignored smoke test under Xvfb plus a DBus session with

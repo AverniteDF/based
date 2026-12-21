@@ -66,7 +66,15 @@ message.
   and Open File remain enabled because they open tabs.
 - A canonical document path is open in at most one tab. Opening it from another
   tab focuses the existing tab; re-opening it while it is already the active
-  tab reloads it from disk after confirming unsaved changes.
+  tab reloads it from disk after confirming unsaved changes. Update workspace
+  path ownership only through `AppWindow::sync_tab_path` / `sync_tab_paths`
+  (backed by checked `TabWorkspace::set_path` / transactional `set_paths`),
+  prechecking ownership before mutating `Document`.
+- Window action enablement is derived from `core::workspace::TabCapabilities`
+  (via `DocumentTab::capabilities()`) and refreshed through
+  `AppWindow::reconcile_tab_chrome`. Keep `update_title_for`,
+  `update_diff_button` and `update_file_actions` free of cross-cutting side
+  effects.
 - Optional File Explorer: hidden by default until toggled (`Ctrl+B`) or a
   folder is opened (`Ctrl+Shift+O` or CLI directory argument); loads
   subdirectories lazily on expansion.
