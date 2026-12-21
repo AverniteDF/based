@@ -85,6 +85,8 @@ runner.
 - **Double** (`Ctrl+]`) and **Halve** (`Ctrl+[`) scale leading spaces or tabs
   across the selection (or the whole document when nothing is selected).
 - Literal tabs are always preserved and never silently converted to spaces.
+- With **Auto Indentation** enabled, pressing `Backspace` immediately after
+  `Enter` erases all of the newly inserted indentation in one undo step.
 
 ### Insert and Trim Whitespace
 

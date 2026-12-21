@@ -9,7 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib::variant::ToVariant;
 use gtk::{gdk, gio, glib};
-use sourceview5::prelude::BufferExt;
+use sourceview5::prelude::{BufferExt, ViewExt};
 
 use crate::core::eol;
 use crate::core::indent::{self, IndentOperation};
@@ -514,7 +514,9 @@ impl AppWindow {
             tab.editor_spelling_menu.add_controller(key_controller);
         }
 
-        // Keep inserted line endings consistent with the document.
+        // Keep inserted line endings consistent with the document, and record
+        // indentation inserted during an auto-indented Enter so an immediate
+        // plain BackSpace can erase the whole range at once.
         {
             let weak_tab = Rc::downgrade(tab);
             tab.editor_buffer
@@ -523,26 +525,65 @@ impl AppWindow {
                         return;
                     };
                     if tab.flags.is_loading() || tab.flags.in_undo_redo.get() {
+                        tab.awaiting_auto_indent.set(false);
+                        tab.pending_auto_indent.set(None);
                         return;
                     }
                     let target = tab.doc.borrow().line_ending();
                     let convert_breaks = target != LineEnding::Mixed
                         && !tab.flags.keep_inserted_line_endings.get()
                         && textlines::has_break(text);
-                    if !convert_breaks {
-                        return;
+                    if convert_breaks {
+                        let converted = eol::convert_line_endings(text, target);
+                        if converted != text {
+                            buffer.stop_signal_emission_by_name("insert-text");
+                            buffer.insert(iter, &converted);
+                            return;
+                        }
                     }
-
-                    let converted = eol::convert_line_endings(text, target);
-                    if converted == text {
-                        return;
+                    if tab.awaiting_auto_indent.get() {
+                        match auto_indent_insert_len(text) {
+                            AutoIndentInsert::Indent(len) => {
+                                let total = text.chars().count() as i32;
+                                let start = iter.offset() + total - len as i32;
+                                let end = iter.offset() + total;
+                                tab.pending_auto_indent.set(Some((start, end)));
+                                tab.awaiting_auto_indent.set(false);
+                            }
+                            AutoIndentInsert::BreakOnly => {}
+                            AutoIndentInsert::Other => {
+                                tab.awaiting_auto_indent.set(false);
+                                tab.pending_auto_indent.set(None);
+                            }
+                        }
+                    } else if tab.pending_auto_indent.get().is_some() {
+                        tab.pending_auto_indent.set(None);
                     }
-                    buffer.stop_signal_emission_by_name("insert-text");
-                    buffer.insert(iter, &converted);
                 });
         }
 
-        // Keep the Tab and Shift+Tab selection semantics independent of GTK defaults.
+        // Clear any pending auto-indent range if the cursor moves away or a
+        // selection is made (e.g. via mouse click).
+        {
+            let weak_tab = Rc::downgrade(tab);
+            tab.editor_buffer
+                .connect_notify_local(Some("cursor-position"), move |buffer, _| {
+                    let Some(tab) = weak_tab.upgrade() else {
+                        return;
+                    };
+                    if tab.awaiting_auto_indent.get() {
+                        return;
+                    }
+                    if let Some((_, end)) = tab.pending_auto_indent.get()
+                        && (buffer.has_selection() || buffer.cursor_position() != end)
+                    {
+                        tab.pending_auto_indent.set(None);
+                    }
+                });
+        }
+
+        // Keep the Tab, Shift+Tab, Space/Shift+Space, and auto-indent BackSpace
+        // editing semantics independent of GTK defaults.
         let tab_keys = gtk::EventControllerKey::new();
         tab_keys.set_name(Some("based-tab-editing-keys"));
         tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -554,17 +595,23 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 };
                 if !tab.editor_view.is_editable() {
+                    tab.awaiting_auto_indent.set(false);
+                    tab.pending_auto_indent.set(None);
                     return glib::Propagation::Proceed;
                 }
                 let ctrl_super_meta = gdk::ModifierType::CONTROL_MASK
                     | gdk::ModifierType::SUPER_MASK
                     | gdk::ModifierType::META_MASK;
                 if state.intersects(ctrl_super_meta) {
+                    tab.awaiting_auto_indent.set(false);
+                    tab.pending_auto_indent.set(None);
                     return glib::Propagation::Proceed;
                 }
                 let alt = state.contains(gdk::ModifierType::ALT_MASK);
                 let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
                 if alt {
+                    tab.awaiting_auto_indent.set(false);
+                    tab.pending_auto_indent.set(None);
                     if keyval == gdk::Key::space
                         && this.press_space_for(
                             &tab,
@@ -579,6 +626,26 @@ impl AppWindow {
                     }
                     return glib::Propagation::Proceed;
                 }
+                if !shift
+                    && matches!(
+                        keyval,
+                        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+                    )
+                {
+                    tab.pending_auto_indent.set(None);
+                    tab.awaiting_auto_indent
+                        .set(tab.editor_view.is_auto_indent());
+                    return glib::Propagation::Proceed;
+                }
+                if !shift && keyval == gdk::Key::BackSpace {
+                    tab.awaiting_auto_indent.set(false);
+                    if erase_pending_auto_indent(&tab) {
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                tab.awaiting_auto_indent.set(false);
+                tab.pending_auto_indent.set(None);
                 match keyval {
                     gdk::Key::Tab => this.press_tab_for(&tab, shift),
                     gdk::Key::ISO_Left_Tab => this.press_tab_for(&tab, true),
@@ -1659,9 +1726,76 @@ fn f12_action_with_mask(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AutoIndentInsert {
+    Indent(usize),
+    BreakOnly,
+    Other,
+}
+
+fn auto_indent_insert_len(text: &str) -> AutoIndentInsert {
+    let suffix = match text.rfind(['\n', '\r', '\u{2029}']) {
+        Some(idx) => {
+            let Some(ch) = text[idx..].chars().next() else {
+                return AutoIndentInsert::Other;
+            };
+            let rest = &text[idx + ch.len_utf8()..];
+            if rest.is_empty() {
+                return AutoIndentInsert::BreakOnly;
+            }
+            rest
+        }
+        None => text,
+    };
+    if !suffix.is_empty() && suffix.bytes().all(|b| b == b' ' || b == b'\t') {
+        AutoIndentInsert::Indent(suffix.chars().count())
+    } else {
+        AutoIndentInsert::Other
+    }
+}
+
+fn erase_pending_auto_indent(tab: &DocumentTab) -> bool {
+    let Some((start, end)) = tab.pending_auto_indent.take() else {
+        return false;
+    };
+    let buffer = &tab.editor_buffer;
+    if start >= end || buffer.has_selection() || buffer.cursor_position() != end {
+        return false;
+    }
+    let mut start_iter = buffer.iter_at_offset(start);
+    let mut end_iter = buffer.iter_at_offset(end);
+    let slice = buffer.text(&start_iter, &end_iter, true);
+    if !slice.bytes().all(|b| b == b' ' || b == b'\t') {
+        return false;
+    }
+    tab.begin_editor_action();
+    buffer.delete(&mut start_iter, &mut end_iter);
+    buffer.end_user_action();
+    tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_indent_insert_len_classifies_breaks_and_whitespace() {
+        assert_eq!(auto_indent_insert_len("\n"), AutoIndentInsert::BreakOnly);
+        assert_eq!(auto_indent_insert_len("\r\n"), AutoIndentInsert::BreakOnly);
+        assert_eq!(
+            auto_indent_insert_len("\n    "),
+            AutoIndentInsert::Indent(4)
+        );
+        assert_eq!(
+            auto_indent_insert_len("\r\n\t\t"),
+            AutoIndentInsert::Indent(2)
+        );
+        assert_eq!(auto_indent_insert_len("    "), AutoIndentInsert::Indent(4));
+        assert_eq!(auto_indent_insert_len("\n  a"), AutoIndentInsert::Other);
+        assert_eq!(auto_indent_insert_len("a"), AutoIndentInsert::Other);
+        assert_eq!(auto_indent_insert_len(""), AutoIndentInsert::Other);
+    }
 
     #[test]
     fn f12_action_distinguishes_plain_shift_and_ctrl() {

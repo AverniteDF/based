@@ -9319,6 +9319,46 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     assert!(press(gtk::gdk::Key::space, alt_shift));
     assert_eq!(editor.current_text(), " a\n\nb\n");
 
+    // Immediate BackSpace erases all auto-inserted indentation at once.
+    {
+        let tab = editor.active_tab();
+        editor.set_editor_text("    foo");
+        buffer.place_cursor(&buffer.end_iter());
+        assert!(!press(
+            gtk::gdk::Key::Return,
+            gtk::gdk::ModifierType::empty()
+        ));
+        assert!(tab.awaiting_auto_indent.get());
+        let mut at = buffer.end_iter();
+        buffer.begin_user_action();
+        buffer.insert(&mut at, "\n    ");
+        buffer.end_user_action();
+        assert_eq!(tab.pending_auto_indent.get(), Some((8, 12)));
+        assert!(press(
+            gtk::gdk::Key::BackSpace,
+            gtk::gdk::ModifierType::empty()
+        ));
+        assert_eq!(editor.current_text(), "    foo\n");
+        assert_eq!(tab.pending_auto_indent.get(), None);
+        // Any intervening keypress cancels pending auto-indent erasure.
+        assert!(!press(
+            gtk::gdk::Key::Return,
+            gtk::gdk::ModifierType::empty()
+        ));
+        let mut at = buffer.end_iter();
+        buffer.begin_user_action();
+        buffer.insert(&mut at, "\n");
+        buffer.insert(&mut at, "\t\t");
+        buffer.end_user_action();
+        assert_eq!(tab.pending_auto_indent.get(), Some((9, 11)));
+        assert!(!press(gtk::gdk::Key::x, gtk::gdk::ModifierType::empty()));
+        assert_eq!(tab.pending_auto_indent.get(), None);
+        assert!(!press(
+            gtk::gdk::Key::BackSpace,
+            gtk::gdk::ModifierType::empty()
+        ));
+    }
+
     editor.set_editor_text("a\tb\n");
     assert_eq!(editor.current_text(), "a\tb\n");
     editor.set_read_only(true);

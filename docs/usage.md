@@ -699,7 +699,9 @@ notes for details and workarounds.
   operations keep each line's indentation style and refuse a prefix that mixes
   spaces and tabs, just like **Edit Indentation**. With **Auto Indentation**
   enabled, **Enter** copies the preceding line's indentation, including literal
-  tabs. To type tabs in a Makefile, choose **Tab** under **Manage App… →
+  tabs; pressing **Backspace** immediately afterward (with no other input,
+  selection, or cursor move) deletes all of that auto-inserted indentation in
+  one undo step. To type tabs in a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
 - **Markdown Preview** (**Alt+P**, **Ctrl+Shift+M**, or the status bar's
   **MODE** popover item, which shows the `Alt+P` shortcut) toggles any tab

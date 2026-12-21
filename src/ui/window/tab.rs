@@ -264,6 +264,12 @@ pub(super) struct DocumentTab {
     spelling_menu_state: RefCell<(String, Vec<String>)>,
     /// Direction of the most recent `F12` (`true`) / `Shift+F12` (`false`) step.
     pub(super) last_spell_nav_forward: Cell<bool>,
+    /// Whitespace range `(start_offset, end_offset)` added by the most recent
+    /// auto-indented `Enter`, erasable by an immediate plain `BackSpace`.
+    pub(super) pending_auto_indent: Cell<Option<(i32, i32)>>,
+    /// Set while a plain `Enter` key press is in flight so `insert-text` can
+    /// record auto-inserted indentation without affecting typing or paste.
+    pub(super) awaiting_auto_indent: Cell<bool>,
     pub(super) editor_context_actions: gio::SimpleActionGroup,
     context_menu_mode: Cell<ContextMenuMode>,
     /// Suggestions currently shown in the context menu's **Spelling** submenu.
@@ -558,6 +564,8 @@ impl DocumentTab {
             editor_spelling_menu,
             spelling_menu_state: RefCell::new((String::new(), Vec::new())),
             last_spell_nav_forward: Cell::new(true),
+            pending_auto_indent: Cell::new(None),
+            awaiting_auto_indent: Cell::new(false),
             editor_context_actions,
             context_menu_mode: Cell::new(ContextMenuMode::EditorSingleLine),
             context_menu_spelling: RefCell::new(Vec::new()),
