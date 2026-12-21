@@ -6,11 +6,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use super::tab::{EDITOR_TOP_RIGHT_INSET, editor_top_offset};
 use super::{AppWindow, add_action};
 
-const DEFAULT_MARGIN_TOP: i32 = 8;
-const DEFAULT_MARGIN_END: i32 = 20;
-const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
 const MOUSE_BUTTON_BACK: u32 = 8;
 const MOUSE_BUTTON_FORWARD: u32 = 9;
 
@@ -59,8 +57,8 @@ impl TabHistoryOverlay {
         revealer.set_reveal_child(false);
         revealer.set_halign(gtk::Align::End);
         revealer.set_valign(gtk::Align::Start);
-        revealer.set_margin_top(DEFAULT_MARGIN_TOP);
-        revealer.set_margin_end(DEFAULT_MARGIN_END);
+        revealer.set_margin_top(EDITOR_TOP_RIGHT_INSET);
+        revealer.set_margin_end(EDITOR_TOP_RIGHT_INSET);
         revealer.set_can_focus(false);
         revealer.set_can_target(false);
 
@@ -146,14 +144,9 @@ impl AppWindow {
     }
 
     fn tab_history_top_offset(&self) -> i32 {
-        let Some(tab) = self.try_active_tab() else {
-            return 0;
-        };
-        if tab.search_bar.is_search_mode() {
-            tab.search_bar.height().max(SEARCH_BAR_FALLBACK_HEIGHT)
-        } else {
-            0
-        }
+        self.try_active_tab()
+            .map(|tab| editor_top_offset(&tab.search_bar))
+            .unwrap_or(0)
     }
 
     fn is_tab_history_eligible(&self, tab_id: u64) -> bool {
@@ -242,7 +235,7 @@ impl AppWindow {
         let top_offset = self.tab_history_top_offset();
         self.tab_history_overlay
             .revealer
-            .set_margin_top(top_offset + DEFAULT_MARGIN_TOP);
+            .set_margin_top(top_offset + EDITOR_TOP_RIGHT_INSET);
         self.update_tab_history_overlay_visibility();
     }
 

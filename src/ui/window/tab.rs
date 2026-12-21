@@ -47,6 +47,23 @@ fn next_tab_id() -> u64 {
 /// the tab but use this in the header bar when read-only.
 pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 
+/// Top-right inset shared by the F12 **Spelling** popover and the Alt-revealed
+/// Back/Forward overlay so their top-right corners line up.
+pub(super) const EDITOR_TOP_RIGHT_INSET: i32 = 8;
+const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
+
+/// Vertical offset from the top of a tab's editing area for transient
+/// top-right controls (the F12 **Spelling** popover and the Alt-revealed
+/// Back/Forward overlay), clearing the Find/Replace search bar while it is
+/// open.
+pub(super) fn editor_top_offset(search_bar: &gtk::SearchBar) -> i32 {
+    if search_bar.is_search_mode() {
+        search_bar.height().max(SEARCH_BAR_FALLBACK_HEIGHT)
+    } else {
+        0
+    }
+}
+
 /// Baseline text of the tab's document, cached so buffer changes can compare
 /// against it without reading the baseline file. `key` is the baseline path
 /// and its modification time; `None` means there is no readable baseline.
@@ -1332,7 +1349,18 @@ impl DocumentTab {
             state.1 = suggestions.to_vec();
         }
         drop(state);
-        let rect = gtk::gdk::Rectangle::new((self.editor_page.width() - 8).max(0), 8, 1, 1);
+        // With `halign = End` and the default `Bottom` position, GTK aligns
+        // the popover surface's top-right (including its 1 px shadow margin)
+        // to the bottom-right of this 1x1 rect, so the visible top-right lands
+        // at `(rect.x, rect.y + 2)`. Offset y by two to match the shared
+        // top-right inset used by the Back/Forward overlay.
+        let top = editor_top_offset(&self.search_bar);
+        let rect = gtk::gdk::Rectangle::new(
+            (self.editor_page.width() - EDITOR_TOP_RIGHT_INSET).max(0),
+            (top + EDITOR_TOP_RIGHT_INSET - 2).max(0),
+            1,
+            1,
+        );
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
         if self.editor_spelling_menu.is_visible() {
             focus_first_spelling_item(&self.editor_spelling_menu);

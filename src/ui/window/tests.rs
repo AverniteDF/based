@@ -295,6 +295,7 @@ fn editor_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     document_state_scenario(app, dir, store);
     editor_history_scenario(app, dir, store);
     spelling_scenario(app, store);
+    editor_top_right_alignment_scenario(app, store);
 }
 
 fn tab_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -4335,6 +4336,130 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     close_editor_context_menu(&window);
 
     window.window.destroy();
+}
+
+fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    window
+        .apply_behavior(Behavior {
+            spell_check_language: Some("en_US".to_string()),
+            ..Behavior::default()
+        })
+        .unwrap();
+    let second = window.new_tab_and_select();
+    wait_for(|| {
+        second.editor_page.width() > 0
+            && second.editor_page.width() == window.tab_view.width()
+            && second.editor_page.height() > 0
+    });
+    let buffer = &second.editor_buffer;
+    buffer.set_text("teh");
+    buffer.place_cursor(&buffer.start_iter());
+
+    let assert_aligned = |search_open: bool| {
+        wait_for(|| second.editor_spelling_menu.is_visible());
+        wait_for(|| second.editor_spelling_menu.width() > 0);
+        window.alt_keys.set((true, false));
+        window.update_tab_history_ui();
+        wait_for(|| window.tab_history_overlay.revealer.reveals_child());
+        let popover = popover_visible_rect(&second.editor_spelling_menu, &window.window);
+        let revealer = window
+            .tab_history_overlay
+            .revealer
+            .compute_bounds(&window.window)
+            .expect("history revealer bounds");
+        let popover_right = popover.x() + popover.width();
+        let revealer_right = revealer.x() + revealer.width();
+        assert_eq!(
+            popover_right, revealer_right,
+            "top-right horizontal alignment (search_open={search_open})"
+        );
+        assert_eq!(
+            popover.y(),
+            revealer.y(),
+            "top-right vertical alignment (search_open={search_open})"
+        );
+        assert_eq!(
+            second.editor_page.width() as f32 - revealer_right,
+            super::tab::EDITOR_TOP_RIGHT_INSET as f32,
+            "shared right inset (search_open={search_open})"
+        );
+        let page_top = second
+            .editor_page
+            .compute_bounds(&window.window)
+            .expect("editor page bounds")
+            .y();
+        let expected_top = page_top
+            + super::tab::editor_top_offset(&second.search_bar) as f32
+            + super::tab::EDITOR_TOP_RIGHT_INSET as f32;
+        assert_eq!(
+            revealer.y(),
+            expected_top,
+            "shared top inset (search_open={search_open})"
+        );
+        assert!(
+            revealer.y()
+                >= page_top
+                    + second.search_bar.height() as f32
+                    + super::tab::EDITOR_TOP_RIGHT_INSET as f32,
+            "controls clear the search bar (search_open={search_open})"
+        );
+    };
+
+    // Without the search bar both top-right corners share the 8 px inset.
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    assert_aligned(false);
+    window.alt_keys.set((false, false));
+    window.update_tab_history_ui();
+    second.editor_spelling_menu.popdown();
+    wait_for(|| !second.editor_spelling_menu.is_visible());
+
+    // Opening the search bar moves both below it and keeps them aligned.
+    second.search_bar.set_search_mode(true);
+    wait_for(|| second.search_bar.height() > 0);
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    assert_aligned(true);
+    let revealer = window
+        .tab_history_overlay
+        .revealer
+        .compute_bounds(&window.window)
+        .expect("history revealer bounds");
+    assert!(
+        revealer.y() > super::tab::EDITOR_TOP_RIGHT_INSET as f32,
+        "overlay clears the search bar"
+    );
+
+    window.alt_keys.set((false, false));
+    window.update_tab_history_ui();
+    window.window.destroy();
+}
+
+/// Visible bounds of a mapped `GtkPopover` in `window` content coordinates,
+/// accounting for the popup surface position and shadow margins.
+fn popover_visible_rect(
+    popover: &gtk::PopoverMenu,
+    window: &adw::ApplicationWindow,
+) -> gtk::graphene::Rect {
+    use gdk::prelude::PopupExt;
+
+    let surface = popover.surface().expect("mapped popover surface");
+    let popup = surface.downcast::<gdk::Popup>().expect("gdk popup surface");
+    let (wx, wy) = window.surface_transform();
+    let (px, py) = popover.surface_transform();
+    let x = popup.position_x() as f32 - wx as f32 + px as f32;
+    let y = popup.position_y() as f32 - wy as f32 + py as f32;
+    gtk::graphene::Rect::new(x, y, popover.width() as f32, popover.height() as f32)
 }
 
 fn undo_editor(window: &AppWindow) {
