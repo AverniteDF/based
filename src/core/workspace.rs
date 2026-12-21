@@ -91,7 +91,6 @@ impl TabWorkspace {
 
     /// Update the canonical path recorded for `id`. If another tab already owns
     /// `new_path`, leaves the workspace unchanged and returns `Err(owner_id)`.
-    #[cfg(test)]
     pub fn set_path(&mut self, id: TabId, new_path: Option<PathBuf>) -> Result<(), TabId> {
         if let Some(ref path) = new_path
             && let Some(&owner) = self.by_path.get(path)
@@ -103,9 +102,57 @@ impl TabWorkspace {
         Ok(())
     }
 
-    /// Synchronize the canonical path recorded for `id` after an external
-    /// document replacement (open, reload, Save As, rename, or reset to untitled).
-    pub fn sync_path(&mut self, id: TabId, new_path: Option<PathBuf>) {
+    /// Atomically update the canonical paths for multiple tabs (such as when
+    /// moving or renaming a directory). If any destination path is already
+    /// owned by a tab outside this batch, or if two entries in the batch claim
+    /// the same destination path, leaves the workspace unchanged and returns
+    /// `Err(owner_id)`.
+    pub fn set_paths(&mut self, updates: &[(TabId, Option<PathBuf>)]) -> Result<(), TabId> {
+        let mut batch_ids = std::collections::BTreeSet::new();
+        for &(id, _) in updates {
+            batch_ids.insert(id);
+        }
+        let mut claimed = BTreeMap::<&Path, TabId>::new();
+        for (id, new_path) in updates {
+            let Some(path) = new_path.as_deref() else {
+                continue;
+            };
+            if let Some(&first) = claimed.get(path) {
+                return Err(first);
+            }
+            if let Some(&owner) = self.by_path.get(path)
+                && !batch_ids.contains(&owner)
+            {
+                return Err(owner);
+            }
+            claimed.insert(path, *id);
+        }
+        // Remove all old paths owned by updated tabs before inserting new ones
+        // so valid in-batch transfers (e.g. a->b and b->c) cannot collide.
+        for &(id, _) in updates {
+            let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
+                continue;
+            };
+            if let Some(old) = entry.path.take()
+                && self.by_path.get(&old) == Some(&id)
+            {
+                self.by_path.remove(&old);
+            }
+        }
+        for (id, new_path) in updates {
+            let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == *id) else {
+                continue;
+            };
+            if let Some(path) = new_path {
+                self.by_path.insert(path.clone(), *id);
+            }
+            entry.path = new_path.clone();
+        }
+        Ok(())
+    }
+
+    /// Synchronize the canonical path recorded for `id` after validation.
+    fn sync_path(&mut self, id: TabId, new_path: Option<PathBuf>) {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
             return;
         };
@@ -196,7 +243,57 @@ mod tests {
         assert_eq!(ws.tab_for_path(&c), Some(1));
 
         // Resetting to untitled clears path ownership.
-        ws.sync_path(1, None);
+        assert_eq!(ws.set_path(1, None), Ok(()));
         assert_eq!(ws.tab_for_path(&c), None);
+    }
+
+    #[test]
+    fn batch_set_paths_is_atomic_and_handles_conflicts_and_transfers() {
+        let mut ws = TabWorkspace::new();
+        let a1 = PathBuf::from("/dir_a/one.md");
+        let a2 = PathBuf::from("/dir_a/two.md");
+        let b1 = PathBuf::from("/dir_b/one.md");
+        let b2 = PathBuf::from("/dir_b/two.md");
+        let outside = PathBuf::from("/other/keep.md");
+        ws.insert(1, Some(a1.clone()));
+        ws.insert(2, Some(a2.clone()));
+        ws.insert(3, Some(outside.clone()));
+
+        // Conflict with a tab outside the batch leaves every entry untouched.
+        assert_eq!(
+            ws.set_paths(&[(1, Some(b1.clone())), (2, Some(outside.clone()))]),
+            Err(3)
+        );
+        assert_eq!(ws.tab_for_path(&a1), Some(1));
+        assert_eq!(ws.tab_for_path(&a2), Some(2));
+        assert_eq!(ws.tab_for_path(&b1), None);
+        assert_eq!(ws.tab_for_path(&outside), Some(3));
+
+        // Duplicate destination inside the batch leaves every entry untouched.
+        assert_eq!(
+            ws.set_paths(&[(1, Some(b1.clone())), (2, Some(b1.clone()))]),
+            Err(1)
+        );
+        assert_eq!(ws.tab_for_path(&a1), Some(1));
+        assert_eq!(ws.tab_for_path(&a2), Some(2));
+        assert_eq!(ws.tab_for_path(&b1), None);
+
+        // Normal multi-entry directory rename updates all tabs cleanly.
+        assert_eq!(
+            ws.set_paths(&[(1, Some(b1.clone())), (2, Some(b2.clone()))]),
+            Ok(())
+        );
+        assert_eq!(ws.tab_for_path(&a1), None);
+        assert_eq!(ws.tab_for_path(&a2), None);
+        assert_eq!(ws.tab_for_path(&b1), Some(1));
+        assert_eq!(ws.tab_for_path(&b2), Some(2));
+
+        // In-batch transfer/swap succeeds without spurious self-conflict.
+        assert_eq!(
+            ws.set_paths(&[(1, Some(b2.clone())), (2, Some(b1.clone()))]),
+            Ok(())
+        );
+        assert_eq!(ws.tab_for_path(&b1), Some(2));
+        assert_eq!(ws.tab_for_path(&b2), Some(1));
     }
 }

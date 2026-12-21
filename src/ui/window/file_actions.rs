@@ -154,9 +154,7 @@ impl AppWindow {
     fn load_document_into(&self, tab: &DocumentTab, document: Document) {
         tab.clear_process_state();
         *tab.doc.borrow_mut() = document;
-        self.workspace
-            .borrow_mut()
-            .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
+        self.sync_tab_path(tab);
         *tab.untitled_name.borrow_mut() = None;
         self.show_document_text_for(tab);
         self.set_read_only_for(tab, false);
@@ -493,9 +491,7 @@ impl AppWindow {
         match result {
             Ok(()) => {
                 drop(doc);
-                self.workspace
-                    .borrow_mut()
-                    .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
+                self.sync_tab_path(tab);
                 tab.break_editor_group();
                 if destination.is_some()
                     && let Some(saved) = tab.canonical_path()

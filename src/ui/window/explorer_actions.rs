@@ -623,7 +623,7 @@ impl AppWindow {
                 ),
             }
         }
-        for tab in tabs {
+        for tab in &tabs {
             let path = tab.canonical_path().expect("a moved tab has a path");
             let destination = if plan.kind == MoveKind::Directory {
                 plan.destination.join(
@@ -636,9 +636,9 @@ impl AppWindow {
             tab.doc
                 .borrow_mut()
                 .retarget_path(destination, outcome.copied.as_ref());
-            self.workspace
-                .borrow_mut()
-                .sync_path(tab.id, tab.doc.borrow().path().map(Path::to_path_buf));
+        }
+        self.sync_tab_paths(&tabs);
+        for tab in tabs {
             if record_recent && plan.kind == MoveKind::File {
                 self.record_recent_path(&plan.destination);
             }

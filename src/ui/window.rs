@@ -939,6 +939,32 @@ impl AppWindow {
         self.update_status_for(&tab);
     }
 
+    /// Synchronize `tab`'s canonical path in the workspace with `tab.doc`.
+    ///
+    /// Panics if another tab already owns the path, enforcing the single-tab
+    /// canonical-path invariant instead of silently replacing ownership.
+    fn sync_tab_path(&self, tab: &DocumentTab) {
+        let path = tab.doc.borrow().path().map(Path::to_path_buf);
+        if let Err(owner) = self.workspace.borrow_mut().set_path(tab.id, path.clone()) {
+            panic!(
+                "canonical path {path:?} is already owned by tab {owner} (cannot assign to tab {})",
+                tab.id
+            );
+        }
+    }
+
+    /// Atomically synchronize canonical paths for multiple tabs (such as a
+    /// directory rename) with their `Document`s.
+    fn sync_tab_paths(&self, tabs: &[Rc<DocumentTab>]) {
+        let updates: Vec<(u64, Option<PathBuf>)> = tabs
+            .iter()
+            .map(|tab| (tab.id, tab.doc.borrow().path().map(Path::to_path_buf)))
+            .collect();
+        if let Err(owner) = self.workspace.borrow_mut().set_paths(&updates) {
+            panic!("canonical path batch update conflicted with existing owner tab {owner}");
+        }
+    }
+
     fn is_sole_tab(&self) -> bool {
         self.tab_view.n_pages() == 1 && self.close_state.get().should_keep_sole_tab()
     }
@@ -975,7 +1001,7 @@ impl AppWindow {
             tab.page().set_icon(None::<&gio::Icon>);
         }
         *tab.doc.borrow_mut() = crate::core::document::Document::new();
-        self.workspace.borrow_mut().sync_path(tab.id, None);
+        self.sync_tab_path(tab);
         tab.untitled_name.borrow_mut().take();
         tab.set_editor_text("");
         tab.reset_cursor_to_top();
