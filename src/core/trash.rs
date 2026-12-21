@@ -410,6 +410,9 @@ fn copy_tree_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
                 let entry = item?;
                 copy_tree_noreplace(&entry.path(), &destination.join(entry.file_name()))?;
             }
+            // Apply source directory permissions after populating so restrictive
+            // modes do not block creating child entries.
+            fs::set_permissions(destination, meta.permissions())?;
             Ok(())
         })();
         if result.is_err() {
@@ -707,11 +710,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn restore_cross_device_copies_dirs_and_symlinks_then_removes_source() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = temp_dir("cross-dev-restore");
         let src_dir = dir.join("src_dir");
-        fs::create_dir_all(src_dir.join("sub")).unwrap();
-        fs::write(src_dir.join("sub/file.txt"), "hello").unwrap();
-        std::os::unix::fs::symlink("../outside.txt", src_dir.join("sub/link")).unwrap();
+        let sub_dir = src_dir.join("sub");
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::write(sub_dir.join("file.txt"), "hello").unwrap();
+        std::os::unix::fs::symlink("../outside.txt", sub_dir.join("link")).unwrap();
+        fs::set_permissions(&sub_dir, fs::Permissions::from_mode(0o750)).unwrap();
 
         let dst_dir = dir.join("dst_dir");
         restore_cross_device(&src_dir, &dst_dir, true).unwrap();
@@ -723,6 +730,14 @@ mod tests {
         assert_eq!(
             fs::read_link(dst_dir.join("sub/link")).unwrap(),
             PathBuf::from("../outside.txt")
+        );
+        assert_eq!(
+            fs::metadata(dst_dir.join("sub"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o750
         );
 
         let src_link = dir.join("src_link");
