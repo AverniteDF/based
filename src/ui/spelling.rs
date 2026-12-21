@@ -85,12 +85,23 @@ impl Speller {
         self.language.is_some()
     }
 
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.language.as_deref()
+    }
+
     pub(crate) fn set_language(&mut self, language: Option<String>) {
         if self.language != language {
             self.language = language;
             self.checker = None;
             self.unavailable = false;
         }
+    }
+
+    /// Clear the cached Enchant checker so the next lookup reloads the
+    /// personal dictionary from disk.
+    pub(crate) fn reload(&mut self) {
+        self.checker = None;
+        self.unavailable = false;
     }
 
     fn ensure_checker(&mut self) -> Option<&Checker> {

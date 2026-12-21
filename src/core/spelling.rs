@@ -5,6 +5,8 @@
 //! replaces only the trimmed word. Surrounding whitespace is never part of the
 //! replacement range.
 
+use std::path::{Path, PathBuf};
+
 /// Longest selected word offered to the spell checker. A selection can be
 /// arbitrarily large (up to the 16 MiB document cap), but a dictionary lookup
 /// and suggestion search only make sense for a single word.
@@ -102,6 +104,42 @@ fn byte_offset(text: &str, char_offset: usize) -> Option<usize> {
         chars += 1;
     }
     (chars == char_offset).then_some(text.len())
+}
+
+/// Return Enchant-2's personal dictionary path for `language`
+/// (`$XDG_CONFIG_HOME/enchant/<lang>.dic`, falling back to
+/// `~/.config/enchant/<lang>.dic`).
+///
+/// Returns `None` if `language` is empty, `.`, `..`, or contains path
+/// separators or NUL bytes, or if neither `XDG_CONFIG_HOME` (absolute) nor
+/// `HOME` is set.
+pub fn personal_dictionary_path(language: &str) -> Option<PathBuf> {
+    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    personal_dictionary_path_in(language, xdg_config_home.as_deref(), home.as_deref())
+}
+
+/// Resolve Enchant-2's personal dictionary path from explicit environment
+/// directory values.
+pub fn personal_dictionary_path_in(
+    language: &str,
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if language.is_empty()
+        || language.contains('/')
+        || language.contains('\\')
+        || language.contains('\0')
+        || language == "."
+        || language == ".."
+    {
+        return None;
+    }
+    let config_dir = match xdg_config_home {
+        Some(dir) if dir.is_absolute() => dir.to_path_buf(),
+        _ => home?.join(".config"),
+    };
+    Some(config_dir.join("enchant").join(format!("{language}.dic")))
 }
 
 /// Find the next or previous word in `text` for which `is_correct` returns
@@ -398,5 +436,37 @@ mod tests {
         let text = format!("{long} teh");
         let found = find_misspelled_word(&text, 0, 0, true, |_| false).unwrap();
         assert_eq!(found.word, "teh");
+    }
+
+    #[test]
+    fn personal_dictionary_path_resolves_and_validates() {
+        assert_eq!(
+            personal_dictionary_path_in(
+                "en_US",
+                Some(Path::new("/xdg/config")),
+                Some(Path::new("/home/user")),
+            ),
+            Some(PathBuf::from("/xdg/config/enchant/en_US.dic"))
+        );
+        assert_eq!(
+            personal_dictionary_path_in("en_US", None, Some(Path::new("/home/user"))),
+            Some(PathBuf::from("/home/user/.config/enchant/en_US.dic"))
+        );
+        assert_eq!(
+            personal_dictionary_path_in(
+                "en_US",
+                Some(Path::new("relative/config")),
+                Some(Path::new("/home/user")),
+            ),
+            Some(PathBuf::from("/home/user/.config/enchant/en_US.dic"))
+        );
+        assert_eq!(personal_dictionary_path_in("en_US", None, None), None);
+        for bad in ["", ".", "..", "../en_US", "a/b", "a\\b", "a\0b"] {
+            assert_eq!(
+                personal_dictionary_path_in(bad, Some(Path::new("/cfg")), None),
+                None,
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }

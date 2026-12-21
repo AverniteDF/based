@@ -522,6 +522,7 @@ pub(super) fn build(
     toasts: &adw::ToastOverlay,
     initial: Behavior,
     on_change: impl Fn(Behavior) -> std::io::Result<()> + 'static,
+    on_edit_dictionary: impl Fn(String) + 'static,
 ) -> gtk::Box {
     let mut initial = initial;
     let (root, groups, restore) = settings_page(dialog);
@@ -680,14 +681,46 @@ pub(super) fn build(
         })
     };
 
+    let personal_dictionary_row = adw::ActionRow::builder()
+        .title("Personal Dictionary")
+        .subtitle("Edit words added to the active spell-check dictionary.")
+        .focusable(false)
+        .build();
+    let edit_dictionary_button = gtk::Button::builder()
+        .label("Edit")
+        .valign(gtk::Align::Center)
+        .sensitive(current.borrow().spell_check_language.is_some())
+        .build();
+    personal_dictionary_row.add_suffix(&edit_dictionary_button);
+    personal_dictionary_row.set_activatable(false);
+
     let (spell_check_language, sync_spell_language) = {
         let change = apply.clone();
         let initial_code = current.borrow().spell_check_language.clone();
+        let edit_btn = edit_dictionary_button.downgrade();
         build_spell_language_row(&spelling_languages, initial_code.as_deref(), move |code| {
+            if let Some(btn) = edit_btn.upgrade() {
+                btn.set_sensitive(code.is_some());
+            }
             change(&|settings| settings.spell_check_language = code.clone());
         })
     };
     editing.add(&spell_check_language);
+    editing.add(&personal_dictionary_row);
+
+    {
+        let current = current.clone();
+        let dialog = dialog.downgrade();
+        edit_dictionary_button.connect_clicked(move |_| {
+            let Some(language) = current.borrow().spell_check_language.clone() else {
+                return;
+            };
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+            on_edit_dictionary(language);
+        });
+    }
 
     let change = apply.clone();
     session_state.connect_active_notify(move |row| {
@@ -740,6 +773,7 @@ pub(super) fn build(
         tab_width.set_value(f64::from(defaults.tab_width));
         tab_width.set_text(&defaults.tab_width.to_string());
         sync_spell_language(None);
+        edit_dictionary_button.set_sensitive(false);
         autosave.set_selected(
             ScratchpadAutosave::OPTIONS
                 .iter()

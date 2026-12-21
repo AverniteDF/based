@@ -420,7 +420,8 @@ notes for details and workarounds.
   place on repeated **F12** / **Shift+F12** presses without flickering (**Esc**
   closes it). Its first row shows the selected word dimmed (non-clickable and
   non-focusable) with a compact undimmed **+** button beside it to add the word
-  to your personal dictionary and advance to the next unrecognized word,
+  to your personal dictionary (showing an `Added "<word>" to dictionary` toast)
+  and advance to the next unrecognized word,
   followed by up to ten suggestions (if any). URLs,
   paths, email addresses, tokens with digits or underscores, and mixed-case
   identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
@@ -1055,6 +1056,13 @@ together. It is disabled when the settings are already at their defaults.
   language whose dictionary is no longer installed behaves as **Off** rather
   than substituting another language. **Restore Defaults** resets it to
   **Off**.
+- **Personal Dictionary** (**Edit** button, disabled when **Spell Check
+  Language** is **Off**): closes **Manage App…** and opens the active
+  language's Enchant personal dictionary file
+  (`$XDG_CONFIG_HOME/enchant/<lang>.dic`, or `~/.config/enchant/<lang>.dic`)
+  in a normal tab, creating an empty file if none exists yet. Saving the file
+  reloads the spell-check dictionary immediately so edits and removals take
+  effect without restarting Based.
 - **Scratchpad autosave**: choose **After 1 second**, **After 5 seconds**
   (default), **After 60 seconds**, or **On close or quit**. The delay runs
   after the last edit. **Ctrl+S**, closing the scratchpad, and quitting always

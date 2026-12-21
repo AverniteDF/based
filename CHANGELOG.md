@@ -28,6 +28,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   suggestions if any), and skipping URLs, paths, emails, tokens with digits or
   underscores, and mixed-case identifiers. They are no-ops when spelling is
   **Off**, in read-only tabs, Diff Mode, Markdown Preview or process output.
+  Adding a word with **+** shows a confirmation toast, and **Manage App… →
+  Behavior → Personal Dictionary** provides an **Edit** button (enabled when a
+  language is selected) that opens Enchant's `.dic` file in a tab and reloads
+  the dictionary on save.
 
 ## [1.5.0] - 2026-12-19
 

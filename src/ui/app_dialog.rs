@@ -53,6 +53,7 @@ pub fn present(
     behavior: Behavior,
     initial_page: Page,
     on_behavior_changed: impl Fn(Behavior) -> std::io::Result<()> + 'static,
+    on_edit_dictionary: impl Fn(String) + 'static,
     on_closed: impl Fn(Page) + 'static,
 ) {
     let dialog = adw::Dialog::builder()
@@ -71,7 +72,13 @@ pub fn present(
         persist_settings,
     );
     stack.add_titled(&appearance.root, Some("appearance"), "Appearance");
-    let behavior = behavior_tab::build(&dialog, &toasts, behavior, on_behavior_changed);
+    let behavior = behavior_tab::build(
+        &dialog,
+        &toasts,
+        behavior,
+        on_behavior_changed,
+        on_edit_dictionary,
+    );
     stack.add_titled(&behavior, Some("behavior"), "Behavior");
     stack.set_visible_child_name(initial_page.name());
     let baselines = Rc::new(baselines);

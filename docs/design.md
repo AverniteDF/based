@@ -250,9 +250,15 @@ commits only on completed quit.
   already visible to avoid flickering on repeated **F12** / **Shift+F12**
   presses, with a capture-phase key controller forwarding those keys). It
   shows a dimmed non-focusable current-word row with an undimmed **+** button
-  (`win.spelling-add`, calling `libspelling::Checker::add_word` and advancing
-  in the last navigation direction) beside it, followed by up to ten
-  suggestions. Navigation is a no-op when spelling is **Off**, read-only, Diff Mode,
+  (`win.spelling-add`, calling `libspelling::Checker::add_word`, showing an
+  `Added "<word>" to dictionary` success toast, and advancing in the last
+  navigation direction) beside it, followed by up to ten suggestions. Below
+  **Spell Check Language**, **Personal Dictionary** provides an **Edit** button
+  (disabled when **Off**) that closes **Manage App…** and opens Enchant's
+  `<lang>.dic` file (`core::spelling::personal_dictionary_path`) in a normal
+  tab, creating an empty file if absent; saving that path calls
+  `Speller::reload()` so removals take effect immediately. Navigation is a
+  no-op when spelling is **Off**, read-only, Diff Mode,
   Markdown Preview or process output. The right-click **Spelling** submenu
   remains suggestions only (no underlines or background checks). `core::spelling` owns selection
   trimming, word scanning and suggestion normalization; `ui::spelling` owns the

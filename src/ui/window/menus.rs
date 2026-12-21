@@ -96,6 +96,7 @@ impl AppWindow {
         add_action(window, this, "manage-app", |this| {
             let weak = Rc::downgrade(this);
             let behavior_window = weak.clone();
+            let dict_window = weak.clone();
             app_dialog::present(
                 &this.window,
                 this.store.clone(),
@@ -107,6 +108,11 @@ impl AppWindow {
                     behavior_window
                         .upgrade()
                         .map_or(Ok(()), |window| window.apply_behavior(settings))
+                },
+                move |language| {
+                    if let Some(window) = dict_window.upgrade() {
+                        window.edit_personal_dictionary(&language);
+                    }
                 },
                 move |page| {
                     if let Some(this) = weak.upgrade() {

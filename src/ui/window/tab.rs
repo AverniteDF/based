@@ -1299,21 +1299,8 @@ impl DocumentTab {
         drop(state);
         let rect = gtk::gdk::Rectangle::new((self.editor_page.width() - 8).max(0), 8, 1, 1);
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
-        let focus_first = |popover: &gtk::PopoverMenu| {
-            let items = crate::ui::enabled_popover_menu_items(popover);
-            let target = items
-                .iter()
-                .find(|item| item.css_name() == "modelbutton")
-                .or_else(|| items.first());
-            if let Some(target) = target {
-                target.grab_focus();
-                if let Some(window) = target.root().and_downcast::<gtk::Window>() {
-                    window.set_focus_visible(true);
-                }
-            }
-        };
         if self.editor_spelling_menu.is_visible() {
-            focus_first(&self.editor_spelling_menu);
+            focus_first_spelling_item(&self.editor_spelling_menu);
         } else {
             let initial_target = crate::ui::enabled_popover_menu_items(&self.editor_spelling_menu)
                 .into_iter()
@@ -1324,17 +1311,7 @@ impl DocumentTab {
                 if let Some(popover) = weak.upgrade()
                     && popover.is_visible()
                 {
-                    let items = crate::ui::enabled_popover_menu_items(&popover);
-                    let target = items
-                        .iter()
-                        .find(|item| item.css_name() == "modelbutton")
-                        .or_else(|| items.first());
-                    if let Some(target) = target {
-                        target.grab_focus();
-                        if let Some(window) = target.root().and_downcast::<gtk::Window>() {
-                            window.set_focus_visible(true);
-                        }
-                    }
+                    focus_first_spelling_item(&popover);
                 }
             });
         }
@@ -1344,6 +1321,20 @@ impl DocumentTab {
     pub(super) fn hide_spelling_menu(&self) {
         if self.editor_spelling_menu.is_visible() {
             self.editor_spelling_menu.popdown();
+        }
+    }
+}
+
+fn focus_first_spelling_item(popover: &gtk::PopoverMenu) {
+    let items = crate::ui::enabled_popover_menu_items(popover);
+    let target = items
+        .iter()
+        .find(|item| item.css_name() == "modelbutton")
+        .or_else(|| items.first());
+    if let Some(target) = target {
+        target.grab_focus();
+        if let Some(window) = target.root().and_downcast::<gtk::Window>() {
+            window.set_focus_visible(true);
         }
     }
 }

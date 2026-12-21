@@ -4141,7 +4141,15 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .unwrap()
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
-    assert_eq!(buffer.text(&start, &end, false), "recieve");
+    assert_eq!(
+        buffer.text(&start, &end, false),
+        "recieve",
+        "selection=({}, {}), popover_visible={}, target={:?}",
+        start.offset(),
+        end.offset(),
+        tab.editor_spelling_menu.is_visible(),
+        tab.spelling_target.borrow(),
+    );
     assert!(tab.editor_spelling_menu.is_visible());
     wait_for(|| {
         context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "receive").is_some()
@@ -4161,7 +4169,15 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .unwrap()
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
-    assert_eq!(buffer.text(&start, &end, false), "recieve");
+    assert_eq!(
+        buffer.text(&start, &end, false),
+        "recieve",
+        "selection=({}, {}), popover_visible={}, target={:?}",
+        start.offset(),
+        end.offset(),
+        tab.editor_spelling_menu.is_visible(),
+        tab.spelling_target.borrow(),
+    );
     tab.hide_spelling_menu();
     wait_for(|| !tab.editor_spelling_menu.is_visible());
     // Read-only tab: no-op.
@@ -6700,6 +6716,16 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     };
     assert_eq!(spell_inline_text().as_deref(), Some("Off"));
     assert!(find_spell_button("Off").is_some());
+    let personal_dict_row = rows
+        .iter()
+        .filter_map(|w| w.clone().downcast::<adw::ActionRow>().ok())
+        .find(|row| row.title() == "Personal Dictionary")
+        .expect("Personal Dictionary row");
+    let edit_dict_btn = widgets(personal_dict_row.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Button>().ok())
+        .expect("Personal Dictionary Edit button");
+    assert!(!edit_dict_btn.is_sensitive());
     let languages = crate::ui::spelling::languages();
     let english = languages
         .iter()
@@ -6713,10 +6739,13 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
         Some("en_US")
     );
     assert!(window.spelling.borrow().is_enabled());
+    assert!(edit_dict_btn.is_sensitive());
     find_spell_button("Off").unwrap().emit_clicked();
     assert_eq!(Behavior::load(&settings_path).spell_check_language, None);
     assert!(!window.spelling.borrow().is_enabled());
+    assert!(!edit_dict_btn.is_sensitive());
     find_spell_button(&english.name).unwrap().emit_clicked();
+    assert!(edit_dict_btn.is_sensitive());
     let spaces = rows
         .iter()
         .filter_map(|w| w.clone().downcast::<adw::SpinRow>().ok())

@@ -232,6 +232,10 @@ impl AppWindow {
             return;
         };
         tab.speller.borrow_mut().add_word(&target.word);
+        self.toast(
+            ToastKind::Success,
+            &format!("Added \"{}\" to dictionary", target.word),
+        );
         let forward = tab.last_spell_nav_forward.get();
         self.jump_to_misspelled_word(forward);
     }

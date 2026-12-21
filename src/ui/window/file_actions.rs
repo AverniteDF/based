@@ -200,6 +200,63 @@ impl AppWindow {
         self.open_path_in_tab_then(path, reload_if_active, |_, _| {});
     }
 
+    /// Open Enchant-2's personal dictionary for `language` in a normal tab,
+    /// creating the parent directory and an empty file if it does not exist yet.
+    pub(super) fn edit_personal_dictionary(self: &Rc<Self>, language: &str) {
+        let Some(path) = crate::core::spelling::personal_dictionary_path(language) else {
+            self.toast(
+                ToastKind::Warning,
+                "Could not locate the personal dictionary file",
+            );
+            return;
+        };
+        if !path.exists() {
+            let create_result = (|| -> std::io::Result<()> {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(_) => Ok(()),
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                    Err(err) => Err(err),
+                }
+            })();
+            if let Err(err) = create_result {
+                self.show_error(
+                    "Could not open personal dictionary",
+                    &format!("Could not create {}: {err}", path.display()),
+                );
+                return;
+            }
+        }
+        self.open_path_in_tab(&path, false);
+    }
+
+    /// Reload the shared Enchant checker when saving the active language's
+    /// personal dictionary so removals take effect without restarting Based.
+    fn maybe_reload_speller_for_path(&self, tab: &DocumentTab, saved: &Path) {
+        let matches = {
+            let speller = tab.speller.borrow();
+            speller
+                .language()
+                .and_then(crate::core::spelling::personal_dictionary_path)
+                .is_some_and(|dict_path| {
+                    dict_path == saved
+                        || dict_path
+                            .canonicalize()
+                            .ok()
+                            .is_some_and(|canonical| canonical == saved)
+                })
+        };
+        if matches {
+            tab.speller.borrow_mut().reload();
+        }
+    }
+
     /// Open `path` in a tab and invoke `on_loaded` once the buffer is ready.
     pub(super) fn open_path_in_tab_then(
         self: &Rc<Self>,
@@ -444,6 +501,9 @@ impl AppWindow {
                     && let Some(saved) = tab.canonical_path()
                 {
                     self.record_recent_path(&saved);
+                }
+                if let Some(saved) = tab.canonical_path() {
+                    self.maybe_reload_speller_for_path(tab, &saved);
                 }
                 tab.flags.dirty.set(false);
                 self.clear_edit_for(tab);
