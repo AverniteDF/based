@@ -48,7 +48,7 @@ The baseline is a save point, not a history. There is at most one per canonical 
 | Spelling suggestions | libspelling + Enchant-2 | Via the `libspelling` crate; on-demand context-menu suggestions only, with no text tags, underlines or background checking |
 | Diff engine | `similar` crate | Line diffs plus inline (word-level) refinement |
 | File I/O | `std::fs`, `libc` | Atomic temp-then-rename; baselines never use a direct-write fallback. Linux no-replace rename protects destinations for live-file moves and baseline links |
-| Persistence | Plain files only | No database; under `$XDG_DATA_HOME/based/`: `appearance` (content font family and size), `theme` (chosen theme), `behavior` (editing, spell-check language and session preferences), `recent` and `recent-folders` (recent file and folder paths), `script-state` (Run Script selection, parameter drafts and presets), `session` (open tabs, active tab and Folder Sidebar state), `scratchpads/` (private checkpoints and bounded append-only journals), and `baselines/` (private baseline store) |
+| Persistence | Plain files only | No database; under `$XDG_DATA_HOME/based/`: `appearance` (content font family and size), `theme` (chosen theme), `themes/` (user theme bundles), `styles/` (cached/sanitized GtkSourceView schemes), `behavior` (editing, spell-check language and session preferences), `file-chooser` (in-app file dialog preferences), `recent` and `recent-folders` (recent file and folder paths), `script-state` (Run Script selection, parameter drafts and presets), `session` (open tabs, active tab and Folder Sidebar state), `scratchpads/` (private checkpoints and bounded append-only journals), `baselines/` (private baseline store), and `docs/` (installed copy of `scripts.md`) |
 
 ### 3.3 Module layout
 

@@ -50,8 +50,9 @@ creates an executable copy in that folder.
 A script may include a metadata block within its first **64 KiB** (valid UTF-8)
 describing its title, defaults, and GUI input fields. Scripts without a
 metadata block are still runnable — they display their file name stem, define
-no input fields, default to `sandbox = read-only` and `output_ext = txt`, and
-receive the standard `BASED_*` context environment variables.
+no input fields, default to `sandbox = read-only` and `output = mixed` (with
+`output_ext` unset, so **Save As** defaults to `log`, or `txt` for `stdout`
+tabs), and receive the standard `BASED_*` context environment variables.
 
 ### Syntax
 

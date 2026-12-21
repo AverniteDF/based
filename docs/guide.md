@@ -97,7 +97,9 @@ runner.
   and **Text from File…**.
 - Open **Format** (`Alt+F` in the editor, or right-click → **Format**) for
   **Edit Indentation**, **Trim Whitespace** (`Alt+Del`),
-  **Change Case** (`Alt+C`), and **Wrap Lines** (`Alt+Enter`).
+  **Change Case** (`Alt+C`), **Wrap Lines** (`Alt+Enter`), and
+  **Sort** (`Alt+S`: ascending/descending case-insensitive, case-sensitive, and
+  natural sorting, reverse order, and duplicate removal).
 - Press `Alt+Backspace` in the editor to trim trailing whitespace directly from
   the selected lines or the whole document.
 
@@ -105,7 +107,9 @@ runner.
 
 - Click the line-ending field (`Unix (LF)` / `Windows (CRLF)` / `Mixed`) to
   convert line endings across the document.
-- Click the mode field (`INS` / `OVR` / `RO`) to toggle **Read Only**.
+- Click the mode field (`INS` / `OVR` / `RO`) to open the **MODE** popover,
+  where you can toggle **Read Only** (`Alt+R`) and **Markdown Preview**
+  (`Alt+P`).
 - The colored square next to the status counts flags whitespace issues (mixed
   indentation, mixed whitespace, non-empty blank lines, or trailing
   whitespace). Click it to jump to the next issue, or hold `Alt` (or
@@ -116,9 +120,9 @@ runner.
 ## Tools & Customization
 
 - **Manage App…** (`Ctrl+,`): Configure fonts, color themes (**Appearance**),
-  auto-indentation, tab width, spaces per indent, session restore and
-  recent-history remembering (**Behavior**), and saved baselines
-  (**Baselines**).
+  auto-indentation, tab width, spaces per indent, **Spell Check Language**,
+  session restore and recent-history remembering (**Behavior**), and saved
+  baselines (**Baselines**).
 - **Run Script…** (`F9`): Run local executable scripts against the current
   document or folder, with optional parameter forms, sandboxed execution modes,
   and pinned presets. See [scripts.md](scripts.md) for the script authoring
@@ -188,6 +192,7 @@ runner.
 | `Alt+Backspace` | Trim trailing whitespace (in an editable editor tab) |
 | `Alt+C` | Open the Change Case menu (in an editable editor tab) |
 | `Alt+Enter` | Open the Wrap Lines menu (in an editable editor tab) |
+| `Alt+S` | Open the Sort menu (in an editable editor tab with 2+ lines) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
 | `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
 | `Alt+Space` / `Alt+Shift+Space` | Add / Remove 1 Space, skipping truly empty lines (multi-line selection) |

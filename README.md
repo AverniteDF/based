@@ -38,11 +38,16 @@ the right, with changed lines and words highlighted.
   that persists between launches.
 - Optional tab and Folder Sidebar restoration, scratchpad autosave delay,
   and indentation and tab display settings in **Manage App… → Behavior**.
-- **On-demand spelling suggestions**: choose a dictionary language under
-  **Manage App… → Behavior → Spell Check Language** (off by default), then
-  right-click a selected word in an editable tab and choose from the
-  **Spelling** submenu. Suggestions come from installed system dictionaries;
-  there are no underlines or background checks.
+- **On-demand spelling suggestions & navigation**: choose a dictionary
+  language under **Manage App… → Behavior → Spell Check Language** (off by
+  default), then right-click a selected word in an editable tab for the
+  **Spelling** submenu, or step through unrecognized words with
+  `F12` / `Shift+F12` (`Ctrl+F12` edits the personal dictionary). Suggestions
+  come from installed system dictionaries; there are no underlines or
+  background checks.
+- **Line sorting & formatting (`Alt+F`)**: edit indentation, trim whitespace
+  (`Alt+Del` / `Alt+Backspace`), change case (`Alt+C`), wrap lines
+  (`Alt+Enter`), and sort, reverse, or deduplicate lines (`Alt+S`).
 - Full-path title tooltip and a right-click title menu for copying the file name
   or full path.
 - **Per-tab Diff Mode (`F5`)**: compare the live file against a saved baseline,
@@ -145,12 +150,14 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+N` | New tab |
-| `Ctrl+O` | Open file in a tab |
+| `Ctrl+O` / `Alt+O` | Open file in a tab / toggle Open File menu |
 | `Shift+Ctrl+O` | Open folder in Folder Sidebar |
-| `Ctrl+B` | Toggle Folder Sidebar |
+| `Ctrl+B` / `Alt+B` | Toggle Folder Sidebar / toggle Folder popover |
+| `Ctrl+Alt+B` | Open Folder dialog (path entry, Browse…, recent folders) |
 | `Ctrl+Alt+Up` | Move Folder Sidebar to parent folder (when sidebar is open) |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
 | `F2` | Rename or Move |
+| `Ctrl+R` | Reload from Disk |
 | `Ctrl+,` | Manage App… |
 | `F5` | Review Changes (Diff Mode) |
 | `F9` | Run Script… |
@@ -158,21 +165,30 @@ cargo run --release -- /path/to/folder /path/to/notes.md
 | `Ctrl+F` / `Ctrl+H` | Find / Replace |
 | `Ctrl+Shift+F` | Find in Files… |
 | `F3` / `Shift+F3` | Next / Previous match |
+| `F12` / `Shift+F12` | Next / Previous unrecognized word (when spell check is enabled) |
+| `Ctrl+F12` | Edit Personal Dictionary |
 | `Ctrl+Space` / `Ctrl+Shift+Space` | Next / Previous advertised whitespace issue (hold Alt for the secondary type) |
+| `Alt+Space` / `Alt+Shift+Space` | Add / Remove 1 Space, skipping truly empty lines (multi-line selection) |
 | `Ctrl+G` / `Ctrl+L` | Go to Line |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve indentation |
+| `Ctrl+.` / `Alt+.` | Insert Emoji / Insert Symbol… |
+| `Alt+I` / `Alt+Ins` | Open the Insert menu |
+| `Alt+F` | Open the Format menu |
+| `Alt+Del` / `Alt+Backspace` | Open Trim Whitespace menu / trim trailing whitespace directly |
+| `Alt+C` / `Alt+Enter` / `Alt+S` | Open Change Case / Wrap Lines / Sort menu |
 | `Alt+Z` / `Alt+W` | Toggle word wrap |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+R` | Toggle Read Only |
+| `F11` | Toggle Fullscreen |
 | `F1` | Open built-in User Guide |
 | `Ctrl+Tab` / `Ctrl+Page_Down` | Next tab |
 | `Ctrl+Shift+Tab` / `Ctrl+Page_Up` | Previous tab |
 | `Alt+Page_Up` / `Alt+Page_Down` | Go Back / Go Forward through visited tabs |
 | `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
 | `Ctrl+W` / `Ctrl+Q` | Close Tab / Quit |
-| `Up` / `Down` | Previous / next hunk or change |
-| `Right` / `Left` | Accept / undo the focused change |
-| `Enter` | Inspect the focused hunk, or return to the full diff |
+| `Up` / `Down` | Previous / next hunk or change (Diff Mode) |
+| `Right` / `Left` | Accept / undo the focused change (Diff Mode) |
+| `Enter` | Inspect the focused hunk, or return to the full diff (Diff Mode) |
 | `Esc` | Close Find/Replace; leave inspection; in the full diff, leave Diff Mode, confirming first when changes have been accepted |
 
 Save As and Rename or Move are disabled while the active tab is in Review
