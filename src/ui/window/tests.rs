@@ -9289,8 +9289,15 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
         gtk::gdk::ModifierType::SHIFT_MASK
     ));
     assert_eq!(editor.current_text(), " a\n\n b\n");
-    // Alt+Shift+Space overrides truly empty lines on multi-line selections.
-    let alt_shift = gtk::gdk::ModifierType::ALT_MASK | gtk::gdk::ModifierType::SHIFT_MASK;
+    // Alt+Space / Alt+Shift+Space skip truly empty lines on multi-line selections.
+    let alt = gtk::gdk::ModifierType::ALT_MASK;
+    let alt_shift = alt | gtk::gdk::ModifierType::SHIFT_MASK;
+    editor.set_editor_text("a\n\nb\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(1));
+    assert!(!press(gtk::gdk::Key::space, alt));
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(gtk::gdk::Key::space, alt));
+    assert_eq!(editor.current_text(), " a\n\n b\n");
     buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(2));
     assert!(!press(gtk::gdk::Key::space, alt_shift));
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());

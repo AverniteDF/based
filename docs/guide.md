@@ -77,8 +77,11 @@ runner.
   silently does nothing so relative indentation is never flattened.
 - When a selection spans **multiple lines**, `Space` adds 1 ASCII space to
   every touched line and `Shift+Space` removes 1 ASCII space (silently aborting
-  if any line has no leading space). Right-click a multi-line selection and
-  open **Edit Indentation** to see all six options.
+  if any line has no leading space). `Alt+Space` and `Alt+Shift+Space` do the
+  same while skipping truly empty lines (unindented non-empty lines still
+  block `Alt+Shift+Space`; note that some desktop environments capture
+  `Alt+Space` for the window menu). Right-click a multi-line selection and
+  open **Edit Indentation** to see all six menu options.
 - **Double** (`Ctrl+]`) and **Halve** (`Ctrl+[`) scale leading spaces or tabs
   across the selection (or the whole document when nothing is selected).
 - Literal tabs are always preserved and never silently converted to spaces.
@@ -183,6 +186,7 @@ runner.
 | `Alt+Enter` | Open the Wrap Lines menu (in an editable editor tab) |
 | `Tab` / `Shift+Tab` | Indent / Lossless Outdent |
 | `Space` / `Shift+Space` | Add / Remove 1 Space (multi-line selection) |
+| `Alt+Space` / `Alt+Shift+Space` | Add / Remove 1 Space, skipping truly empty lines (multi-line selection) |
 | `Ctrl+Space` / `Ctrl+Shift+Space` | Find Next / Previous Advertised Whitespace Issue (hold Alt for the secondary type) |
 | `Ctrl+]` / `Ctrl+[` | Double / Halve Indentation |
 

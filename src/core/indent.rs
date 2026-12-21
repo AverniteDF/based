@@ -47,6 +47,7 @@ impl IndentStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentOperation {
     AddSpace,
+    AddSpaceSkipEmpty,
     RemoveSpace,
     RemoveSpaceSkipEmpty,
     IncreaseIncludeEmpty,
@@ -69,7 +70,9 @@ impl IndentOperation {
     /// the line does not change.
     fn changed(self, old: usize, step: usize) -> Option<usize> {
         match self {
-            IndentOperation::AddSpace | IndentOperation::IncreaseIncludeEmpty => Some(old + step),
+            IndentOperation::AddSpace
+            | IndentOperation::AddSpaceSkipEmpty
+            | IndentOperation::IncreaseIncludeEmpty => Some(old + step),
             IndentOperation::RemoveSpace
             | IndentOperation::RemoveSpaceSkipEmpty
             | IndentOperation::DecreaseNoFlattening => old.checked_sub(step),
@@ -118,7 +121,7 @@ impl IndentError {
             }
             IndentError::TabIndent { line } => {
                 let action = match operation {
-                    IndentOperation::AddSpace => "add space",
+                    IndentOperation::AddSpace | IndentOperation::AddSpaceSkipEmpty => "add space",
                     IndentOperation::RemoveSpace | IndentOperation::RemoveSpaceSkipEmpty => {
                         "remove space"
                     }
@@ -170,7 +173,10 @@ pub fn plan(
     default: IndentStyle,
     spaces_per_indent: usize,
 ) -> Result<Vec<IndentChange>, IndentError> {
-    let skip_empty = operation == IndentOperation::RemoveSpaceSkipEmpty;
+    let skip_empty = matches!(
+        operation,
+        IndentOperation::AddSpaceSkipEmpty | IndentOperation::RemoveSpaceSkipEmpty
+    );
     let strict_decrease = matches!(
         operation,
         IndentOperation::DecreaseNoFlattening
@@ -180,6 +186,7 @@ pub fn plan(
     let space_only = matches!(
         operation,
         IndentOperation::AddSpace
+            | IndentOperation::AddSpaceSkipEmpty
             | IndentOperation::RemoveSpace
             | IndentOperation::RemoveSpaceSkipEmpty
     );
@@ -191,9 +198,9 @@ pub fn plan(
     for (line, raw) in targets {
         let content = textlines::content(raw);
         // Only the synthetic line after a final break is ignored by strict Decrease / Remove Space.
-        // RemoveSpaceSkipEmpty also skips truly empty lines.
-        if strict_decrease
-            && ((raw.is_empty() && !text.is_empty()) || (skip_empty && content.is_empty()))
+        // AddSpaceSkipEmpty and RemoveSpaceSkipEmpty also skip truly empty lines.
+        if (strict_decrease && raw.is_empty() && !text.is_empty())
+            || (skip_empty && content.is_empty())
         {
             continue;
         }
@@ -631,6 +638,10 @@ mod tests {
         use IndentOperation::*;
         for (operation, expected_msg) in [
             (AddSpace, "Cannot add space: line 2 starts with tabs"),
+            (
+                AddSpaceSkipEmpty,
+                "Cannot add space: line 2 starts with tabs",
+            ),
             (RemoveSpace, "Cannot remove space: line 2 starts with tabs"),
             (
                 RemoveSpaceSkipEmpty,
@@ -642,6 +653,54 @@ mod tests {
             assert_eq!(err, IndentError::TabIndent { line: 2 });
             assert_eq!(err.message(operation), expected_msg);
         }
+    }
+
+    #[test]
+    fn add_space_skip_empty_ignores_only_truly_empty_lines() {
+        use IndentOperation::*;
+        let added =
+            super::plan("a\n\n  b\n", AddSpaceSkipEmpty, None, IndentStyle::Tabs, 4).unwrap();
+        assert_eq!(apply("a\n\n  b\n", &added), " a\n\n   b\n");
+
+        // Whitespace-only lines with leading spaces still gain one space.
+        let ws = super::plan(
+            "a\n   \nb\n",
+            AddSpaceSkipEmpty,
+            None,
+            IndentStyle::Spaces,
+            4,
+        )
+        .unwrap();
+        assert_eq!(apply("a\n   \nb\n", &ws), " a\n    \n b\n");
+
+        // Tab-indented lines after an empty line still report the 1-based line number.
+        let err = super::plan(
+            "a\n\n\tb\n",
+            AddSpaceSkipEmpty,
+            None,
+            IndentStyle::Spaces,
+            2,
+        )
+        .unwrap_err();
+        assert_eq!(err, IndentError::TabIndent { line: 3 });
+
+        // Mixed indentation still fails.
+        let err = super::plan(
+            "a\n\n \tb\n",
+            AddSpaceSkipEmpty,
+            None,
+            IndentStyle::Spaces,
+            2,
+        )
+        .unwrap_err();
+        assert_eq!(err, IndentError::MixedIndent { line: 3 });
+
+        // Only truly empty lines is a no-op.
+        assert!(
+            super::plan("\n\n", AddSpaceSkipEmpty, None, IndentStyle::Spaces, 4)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

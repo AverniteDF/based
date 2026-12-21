@@ -565,9 +565,15 @@ impl AppWindow {
                 let alt = state.contains(gdk::ModifierType::ALT_MASK);
                 let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
                 if alt {
-                    if shift
-                        && keyval == gdk::Key::space
-                        && this.press_space_for(&tab, IndentOperation::RemoveSpaceSkipEmpty)
+                    if keyval == gdk::Key::space
+                        && this.press_space_for(
+                            &tab,
+                            if shift {
+                                IndentOperation::RemoveSpaceSkipEmpty
+                            } else {
+                                IndentOperation::AddSpaceSkipEmpty
+                            },
+                        )
                     {
                         return glib::Propagation::Stop;
                     }
