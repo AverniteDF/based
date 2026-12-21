@@ -377,6 +377,15 @@ shared helpers in `src/ui/mod.rs`):
   `GDK_CONTROL_MASK`). Handle paired `F<n>` / `Ctrl+F<n>` shortcuts in a
   capture-phase `EventControllerKey` (like `based-spelling-keys` in
   `src/ui/window/editing.rs`) instead of `install_accels`.
+- **Custom editor undo/redo actions:** On GTK 4.18, `GtkTextView` connects
+  its `text.undo` / `text.redo` action-state updates to every buffer `notify`
+  signal, not only `can-undo` / `can-redo`. With the native undo manager
+  disabled, cursor and selection notifications can therefore disable the
+  custom actions installed by `window/history.rs`. That integration re-syncs
+  its history actions from a buffer `notify` handler connected after the
+  view; keep that handler after `GtkTextView`'s connection if this code is
+  reworked. The GTK smoke test covers F12 selection, popover dismissal,
+  cursor collapse, and a first-attempt undo.
 
 ## Tests
 
