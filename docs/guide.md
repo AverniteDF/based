@@ -86,7 +86,9 @@ runner.
   across the selection (or the whole document when nothing is selected).
 - Literal tabs are always preserved and never silently converted to spaces.
 - With **Auto Indentation** enabled, pressing `Backspace` immediately after
-  `Enter` erases all of the newly inserted indentation in one undo step.
+  `Enter` erases all of the newly inserted indentation in one undo step, and
+  pressing `Enter` again leaves the blank line empty while keeping the new line
+  indented.
 
 ### Insert and Trim Whitespace
 

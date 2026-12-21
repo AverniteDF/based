@@ -705,7 +705,9 @@ notes for details and workarounds.
   enabled, **Enter** copies the preceding line's indentation, including literal
   tabs; pressing **Backspace** immediately afterward (with no other input,
   selection, or cursor move) deletes all of that auto-inserted indentation in
-  one undo step. To type tabs in a Makefile, choose **Tab** under **Manage App… →
+  one undo step, and pressing **Enter** again immediately strips the blank line's
+  auto-inserted whitespace while keeping the new line indented. To type tabs in
+  a Makefile, choose **Tab** under **Manage App… →
   Behavior → Indentation Character**.
 - **Markdown Preview** (**Alt+P**, **Ctrl+Shift+M**, or the status bar's
   **MODE** popover item, which shows the `Alt+P` shortcut) toggles any tab

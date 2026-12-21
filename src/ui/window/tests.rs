@@ -9340,6 +9340,29 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
         ));
         assert_eq!(editor.current_text(), "    foo\n");
         assert_eq!(tab.pending_auto_indent.get(), None);
+        // Pressing Enter again strips the blank line's auto-indent while keeping
+        // the new line indented, and BackSpace still erases the new line's indent.
+        assert!(!press(
+            gtk::gdk::Key::Return,
+            gtk::gdk::ModifierType::empty()
+        ));
+        let mut at = buffer.end_iter();
+        buffer.begin_user_action();
+        buffer.insert(&mut at, "\n    ");
+        buffer.end_user_action();
+        assert_eq!(tab.pending_auto_indent.get(), Some((9, 13)));
+        assert!(press(
+            gtk::gdk::Key::Return,
+            gtk::gdk::ModifierType::empty()
+        ));
+        assert_eq!(editor.current_text(), "    foo\n\n\n    ");
+        assert_eq!(tab.pending_auto_indent.get(), Some((10, 14)));
+        assert!(press(
+            gtk::gdk::Key::BackSpace,
+            gtk::gdk::ModifierType::empty()
+        ));
+        assert_eq!(editor.current_text(), "    foo\n\n\n");
+        assert_eq!(tab.pending_auto_indent.get(), None);
         // Any intervening keypress cancels pending auto-indent erasure.
         assert!(!press(
             gtk::gdk::Key::Return,
@@ -9350,7 +9373,7 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
         buffer.insert(&mut at, "\n");
         buffer.insert(&mut at, "\t\t");
         buffer.end_user_action();
-        assert_eq!(tab.pending_auto_indent.get(), Some((9, 11)));
+        assert_eq!(tab.pending_auto_indent.get(), Some((11, 13)));
         assert!(!press(gtk::gdk::Key::x, gtk::gdk::ModifierType::empty()));
         assert_eq!(tab.pending_auto_indent.get(), None);
         assert!(!press(

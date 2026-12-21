@@ -57,7 +57,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - With **Auto Indentation** enabled, pressing **Backspace** immediately after
   **Enter** (before any other input, selection, or cursor move) now erases all
-  of the auto-inserted indentation in one undo step.
+  of the auto-inserted indentation in one undo step, and pressing **Enter**
+  again immediately leaves the blank line empty while keeping the new line
+  indented.
 
 ## [1.5.0] - 2026-12-19
 

@@ -632,6 +632,9 @@ impl AppWindow {
                         gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
                     )
                 {
+                    if tab.editor_view.is_auto_indent() && advance_pending_auto_indent(&tab) {
+                        return glib::Propagation::Stop;
+                    }
                     tab.pending_auto_indent.set(None);
                     tab.awaiting_auto_indent
                         .set(tab.editor_view.is_auto_indent());
@@ -1752,6 +1755,41 @@ fn auto_indent_insert_len(text: &str) -> AutoIndentInsert {
     } else {
         AutoIndentInsert::Other
     }
+}
+
+fn advance_pending_auto_indent(tab: &DocumentTab) -> bool {
+    let Some((start, end)) = tab.pending_auto_indent.get() else {
+        return false;
+    };
+    let buffer = &tab.editor_buffer;
+    if start >= end || buffer.has_selection() || buffer.cursor_position() != end {
+        return false;
+    }
+    let mut start_iter = buffer.iter_at_offset(start);
+    let mut end_iter = buffer.iter_at_offset(end);
+    if !start_iter.starts_line() {
+        return false;
+    }
+    let indent = buffer.text(&start_iter, &end_iter, true).to_string();
+    if indent.is_empty() || !indent.bytes().all(|b| b == b' ' || b == b'\t') {
+        return false;
+    }
+    let line_break = match tab.doc.borrow().line_ending() {
+        LineEnding::CrLf => "\r\n",
+        LineEnding::Lf | LineEnding::Mixed => "\n",
+    };
+    let inserted = format!("{line_break}{indent}");
+    let new_start = start + line_break.chars().count() as i32;
+    let new_end = new_start + indent.chars().count() as i32;
+
+    tab.awaiting_auto_indent.set(false);
+    tab.begin_editor_action();
+    buffer.delete(&mut start_iter, &mut end_iter);
+    buffer.insert(&mut start_iter, &inserted);
+    buffer.end_user_action();
+    tab.pending_auto_indent.set(Some((new_start, new_end)));
+    tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
+    true
 }
 
 fn erase_pending_auto_indent(tab: &DocumentTab) -> bool {

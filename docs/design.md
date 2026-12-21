@@ -339,7 +339,8 @@ commits only on completed quit.
     uses GtkSourceView's auto-indent to copy the previous line's indentation
     verbatim; pressing **BackSpace** immediately afterward (with no intervening
     input, selection, or cursor move) deletes that exact auto-inserted range as
-    one undo step.
+    one undo step, and pressing **Enter** again immediately strips that blank
+    line's auto-inserted whitespace while moving the indent to the new line.
   - **Tab** indents every touched line of a selection, including truly empty
     lines. **Shift+Tab** removes a full indentation step from every touched
     line of a selection, or from the cursor's line with no selection, silently
