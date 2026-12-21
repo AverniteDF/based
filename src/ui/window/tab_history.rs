@@ -149,6 +149,17 @@ impl AppWindow {
             .unwrap_or(0)
     }
 
+    /// Refresh the history overlay once layout settles, such as after the
+    /// Find/Replace search bar finishes allocating its new height.
+    pub(super) fn schedule_tab_history_ui_update(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.update_tab_history_ui();
+            }
+        });
+    }
+
     fn is_tab_history_eligible(&self, tab_id: u64) -> bool {
         self.tab_by_id(tab_id).is_some_and(|tab| !tab.diff_active())
     }

@@ -4358,33 +4358,59 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     buffer.set_text("teh");
     buffer.place_cursor(&buffer.start_iter());
 
-    let assert_aligned = |search_open: bool| {
+    let open_spelling = || {
+        buffer.place_cursor(&buffer.start_iter());
+        window
+            .window
+            .lookup_action("next-misspelled-word")
+            .unwrap()
+            .activate(None);
         wait_for(|| second.editor_spelling_menu.is_visible());
         wait_for(|| second.editor_spelling_menu.width() > 0);
+    };
+    let close_spelling = || {
+        second.editor_spelling_menu.popdown();
+        wait_for(|| !second.editor_spelling_menu.is_visible());
+        window.alt_keys.set((false, false));
+        window.update_tab_history_overlay_visibility();
+    };
+    let assert_aligned = |label: &str| {
         window.alt_keys.set((true, false));
-        window.update_tab_history_ui();
+        window.update_tab_history_overlay_visibility();
         wait_for(|| window.tab_history_overlay.revealer.reveals_child());
-        let popover = popover_visible_rect(&second.editor_spelling_menu, &window.window);
-        let revealer = window
-            .tab_history_overlay
-            .revealer
-            .compute_bounds(&window.window)
-            .expect("history revealer bounds");
+        let bounds = || {
+            (
+                popover_visible_rect(&second.editor_spelling_menu, &window.window),
+                window
+                    .tab_history_overlay
+                    .revealer
+                    .compute_bounds(&window.window)
+                    .expect("history revealer bounds"),
+            )
+        };
+        wait_for(|| {
+            let (popover, revealer) = bounds();
+            let popover_right = popover.x() + popover.width();
+            let revealer_right = revealer.x() + revealer.width();
+            (popover_right - revealer_right).abs() < 0.01
+                && (popover.y() - revealer.y()).abs() < 0.01
+        });
+        let (popover, revealer) = bounds();
         let popover_right = popover.x() + popover.width();
         let revealer_right = revealer.x() + revealer.width();
         assert_eq!(
             popover_right, revealer_right,
-            "top-right horizontal alignment (search_open={search_open})"
+            "top-right horizontal alignment ({label})"
         );
         assert_eq!(
             popover.y(),
             revealer.y(),
-            "top-right vertical alignment (search_open={search_open})"
+            "top-right vertical alignment ({label})"
         );
         assert_eq!(
             second.editor_page.width() as f32 - revealer_right,
             super::tab::EDITOR_TOP_RIGHT_INSET as f32,
-            "shared right inset (search_open={search_open})"
+            "shared right inset ({label})"
         );
         let page_top = second
             .editor_page
@@ -4394,55 +4420,47 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
         let expected_top = page_top
             + super::tab::editor_top_offset(&second.search_bar) as f32
             + super::tab::EDITOR_TOP_RIGHT_INSET as f32;
-        assert_eq!(
-            revealer.y(),
-            expected_top,
-            "shared top inset (search_open={search_open})"
-        );
+        assert_eq!(revealer.y(), expected_top, "shared top inset ({label})");
         assert!(
             revealer.y()
                 >= page_top
                     + second.search_bar.height() as f32
                     + super::tab::EDITOR_TOP_RIGHT_INSET as f32,
-            "controls clear the search bar (search_open={search_open})"
+            "controls clear the search bar ({label})"
         );
     };
 
-    // Without the search bar both top-right corners share the 8 px inset.
-    window
-        .window
-        .lookup_action("next-misspelled-word")
-        .unwrap()
-        .activate(None);
-    assert_aligned(false);
-    window.alt_keys.set((false, false));
-    window.update_tab_history_ui();
-    second.editor_spelling_menu.popdown();
-    wait_for(|| !second.editor_spelling_menu.is_visible());
+    // Without the search bar both top-right corners share the inset.
+    open_spelling();
+    assert_aligned("no search");
+    close_spelling();
 
     // Opening the search bar moves both below it and keeps them aligned.
     second.search_bar.set_search_mode(true);
+    wait_for(|| search_bar_settled(&second.search_bar));
     wait_for(|| second.search_bar.height() > 0);
-    buffer.place_cursor(&buffer.start_iter());
-    window
-        .window
-        .lookup_action("next-misspelled-word")
-        .unwrap()
-        .activate(None);
-    assert_aligned(true);
-    let revealer = window
-        .tab_history_overlay
-        .revealer
-        .compute_bounds(&window.window)
-        .expect("history revealer bounds");
-    assert!(
-        revealer.y() > super::tab::EDITOR_TOP_RIGHT_INSET as f32,
-        "overlay clears the search bar"
-    );
+    open_spelling();
+    assert_aligned("search open");
+    close_spelling();
 
-    window.alt_keys.set((false, false));
-    window.update_tab_history_ui();
+    // Expanding the Replace row updates the shared offset after allocation.
+    let search_height = second.search_bar.height();
+    second.search_controls.replace_toggle.set_active(true);
+    wait_for(|| second.search_bar.height() > search_height);
+    open_spelling();
+    assert_aligned("replace open");
+    close_spelling();
+
     window.window.destroy();
+}
+
+/// Whether `search_bar`'s internal revealer has finished matching its target
+/// open/closed state.
+fn search_bar_settled(search_bar: &gtk::SearchBar) -> bool {
+    search_bar
+        .first_child()
+        .and_then(|child| child.downcast::<gtk::Revealer>().ok())
+        .is_none_or(|revealer| revealer.is_child_revealed() == search_bar.is_search_mode())
 }
 
 /// Visible bounds of a mapped `GtkPopover` in `window` content coordinates,

@@ -288,8 +288,32 @@ impl AppWindow {
                     }
                     if let Some(this) = weak.upgrade() {
                         this.update_tab_history_ui();
+                        this.schedule_tab_history_ui_update();
                     }
                 });
+        }
+        {
+            // `GtkSearchBar` animates its internal revealer; refresh once the
+            // reveal finishes so the overlay and visible Spelling popover use
+            // the final height rather than an intermediate allocation.
+            let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
+            if let Some(revealer) = tab
+                .search_bar
+                .first_child()
+                .and_then(|child| child.downcast::<gtk::Revealer>().ok())
+            {
+                revealer.connect_child_revealed_notify(move |_| {
+                    if let Some(tab) = weak_tab.upgrade()
+                        && tab.editor_spelling_menu.is_visible()
+                    {
+                        tab.sync_spelling_menu_anchor();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.update_tab_history_ui();
+                    }
+                });
+            }
         }
         {
             let weak = Rc::downgrade(this);
@@ -317,6 +341,7 @@ impl AppWindow {
             });
         }
         {
+            let weak = Rc::downgrade(this);
             let weak_tab = Rc::downgrade(tab);
             tab.search_controls
                 .replace_toggle
@@ -333,6 +358,9 @@ impl AppWindow {
                     });
                     if !show && tab.search_bar.is_search_mode() {
                         tab.search_entry.grab_focus();
+                    }
+                    if let Some(this) = weak.upgrade() {
+                        this.schedule_tab_history_ui_update();
                     }
                 });
         }

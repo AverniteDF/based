@@ -48,8 +48,9 @@ fn next_tab_id() -> u64 {
 pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 
 /// Top-right inset shared by the F12 **Spelling** popover and the Alt-revealed
-/// Back/Forward overlay so their top-right corners line up.
-pub(super) const EDITOR_TOP_RIGHT_INSET: i32 = 8;
+/// Back/Forward overlay so their top-right corners line up, clear of the
+/// editor's vertical scrollbar.
+pub(super) const EDITOR_TOP_RIGHT_INSET: i32 = 16;
 const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
 
 /// Vertical offset from the top of a tab's editing area for transient
@@ -57,10 +58,14 @@ const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
 /// Back/Forward overlay), clearing the Find/Replace search bar while it is
 /// open.
 pub(super) fn editor_top_offset(search_bar: &gtk::SearchBar) -> i32 {
-    if search_bar.is_search_mode() {
-        search_bar.height().max(SEARCH_BAR_FALLBACK_HEIGHT)
+    if !search_bar.is_search_mode() {
+        return 0;
+    }
+    let height = search_bar.height();
+    if height > 0 {
+        height
     } else {
-        0
+        SEARCH_BAR_FALLBACK_HEIGHT
     }
 }
 
@@ -1349,19 +1354,7 @@ impl DocumentTab {
             state.1 = suggestions.to_vec();
         }
         drop(state);
-        // With `halign = End` and the default `Bottom` position, GTK aligns
-        // the popover surface's top-right (including its 1 px shadow margin)
-        // to the bottom-right of this 1x1 rect, so the visible top-right lands
-        // at `(rect.x, rect.y + 2)`. Offset y by two to match the shared
-        // top-right inset used by the Back/Forward overlay.
-        let top = editor_top_offset(&self.search_bar);
-        let rect = gtk::gdk::Rectangle::new(
-            (self.editor_page.width() - EDITOR_TOP_RIGHT_INSET).max(0),
-            (top + EDITOR_TOP_RIGHT_INSET - 2).max(0),
-            1,
-            1,
-        );
-        self.editor_spelling_menu.set_pointing_to(Some(&rect));
+        self.sync_spelling_menu_anchor();
         if self.editor_spelling_menu.is_visible() {
             focus_first_spelling_item(&self.editor_spelling_menu);
         } else {
@@ -1378,6 +1371,25 @@ impl DocumentTab {
                 }
             });
         }
+    }
+
+    /// Re-apply the top-right anchor rect for the F12 **Spelling** popover,
+    /// keeping it aligned with the Alt-revealed Back/Forward overlay as the
+    /// search bar height changes.
+    pub(super) fn sync_spelling_menu_anchor(&self) {
+        // With `halign = End` and the default `Bottom` position, GTK aligns
+        // the popover surface's top-right (including its 1 px shadow margin)
+        // to the bottom-right of this 1x1 rect, so the visible top-right lands
+        // at `(rect.x, rect.y + 2)`. Offset y by two to match the shared
+        // top-right inset used by the Back/Forward overlay.
+        let top = editor_top_offset(&self.search_bar);
+        let rect = gtk::gdk::Rectangle::new(
+            (self.editor_page.width() - EDITOR_TOP_RIGHT_INSET).max(0),
+            (top + EDITOR_TOP_RIGHT_INSET - 2).max(0),
+            1,
+            1,
+        );
+        self.editor_spelling_menu.set_pointing_to(Some(&rect));
     }
 
     /// Close the standalone **Spelling** popover if it is currently visible.
