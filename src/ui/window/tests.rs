@@ -4149,6 +4149,10 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         before_visible,
         "Spelling popover closed before advancing from teh"
     );
+    // Focus moving into the popover can drop the editor selection (seen on
+    // headless X11 without an accessibility bus); advancing must still start
+    // after the word the popover is showing instead of re-finding it.
+    buffer.place_cursor(&buffer.iter_at_offset(5));
     window
         .window
         .lookup_action("next-misspelled-word")

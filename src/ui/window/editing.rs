@@ -326,19 +326,36 @@ impl AppWindow {
         }
         tab.last_spell_nav_forward.set(forward);
         let buffer = &tab.editor_buffer;
-        let (sel_start, sel_end) = match buffer.selection_bounds() {
-            Some((start, end)) => (start.offset() as usize, end.offset() as usize),
+        let menu_visible = tab.editor_spelling_menu.is_visible();
+        // While the Spelling popover owns focus, the editor selection can be
+        // dropped; step from the word the popover is showing rather than from
+        // a cursor left at that word's start.
+        let target_bounds = if menu_visible {
+            tab.spelling_target
+                .borrow()
+                .as_ref()
+                .map(|target| (target.start, target.end))
+        } else {
+            None
+        };
+        let (sel_start, sel_end) = match target_bounds {
+            Some(bounds) => bounds,
             None => {
-                let cursor = buffer.iter_at_mark(&buffer.get_insert()).offset() as usize;
-                (cursor, cursor)
+                let (sel_start, sel_end) = match buffer.selection_bounds() {
+                    Some((start, end)) => (start.offset() as usize, end.offset() as usize),
+                    None => {
+                        let cursor = buffer.iter_at_mark(&buffer.get_insert()).offset() as usize;
+                        (cursor, cursor)
+                    }
+                };
+                if sel_start <= sel_end {
+                    (sel_start, sel_end)
+                } else {
+                    (sel_end, sel_start)
+                }
             }
         };
-        let (sel_start, sel_end) = if sel_start <= sel_end {
-            (sel_start, sel_end)
-        } else {
-            (sel_end, sel_start)
-        };
-        if !tab.editor_spelling_menu.is_visible() && sel_start < sel_end {
+        if !menu_visible && sel_start < sel_end {
             let start_iter = buffer.iter_at_offset(sel_start as i32);
             let end_iter = buffer.iter_at_offset(sel_end as i32);
             let slice = buffer.slice(&start_iter, &end_iter, true);

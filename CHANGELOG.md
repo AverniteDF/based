@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **F12** / **Shift+F12** spelling navigation now advances from the word shown
+  in the open **Spelling** popover even if the editor selection is lost while
+  the popover has focus.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

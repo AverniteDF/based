@@ -250,7 +250,9 @@ commits only on completed quit.
   identifiers; a standalone top-right `editor_spelling_menu` popover opens
   even when there are no suggestions (and updates its model in place while
   already visible to avoid flickering on repeated **F12** / **Shift+F12**
-  presses, with a capture-phase key controller forwarding those keys). It
+  presses, with a capture-phase key controller forwarding those keys; while the
+  popover is open, navigation is anchored to the word target it shows so losing
+  the editor selection to popover focus cannot re-find the same word). It
   shows a dimmed non-focusable current-word row with an undimmed **+** button
   (`win.spelling-add`, calling `libspelling::Checker::add_word`, showing an
   `Added "<word>" to dictionary` success toast, and advancing in the last
