@@ -695,7 +695,11 @@ notes for details and workarounds.
   touched line (including truly empty ones) and **Shift+Space** removes one
   ASCII space only if every participating line starts with at least one space;
   otherwise it silently does nothing. Like **Add Space** and **Remove Space**,
-  multi-line **Space** and **Shift+Space** refuse tab-indented lines. These
+  multi-line **Space** and **Shift+Space** refuse tab-indented lines.
+  **Alt+Space** and **Alt+Shift+Space** perform the same one-space add and
+  remove operations on a multi-line selection while skipping truly empty lines
+  (unindented non-empty lines still block **Alt+Shift+Space**; some desktop
+  environments capture **Alt+Space** for the window menu). These
   operations keep each line's indentation style and refuse a prefix that mixes
   spaces and tabs, just like **Edit Indentation**. With **Auto Indentation**
   enabled, **Enter** copies the preceding line's indentation, including literal

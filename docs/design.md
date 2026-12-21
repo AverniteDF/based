@@ -220,7 +220,9 @@ commits only on completed quit.
   increase or decrease step is **Spaces per Indent** spaces or one tab. Increase
   and Add Space also target empty lines. Decrease and Remove Space ignore the
   empty line after a final break; any participating target that cannot lose a
-  full step causes a silent no-op.
+  full step causes a silent no-op. `Alt+Space` and `Alt+Shift+Space` run the
+  same one-space add/remove operations while skipping truly empty lines
+  (unindented non-empty lines still block `Alt+Shift+Space`).
   A mixed prefix or odd count for Halve reports the offending line and applies
   nothing. Doubling or halving zero indentation also reports a warning.
   `window/editing.rs` applies only the changed prefixes, as one undo step,
@@ -335,14 +337,18 @@ commits only on completed quit.
     literal tab according to **Indentation Character**. In overwrite mode it replaces the next character
     on the line. When **Auto Indentation** is enabled (the default), **Enter**
     uses GtkSourceView's auto-indent to copy the previous line's indentation
-    verbatim.
+    verbatim; pressing **BackSpace** immediately afterward (with no intervening
+    input, selection, or cursor move) deletes that exact auto-inserted range as
+    one undo step.
   - **Tab** indents every touched line of a selection, including truly empty
     lines. **Shift+Tab** removes a full indentation step from every touched
     line of a selection, or from the cursor's line with no selection, silently
     aborting if any participating line lacks a full step. When a selection
     spans multiple lines, **Space** and **Shift+Space** run **Add Space** and
-    **Remove Space** on the touched lines instead of replacing the selection.
-    All four use the same prefix rules as the menu commands, and each is one
+    **Remove Space** on the touched lines instead of replacing the selection;
+    **Alt+Space** and **Alt+Shift+Space** do the same while skipping truly empty
+    lines.
+    All use the same prefix rules as the menu commands, and each is one
     undo step.
 - **User Guide** (`win.user-guide`, **F1**, and a main-menu item above **About Based**) opens the compile-time-embedded `docs/guide.md` in a clean, strictly read-only `User Guide.md` tab via `open_reference_tab` (`locked_read_only`, like process-output tabs, so `Alt+R` is disabled and the headed MODE popover omits the inert, hint-less **Read Only** row whenever **Markdown Preview** is shown instead — the blocked-edit warning still shows it; the MODE field itself stays sensitive so the popover subtree is not dimmed), reusing and focusing the existing tab if it is already open. The script authoring guide opened from the Run dialog's document icon uses the same path for `docs/scripts.md`; a file-backed `scripts.md` opened from disk is ordinary. **Save As** from a reference tab binds it to the chosen file and clears the lock.
 - **About Based** (menu) opens a dialog that shows everything at once, with no tabs or extra pages: the app name, the version (a blue button that copies it to the clipboard when clicked), a short description, the release date, a copyright line (`© 2026 Robert Hewitt (avernite)`), and the no-warranty notice linking to the MIT License. Name, version, author and description are read from `Cargo.toml` at compile time. The release date is the compiled-in `RELEASE_DATE` constant in `ui::about_dialog`, rendered as `Released {RELEASE_DATE}.`

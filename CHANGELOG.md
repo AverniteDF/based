@@ -47,6 +47,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the dictionary on save, and **Ctrl+F12** opens the personal dictionary
   directly (showing a **Spell Check Language is Off** warning toast when
   spelling is **Off**).
+- **Alt+Space** and **Alt+Shift+Space** add or remove one leading ASCII space
+  on a multi-line selection while skipping truly empty lines (unindented
+  non-empty lines still block **Alt+Shift+Space**, and tab/mixed-indent rules
+  still apply; some desktop environments capture **Alt+Space** for the window
+  menu).
 
 ### Changed
 
