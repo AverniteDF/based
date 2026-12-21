@@ -94,7 +94,7 @@ impl AppWindow {
         Self::connect_markdown_copy_signals(self, tab, &page);
         tab.stack.add_named(&page.root, Some("markdown"));
         *tab.markdown.borrow_mut() = Some(page.clone());
-        tab.apply_editor_scrollbar_hidden();
+        tab.apply_editor_scrollbar_thin();
         page
     }
 

@@ -4358,14 +4358,14 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     buffer.set_text("teh");
     buffer.place_cursor(&buffer.start_iter());
 
-    let scrollbar_hidden = || {
-        let scrollbar = second.editor_scroller.vscrollbar();
-        scrollbar.has_css_class("based-hidden-scrollbar") && !scrollbar.can_target()
+    let scrollbar_thin = || {
+        second
+            .editor_scroller
+            .vscrollbar()
+            .has_css_class("based-thin-scrollbar")
     };
-    let scrollbar_restored = || {
-        let scrollbar = second.editor_scroller.vscrollbar();
-        !scrollbar.has_css_class("based-hidden-scrollbar") && scrollbar.can_target()
-    };
+    let scrollbar_restored =
+        || !scrollbar_thin() && second.editor_scroller.vscrollbar().can_target();
     assert!(scrollbar_restored());
     let open_spelling = || {
         buffer.place_cursor(&buffer.start_iter());
@@ -4376,7 +4376,7 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
             .activate(None);
         wait_for(|| second.editor_spelling_menu.is_visible());
         wait_for(|| second.editor_spelling_menu.width() > 0);
-        wait_for(scrollbar_hidden);
+        wait_for(scrollbar_thin);
     };
     let close_spelling = || {
         second.editor_spelling_menu.popdown();
@@ -4439,7 +4439,7 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
                     + super::tab::EDITOR_TOP_INSET as f32,
             "controls clear the search bar ({label})"
         );
-        assert!(scrollbar_hidden(), "scrollbar hidden ({label})");
+        assert!(scrollbar_thin(), "scrollbar thin ({label})");
     };
 
     // Without the search bar both top-right corners share the inset.
@@ -4455,12 +4455,12 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     assert_aligned("search open");
     close_spelling();
 
-    // The Alt overlay alone also hides the scrollbar and restores it.
+    // The Alt overlay alone also thins the scrollbar and restores it.
     window.alt_keys.set((true, false));
     window.update_tab_history_overlay_visibility();
     wait_for(|| window.tab_history_overlay.revealer.reveals_child());
-    wait_for(scrollbar_hidden);
-    assert!(scrollbar_hidden());
+    wait_for(scrollbar_thin);
+    assert!(scrollbar_thin());
     window.alt_keys.set((false, false));
     window.update_tab_history_overlay_visibility();
     wait_for(scrollbar_restored);
@@ -4478,15 +4478,15 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     window.enter_markdown_preview_for(&second);
     assert!(second.markdown_active());
     let markdown_scrollbar = second.markdown_page().unwrap().scroller().vscrollbar();
-    assert!(!markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(!markdown_scrollbar.has_css_class("based-thin-scrollbar"));
     window.alt_keys.set((true, false));
     window.update_tab_history_overlay_visibility();
     wait_for(|| window.tab_history_overlay.revealer.reveals_child());
-    wait_for(|| markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
-    assert!(!markdown_scrollbar.can_target());
+    wait_for(|| markdown_scrollbar.has_css_class("based-thin-scrollbar"));
+    assert!(markdown_scrollbar.can_target());
     window.alt_keys.set((false, false));
     window.update_tab_history_overlay_visibility();
-    wait_for(|| !markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
+    wait_for(|| !markdown_scrollbar.has_css_class("based-thin-scrollbar"));
     assert!(markdown_scrollbar.can_target());
     window.leave_markdown_preview_for(&second);
     wait_for(|| !second.markdown_active());
@@ -4494,15 +4494,15 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     second.set_process_log_active(true);
     assert!(second.process_log_active());
     let log_scrollbar = second.process_log_view().unwrap().scroller.vscrollbar();
-    assert!(!log_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(!log_scrollbar.has_css_class("based-thin-scrollbar"));
     window.alt_keys.set((true, false));
     window.update_tab_history_overlay_visibility();
     wait_for(|| window.tab_history_overlay.revealer.reveals_child());
-    wait_for(|| log_scrollbar.has_css_class("based-hidden-scrollbar"));
-    assert!(!log_scrollbar.can_target());
+    wait_for(|| log_scrollbar.has_css_class("based-thin-scrollbar"));
+    assert!(log_scrollbar.can_target());
     window.alt_keys.set((false, false));
     window.update_tab_history_overlay_visibility();
-    wait_for(|| !log_scrollbar.has_css_class("based-hidden-scrollbar"));
+    wait_for(|| !log_scrollbar.has_css_class("based-thin-scrollbar"));
     assert!(log_scrollbar.can_target());
     second.set_process_log_active(false);
 

@@ -908,18 +908,18 @@ impl AppWindow {
         self.restore_content_focus();
     }
 
-    /// Hide the active tab's vertical scrollbar while the F12 Spelling popover
-    /// or the Alt-revealed Back/Forward overlay occupies the top-right corner,
-    /// and restore every other tab's scrollbar.
+    /// Keep the active tab's vertical scrollbar thin while the F12 Spelling
+    /// popover or the Alt-revealed Back/Forward overlay occupies the top-right
+    /// corner, and restore every other tab's scrollbar.
     fn sync_editor_scrollbar(&self) {
         let active = self.try_active_tab();
-        let hide = self.tab_history_overlay.revealer.reveals_child()
+        let thin = self.tab_history_overlay.revealer.reveals_child()
             || active
                 .as_ref()
                 .is_some_and(|tab| tab.editor_spelling_menu.is_visible());
         for tab in self.tabs.borrow().iter() {
-            let hidden = hide && active.as_ref().is_some_and(|active| active.id == tab.id);
-            tab.set_editor_scrollbar_hidden(hidden);
+            let thin = thin && active.as_ref().is_some_and(|active| active.id == tab.id);
+            tab.set_editor_scrollbar_thin(thin);
         }
     }
 

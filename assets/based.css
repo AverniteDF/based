@@ -587,9 +587,35 @@ button.based-card-path-button:active {
     font-weight: 800;
 }
 
-/* Hide the editor's vertical scrollbar while the top-right Spelling popover or
-   Alt-revealed Back/Forward overlay occupies its corner. */
-.based-hidden-scrollbar {
+/* Keep the active view's scrollbar in its thin overlay-indicator form while
+   the top-right Spelling popover or Alt-revealed Back/Forward overlay occupies
+   its corner, suppressing the hover growth that would overlap the 8 px inset. */
+scrollbar.overlay-indicator.vertical.based-thin-scrollbar > range > trough {
+    margin-left: 4px;
+    margin-right: 4px;
+}
+
+scrollbar.overlay-indicator.horizontal.based-thin-scrollbar > range > trough {
+    margin-top: 4px;
+    margin-bottom: 4px;
+}
+
+scrollbar.overlay-indicator.hovering.based-thin-scrollbar > range > trough {
+    background-color: transparent;
+}
+
+scrollbar.overlay-indicator.vertical.hovering.based-thin-scrollbar > range > trough > slider {
+    min-width: 3px;
+    outline-color: color-mix(in srgb, var(--scrollbar-outline-color) 35%, transparent);
+}
+
+scrollbar.overlay-indicator.horizontal.hovering.based-thin-scrollbar > range > trough > slider {
+    min-height: 3px;
+    outline-color: color-mix(in srgb, var(--scrollbar-outline-color) 35%, transparent);
+}
+
+/* Classic non-overlay scrollbars cannot be thinned; hide them instead. */
+scrollbar.based-thin-scrollbar:not(.overlay-indicator) {
     opacity: 0;
 }
 

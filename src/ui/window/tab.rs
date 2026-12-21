@@ -49,7 +49,7 @@ pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 
 /// Top and end insets shared by the F12 **Spelling** popover and the
 /// Alt-revealed Back/Forward overlay so their top-right corners line up; the
-/// active tab's vertical scrollbar is hidden while either is showing.
+/// active tab's vertical scrollbar is kept thin while either is showing.
 pub(super) const EDITOR_TOP_INSET: i32 = 8;
 pub(super) const EDITOR_END_INSET: i32 = 8;
 const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
@@ -307,7 +307,7 @@ pub(super) struct DocumentTab {
     pub(super) search_bar: gtk::SearchBar,
     pub(super) search_entry: gtk::SearchEntry,
     pub(super) search_controls: search::SearchControls,
-    editor_scrollbar_hidden: Cell<bool>,
+    editor_scrollbar_thin: Cell<bool>,
     pub(super) word_wrap: Cell<bool>,
     pub(super) doc: RefCell<Document>,
     pub(super) scratchpad: Cell<Option<Scratchpad>>,
@@ -601,7 +601,7 @@ impl DocumentTab {
             search_bar,
             search_entry,
             search_controls,
-            editor_scrollbar_hidden: Cell::new(false),
+            editor_scrollbar_thin: Cell::new(false),
             word_wrap: Cell::new(true),
             doc: RefCell::new(Document::new()),
             untitled_name: RefCell::new(None),
@@ -676,7 +676,7 @@ impl DocumentTab {
         self.editor_content_stack
             .add_named(&log_view.root, Some("log"));
         *self.process_log.borrow_mut() = Some(Rc::clone(&log_view));
-        self.apply_editor_scrollbar_hidden();
+        self.apply_editor_scrollbar_thin();
         log_view
     }
 
@@ -1396,20 +1396,20 @@ impl DocumentTab {
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
     }
 
-    /// Hide or restore the vertical scrollbars of this tab's editor, process
-    /// log, and Markdown Preview while a top-right overlay or popover occupies
-    /// the corner.
-    pub(super) fn set_editor_scrollbar_hidden(&self, hidden: bool) {
-        if self.editor_scrollbar_hidden.replace(hidden) == hidden {
+    /// Keep the vertical scrollbars of this tab's editor, process log, and
+    /// Markdown Preview in their thin overlay-indicator form while a top-right
+    /// overlay or popover occupies the corner.
+    pub(super) fn set_editor_scrollbar_thin(&self, thin: bool) {
+        if self.editor_scrollbar_thin.replace(thin) == thin {
             return;
         }
-        self.apply_editor_scrollbar_hidden();
+        self.apply_editor_scrollbar_thin();
     }
 
-    /// Apply the current hidden state to every scrollbar this tab has created,
+    /// Apply the current thin state to every scrollbar this tab has created,
     /// including lazily instantiated process-log and Markdown Preview views.
-    pub(super) fn apply_editor_scrollbar_hidden(&self) {
-        let hidden = self.editor_scrollbar_hidden.get();
+    pub(super) fn apply_editor_scrollbar_thin(&self) {
+        let thin = self.editor_scrollbar_thin.get();
         let mut scrollbars = vec![self.editor_scroller.vscrollbar()];
         if let Some(log) = self.process_log.borrow().as_ref() {
             scrollbars.push(log.scroller.vscrollbar());
@@ -1418,12 +1418,10 @@ impl DocumentTab {
             scrollbars.push(page.scroller().vscrollbar());
         }
         for scrollbar in scrollbars {
-            if hidden {
-                scrollbar.add_css_class("based-hidden-scrollbar");
-                scrollbar.set_can_target(false);
+            if thin {
+                scrollbar.add_css_class("based-thin-scrollbar");
             } else {
-                scrollbar.remove_css_class("based-hidden-scrollbar");
-                scrollbar.set_can_target(true);
+                scrollbar.remove_css_class("based-thin-scrollbar");
             }
         }
     }
