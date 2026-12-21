@@ -5,7 +5,7 @@
 //! close confirmation.
 
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -497,18 +497,25 @@ impl AppWindow {
         }
     }
 
+    /// RAII guard for an optional [`PendingAction`] threaded across save and
+    /// Save As callbacks. Dropping it unconsumed automatically cancels any
+    /// pending close transaction.
     pub(super) fn save_then_for(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         then: Option<PendingAction>,
     ) {
+        self.save_flow_for(tab, PendingFlow::new(self, then));
+    }
+
+    fn save_flow_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, mut flow: PendingFlow) {
         let route = save_route(
             tab.scratchpad.get().is_some(),
             tab.doc.borrow().path().is_some(),
         );
         match route {
             SaveRoute::Scratchpad => {
-                match (self.save_scratchpad(tab), then) {
+                match (self.save_scratchpad(tab), flow.take()) {
                     (Ok(()), Some(action)) => self.run_pending_for(tab, action),
                     (Ok(()), None) => {}
                     (Err(err), Some(PendingAction::Close(target))) => {
@@ -519,7 +526,7 @@ impl AppWindow {
                 return;
             }
             SaveRoute::SaveAs => {
-                self.save_as_then_for(tab, then);
+                self.save_as_flow_for(tab, flow);
                 return;
             }
             SaveRoute::WriteCurrent => {}
@@ -527,10 +534,9 @@ impl AppWindow {
 
         let change = tab.doc.borrow_mut().disk_change();
         match change {
-            DiskChange::Unchanged => self.save_now_for(tab, None, then),
-            DiskChange::Modified(version) => self.confirm_overwrite_save_for(tab, version, then),
+            DiskChange::Unchanged => self.save_now_for(tab, None, flow),
+            DiskChange::Modified(version) => self.confirm_overwrite_save_for(tab, version, flow),
             DiskChange::Unavailable(err) => {
-                self.cancel_pending_close(then.as_ref());
                 self.show_error(
                     "Could not save",
                     &format!("The current file is unavailable: {err}\n\nUse Save As to save to a different path."),
@@ -543,19 +549,16 @@ impl AppWindow {
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         expected_override: Option<fsutil::FileVersion>,
-        then: Option<PendingAction>,
+        flow: PendingFlow,
     ) {
         match self.persist_with_expected_for(tab, None, expected_override) {
             Ok(()) => {
                 if tab.diff_active() {
                     self.update_diff_timestamps_for(tab);
                 }
-                if let Some(action) = then {
-                    self.run_pending_for(tab, action);
-                }
+                flow.complete(self, tab);
             }
             Err(err) => {
-                self.cancel_pending_close(then.as_ref());
                 self.show_error("Could not save", &err);
             }
         }
@@ -565,10 +568,9 @@ impl AppWindow {
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         observed: fsutil::FileVersion,
-        then: Option<PendingAction>,
+        flow: PendingFlow,
     ) {
         if tab.flags.external_dialog_open.replace(true) {
-            self.cancel_pending_close(then.as_ref());
             return;
         }
         let dialog = dialogs::build(
@@ -590,17 +592,15 @@ impl AppWindow {
                 let current = tab.doc.borrow_mut().disk_change();
                 match current {
                     DiskChange::Modified(version) if version == observed => {
-                        this.save_now_for(&tab, Some(version), then);
+                        this.save_now_for(&tab, Some(version), flow);
                     }
                     DiskChange::Unchanged => {
-                        this.save_now_for(&tab, None, then);
+                        this.save_now_for(&tab, None, flow);
                     }
                     _ => {
-                        glib::idle_add_local_once(move || this.save_then_for(&tab, then));
+                        glib::idle_add_local_once(move || this.save_flow_for(&tab, flow));
                     }
                 }
-            } else {
-                this.cancel_pending_close(then.as_ref());
             }
         });
     }
@@ -610,6 +610,10 @@ impl AppWindow {
         tab: &Rc<DocumentTab>,
         then: Option<PendingAction>,
     ) {
+        self.save_as_flow_for(tab, PendingFlow::new(self, then));
+    }
+
+    fn save_as_flow_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, flow: PendingFlow) {
         if tab.diff_active() || tab.is_process_running() {
             return;
         }
@@ -648,11 +652,10 @@ impl AppWindow {
         let tab = tab.clone();
         crate::ui::file_chooser_dialog::choose_save(&self.window, request, move |result| {
             let Some(destination) = result else {
-                this.cancel_pending_close(then.as_ref());
                 tab.editor_view.grab_focus();
                 return;
             };
-            this.save_as_destination_for(&tab, &destination, then);
+            this.save_as_destination_for(&tab, &destination, flow);
         });
     }
 
@@ -664,27 +667,25 @@ impl AppWindow {
         then: Option<PendingAction>,
     ) {
         let destination = fsutil::SaveTarget::observe(path).unwrap();
-        self.save_as_destination_for(tab, &destination, then);
+        self.save_as_destination_for(tab, &destination, PendingFlow::new(self, then));
     }
 
     fn save_as_destination_for(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         destination: &fsutil::SaveTarget,
-        then: Option<PendingAction>,
+        flow: PendingFlow,
     ) {
         if tab.diff_active() || tab.is_process_running() {
             return;
         }
 
         if let Err(err) = destination.verify() {
-            self.cancel_pending_close(then.as_ref());
             self.show_error("Could not save", &err.to_string());
             return;
         }
         let canonical = destination.path();
         if self.is_scratchpad_storage(canonical) {
-            self.cancel_pending_close(then.as_ref());
             self.show_error(
                 "Could not save",
                 "Choose a location outside Based’s scratchpad storage.",
@@ -694,7 +695,6 @@ impl AppWindow {
         if let Some(owner) = self.tab_for_canonical_path(canonical)
             && !Rc::ptr_eq(&owner, tab)
         {
-            self.cancel_pending_close(then.as_ref());
             self.show_error(
                 "Could not save",
                 "That file is already open in another tab.",
@@ -716,7 +716,7 @@ impl AppWindow {
 
         let previous = tab.canonical_path();
         if previous.as_deref() == Some(canonical) {
-            self.save_then_for(tab, then);
+            self.save_flow_for(tab, flow);
             return;
         }
         let was_process = tab.is_process_tab();
@@ -747,10 +747,9 @@ impl AppWindow {
                     previous.as_deref(),
                     tab.canonical_path().as_deref(),
                 );
-                self.finish_save_as_for(tab, previous, then);
+                self.finish_save_as_for(tab, previous, flow);
             }
             Err(err) => {
-                self.cancel_pending_close(then.as_ref());
                 self.show_error("Could not save", &err);
             }
         }
@@ -760,7 +759,7 @@ impl AppWindow {
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         previous: Option<PathBuf>,
-        then: Option<PendingAction>,
+        flow: PendingFlow,
     ) {
         let current = tab.canonical_path();
         let offer = match (previous, current) {
@@ -775,9 +774,7 @@ impl AppWindow {
         };
 
         let Some(previous) = offer else {
-            if let Some(action) = then {
-                self.run_pending_for(tab, action);
-            }
+            flow.complete(self, tab);
             return;
         };
 
@@ -805,9 +802,7 @@ impl AppWindow {
                 if response == "copy" {
                     this.copy_baseline_from_for(&tab, &previous);
                 }
-                if let Some(action) = then {
-                    this.run_pending_for(&tab, action);
-                }
+                flow.complete(&this, &tab);
             },
         );
     }
@@ -1361,6 +1356,43 @@ enum LocationKind {
     Device,
     Other,
     Regular,
+}
+
+/// RAII guard for an optional [`PendingAction`] threaded across save and Save As
+/// callbacks. Dropping it without calling `complete` or `take` automatically
+/// cancels any pending close transaction.
+struct PendingFlow {
+    window: Weak<AppWindow>,
+    action: Option<PendingAction>,
+}
+
+impl PendingFlow {
+    fn new(window: &Rc<AppWindow>, action: Option<PendingAction>) -> Self {
+        Self {
+            window: Rc::downgrade(window),
+            action,
+        }
+    }
+
+    fn take(&mut self) -> Option<PendingAction> {
+        self.action.take()
+    }
+
+    fn complete(mut self, window: &Rc<AppWindow>, tab: &Rc<DocumentTab>) {
+        if let Some(action) = self.action.take() {
+            window.run_pending_for(tab, action);
+        }
+    }
+}
+
+impl Drop for PendingFlow {
+    fn drop(&mut self) {
+        if let Some(action) = self.action.take()
+            && let Some(window) = self.window.upgrade()
+        {
+            window.cancel_pending_close(Some(&action));
+        }
+    }
 }
 
 fn location_kind(metadata: &std::fs::Metadata) -> LocationKind {
