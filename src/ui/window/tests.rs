@@ -4227,6 +4227,43 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(buffer.text(&start, &end, false), "teh");
     tab.hide_spelling_menu();
     wait_for(|| !tab.editor_spelling_menu.is_visible());
+
+    // Focus moving into the Spelling popover can drop the editor selection;
+    // accepting a suggestion still replaces the stored target word, records
+    // one undo step without disturbing earlier history, and undo restores it.
+    window.set_editor_text("");
+    buffer.begin_user_action();
+    buffer.insert_at_cursor("teh");
+    buffer.end_user_action();
+    tab.begin_editor_action();
+    buffer.insert_at_cursor(" word");
+    buffer.end_user_action();
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    wait_for(|| tab.editor_spelling_menu.is_visible());
+    buffer.place_cursor(&buffer.iter_at_offset(3));
+    window
+        .window
+        .lookup_action("spelling-suggestion")
+        .unwrap()
+        .activate(Some(&"the".to_variant()));
+    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    assert_eq!(window.current_text(), "the word");
+    assert_eq!(tab.editor_history_availability(), (true, false));
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "teh word");
+    assert_eq!(tab.editor_history_availability(), (true, true));
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "teh");
+    assert_eq!(tab.editor_history_availability(), (true, true));
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "");
+    assert_eq!(tab.editor_history_availability(), (false, true));
+
     // Read-only tab: no-op.
     window.set_read_only(true);
     buffer.place_cursor(&buffer.start_iter());

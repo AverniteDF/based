@@ -426,7 +426,9 @@ notes for details and workarounds.
   non-focusable) with a compact undimmed **+** button beside it to add the word
   to your personal dictionary (showing an `Added "<word>" to dictionary` toast)
   and advance to the next unrecognized word,
-  followed by up to ten suggestions (if any). URLs,
+  followed by up to ten suggestions (if any). Choosing a suggestion replaces
+  the word shown in the popover as one undo step, even if focus moving into the
+  popover dropped the editor selection. URLs,
   paths, email addresses, tokens with digits or underscores, and mixed-case
   identifiers (such as `camelCase`) are skipped. Pressing **F12** or
   **Shift+F12** in an editable editor tab while **Spell Check Language** is

@@ -26,6 +26,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Dismissing the **Spelling** popover opened with **F12** / **Shift+F12** now
   returns keyboard focus to the text-editing area (or the previously focused
   work area).
+- Choosing a suggestion from the **F12** / **Shift+F12** **Spelling** popover
+  now still replaces the word shown there and records one undo step even when
+  moving focus into the popover drops the editor selection, keeping earlier
+  undo history intact.
 
 ## [1.6.1] - 2026-12-20
 

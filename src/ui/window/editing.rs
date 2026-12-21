@@ -478,17 +478,21 @@ impl AppWindow {
         let Some(target) = tab.spelling_target.borrow_mut().take() else {
             return;
         };
-        let Some(current) = tab.spelling_candidate() else {
-            return;
-        };
-        if current != target {
+
+        let buffer = &tab.editor_buffer;
+        let mut start = buffer.iter_at_offset(target.start as i32);
+        let mut end = buffer.iter_at_offset(target.end as i32);
+        // Focus moving into the Spelling popover can drop the editor
+        // selection, so validate and replace the stored target range itself
+        // rather than requiring a live matching selection.
+        if start.offset() != target.start as i32
+            || end.offset() != target.end as i32
+            || buffer.slice(&start, &end, true).as_str() != target.word
+        {
             return;
         }
 
-        let buffer = &tab.editor_buffer;
         tab.begin_editor_action();
-        let mut start = buffer.iter_at_offset(target.start as i32);
-        let mut end = buffer.iter_at_offset(target.end as i32);
         buffer.delete(&mut start, &mut end);
         let mut insert_at = buffer.iter_at_offset(target.start as i32);
         buffer.insert(&mut insert_at, suggestion);

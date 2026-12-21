@@ -252,7 +252,9 @@ commits only on completed quit.
   already visible to avoid flickering on repeated **F12** / **Shift+F12**
   presses, with a capture-phase key controller forwarding those keys; while the
   popover is open, navigation is anchored to the word target it shows so losing
-  the editor selection to popover focus cannot re-find the same word). It
+  the editor selection to popover focus cannot re-find the same word, and
+  choosing a suggestion validates and replaces that stored target range rather
+  than requiring a matching live selection). It
   shows a dimmed non-focusable current-word row with an undimmed **+** button
   (`win.spelling-add`, calling `libspelling::Checker::add_word`, showing an
   `Added "<word>" to dictionary` success toast, and advancing in the last
