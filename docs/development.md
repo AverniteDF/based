@@ -364,6 +364,13 @@ shared helpers in `src/ui/mod.rs`):
     separator top margin, and a pinned 4px separator bottom margin
     (class `based-pinned-popover`), and Orphaned presets via its 4px box
     spacing plus the status bar's separator margins.
+- **Function-key shortcuts with modifiers:** On GTK 4.18, `ShortcutController`
+  (via `set_accels_for_action`) can match an unmodified `F<n>` trigger when
+  `Ctrl+F<n>` is pressed (observed with `F12` / `Ctrl+F12` on an
+  `Adw.ApplicationWindow` even though `EventControllerKey` receives
+  `GDK_CONTROL_MASK`). Handle paired `F<n>` / `Ctrl+F<n>` shortcuts in a
+  capture-phase `EventControllerKey` (like `based-spelling-keys` in
+  `src/ui/window/editing.rs`) instead of `install_accels`.
 
 ## Tests
 
