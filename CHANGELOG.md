@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-21
+
 ### Changed
 
 - The **Alt**-revealed Back/Forward buttons and the **F12** **Spelling**
@@ -439,7 +441,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Built-in User Guide (`F1`), an application icon and desktop entry
   installed by `install.sh`, and a full test suite run in CI.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/AverniteDF/based/releases/tag/v1.7.0
 [1.6.1]: https://github.com/AverniteDF/based/releases/tag/v1.6.1
 [1.6.0]: https://github.com/AverniteDF/based/releases/tag/v1.6.0
 [1.5.0]: https://github.com/AverniteDF/based/releases/tag/v1.5.0
