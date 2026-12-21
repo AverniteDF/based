@@ -31,7 +31,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the chosen name as a tooltip when it is ellipsized in the Behavior row.
 - **F12** and **Shift+F12** now select the next and previous unrecognized word
   in editable editor tabs when **Spell Check Language** is enabled, wrapping
-  around silently, opening/reusing the **Spelling** menu in the top-right
+  around silently (or opening for the currently selected unrecognized word or
+  term first if the **Spelling** menu is hidden), opening/reusing the
+  **Spelling** menu in the top-right
   corner (showing the current word dimmed at the top with a **+** button beside
   it to add the word to your personal dictionary and advance, followed by
   suggestions if any), and skipping URLs, paths, emails, tokens with digits or

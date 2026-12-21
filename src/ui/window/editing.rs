@@ -335,6 +335,25 @@ impl AppWindow {
         } else {
             (sel_end, sel_start)
         };
+        if !tab.editor_spelling_menu.is_visible() && sel_start < sel_end {
+            let start_iter = buffer.iter_at_offset(sel_start as i32);
+            let end_iter = buffer.iter_at_offset(sel_end as i32);
+            let slice = buffer.slice(&start_iter, &end_iter, true);
+            if let Some(mut target) =
+                crate::core::spelling::word_in_selection(slice.as_str(), 0, sel_end - sel_start)
+            {
+                let misspelled = !tab.speller.borrow_mut().check_word(&target.word);
+                if misspelled {
+                    target.start += sel_start;
+                    target.end += sel_start;
+                    let suggestions = tab.speller.borrow_mut().suggestions(&target.word);
+                    let word = target.word.clone();
+                    tab.spelling_target.replace(Some(target));
+                    tab.show_spelling_menu(&word, &suggestions);
+                    return;
+                }
+            }
+        }
         // Slice along line boundaries so a segment (e.g. a URL or snake_case
         // identifier) spanning the cursor is never split in half, and only
         // read the wraparound portion of the buffer when needed.

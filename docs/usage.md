@@ -415,7 +415,10 @@ notes for details and workarounds.
   undo step. Correctly spelled words, multi-word selections, read-only tabs and
   Markdown Preview have no **Spelling** action; Diff Mode panes and process
   output keep their own menus. Press **F12** to select the next unrecognized
-  word and **Shift+F12** for the previous one (wrapping around silently); the
+  word and **Shift+F12** for the previous one (wrapping around silently); if a
+  single unrecognized word or term is already selected while the **Spelling**
+  menu is hidden, **F12** / **Shift+F12** opens the menu for that selection
+  first instead of moving away. The
   **Spelling** menu opens in the top-right corner of the editor and updates in
   place on repeated **F12** / **Shift+F12** presses without flickering (**Esc**
   closes it). Its first row shows the selected word dimmed (non-clickable and

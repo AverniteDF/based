@@ -4185,6 +4185,33 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     );
     tab.hide_spelling_menu();
     wait_for(|| !tab.editor_spelling_menu.is_visible());
+    // With a misspelled word already selected and the popover hidden, F12
+    // opens the popover for that selection instead of advancing.
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    wait_for(|| tab.editor_spelling_menu.is_visible());
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "recieve");
+    assert_eq!(
+        tab.spelling_target
+            .borrow()
+            .as_ref()
+            .map(|t| t.word.as_str()),
+        Some("recieve")
+    );
+    // Pressing F12 again while the popover is open advances normally.
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    let (start, end) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&start, &end, false), "teh");
+    tab.hide_spelling_menu();
+    wait_for(|| !tab.editor_spelling_menu.is_visible());
     // Read-only tab: no-op.
     window.set_read_only(true);
     buffer.place_cursor(&buffer.start_iter());
