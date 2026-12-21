@@ -4264,6 +4264,29 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(window.current_text(), "");
     assert_eq!(tab.editor_history_availability(), (false, true));
 
+    // F12 selects its target with a buffer mark move; the custom undo
+    // action must remain enabled so the first Ctrl+Z/Undo undoes the
+    // preceding edit instead of being swallowed as a disabled action.
+    window.set_editor_text("Nanzen-ji");
+    buffer.place_cursor(&buffer.end_iter());
+    buffer.begin_user_action();
+    buffer.insert_at_cursor("'s");
+    buffer.end_user_action();
+    buffer.place_cursor(&buffer.start_iter());
+    window
+        .window
+        .lookup_action("next-misspelled-word")
+        .unwrap()
+        .activate(None);
+    wait_for(|| tab.editor_spelling_menu.is_visible());
+    tab.hide_spelling_menu();
+    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| tab.editor_view.is_focus());
+    buffer.place_cursor(&buffer.start_iter());
+    assert_eq!(window.current_text(), "Nanzen-ji's");
+    undo_editor(&window);
+    assert_eq!(window.current_text(), "Nanzen-ji");
+
     // Read-only tab: no-op.
     window.set_read_only(true);
     buffer.place_cursor(&buffer.start_iter());
@@ -4310,6 +4333,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     open_editor_context_menu(&window);
     assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
     close_editor_context_menu(&window);
+
     window.window.destroy();
 }
 

@@ -30,6 +30,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   now still replaces the word shown there and records one undo step even when
   moving focus into the popover drops the editor selection, keeping earlier
   undo history intact.
+- **Undo** and **Redo** now stay enabled after cursor or selection moves such
+  as mouse clicks and **F12** / **Shift+F12** spelling navigation, so the first
+  **Ctrl+Z** or context-menu **Undo** after such a move undoes the preceding
+  edit instead of being ignored until a second attempt.
 
 ## [1.6.1] - 2026-12-20
 

@@ -216,6 +216,16 @@ pub(super) fn connect(tab: &Rc<DocumentTab>) {
             tab.break_editor_group();
         }
     });
+    // GtkTextView 4.18 connects its undo/redo action updates to every buffer
+    // property notification (not just can-undo/can-redo). Those handlers run
+    // before ours, so re-sync our custom history actions after every buffer
+    // notification to keep cursor/selection updates from disabling them.
+    let weak = Rc::downgrade(tab);
+    buffer.connect_notify_local(None, move |_, _| {
+        if let Some(tab) = weak.upgrade() {
+            tab.sync_editor_history_actions();
+        }
+    });
     let weak = Rc::downgrade(tab);
     view.connect_paste_clipboard(move |_| {
         if let Some(tab) = weak.upgrade() {

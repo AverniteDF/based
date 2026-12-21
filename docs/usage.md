@@ -762,7 +762,9 @@ notes for details and workarounds.
   a 64 MiB history budget; when it fills, older steps in less recently edited
   or undone tabs are dropped first. An edit group that cannot fit resets that
   tab's history. Closing the tab or reloading different text clears its
-  history. Based never writes editor undo history to disk.
+  history. Cursor and selection moves, including mouse clicks and **F12** /
+  **Shift+F12** spelling navigation, keep **Undo** and **Redo** available.
+  Based never writes editor undo history to disk.
 - A document with unsaved changes shows a slightly raised `●` at 80% size
   followed by two spaces before its name in the title until it is saved or
   reverted.
