@@ -15,9 +15,11 @@ use super::scripts::CancelHandle;
 /// Bounded, head-trimming queue for streaming script events.
 ///
 /// Coalesces consecutive chunks from the same stream and drops oldest bytes
-/// (preferring newline boundaries) when pending chunk bytes exceed `max_bytes`
-/// so a fast-writing process cannot grow memory without bound while waiting
-/// for the UI timer. Terminal events (`Exited` / `Error`) are never dropped.
+/// (preferring newline boundaries) per stream when that stream's pending bytes
+/// exceed `max_bytes` so a fast-writing process cannot grow memory without
+/// bound while waiting for the UI timer, and a noisy `stdout` burst cannot
+/// evict queued `stderr` warnings. Terminal events (`Exited` / `Error`) are
+/// never dropped.
 #[derive(Clone)]
 pub struct BoundedStreamQueue {
     inner: Arc<Mutex<BoundedQueueState>>,
@@ -25,7 +27,8 @@ pub struct BoundedStreamQueue {
 
 struct BoundedQueueState {
     chunks: VecDeque<(bool, String)>,
-    chunk_bytes: usize,
+    stdout_bytes: usize,
+    stderr_bytes: usize,
     max_bytes: usize,
     terminal: Option<StreamEvent>,
     disconnected: bool,
@@ -43,7 +46,8 @@ impl BoundedStreamQueue {
         Self {
             inner: Arc::new(Mutex::new(BoundedQueueState {
                 chunks: VecDeque::new(),
-                chunk_bytes: 0,
+                stdout_bytes: 0,
+                stderr_bytes: 0,
                 max_bytes,
                 terminal: None,
                 disconnected: false,
@@ -58,7 +62,11 @@ impl BoundedStreamQueue {
                 if text.is_empty() {
                     return;
                 }
-                state.chunk_bytes += text.len();
+                if is_stderr {
+                    state.stderr_bytes += text.len();
+                } else {
+                    state.stdout_bytes += text.len();
+                }
                 if let Some((last_is_stderr, last_text)) = state.chunks.back_mut()
                     && *last_is_stderr == is_stderr
                 {
@@ -67,17 +75,28 @@ impl BoundedStreamQueue {
                     state.chunks.push_back((is_stderr, text));
                 }
                 let limit = state.max_bytes;
-                while state.chunk_bytes > limit && !state.chunks.is_empty() {
-                    let excess = state.chunk_bytes - limit;
-                    let front_len = state.chunks[0].1.len();
-                    if front_len <= excess {
-                        state.chunk_bytes -= front_len;
-                        state.chunks.pop_front();
-                    } else if let Some(cut) =
-                        trim_head_to_limit(&state.chunks[0].1, front_len - excess)
+                let state = &mut *state;
+                let chunks = &mut state.chunks;
+                let stream_bytes = if is_stderr {
+                    &mut state.stderr_bytes
+                } else {
+                    &mut state.stdout_bytes
+                };
+                let mut idx = 0;
+                while *stream_bytes > limit && idx < chunks.len() {
+                    if chunks[idx].0 != is_stderr {
+                        idx += 1;
+                        continue;
+                    }
+                    let excess = *stream_bytes - limit;
+                    let chunk_len = chunks[idx].1.len();
+                    if chunk_len <= excess {
+                        *stream_bytes -= chunk_len;
+                        chunks.remove(idx);
+                    } else if let Some(cut) = trim_head_to_limit(&chunks[idx].1, chunk_len - excess)
                     {
-                        state.chunks[0].1.drain(..cut);
-                        state.chunk_bytes -= cut;
+                        chunks[idx].1.drain(..cut);
+                        *stream_bytes -= cut;
                         break;
                     } else {
                         break;
@@ -100,7 +119,8 @@ impl BoundedStreamQueue {
     pub fn drain(&self) -> DrainedStreamEvents {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let chunks = state.chunks.drain(..).collect();
-        state.chunk_bytes = 0;
+        state.stdout_bytes = 0;
+        state.stderr_bytes = 0;
         DrainedStreamEvents {
             chunks,
             terminal: state.terminal.take(),
@@ -110,10 +130,18 @@ impl BoundedStreamQueue {
 
     #[cfg(test)]
     pub fn pending_bytes(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .chunk_bytes
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.stdout_bytes + state.stderr_bytes
+    }
+
+    #[cfg(test)]
+    pub fn pending_stream_bytes(&self, is_stderr: bool) -> usize {
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if is_stderr {
+            state.stderr_bytes
+        } else {
+            state.stdout_bytes
+        }
     }
 }
 
@@ -751,19 +779,27 @@ mod tests {
             text: "2222\n".into(),
             is_stderr: false,
         });
-        assert_eq!(queue.pending_bytes(), 10);
+        assert_eq!(queue.pending_stream_bytes(false), 10);
 
         queue.push(StreamEvent::Chunk {
             text: "3333\n".into(),
             is_stderr: false,
         });
-        assert!(queue.pending_bytes() <= 10);
+        assert!(queue.pending_stream_bytes(false) <= 10);
 
         queue.push(StreamEvent::Chunk {
             text: "err\n".into(),
             is_stderr: true,
         });
-        assert!(queue.pending_bytes() <= 10);
+        assert_eq!(queue.pending_stream_bytes(true), 4);
+
+        // Flooding stdout past its budget must not evict queued stderr.
+        queue.push(StreamEvent::Chunk {
+            text: "4444\n5555\n".into(),
+            is_stderr: false,
+        });
+        assert!(queue.pending_stream_bytes(false) <= 10);
+        assert_eq!(queue.pending_stream_bytes(true), 4);
 
         queue.push(StreamEvent::Exited {
             code: Some(0),
@@ -776,7 +812,7 @@ mod tests {
         assert_eq!(queue.pending_bytes(), 0);
         assert_eq!(
             drained.chunks,
-            vec![(false, "3333\n".into()), (true, "err\n".into())]
+            vec![(true, "err\n".into()), (false, "4444\n5555\n".into())]
         );
         assert_eq!(
             drained.terminal,
