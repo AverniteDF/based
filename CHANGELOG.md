@@ -23,6 +23,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   copied tree (while keeping internal relative links inside a copied folder).
 - Spelling suggestion selection now trims surrounding punctuation so
   accepting a suggestion preserves adjacent commas, quotes, or parentheses.
+- Dismissing the **Spelling** popover opened with **F12** / **Shift+F12** now
+  returns keyboard focus to the text-editing area (or the previously focused
+  work area).
 
 ## [1.6.1] - 2026-12-20
 

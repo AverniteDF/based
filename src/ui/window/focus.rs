@@ -25,7 +25,7 @@ impl AppWindow {
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The submenu actions only control their headings' sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 39] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 43] = [
             "copy-tab-file-name",
             "copy-tab-full-path",
             "close-other-saved-tabs",
@@ -65,6 +65,10 @@ impl AppWindow {
             "refresh-explorer",
             "close-explorer",
             "parent-folder",
+            "next-misspelled-word",
+            "previous-misspelled-word",
+            "spelling-add",
+            "spelling-suggestion",
         ];
         for name in this.window.list_actions() {
             if FOCUS_NEUTRAL_ACTIONS.contains(&name.as_str()) {
@@ -377,6 +381,11 @@ impl AppWindow {
             );
         }
         Self::connect_wrap_width_row(this, &tab.wrap_menu_width_row, &tab.editor_wrap_menu);
+        Self::connect_popover_focus(
+            this,
+            tab.editor_spelling_menu.upcast_ref(),
+            this.focus_action_chosen.clone(),
+        );
 
         let right_click = gtk::GestureClick::new();
         right_click.set_button(gtk::gdk::BUTTON_SECONDARY);

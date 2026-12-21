@@ -4199,6 +4199,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     );
     tab.hide_spelling_menu();
     wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| tab.editor_view.is_focus());
     // With a misspelled word already selected and the popover hidden, F12
     // opens the popover for that selection instead of advancing.
     window
