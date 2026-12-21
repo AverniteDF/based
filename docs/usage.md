@@ -502,11 +502,11 @@ notes for details and workarounds.
 - **Format** (**Alt+F** in an editable editor tab, or the right-click menu's
   **Format** submenu — whose `< Format` header row shows an `Alt+F` hint pill)
   groups
-  **Edit Indentation**, **Trim Whitespace**, **Change Case**, and **Wrap
-  Lines**. Pressing **Alt+F** opens a standalone popover at the caret with just
-  those four submenus (clearing any Alt-held overlays and returning focus to the
-  editor when closed); it is unavailable in read-only documents, Diff Mode,
-  Markdown Preview, or when focus is outside the editor.
+  **Edit Indentation**, **Trim Whitespace**, **Change Case**, **Wrap
+  Lines**, and **Sort**. Pressing **Alt+F** opens a standalone popover at the
+  caret with just those five submenus (clearing any Alt-held overlays and
+  returning focus to the editor when closed); it is unavailable in read-only
+  documents, Diff Mode, Markdown Preview, or when focus is outside the editor.
 - **Format → Edit Indentation** (right-click menu or **Alt+F**) changes the leading ASCII spaces or tabs of the
   lines the selection touches, or of the whole document when nothing is
   selected. Each indented line keeps its own style. If a target line's prefix
@@ -582,6 +582,28 @@ notes for details and workarounds.
     words longer than the width are kept intact.
   - **Unwrap** removes hard line breaks inside each paragraph, leaving blank
     lines and each paragraph's leading indentation intact.
+- **Format → Sort** (**Alt+S** in an editable editor tab with at least two
+  lines, or right-click / **Alt+F** — whose `< Sort` header row shows an
+  `Alt+S` hint pill) reorders or deduplicates the lines the selection touches,
+  or the whole document when nothing is selected. Each operation is one undo
+  step, keeps a selection selected (or preserves the cursor position when
+  operating on the whole document), preserves slot line endings (so a missing
+  trailing newline stays at the end), and shows an informational toast if
+  nothing would change (for example `Lines are already sorted`,
+  `No duplicate lines found`, or `Lines are unchanged`). It is unavailable for
+  single-line, empty, or read-only documents, in Diff Mode, and in Markdown
+  Preview.
+  - **Ascending** / **Descending** sort case-insensitively with an exact-text
+    tie-break.
+  - **Case-Sensitive (Ascending)** / **Case-Sensitive (Descending)** sort by
+    exact Unicode code point order.
+  - **Natural (Ascending)** / **Natural (Descending)** sort case-insensitively
+    while comparing runs of ASCII digits numerically (for example `item2`
+    before `item10`).
+  - **Reverse Order** reverses the target lines.
+  - **Remove Duplicates** removes exact duplicate lines, keeping the first
+    occurrence and reporting the count in a toast (for example
+    `2 duplicate lines were removed`).
 - **EOL Conversion** (click the status-bar line-ending field) converts every line ending in the document to
   Windows (CRLF) or Unix (LF), including mixed endings. The popover omits any
   target that would be a no-op (showing only **Windows (CRLF)** for `Unix (LF)`

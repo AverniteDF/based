@@ -25,7 +25,7 @@ impl AppWindow {
         let action_chosen = this.focus_action_chosen.clone();
         // These actions do not claim focus. Choosing one must still restore the
         // editor. The submenu actions only control their headings' sensitivity.
-        const FOCUS_NEUTRAL_ACTIONS: [&str; 30] = [
+        const FOCUS_NEUTRAL_ACTIONS: [&str; 39] = [
             "copy-tab-file-name",
             "copy-tab-full-path",
             "close-other-saved-tabs",
@@ -39,6 +39,15 @@ impl AppWindow {
             "change-case-title",
             "wrap-lines-menu",
             "unwrap-lines",
+            "sort-menu",
+            "sort-ascending",
+            "sort-descending",
+            "sort-case-sensitive-ascending",
+            "sort-case-sensitive-descending",
+            "sort-natural-ascending",
+            "sort-natural-descending",
+            "sort-reverse",
+            "sort-remove-duplicates",
             "indent-add-space",
             "indent-remove-space",
             "indent-increase-include-empty",
@@ -353,6 +362,7 @@ impl AppWindow {
             &tab.editor_trim_menu,
             &tab.editor_change_case_menu,
             &tab.editor_wrap_menu,
+            &tab.editor_sort_menu,
         ] {
             let weak = Rc::downgrade(this);
             popover.connect_show(move |_| {
@@ -437,6 +447,7 @@ impl AppWindow {
                 Trim,
                 ChangeCase,
                 Wrap,
+                Sort,
             }
             let target = match key {
                 Key::i | Key::I | Key::Insert | Key::KP_Insert => SubmenuTarget::Insert,
@@ -444,6 +455,7 @@ impl AppWindow {
                 Key::Delete | Key::KP_Delete => SubmenuTarget::Trim,
                 Key::c | Key::C => SubmenuTarget::ChangeCase,
                 Key::Return | Key::KP_Enter | Key::ISO_Enter => SubmenuTarget::Wrap,
+                Key::s | Key::S => SubmenuTarget::Sort,
                 _ => return glib::Propagation::Proceed,
             };
             let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
@@ -498,6 +510,17 @@ impl AppWindow {
                     }
                     this.clear_alt_held_ui();
                     tab.popup_editor_submenu(&tab.editor_wrap_menu);
+                }
+                SubmenuTarget::Sort => {
+                    this.update_context_menu_actions();
+                    if !this
+                        .lookup_simple_action("sort-menu")
+                        .is_some_and(|a| a.is_enabled())
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    this.clear_alt_held_ui();
+                    tab.popup_editor_submenu(&tab.editor_sort_menu);
                 }
             }
             glib::Propagation::Stop

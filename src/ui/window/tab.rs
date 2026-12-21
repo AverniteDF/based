@@ -257,6 +257,8 @@ pub(super) struct DocumentTab {
     /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
     pub(super) editor_wrap_menu: gtk::PopoverMenu,
     pub(super) wrap_menu_width_row: menus::WrapWidthRow,
+    /// Standalone Sort menu parented to `editor_page` (`Alt+S`).
+    pub(super) editor_sort_menu: gtk::PopoverMenu,
     /// Standalone top-right Spelling menu reused across `F12` / `Shift+F12`.
     pub(super) editor_spelling_menu: gtk::PopoverMenu,
     spelling_menu_state: RefCell<(String, Vec<String>)>,
@@ -473,6 +475,18 @@ impl DocumentTab {
         editor_wrap_menu.set_parent(&editor_page);
         crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
 
+        let editor_sort_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+            &menus::build_sort_menu(),
+        )));
+        editor_sort_menu.add_child(
+            &menus::build_standalone_header("Sort"),
+            menus::STANDALONE_HEADER_ID,
+        );
+        editor_sort_menu.set_has_arrow(false);
+        editor_sort_menu.set_halign(gtk::Align::Start);
+        editor_sort_menu.set_parent(&editor_page);
+        crate::ui::install_popover_menu_navigation(&editor_sort_menu, Some("based-sort-menu-keys"));
+
         let editor_spelling_menu =
             gtk::PopoverMenu::from_model(Some(&menus::build_spelling_menu(&[])));
         editor_spelling_menu.add_child(
@@ -497,6 +511,7 @@ impl DocumentTab {
                 editor_trim_menu.clone(),
                 editor_change_case_menu.clone(),
                 editor_wrap_menu.clone(),
+                editor_sort_menu.clone(),
                 editor_spelling_menu.clone(),
             ];
             editor_page.connect_destroy(move |_| {
@@ -539,6 +554,7 @@ impl DocumentTab {
             editor_change_case_menu,
             editor_wrap_menu,
             wrap_menu_width_row,
+            editor_sort_menu,
             editor_spelling_menu,
             spelling_menu_state: RefCell::new((String::new(), Vec::new())),
             last_spell_nav_forward: Cell::new(true),

@@ -3353,6 +3353,7 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
     assert!(!press_alt(gdk::Key::BackSpace));
     assert!(!press_alt(gdk::Key::c));
     assert!(!press_alt(gdk::Key::Return));
+    assert!(!press_alt(gdk::Key::s));
 
     tab.editor_buffer.set_text("hello   \n");
     assert!(press_alt(gdk::Key::Delete));
@@ -3369,6 +3370,10 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
     assert!(press_alt(gdk::Key::Return));
     wait_for(|| tab.editor_wrap_menu.is_mapped());
     tab.editor_wrap_menu.popdown();
+    wait_for(editor_focused);
+    assert!(press_alt(gdk::Key::s));
+    wait_for(|| tab.editor_sort_menu.is_mapped());
+    tab.editor_sort_menu.popdown();
     wait_for(editor_focused);
 
     // Alt+I and Alt+F are ignored in read-only mode (where `win.insert-menu`

@@ -33,6 +33,7 @@ pub mod script_state;
 pub mod scripts;
 pub mod session;
 pub mod session_layout;
+pub mod sort;
 pub mod spelling;
 pub mod tab_history;
 pub mod textlines;

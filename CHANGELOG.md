@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Format → Sort** (**Alt+S**) adds line sorting, reversing, and
+  deduplication to editable editor tabs with at least two lines, operating on
+  the lines touched by the selection or the whole document as a single undo
+  step while preserving slot line endings. Options include **Ascending**,
+  **Descending** (case-insensitive with exact-text tie-break),
+  **Case-Sensitive (Ascending/Descending)**, **Natural (Ascending/Descending)**,
+  **Reverse Order**, and **Remove Duplicates** (keeping the first occurrence
+  and reporting the removed count). No-op runs show an informational toast.
+
 - **Manage App… → Behavior** now has a **Spell Check Language** setting, off
   by default, listing installed system spell-check dictionaries. When a
   language is selected, right-clicking a selected word in an editable editor

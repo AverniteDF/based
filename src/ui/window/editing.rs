@@ -14,6 +14,7 @@ use sourceview5::prelude::BufferExt;
 use crate::core::eol;
 use crate::core::indent::{self, IndentOperation};
 use crate::core::insert::{self, InsertError};
+use crate::core::sort::{self, SortMode};
 use crate::core::textlines;
 use crate::core::textstats::{self, LineEnding};
 use crate::core::whitespace;
@@ -173,8 +174,33 @@ impl AppWindow {
         add_action(window, this, "change-case-menu", |_| {});
 
         add_action(window, this, "unwrap-lines", |this| this.unwrap_lines());
+        add_action(window, this, "sort-ascending", |this| {
+            this.sort_lines(SortMode::Ascending)
+        });
+        add_action(window, this, "sort-descending", |this| {
+            this.sort_lines(SortMode::Descending)
+        });
+        add_action(window, this, "sort-case-sensitive-ascending", |this| {
+            this.sort_lines(SortMode::CaseSensitiveAscending)
+        });
+        add_action(window, this, "sort-case-sensitive-descending", |this| {
+            this.sort_lines(SortMode::CaseSensitiveDescending)
+        });
+        add_action(window, this, "sort-natural-ascending", |this| {
+            this.sort_lines(SortMode::NaturalAscending)
+        });
+        add_action(window, this, "sort-natural-descending", |this| {
+            this.sort_lines(SortMode::NaturalDescending)
+        });
+        add_action(window, this, "sort-reverse", |this| {
+            this.sort_lines(SortMode::Reverse)
+        });
+        add_action(window, this, "sort-remove-duplicates", |this| {
+            this.sort_lines(SortMode::RemoveDuplicates)
+        });
         // Sensitivity-only actions for submenu headings.
         add_action(window, this, "wrap-lines-menu", |_| {});
+        add_action(window, this, "sort-menu", |_| {});
         add_action(window, this, "insert-menu", |_| {});
         add_action(window, this, "format-menu", |_| {});
 
@@ -657,6 +683,15 @@ impl AppWindow {
             "change-case-menu",
             "unwrap-lines",
             "wrap-lines-menu",
+            "sort-ascending",
+            "sort-descending",
+            "sort-case-sensitive-ascending",
+            "sort-case-sensitive-descending",
+            "sort-natural-ascending",
+            "sort-natural-descending",
+            "sort-reverse",
+            "sort-remove-duplicates",
+            "sort-menu",
             "insert-menu",
             "format-menu",
             "insert-symbol",
@@ -1012,6 +1047,7 @@ impl AppWindow {
         let blank_remove = has_blank_remove && editable;
         let blank_strip = has_blank_strip && editable;
         let can_change_case = editable && tab.editor_buffer.char_count() > 0;
+        let can_sort = editable && tab.editor_buffer.line_count() >= 2;
         for (name, enabled) in [
             ("trim-leading-whitespace", leading),
             ("trim-trailing-whitespace", trailing),
@@ -1028,6 +1064,15 @@ impl AppWindow {
             ("change-case-menu", can_change_case),
             ("unwrap-lines", can_change_case),
             ("wrap-lines-menu", can_change_case),
+            ("sort-ascending", can_sort),
+            ("sort-descending", can_sort),
+            ("sort-case-sensitive-ascending", can_sort),
+            ("sort-case-sensitive-descending", can_sort),
+            ("sort-natural-ascending", can_sort),
+            ("sort-natural-descending", can_sort),
+            ("sort-reverse", can_sort),
+            ("sort-remove-duplicates", can_sort),
+            ("sort-menu", can_sort),
             ("insert-menu", editable),
             ("format-menu", editable),
         ] {
@@ -1093,6 +1138,45 @@ impl AppWindow {
             return;
         };
         apply_wrap_replacement_for(&tab, &replacement, had_selection);
+    }
+
+    pub(super) fn sort_lines(&self, mode: SortMode) {
+        let tab = self.active_tab();
+        if tab.diff_active() || tab.markdown_active() || tab.flags.read_only.get() {
+            return;
+        }
+        let buffer = &tab.editor_buffer;
+        if buffer.line_count() < 2 {
+            return;
+        }
+        let text = tab.current_text();
+        let lines = target_lines_for(&tab, &text);
+        let had_selection = lines.is_some();
+        let Some(replacement) = sort::sort_lines(&text, lines, mode) else {
+            let message = match mode {
+                SortMode::RemoveDuplicates => "No duplicate lines found",
+                SortMode::Reverse => "Lines are unchanged",
+                _ => "Lines are already sorted",
+            };
+            self.toast(ToastKind::Info, message);
+            return;
+        };
+        apply_char_replacement_for(
+            &tab,
+            replacement.start_char,
+            replacement.end_char,
+            &replacement.replacement,
+            had_selection,
+        );
+        if mode == SortMode::RemoveDuplicates {
+            let n = replacement.removed_duplicates;
+            let noun = if n == 1 {
+                "duplicate line was"
+            } else {
+                "duplicate lines were"
+            };
+            self.toast(ToastKind::Success, &format!("{n} {noun} removed"));
+        }
     }
 
     pub(super) fn change_case(&self, case_type: sourceview5::ChangeCaseType) {
@@ -1386,20 +1470,34 @@ fn apply_wrap_replacement_for(
     replacement: &wrap::WrapReplacement,
     had_selection: bool,
 ) {
+    apply_char_replacement_for(
+        tab,
+        replacement.start_char,
+        replacement.end_char,
+        &replacement.replacement,
+        had_selection,
+    );
+}
+
+fn apply_char_replacement_for(
+    tab: &DocumentTab,
+    start_char: usize,
+    end_char: usize,
+    replacement: &str,
+    had_selection: bool,
+) {
     let buffer = &tab.editor_buffer;
     let cursor_offset = buffer.cursor_position();
     tab.begin_editor_action();
-    let mut start = buffer.iter_at_offset(replacement.start_char as i32);
-    let mut end = buffer.iter_at_offset(replacement.end_char as i32);
+    let mut start = buffer.iter_at_offset(start_char as i32);
+    let mut end = buffer.iter_at_offset(end_char as i32);
     buffer.delete(&mut start, &mut end);
     let prev_keep = tab.flags.keep_inserted_line_endings.replace(true);
-    buffer.insert(&mut start, &replacement.replacement);
+    buffer.insert(&mut start, replacement);
     tab.flags.keep_inserted_line_endings.set(prev_keep);
     if had_selection {
-        let new_start = buffer.iter_at_offset(replacement.start_char as i32);
-        let new_end = buffer.iter_at_offset(
-            (replacement.start_char + replacement.replacement.chars().count()) as i32,
-        );
+        let new_start = buffer.iter_at_offset(start_char as i32);
+        let new_end = buffer.iter_at_offset((start_char + replacement.chars().count()) as i32);
         buffer.select_range(&new_start, &new_end);
     } else {
         let restored = buffer.iter_at_offset(cursor_offset.min(buffer.char_count()));

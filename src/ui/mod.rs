@@ -635,13 +635,31 @@ pub(crate) const POPOVER_MENU_HEADER_ID: &str = "popover-menu-header";
 /// between the header and the items.
 pub(crate) fn wrap_menu_with_header(items: &gtk::gio::Menu) -> gtk::gio::Menu {
     use gtk::glib::variant::ToVariant;
+    use gtk::prelude::MenuModelExt;
+
     let menu = gtk::gio::Menu::new();
     let header = gtk::gio::Menu::new();
     let item = gtk::gio::MenuItem::new(None, None);
     item.set_attribute_value("custom", Some(&POPOVER_MENU_HEADER_ID.to_variant()));
     header.append_item(&item);
     menu.append_section(None, &header);
-    menu.append_section(None, items);
+
+    // If `items` already contains sections, append them at top level so GTK
+    // renders separators between them (nested sections are flattened).
+    let has_sections =
+        (0..items.n_items()).any(|i| items.item_link(i, gtk::gio::MENU_LINK_SECTION).is_some());
+    if has_sections {
+        for i in 0..items.n_items() {
+            if let Some(section) = items.item_link(i, gtk::gio::MENU_LINK_SECTION) {
+                let label = items.item_attribute_value(i, gtk::gio::MENU_ATTRIBUTE_LABEL, None);
+                menu.append_section(label.as_ref().and_then(|v| v.str()), &section);
+            } else {
+                menu.append_item(&gtk::gio::MenuItem::from_model(items, i));
+            }
+        }
+    } else {
+        menu.append_section(None, items);
+    }
     menu
 }
 

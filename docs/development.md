@@ -93,6 +93,9 @@ src/
                         reversible baseline undo (64 MiB)
     diff/undo.rs        exact inverse of diff updates for Review Changes undo
     session_layout.rs   ordered tab identities and sidebar layout, private persistence
+    sort.rs             line sorting (case-insensitive, case-sensitive, natural),
+                        reversing, and exact duplicate removal with slot EOL
+                        preservation
     fsutil.rs           atomic replacement, private baseline writes, no-replace
                         moves, bounded UTF-8 reads and path helpers
   ui/

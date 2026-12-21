@@ -786,7 +786,42 @@ pub(super) fn build_wrap_lines_menu() -> gio::Menu {
     wrap_lines
 }
 
-/// Standalone Format menu containing the four formatting submenus without a
+/// Standalone Sort menu without a `< Sort` back row (opened via `Alt+S`).
+pub(super) fn build_sort_menu() -> gio::Menu {
+    let order = gio::Menu::new();
+    order.append(Some("Ascending"), Some("win.sort-ascending"));
+    order.append(Some("Descending"), Some("win.sort-descending"));
+    order.append(
+        Some("Case-Sensitive (Ascending)"),
+        Some("win.sort-case-sensitive-ascending"),
+    );
+    order.append(
+        Some("Case-Sensitive (Descending)"),
+        Some("win.sort-case-sensitive-descending"),
+    );
+    order.append(
+        Some("Natural (Ascending)"),
+        Some("win.sort-natural-ascending"),
+    );
+    order.append(
+        Some("Natural (Descending)"),
+        Some("win.sort-natural-descending"),
+    );
+
+    let transform = gio::Menu::new();
+    transform.append(Some("Reverse Order"), Some("win.sort-reverse"));
+    transform.append(
+        Some("Remove Duplicates"),
+        Some("win.sort-remove-duplicates"),
+    );
+
+    let sort = gio::Menu::new();
+    sort.append_section(None, &order);
+    sort.append_section(None, &transform);
+    sort
+}
+
+/// Standalone Format menu containing the five formatting submenus without a
 /// top-level `< Format` back row (opened via `Alt+F`).
 ///
 /// When `multiline_selection` is true, **Edit Indentation** also lists the
@@ -826,6 +861,7 @@ pub(super) fn build_format_menu(multiline_selection: bool) -> gio::Menu {
     let trim = build_trim_whitespace_menu();
     let change_case = build_change_case_menu();
     let wrap_lines = build_wrap_lines_menu();
+    let sort = build_sort_menu();
 
     let format = gio::Menu::new();
     format.append_submenu(Some("Edit Indentation"), &indentation);
@@ -838,6 +874,9 @@ pub(super) fn build_format_menu(multiline_selection: bool) -> gio::Menu {
     let wrap_lines_item = gio::MenuItem::new_submenu(Some("Wrap Lines"), &wrap_lines);
     wrap_lines_item.set_action_and_target_value(Some("win.wrap-lines-menu"), None);
     format.append_item(&wrap_lines_item);
+    let sort_item = gio::MenuItem::new_submenu(Some("Sort"), &sort);
+    sort_item.set_action_and_target_value(Some("win.sort-menu"), None);
+    format.append_item(&sort_item);
     format
 }
 
@@ -856,8 +895,8 @@ pub(super) fn build_insert_menu() -> gio::Menu {
 }
 
 /// Append shortcut hint pills beside submenu titles on `< Insert`, `< Format`,
-/// `< Trim Whitespace`, `< Change Case`, `< Wrap Lines`, and `< Spelling` back
-/// rows.
+/// `< Trim Whitespace`, `< Change Case`, `< Wrap Lines`, `< Sort`, and
+/// `< Spelling` back rows.
 pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
     fn walk(widget: &gtk::Widget) {
         if widget.css_name() == "modelbutton"
@@ -871,6 +910,7 @@ pub(super) fn decorate_context_submenu_headers(popover: &gtk::PopoverMenu) {
                 Some("Trim Whitespace") => Some(("<Alt>Delete", "Alt+Del")),
                 Some("Change Case") => Some(("<Alt>c", "Alt+C")),
                 Some("Wrap Lines") => Some(("<Alt>Return", "Alt+Enter")),
+                Some("Sort") => Some(("<Alt>s", "Alt+S")),
                 Some("Spelling") => Some(("F12", "F12")),
                 _ => None,
             };
@@ -1173,7 +1213,7 @@ mod tests {
             Some("win.format-menu")
         );
         let format = edit_section.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
-        assert_eq!(format.n_items(), 4);
+        assert_eq!(format.n_items(), 5);
 
         assert_eq!(
             attribute(&format, 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
@@ -1329,6 +1369,65 @@ mod tests {
             Some("win.unwrap-lines")
         );
 
+        assert_eq!(
+            attribute(&format, 4, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Sort")
+        );
+        assert_eq!(
+            attribute(&format, 4, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+            Some("win.sort-menu")
+        );
+        let sort = format.item_link(4, gio::MENU_LINK_SUBMENU).unwrap();
+        assert_eq!(sort.n_items(), 2);
+        let sort_order = sort.item_link(0, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(sort_order.n_items(), 6);
+        for (index, (label, action)) in [
+            ("Ascending", "win.sort-ascending"),
+            ("Descending", "win.sort-descending"),
+            (
+                "Case-Sensitive (Ascending)",
+                "win.sort-case-sensitive-ascending",
+            ),
+            (
+                "Case-Sensitive (Descending)",
+                "win.sort-case-sensitive-descending",
+            ),
+            ("Natural (Ascending)", "win.sort-natural-ascending"),
+            ("Natural (Descending)", "win.sort-natural-descending"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let index = index as i32;
+            assert_eq!(
+                attribute(&sort_order, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(*label)
+            );
+            assert_eq!(
+                attribute(&sort_order, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some(*action)
+            );
+        }
+        let sort_transform = sort.item_link(1, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(sort_transform.n_items(), 2);
+        for (index, (label, action)) in [
+            ("Reverse Order", "win.sort-reverse"),
+            ("Remove Duplicates", "win.sort-remove-duplicates"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let index = index as i32;
+            assert_eq!(
+                attribute(&sort_transform, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                Some(*label)
+            );
+            assert_eq!(
+                attribute(&sort_transform, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                Some(*action)
+            );
+        }
+
         let standalone_insert = build_insert_menu();
         assert_eq!(standalone_insert.n_items(), 5);
         assert_eq!(
@@ -1350,7 +1449,7 @@ mod tests {
         );
 
         let standalone = build_format_menu(false);
-        assert_eq!(standalone.n_items(), 4);
+        assert_eq!(standalone.n_items(), 5);
         assert_eq!(
             attribute(standalone.upcast_ref(), 0, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Edit Indentation")
@@ -1367,6 +1466,10 @@ mod tests {
             attribute(standalone.upcast_ref(), 3, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
             Some("Wrap Lines")
         );
+        assert_eq!(
+            attribute(standalone.upcast_ref(), 4, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+            Some("Sort")
+        );
         let standalone_indent = standalone.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(standalone_indent.n_items(), 2);
         let standalone_multi = build_format_menu(true);
@@ -1374,6 +1477,23 @@ mod tests {
             .item_link(0, gio::MENU_LINK_SUBMENU)
             .unwrap();
         assert_eq!(standalone_multi_indent.n_items(), 6);
+
+        let standalone_sort = build_standalone_menu(&build_sort_menu());
+        assert_eq!(standalone_sort.n_items(), 3);
+        assert_eq!(
+            standalone_sort
+                .item_link(1, gio::MENU_LINK_SECTION)
+                .unwrap()
+                .n_items(),
+            6
+        );
+        assert_eq!(
+            standalone_sort
+                .item_link(2, gio::MENU_LINK_SECTION)
+                .unwrap()
+                .n_items(),
+            2
+        );
     }
 
     #[test]
