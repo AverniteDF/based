@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -12,7 +11,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::core::MAX_OPEN_BYTES;
-use crate::core::process_stream::{self, StderrLineClassifier, StreamEvent};
+use crate::core::process_stream::{self, BoundedStreamQueue, StderrLineClassifier, StreamEvent};
 use crate::core::script_state::canonical_script_key;
 use crate::core::scripts::{self, CancelHandle, OutputMode};
 use crate::ui::run_script_dialog::StreamingScriptLaunch;
@@ -670,7 +669,8 @@ impl AppWindow {
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
         let worker_launch = launch.clone();
-        let (sender, receiver) = mpsc::channel::<StreamEvent>();
+        let queue = BoundedStreamQueue::new(MAX_OPEN_BYTES as usize);
+        let worker_queue = queue.clone();
 
         let spawn_result = thread::Builder::new()
             .name("based-script-bg".into())
@@ -691,10 +691,11 @@ impl AppWindow {
                                 ..
                             }
                         ) {
-                            let _ = sender.send(event);
+                            worker_queue.push(event);
                         }
                     },
                 );
+                worker_queue.close();
             });
 
         let display_name = launch.display_name.clone();
@@ -753,58 +754,55 @@ impl AppWindow {
                 }
             };
 
-            loop {
-                match receiver.try_recv() {
-                    Ok(StreamEvent::Chunk { text, .. }) => {
-                        for line in stderr_classifier.push(&text) {
-                            push_classified(line);
-                        }
-                    }
-                    Ok(StreamEvent::Exited {
-                        code,
-                        signal,
-                        stopped,
-                    }) => {
-                        if let Some(tail) = stderr_classifier.flush() {
-                            push_classified(tail);
-                        }
-                        let status_line = StreamEvent::exit_summary(code, signal, stopped);
-                        let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
-                            None
-                        } else if let Some(sig) = signal {
-                            Some(format!("“{display_name}” terminated by signal {sig}"))
-                        } else if let Some(code) = code {
-                            Some(format!("“{display_name}” exited with status {code}"))
-                        } else {
-                            Some(format!("“{display_name}” exited abnormally"))
-                        };
-                        finished = Some((status_line, error_toast));
-                        break;
-                    }
-                    Ok(StreamEvent::Error(msg)) => {
-                        if let Some(tail) = stderr_classifier.flush() {
-                            push_classified(tail);
-                        }
-                        has_new_warning = true;
-                        segments.push((ProcessTextStyle::Stderr, format!("Error: {msg}\n")));
-                        finished = Some((
-                            "Failed".to_string(),
-                            Some(format!("“{display_name}” failed: {msg}")),
-                        ));
-                        break;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        if let Some(tail) = stderr_classifier.flush() {
-                            push_classified(tail);
-                        }
-                        finished = Some((
-                            "Exited".to_string(),
-                            Some(format!("“{display_name}” exited abnormally")),
-                        ));
-                        break;
-                    }
+            let drained = queue.drain();
+            for (_is_stderr, text) in drained.chunks {
+                for line in stderr_classifier.push(&text) {
+                    push_classified(line);
                 }
+            }
+            match drained.terminal {
+                Some(StreamEvent::Exited {
+                    code,
+                    signal,
+                    stopped,
+                }) => {
+                    if let Some(tail) = stderr_classifier.flush() {
+                        push_classified(tail);
+                    }
+                    let status_line = StreamEvent::exit_summary(code, signal, stopped);
+                    let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
+                        None
+                    } else if let Some(sig) = signal {
+                        Some(format!("“{display_name}” terminated by signal {sig}"))
+                    } else if let Some(code) = code {
+                        Some(format!("“{display_name}” exited with status {code}"))
+                    } else {
+                        Some(format!("“{display_name}” exited abnormally"))
+                    };
+                    finished = Some((status_line, error_toast));
+                }
+                Some(StreamEvent::Error(msg)) => {
+                    if let Some(tail) = stderr_classifier.flush() {
+                        push_classified(tail);
+                    }
+                    has_new_warning = true;
+                    segments.push((ProcessTextStyle::Stderr, format!("Error: {msg}\n")));
+                    finished = Some((
+                        "Failed".to_string(),
+                        Some(format!("“{display_name}” failed: {msg}")),
+                    ));
+                }
+                Some(StreamEvent::Chunk { .. }) => {}
+                None if drained.disconnected => {
+                    if let Some(tail) = stderr_classifier.flush() {
+                        push_classified(tail);
+                    }
+                    finished = Some((
+                        "Exited".to_string(),
+                        Some(format!("“{display_name}” exited abnormally")),
+                    ));
+                }
+                None => {}
             }
 
             let promoted_tab = poll_shared.borrow().promoted_tab.clone();
@@ -1057,7 +1055,8 @@ impl AppWindow {
         let cancel = CancelHandle::new();
         let worker_cancel = cancel.clone();
         let worker_launch = launch.clone();
-        let (sender, receiver) = mpsc::channel::<StreamEvent>();
+        let queue = BoundedStreamQueue::new(MAX_OPEN_BYTES as usize);
+        let worker_queue = queue.clone();
 
         let spawn_result = thread::Builder::new()
             .name("based-script-stream".into())
@@ -1069,9 +1068,10 @@ impl AppWindow {
                     &worker_launch.context,
                     &worker_cancel,
                     |event| {
-                        let _ = sender.send(event);
+                        worker_queue.push(event);
                     },
                 );
+                worker_queue.close();
             });
 
         if let Err(err) = spawn_result {
@@ -1156,79 +1156,76 @@ impl AppWindow {
                 push_seg(&mut log_segments, style, line.text);
             };
 
-            loop {
-                match receiver.try_recv() {
-                    Ok(StreamEvent::Chunk { text, is_stderr }) => {
-                        if separate_stderr && is_stderr {
-                            for line in stderr_classifier.push(&text) {
-                                push_log_line(line);
-                            }
-                        } else {
-                            let style = if is_stderr {
-                                ProcessTextStyle::Stderr
-                            } else {
-                                ProcessTextStyle::Stdout
-                            };
-                            push_seg(&mut segments, style, text);
-                        }
+            let drained = queue.drain();
+            for (is_stderr, text) in drained.chunks {
+                if separate_stderr && is_stderr {
+                    for line in stderr_classifier.push(&text) {
+                        push_log_line(line);
                     }
-                    Ok(StreamEvent::Exited {
-                        code,
-                        signal,
-                        stopped,
-                    }) => {
-                        if separate_stderr && let Some(tail) = stderr_classifier.flush() {
-                            push_log_line(tail);
-                        }
-                        let status_line = StreamEvent::exit_summary(code, signal, stopped);
-                        let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
-                            None
-                        } else if let Some(sig) = signal {
-                            Some(format!("“{display_name}” terminated by signal {sig}"))
-                        } else if let Some(code) = code {
-                            Some(format!("“{display_name}” exited with status {code}"))
-                        } else {
-                            Some(format!("“{display_name}” exited abnormally"))
-                        };
-                        finished = Some((status_line, error_toast));
-                        break;
-                    }
-                    Ok(StreamEvent::Error(msg)) => {
-                        if separate_stderr {
-                            if let Some(tail) = stderr_classifier.flush() {
-                                push_log_line(tail);
-                            }
-                            has_new_warning = true;
-                            push_seg(
-                                &mut log_segments,
-                                ProcessTextStyle::Stderr,
-                                format!("Error: {msg}\n"),
-                            );
-                        } else {
-                            push_seg(
-                                &mut segments,
-                                ProcessTextStyle::Stderr,
-                                format!("Error: {msg}\n"),
-                            );
-                        }
-                        finished = Some((
-                            "Failed".to_string(),
-                            Some(format!("“{display_name}” failed: {msg}")),
-                        ));
-                        break;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        if separate_stderr && let Some(tail) = stderr_classifier.flush() {
-                            push_log_line(tail);
-                        }
-                        finished = Some((
-                            "Exited".to_string(),
-                            Some(format!("“{display_name}” exited abnormally")),
-                        ));
-                        break;
-                    }
+                } else {
+                    let style = if is_stderr {
+                        ProcessTextStyle::Stderr
+                    } else {
+                        ProcessTextStyle::Stdout
+                    };
+                    push_seg(&mut segments, style, text);
                 }
+            }
+            match drained.terminal {
+                Some(StreamEvent::Exited {
+                    code,
+                    signal,
+                    stopped,
+                }) => {
+                    if separate_stderr && let Some(tail) = stderr_classifier.flush() {
+                        push_log_line(tail);
+                    }
+                    let status_line = StreamEvent::exit_summary(code, signal, stopped);
+                    let error_toast = if stopped || (code == Some(0) && signal.is_none()) {
+                        None
+                    } else if let Some(sig) = signal {
+                        Some(format!("“{display_name}” terminated by signal {sig}"))
+                    } else if let Some(code) = code {
+                        Some(format!("“{display_name}” exited with status {code}"))
+                    } else {
+                        Some(format!("“{display_name}” exited abnormally"))
+                    };
+                    finished = Some((status_line, error_toast));
+                }
+                Some(StreamEvent::Error(msg)) => {
+                    if separate_stderr {
+                        if let Some(tail) = stderr_classifier.flush() {
+                            push_log_line(tail);
+                        }
+                        has_new_warning = true;
+                        push_seg(
+                            &mut log_segments,
+                            ProcessTextStyle::Stderr,
+                            format!("Error: {msg}\n"),
+                        );
+                    } else {
+                        push_seg(
+                            &mut segments,
+                            ProcessTextStyle::Stderr,
+                            format!("Error: {msg}\n"),
+                        );
+                    }
+                    finished = Some((
+                        "Failed".to_string(),
+                        Some(format!("“{display_name}” failed: {msg}")),
+                    ));
+                }
+                Some(StreamEvent::Chunk { .. }) => {}
+                None if drained.disconnected => {
+                    if separate_stderr && let Some(tail) = stderr_classifier.flush() {
+                        push_log_line(tail);
+                    }
+                    finished = Some((
+                        "Exited".to_string(),
+                        Some(format!("“{display_name}” exited abnormally")),
+                    ));
+                }
+                None => {}
             }
 
             for (style, text) in segments {

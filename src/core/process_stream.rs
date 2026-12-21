@@ -1,14 +1,121 @@
 //! Streaming process execution, ANSI/UTF-8 stream sanitization, and
 //! bounded-log head trimming (no GTK).
 
+use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::process::{child_exited, kill_group, terminate_group};
 use super::scripts::CancelHandle;
+
+/// Bounded, head-trimming queue for streaming script events.
+///
+/// Coalesces consecutive chunks from the same stream and drops oldest bytes
+/// (preferring newline boundaries) when pending chunk bytes exceed `max_bytes`
+/// so a fast-writing process cannot grow memory without bound while waiting
+/// for the UI timer. Terminal events (`Exited` / `Error`) are never dropped.
+#[derive(Clone)]
+pub struct BoundedStreamQueue {
+    inner: Arc<Mutex<BoundedQueueState>>,
+}
+
+struct BoundedQueueState {
+    chunks: VecDeque<(bool, String)>,
+    chunk_bytes: usize,
+    max_bytes: usize,
+    terminal: Option<StreamEvent>,
+    disconnected: bool,
+}
+
+/// Snapshot returned by [`BoundedStreamQueue::drain`].
+pub struct DrainedStreamEvents {
+    pub chunks: Vec<(bool, String)>,
+    pub terminal: Option<StreamEvent>,
+    pub disconnected: bool,
+}
+
+impl BoundedStreamQueue {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(BoundedQueueState {
+                chunks: VecDeque::new(),
+                chunk_bytes: 0,
+                max_bytes,
+                terminal: None,
+                disconnected: false,
+            })),
+        }
+    }
+
+    pub fn push(&self, event: StreamEvent) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match event {
+            StreamEvent::Chunk { text, is_stderr } => {
+                if text.is_empty() {
+                    return;
+                }
+                state.chunk_bytes += text.len();
+                if let Some((last_is_stderr, last_text)) = state.chunks.back_mut()
+                    && *last_is_stderr == is_stderr
+                {
+                    last_text.push_str(&text);
+                } else {
+                    state.chunks.push_back((is_stderr, text));
+                }
+                let limit = state.max_bytes;
+                while state.chunk_bytes > limit && !state.chunks.is_empty() {
+                    let excess = state.chunk_bytes - limit;
+                    let front_len = state.chunks[0].1.len();
+                    if front_len <= excess {
+                        state.chunk_bytes -= front_len;
+                        state.chunks.pop_front();
+                    } else if let Some(cut) =
+                        trim_head_to_limit(&state.chunks[0].1, front_len - excess)
+                    {
+                        state.chunks[0].1.drain(..cut);
+                        state.chunk_bytes -= cut;
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            terminal @ (StreamEvent::Exited { .. } | StreamEvent::Error(_)) => {
+                if state.terminal.is_none() {
+                    state.terminal = Some(terminal);
+                }
+            }
+        }
+    }
+
+    pub fn close(&self) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.disconnected = true;
+    }
+
+    pub fn drain(&self) -> DrainedStreamEvents {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let chunks = state.chunks.drain(..).collect();
+        state.chunk_bytes = 0;
+        DrainedStreamEvents {
+            chunks,
+            terminal: state.terminal.take(),
+            disconnected: state.disconnected,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn pending_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .chunk_bytes
+    }
+}
 
 /// Events emitted by a running streaming command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,8 +465,13 @@ pub fn run_streaming_prepared(
         }
 
         let mut got_bytes = false;
+        const MAX_READS_PER_TURN: usize = 4;
         if !out_closed {
-            loop {
+            let mut reads = 0;
+            while reads < MAX_READS_PER_TURN {
+                if cancel.is_cancelled() && !stopped {
+                    break;
+                }
                 match stdout.read(&mut buf) {
                     Ok(0) => {
                         out_closed = true;
@@ -367,6 +479,7 @@ pub fn run_streaming_prepared(
                     }
                     Ok(n) => {
                         got_bytes = true;
+                        reads += 1;
                         let text = out_sanitizer.push(&buf[..n]);
                         if !text.is_empty() {
                             on_event(StreamEvent::Chunk {
@@ -385,7 +498,11 @@ pub fn run_streaming_prepared(
             }
         }
         if !err_closed {
-            loop {
+            let mut reads = 0;
+            while reads < MAX_READS_PER_TURN {
+                if cancel.is_cancelled() && !stopped {
+                    break;
+                }
                 match stderr.read(&mut buf) {
                     Ok(0) => {
                         err_closed = true;
@@ -393,6 +510,7 @@ pub fn run_streaming_prepared(
                     }
                     Ok(n) => {
                         got_bytes = true;
+                        reads += 1;
                         let text = err_sanitizer.push(&buf[..n]);
                         if !text.is_empty() {
                             on_event(StreamEvent::Chunk {
@@ -620,5 +738,95 @@ mod tests {
                 is_log: true,
             })
         );
+    }
+
+    #[test]
+    fn bounded_queue_coalesces_trims_head_and_preserves_terminal() {
+        let queue = BoundedStreamQueue::new(10);
+        queue.push(StreamEvent::Chunk {
+            text: "1111\n".into(),
+            is_stderr: false,
+        });
+        queue.push(StreamEvent::Chunk {
+            text: "2222\n".into(),
+            is_stderr: false,
+        });
+        assert_eq!(queue.pending_bytes(), 10);
+
+        queue.push(StreamEvent::Chunk {
+            text: "3333\n".into(),
+            is_stderr: false,
+        });
+        assert!(queue.pending_bytes() <= 10);
+
+        queue.push(StreamEvent::Chunk {
+            text: "err\n".into(),
+            is_stderr: true,
+        });
+        assert!(queue.pending_bytes() <= 10);
+
+        queue.push(StreamEvent::Exited {
+            code: Some(0),
+            signal: None,
+            stopped: false,
+        });
+        queue.close();
+
+        let drained = queue.drain();
+        assert_eq!(queue.pending_bytes(), 0);
+        assert_eq!(
+            drained.chunks,
+            vec![(false, "3333\n".into()), (true, "err\n".into())]
+        );
+        assert_eq!(
+            drained.terminal,
+            Some(StreamEvent::Exited {
+                code: Some(0),
+                signal: None,
+                stopped: false,
+            })
+        );
+        assert!(drained.disconnected);
+    }
+
+    #[test]
+    fn run_streaming_prepared_cancels_under_continuous_output() {
+        let cancel = CancelHandle::new();
+        let worker_cancel = cancel.clone();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let worker_events = Arc::clone(&events);
+        let saw_output = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_saw_output = Arc::clone(&saw_output);
+
+        let handle = thread::spawn(move || {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg("while :; do echo noisy; done");
+            run_streaming_prepared(cmd, &worker_cancel, |ev| {
+                if matches!(ev, StreamEvent::Chunk { .. }) {
+                    worker_saw_output.store(true, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    worker_events.lock().unwrap().push(ev);
+                }
+            });
+        });
+
+        let start = Instant::now();
+        while !saw_output.load(std::sync::atomic::Ordering::Relaxed)
+            && start.elapsed() < Duration::from_secs(2)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(saw_output.load(std::sync::atomic::Ordering::Relaxed));
+        cancel.cancel();
+
+        let cancel_start = Instant::now();
+        handle.join().expect("worker thread panicked");
+        assert!(cancel_start.elapsed() < Duration::from_secs(2));
+
+        let final_events = events.lock().unwrap();
+        assert!(matches!(
+            final_events.last(),
+            Some(StreamEvent::Exited { stopped: true, .. })
+        ));
     }
 }
