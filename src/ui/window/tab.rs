@@ -51,7 +51,7 @@ pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 /// Alt-revealed Back/Forward overlay so their top-right corners line up; the
 /// active tab's vertical scrollbar is kept thin while either is showing.
 pub(super) const EDITOR_TOP_INSET: i32 = 8;
-pub(super) const EDITOR_END_INSET: i32 = 8;
+pub(super) const EDITOR_END_INSET: i32 = 11;
 const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
 
 /// Vertical offset from the top of a tab's editing area for transient
