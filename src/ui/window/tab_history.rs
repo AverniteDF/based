@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use super::tab::{EDITOR_TOP_RIGHT_INSET, editor_top_offset};
+use super::tab::{EDITOR_END_INSET, EDITOR_TOP_INSET, editor_top_offset};
 use super::{AppWindow, add_action};
 
 const MOUSE_BUTTON_BACK: u32 = 8;
@@ -57,8 +57,8 @@ impl TabHistoryOverlay {
         revealer.set_reveal_child(false);
         revealer.set_halign(gtk::Align::End);
         revealer.set_valign(gtk::Align::Start);
-        revealer.set_margin_top(EDITOR_TOP_RIGHT_INSET);
-        revealer.set_margin_end(EDITOR_TOP_RIGHT_INSET);
+        revealer.set_margin_top(EDITOR_TOP_INSET);
+        revealer.set_margin_end(EDITOR_END_INSET);
         revealer.set_can_focus(false);
         revealer.set_can_target(false);
 
@@ -246,7 +246,7 @@ impl AppWindow {
         let top_offset = self.tab_history_top_offset();
         self.tab_history_overlay
             .revealer
-            .set_margin_top(top_offset + EDITOR_TOP_RIGHT_INSET);
+            .set_margin_top(top_offset + EDITOR_TOP_INSET);
         self.update_tab_history_overlay_visibility();
     }
 
@@ -258,5 +258,6 @@ impl AppWindow {
             && (back.is_some() || forward.is_some())
             && self.window.visible_dialog().is_none();
         self.tab_history_overlay.set_revealed(show);
+        self.sync_editor_scrollbar();
     }
 }

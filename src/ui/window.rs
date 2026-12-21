@@ -734,6 +734,14 @@ impl AppWindow {
         Self::connect_tab_search(self, tab);
         Self::connect_tab_copy_signals(self, tab);
         Self::watch_editor_context_menu(self, tab);
+        {
+            let weak = Rc::downgrade(self);
+            tab.editor_spelling_menu.connect_visible_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.sync_editor_scrollbar();
+                }
+            });
+        }
         for popover in tab.status.popovers() {
             Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
         }
@@ -898,6 +906,21 @@ impl AppWindow {
             }
         }
         self.restore_content_focus();
+    }
+
+    /// Hide the active tab's vertical scrollbar while the F12 Spelling popover
+    /// or the Alt-revealed Back/Forward overlay occupies the top-right corner,
+    /// and restore every other tab's scrollbar.
+    fn sync_editor_scrollbar(&self) {
+        let active = self.try_active_tab();
+        let hide = self.tab_history_overlay.revealer.reveals_child()
+            || active
+                .as_ref()
+                .is_some_and(|tab| tab.editor_spelling_menu.is_visible());
+        for tab in self.tabs.borrow().iter() {
+            let hidden = hide && active.as_ref().is_some_and(|active| active.id == tab.id);
+            tab.set_editor_scrollbar_hidden(hidden);
+        }
     }
 
     fn sync_active_tab_chrome(&self) {

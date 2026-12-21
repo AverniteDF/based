@@ -10,9 +10,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 
 - The **Alt**-revealed Back/Forward buttons and the **F12** **Spelling**
-  popover now share the same top-right corner in the editor, clear of the
-  vertical scrollbar, and both move below the Find/Replace bar while it is
-  open.
+  popover now share the same 8 px top-right corner in the editor, the active
+  tab's vertical scrollbar is hidden while either is showing, and both move
+  below the Find/Replace bar while it is open.
 
 ### Fixed
 

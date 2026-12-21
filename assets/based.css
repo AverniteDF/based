@@ -587,6 +587,12 @@ button.based-card-path-button:active {
     font-weight: 800;
 }
 
+/* Hide the editor's vertical scrollbar while the top-right Spelling popover or
+   Alt-revealed Back/Forward overlay occupies its corner. */
+.based-hidden-scrollbar {
+    opacity: 0;
+}
+
 .based-tab-history-revealer,
 .based-tab-history-nav,
 .based-tab-history-revealer:hover,

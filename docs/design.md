@@ -249,7 +249,8 @@ commits only on completed quit.
   email addresses, tokens with digits or underscores, and mixed-case
   identifiers; a standalone top-right `editor_spelling_menu` popover opens
   (sharing the Alt-revealed Back/Forward overlay's top-right corner and
-  search-bar top offset from `window/tab.rs` so both stay aligned)
+  search-bar top offset from `window/tab.rs` so both stay aligned, with the
+  active tab's vertical scrollbar hidden while either is visible)
   even when there are no suggestions (and updates its model in place while
   already visible to avoid flickering on repeated **F12** / **Shift+F12**
   presses, with a capture-phase key controller forwarding those keys; while the

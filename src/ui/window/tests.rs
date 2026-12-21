@@ -4358,6 +4358,15 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     buffer.set_text("teh");
     buffer.place_cursor(&buffer.start_iter());
 
+    let scrollbar_hidden = || {
+        let scrollbar = second.editor_scroller.vscrollbar();
+        scrollbar.has_css_class("based-hidden-scrollbar") && !scrollbar.can_target()
+    };
+    let scrollbar_restored = || {
+        let scrollbar = second.editor_scroller.vscrollbar();
+        !scrollbar.has_css_class("based-hidden-scrollbar") && scrollbar.can_target()
+    };
+    assert!(scrollbar_restored());
     let open_spelling = || {
         buffer.place_cursor(&buffer.start_iter());
         window
@@ -4367,12 +4376,14 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
             .activate(None);
         wait_for(|| second.editor_spelling_menu.is_visible());
         wait_for(|| second.editor_spelling_menu.width() > 0);
+        wait_for(scrollbar_hidden);
     };
     let close_spelling = || {
         second.editor_spelling_menu.popdown();
         wait_for(|| !second.editor_spelling_menu.is_visible());
         window.alt_keys.set((false, false));
         window.update_tab_history_overlay_visibility();
+        wait_for(scrollbar_restored);
     };
     let assert_aligned = |label: &str| {
         window.alt_keys.set((true, false));
@@ -4409,7 +4420,7 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
         );
         assert_eq!(
             second.editor_page.width() as f32 - revealer_right,
-            super::tab::EDITOR_TOP_RIGHT_INSET as f32,
+            super::tab::EDITOR_END_INSET as f32,
             "shared right inset ({label})"
         );
         let page_top = second
@@ -4419,15 +4430,16 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
             .y();
         let expected_top = page_top
             + super::tab::editor_top_offset(&second.search_bar) as f32
-            + super::tab::EDITOR_TOP_RIGHT_INSET as f32;
+            + super::tab::EDITOR_TOP_INSET as f32;
         assert_eq!(revealer.y(), expected_top, "shared top inset ({label})");
         assert!(
             revealer.y()
                 >= page_top
                     + second.search_bar.height() as f32
-                    + super::tab::EDITOR_TOP_RIGHT_INSET as f32,
+                    + super::tab::EDITOR_TOP_INSET as f32,
             "controls clear the search bar ({label})"
         );
+        assert!(scrollbar_hidden(), "scrollbar hidden ({label})");
     };
 
     // Without the search bar both top-right corners share the inset.
@@ -4442,6 +4454,17 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     open_spelling();
     assert_aligned("search open");
     close_spelling();
+
+    // The Alt overlay alone also hides the scrollbar and restores it.
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(|| window.tab_history_overlay.revealer.reveals_child());
+    wait_for(scrollbar_hidden);
+    assert!(scrollbar_hidden());
+    window.alt_keys.set((false, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(scrollbar_restored);
+    assert!(scrollbar_restored());
 
     // Expanding the Replace row updates the shared offset after allocation.
     let search_height = second.search_bar.height();

@@ -47,10 +47,11 @@ fn next_tab_id() -> u64 {
 /// the tab but use this in the header bar when read-only.
 pub(super) const READ_ONLY_ICON_NAME: &str = "system-lock-screen-symbolic";
 
-/// Top-right inset shared by the F12 **Spelling** popover and the Alt-revealed
-/// Back/Forward overlay so their top-right corners line up, clear of the
-/// editor's vertical scrollbar.
-pub(super) const EDITOR_TOP_RIGHT_INSET: i32 = 16;
+/// Top and end insets shared by the F12 **Spelling** popover and the
+/// Alt-revealed Back/Forward overlay so their top-right corners line up; the
+/// active tab's vertical scrollbar is hidden while either is showing.
+pub(super) const EDITOR_TOP_INSET: i32 = 8;
+pub(super) const EDITOR_END_INSET: i32 = 8;
 const SEARCH_BAR_FALLBACK_HEIGHT: i32 = 42;
 
 /// Vertical offset from the top of a tab's editing area for transient
@@ -306,6 +307,7 @@ pub(super) struct DocumentTab {
     pub(super) search_bar: gtk::SearchBar,
     pub(super) search_entry: gtk::SearchEntry,
     pub(super) search_controls: search::SearchControls,
+    editor_scrollbar_hidden: Cell<bool>,
     pub(super) word_wrap: Cell<bool>,
     pub(super) doc: RefCell<Document>,
     pub(super) scratchpad: Cell<Option<Scratchpad>>,
@@ -599,6 +601,7 @@ impl DocumentTab {
             search_bar,
             search_entry,
             search_controls,
+            editor_scrollbar_hidden: Cell::new(false),
             word_wrap: Cell::new(true),
             doc: RefCell::new(Document::new()),
             untitled_name: RefCell::new(None),
@@ -1384,12 +1387,28 @@ impl DocumentTab {
         // top-right inset used by the Back/Forward overlay.
         let top = editor_top_offset(&self.search_bar);
         let rect = gtk::gdk::Rectangle::new(
-            (self.editor_page.width() - EDITOR_TOP_RIGHT_INSET).max(0),
-            (top + EDITOR_TOP_RIGHT_INSET - 2).max(0),
+            (self.editor_page.width() - EDITOR_END_INSET).max(0),
+            (top + EDITOR_TOP_INSET - 2).max(0),
             1,
             1,
         );
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
+    }
+
+    /// Hide or restore the editor's vertical scrollbar while a top-right
+    /// overlay or popover occupies its corner.
+    pub(super) fn set_editor_scrollbar_hidden(&self, hidden: bool) {
+        if self.editor_scrollbar_hidden.replace(hidden) == hidden {
+            return;
+        }
+        let scrollbar = self.editor_scroller.vscrollbar();
+        if hidden {
+            scrollbar.add_css_class("based-hidden-scrollbar");
+            scrollbar.set_can_target(false);
+        } else {
+            scrollbar.remove_css_class("based-hidden-scrollbar");
+            scrollbar.set_can_target(true);
+        }
     }
 
     /// Close the standalone **Spelling** popover if it is currently visible.

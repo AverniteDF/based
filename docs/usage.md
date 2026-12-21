@@ -19,8 +19,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   side buttons, or the Back/Forward icon buttons that appear in the top-right
   corner of the active tab's editing area while an **Alt** key is held (only
   while at least one direction is available). Their top-right corner aligns
-  with the **F12** **Spelling** popover, and both move below the Find/Replace
-  bar while it is open. While those buttons are shown,
+  with the **F12** **Spelling** popover, the editor's vertical scrollbar is
+  hidden while either is showing, and both move below the Find/Replace bar
+  while it is open. While those buttons are shown,
    type **<** to go back or **>** to go forward without releasing Alt
    (**Alt+Shift+,** / **Alt+Shift+.** on a US keyboard). Tab-visit history is
   bounded and session-only, includes saved files, untitled tabs, and
@@ -423,7 +424,8 @@ notes for details and workarounds.
   menu is hidden, **F12** / **Shift+F12** opens the menu for that selection
   first instead of moving away. The
   **Spelling** menu opens in the top-right corner of the editor, sharing the
-  Alt-revealed Back/Forward buttons' top-right corner (both move below the
+  Alt-revealed Back/Forward buttons' top-right corner (the editor's vertical
+  scrollbar is hidden while either is showing, and both move below the
   Find/Replace bar while it is open), and updates in place on repeated
   **F12** / **Shift+F12** presses without flickering (**Esc** closes it). Its
   first row shows the selected word dimmed (non-clickable and
