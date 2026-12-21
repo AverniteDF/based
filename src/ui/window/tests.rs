@@ -9289,6 +9289,18 @@ fn editing_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
         gtk::gdk::ModifierType::SHIFT_MASK
     ));
     assert_eq!(editor.current_text(), " a\n\n b\n");
+    // Alt+Shift+Space overrides truly empty lines on multi-line selections.
+    let alt_shift = gtk::gdk::ModifierType::ALT_MASK | gtk::gdk::ModifierType::SHIFT_MASK;
+    buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(2));
+    assert!(!press(gtk::gdk::Key::space, alt_shift));
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(gtk::gdk::Key::space, alt_shift));
+    assert_eq!(editor.current_text(), "a\n\nb\n");
+    // Unindented non-empty lines still block Alt+Shift+Space.
+    editor.set_editor_text(" a\n\nb\n");
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    assert!(press(gtk::gdk::Key::space, alt_shift));
+    assert_eq!(editor.current_text(), " a\n\nb\n");
 
     editor.set_editor_text("a\tb\n");
     assert_eq!(editor.current_text(), "a\tb\n");

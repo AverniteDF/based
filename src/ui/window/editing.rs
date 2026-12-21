@@ -553,18 +553,38 @@ impl AppWindow {
                 let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                     return glib::Propagation::Proceed;
                 };
-                let other_modifiers = gdk::ModifierType::CONTROL_MASK
-                    | gdk::ModifierType::ALT_MASK
-                    | gdk::ModifierType::SUPER_MASK
-                    | gdk::ModifierType::META_MASK;
-                if state.intersects(other_modifiers) || !tab.editor_view.is_editable() {
+                if !tab.editor_view.is_editable() {
                     return glib::Propagation::Proceed;
                 }
+                let ctrl_super_meta = gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::SUPER_MASK
+                    | gdk::ModifierType::META_MASK;
+                if state.intersects(ctrl_super_meta) {
+                    return glib::Propagation::Proceed;
+                }
+                let alt = state.contains(gdk::ModifierType::ALT_MASK);
                 let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                if alt {
+                    if shift
+                        && keyval == gdk::Key::space
+                        && this.press_space_for(&tab, IndentOperation::RemoveSpaceSkipEmpty)
+                    {
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
                 match keyval {
                     gdk::Key::Tab => this.press_tab_for(&tab, shift),
                     gdk::Key::ISO_Left_Tab => this.press_tab_for(&tab, true),
-                    gdk::Key::space if this.press_space_for(&tab, shift) => {}
+                    gdk::Key::space
+                        if this.press_space_for(
+                            &tab,
+                            if shift {
+                                IndentOperation::RemoveSpace
+                            } else {
+                                IndentOperation::AddSpace
+                            },
+                        ) => {}
                     _ => return glib::Propagation::Proceed,
                 }
                 glib::Propagation::Stop
@@ -826,7 +846,7 @@ impl AppWindow {
         tab.editor_view.scroll_mark_onscreen(&buffer.get_insert());
     }
 
-    fn press_space_for(&self, tab: &DocumentTab, outdent: bool) -> bool {
+    fn press_space_for(&self, tab: &DocumentTab, operation: IndentOperation) -> bool {
         let Some((start, end)) = tab.selection_offsets() else {
             return false;
         };
@@ -838,11 +858,6 @@ impl AppWindow {
         if lines.start() == lines.end() {
             return false;
         }
-        let operation = if outdent {
-            IndentOperation::RemoveSpace
-        } else {
-            IndentOperation::AddSpace
-        };
         self.apply_indentation_for(tab, &text, operation, Some(lines));
         tab.editor_view
             .scroll_mark_onscreen(&tab.editor_buffer.get_insert());
