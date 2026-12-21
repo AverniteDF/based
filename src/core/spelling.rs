@@ -49,18 +49,32 @@ pub fn word_in_selection(text: &str, start: usize, end: usize) -> Option<WordSel
     if trimmed.chars().any(char::is_whitespace)
         || trimmed.chars().any(char::is_control)
         || !trimmed.chars().any(|ch| ch.is_alphabetic())
-        || trimmed.chars().count() > MAX_WORD_CHARS
     {
         return None;
     }
-    let leading_chars = selected[..selected.len() - selected.trim_start().len()]
+    let trimmed_start_bytes = trimmed
+        .char_indices()
+        .find(|(_, ch)| ch.is_alphanumeric())
+        .map(|(idx, _)| idx)?;
+    let trimmed_end_bytes = trimmed
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_alphanumeric())
+        .map(|(idx, ch)| idx + ch.len_utf8())?;
+    let core = &trimmed[trimmed_start_bytes..trimmed_end_bytes];
+    if !core.chars().any(|ch| ch.is_alphabetic()) || core.chars().count() > MAX_WORD_CHARS {
+        return None;
+    }
+    let ws_leading_chars = selected[..selected.len() - selected.trim_start().len()]
         .chars()
         .count();
-    let word_chars = trimmed.chars().count();
+    let punct_leading_chars = trimmed[..trimmed_start_bytes].chars().count();
+    let leading_chars = ws_leading_chars + punct_leading_chars;
+    let word_chars = core.chars().count();
     Some(WordSelection {
         start: start + leading_chars,
         end: start + leading_chars + word_chars,
-        word: trimmed.to_owned(),
+        word: core.to_owned(),
     })
 }
 
@@ -635,5 +649,21 @@ mod tests {
         .unwrap();
         assert_eq!(back.word, "recieve");
         assert_eq!(checked, ["last", "recieve"]);
+    }
+
+    #[test]
+    fn word_in_selection_trims_surrounding_punctuation_and_preserves_internal() {
+        let text = " (teh), don't ";
+        let comma = word_in_selection(text, 1, 7).unwrap();
+        assert_eq!(comma.word, "teh");
+        assert_eq!(comma.start, 2);
+        assert_eq!(comma.end, 5);
+
+        let apostrophe = word_in_selection(text, 8, 13).unwrap();
+        assert_eq!(apostrophe.word, "don't");
+        assert_eq!(apostrophe.start, 8);
+        assert_eq!(apostrophe.end, 13);
+
+        assert!(word_in_selection("...,", 0, 4).is_none());
     }
 }

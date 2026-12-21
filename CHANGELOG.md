@@ -7,6 +7,23 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Streaming script runs now buffer pending output through a bounded,
+  head-trimming 16 MiB queue (instead of an unbounded channel) and yield
+  between pipe read turns so **Stop**, **Rerun**, and close remain responsive
+  even under continuous `stdout`/`stderr` output.
+- Batch **Create Baselines…** now writes baselines atomically without
+  overwriting existing ones (skipping any created concurrently), and
+  `move_baseline` rejects symlinked sources inside the baseline store.
+- **Trash** restore now supports directories and symlinks across filesystems
+  (falling back to copy-and-remove on `EXDEV`).
+- Folder Sidebar copying now cleans up partial destination directories on
+  error and retargets relative symlinks that would otherwise point outside the
+  copied tree (while keeping internal relative links inside a copied folder).
+- Spelling suggestion selection now trims surrounding punctuation so
+  accepting a suggestion preserves adjacent commas, quotes, or parentheses.
+
 ## [1.6.1] - 2026-12-20
 
 ### Fixed

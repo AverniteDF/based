@@ -282,11 +282,11 @@ pub fn copy_entry(source: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
         return Err(format!("{} already exists.", target.display()));
     }
 
-    copy_recursive(source, &target)?;
+    copy_recursive(source, &target, if is_dir { Some(source) } else { None })?;
     Ok(target)
 }
 
-fn copy_recursive(source: &Path, target: &Path) -> Result<(), String> {
+fn copy_recursive(source: &Path, target: &Path, copy_root: Option<&Path>) -> Result<(), String> {
     let meta =
         fs::symlink_metadata(source).map_err(|err| format!("{}: {err}", source.display()))?;
     if meta.file_type().is_symlink() {
@@ -294,7 +294,8 @@ fn copy_recursive(source: &Path, target: &Path) -> Result<(), String> {
         {
             let link_target =
                 fs::read_link(source).map_err(|err| format!("{}: {err}", source.display()))?;
-            std::os::unix::fs::symlink(&link_target, target)
+            let final_target = adjust_relative_symlink(source, target, &link_target, copy_root);
+            std::os::unix::fs::symlink(&final_target, target)
                 .map_err(|err| format!("{}: {err}", target.display()))?;
             return Ok(());
         }
@@ -305,16 +306,100 @@ fn copy_recursive(source: &Path, target: &Path) -> Result<(), String> {
     }
     if meta.file_type().is_dir() {
         fs::create_dir(target).map_err(|err| format!("{}: {err}", target.display()))?;
-        let read_dir =
-            fs::read_dir(source).map_err(|err| format!("{}: {err}", source.display()))?;
-        for item in read_dir {
-            let entry = item.map_err(|err| format!("{}: {err}", source.display()))?;
-            copy_recursive(&entry.path(), &target.join(entry.file_name()))?;
+        let result = (|| -> Result<(), String> {
+            let read_dir =
+                fs::read_dir(source).map_err(|err| format!("{}: {err}", source.display()))?;
+            for item in read_dir {
+                let entry = item.map_err(|err| format!("{}: {err}", source.display()))?;
+                copy_recursive(&entry.path(), &target.join(entry.file_name()), copy_root)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(target);
         }
-        return Ok(());
+        return result;
     }
-    fs::copy(source, target).map_err(|err| format!("{}: {err}", target.display()))?;
+    if let Err(err) = fs::copy(source, target) {
+        let _ = fs::remove_file(target);
+        return Err(format!("{}: {err}", target.display()));
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn adjust_relative_symlink(
+    source: &Path,
+    target: &Path,
+    link_target: &Path,
+    copy_root: Option<&Path>,
+) -> PathBuf {
+    if link_target.is_absolute() {
+        return link_target.to_path_buf();
+    }
+    let (Some(src_parent), Some(dst_parent)) = (source.parent(), target.parent()) else {
+        return link_target.to_path_buf();
+    };
+    if src_parent == dst_parent {
+        return link_target.to_path_buf();
+    }
+    let resolved = normalize_lexical(&src_parent.join(link_target));
+    // When copying a directory tree, keep internal relative symlinks pointing
+    // inside the copied tree verbatim (like `cp -a`).
+    if let Some(root) = copy_root {
+        let norm_root = normalize_lexical(root);
+        if resolved.starts_with(&norm_root) {
+            return link_target.to_path_buf();
+        }
+    }
+    let norm_dst = normalize_lexical(dst_parent);
+    relative_path_between(&norm_dst, &resolved).unwrap_or(resolved)
+}
+
+#[cfg(unix)]
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(out.components().next_back(), Some(Component::RootDir)) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn relative_path_between(from_dir: &Path, to: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if from_dir.is_absolute() != to.is_absolute() {
+        return None;
+    }
+    let from_comps: Vec<Component<'_>> = from_dir.components().collect();
+    let to_comps: Vec<Component<'_>> = to.components().collect();
+    let mut common = 0;
+    while common < from_comps.len()
+        && common < to_comps.len()
+        && from_comps[common] == to_comps[common]
+    {
+        common += 1;
+    }
+    let mut rel = PathBuf::new();
+    for _ in common..from_comps.len() {
+        rel.push("..");
+    }
+    for comp in &to_comps[common..] {
+        rel.push(comp.as_os_str());
+    }
+    if rel.as_os_str().is_empty() {
+        rel.push(".");
+    }
+    Some(rel)
 }
 
 /// Filter out duplicate entries and any entry that is a strict descendant of a
@@ -1195,6 +1280,66 @@ mod tests {
         let command = terminal_command(&dir.join("xterm"), &folder).unwrap();
         assert_eq!(command.get_current_dir(), Some(folder.as_path()));
         assert_eq!(command.get_args().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_entry_retargets_escaping_relative_symlinks_and_keeps_internal_ones() {
+        let dir = temp_dir("copy-symlinks");
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "shared").unwrap();
+
+        let src = dir.join("proj");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("inside.txt"), "internal").unwrap();
+        std::os::unix::fs::symlink("../inside.txt", src.join("sub/internal_link")).unwrap();
+        std::os::unix::fs::symlink("../../outside.txt", src.join("sub/external_link")).unwrap();
+
+        let dest = dir.join("dest/nested");
+        fs::create_dir_all(&dest).unwrap();
+
+        // Copying the folder keeps internal links pointing inside the copy and
+        // retargets external links so they still resolve to `outside.txt`.
+        let copied_dir = copy_entry(&src, &dest).unwrap();
+        assert_eq!(
+            fs::read_link(copied_dir.join("sub/internal_link")).unwrap(),
+            PathBuf::from("../inside.txt")
+        );
+        assert_eq!(
+            fs::read_to_string(copied_dir.join("sub/external_link")).unwrap(),
+            "shared"
+        );
+
+        // Copying a single relative symlink into another folder retargets it.
+        let copied_link = copy_entry(&src.join("sub/internal_link"), &dest).unwrap();
+        assert_eq!(fs::read_to_string(&copied_link).unwrap(), "internal");
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_recursive_cleans_up_partial_directory_on_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("copy-cleanup");
+        let src = dir.join("src");
+        let unreadable = src.join("blocked");
+        fs::create_dir_all(&unreadable).unwrap();
+        fs::write(src.join("ok.txt"), "ok").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Only meaningful when not running as root (root bypasses chmod 000).
+        let can_read = fs::read_dir(&unreadable).is_ok();
+        let target = dir.join("dst");
+        if !can_read {
+            let err = copy_recursive(&src, &target, Some(&src));
+            assert!(err.is_err());
+            assert!(!target.exists());
+        }
+
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 }

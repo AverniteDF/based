@@ -409,10 +409,11 @@ notes for details and workarounds.
   Check Language** is set to a dictionary language and the trimmed selection
   is a single word with suggestions, a **Spelling** submenu is added at the
   bottom of the menu in its own section with up to ten suggestions (its submenu
-  header shows an **F12** hint pill). Whitespace around the selection
-  is trimmed only for lookup: choosing a suggestion replaces just the word,
-  preserves that whitespace, puts the cursor after the replacement, and is one
-  undo step. Correctly spelled words, multi-word selections, read-only tabs and
+  header shows an **F12** hint pill). Whitespace and surrounding punctuation
+  around the selection are trimmed only for lookup: choosing a suggestion
+  replaces just the word, preserves that whitespace and punctuation, puts the
+  cursor after the replacement, and is one undo step. Correctly spelled words,
+  multi-word selections, read-only tabs and
   Markdown Preview have no **Spelling** action; Diff Mode panes and process
   output keep their own menus. Press **F12** to select the next unrecognized
   word and **Shift+F12** for the previous one (wrapping around silently); if a

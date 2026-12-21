@@ -154,8 +154,18 @@ impl TrashStore {
         let meta = fs::symlink_metadata(&entry.trashed_path)
             .map_err(|err| format!("{}: {err}", entry.trashed_path.display()))?;
         if meta.file_type().is_dir() || meta.file_type().is_symlink() {
-            rename_noreplace(&entry.trashed_path, original)
-                .map_err(|err| format!("Could not restore {}: {err}", original.display()))?;
+            match rename_noreplace(&entry.trashed_path, original) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
+                    restore_cross_device(&entry.trashed_path, original, meta.file_type().is_dir())
+                        .map_err(|copy_err| {
+                            format!("Could not restore {}: {copy_err}", original.display())
+                        })?;
+                }
+                Err(err) => {
+                    return Err(format!("Could not restore {}: {err}", original.display()));
+                }
+            }
         } else {
             move_file(&entry.trashed_path, original)
                 .map_err(|err| format!("Could not restore {}: {err}", original.display()))?;
@@ -350,6 +360,68 @@ pub fn original_parent_display(original: &Path) -> String {
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default()
+}
+
+fn restore_cross_device(source: &Path, destination: &Path, is_dir: bool) -> io::Result<()> {
+    if is_dir {
+        copy_tree_noreplace(source, destination)?;
+        fs::remove_dir_all(source)
+    } else {
+        #[cfg(unix)]
+        {
+            let link_target = fs::read_link(source)?;
+            std::os::unix::fs::symlink(&link_target, destination)?;
+            if let Err(err) = fs::remove_file(source) {
+                let _ = fs::remove_file(destination);
+                return Err(err);
+            }
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "restoring symlinks across filesystems is not supported on this platform",
+            ))
+        }
+    }
+}
+
+fn copy_tree_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(source)?;
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            let link_target = fs::read_link(source)?;
+            return std::os::unix::fs::symlink(&link_target, destination);
+        }
+        #[cfg(not(unix))]
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "copying symlinks is not supported on this platform",
+            ));
+        }
+    }
+    if meta.file_type().is_dir() {
+        fs::create_dir(destination)?;
+        let result = (|| -> io::Result<()> {
+            for item in fs::read_dir(source)? {
+                let entry = item?;
+                copy_tree_noreplace(&entry.path(), &destination.join(entry.file_name()))?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(destination);
+        }
+        return result;
+    }
+    if let Err(err) = fs::copy(source, destination) {
+        let _ = fs::remove_file(destination);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -628,6 +700,40 @@ mod tests {
         assert!(store.is_inside_trash(&nested));
         assert!(store.entry_for_path(&nested).is_none());
         assert!(!store.is_inside_trash(&dir.join("outside.md")));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_cross_device_copies_dirs_and_symlinks_then_removes_source() {
+        let dir = temp_dir("cross-dev-restore");
+        let src_dir = dir.join("src_dir");
+        fs::create_dir_all(src_dir.join("sub")).unwrap();
+        fs::write(src_dir.join("sub/file.txt"), "hello").unwrap();
+        std::os::unix::fs::symlink("../outside.txt", src_dir.join("sub/link")).unwrap();
+
+        let dst_dir = dir.join("dst_dir");
+        restore_cross_device(&src_dir, &dst_dir, true).unwrap();
+        assert!(!src_dir.exists());
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("sub/file.txt")).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            fs::read_link(dst_dir.join("sub/link")).unwrap(),
+            PathBuf::from("../outside.txt")
+        );
+
+        let src_link = dir.join("src_link");
+        let dst_link = dir.join("dst_link");
+        std::os::unix::fs::symlink("target.txt", &src_link).unwrap();
+        restore_cross_device(&src_link, &dst_link, false).unwrap();
+        assert!(fs::symlink_metadata(&src_link).is_err());
+        assert_eq!(
+            fs::read_link(&dst_link).unwrap(),
+            PathBuf::from("target.txt")
+        );
 
         let _ = fs::remove_dir_all(dir);
     }
