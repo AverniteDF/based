@@ -238,6 +238,47 @@ impl AppWindow {
         add_action(window, this, "spelling-add", |this| {
             this.add_spelling_word()
         });
+        add_action(window, this, "edit-personal-dictionary", |this| {
+            this.open_personal_dictionary_from_shortcut();
+        });
+
+        // Handle F12 / Shift+F12 / Ctrl+F12 directly instead of via
+        // `set_accels_for_action`: GTK 4.18's ShortcutController can match a
+        // plain `F12` trigger on `Ctrl+F12` on some keymaps.
+        let spelling_keys = gtk::EventControllerKey::new();
+        spelling_keys.set_name(Some("based-spelling-keys"));
+        spelling_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        spelling_keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(action) = f12_action(key, state) else {
+                return glib::Propagation::Proceed;
+            };
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if this.window.visible_dialog().is_some() {
+                return glib::Propagation::Proceed;
+            }
+            this.dispatch_f12_action(action);
+            glib::Propagation::Stop
+        });
+        window.add_controller(spelling_keys);
+    }
+
+    fn dispatch_f12_action(self: &Rc<Self>, action: F12Action) {
+        match action {
+            F12Action::NextMisspelled => self.jump_to_misspelled_word(true),
+            F12Action::PreviousMisspelled => self.jump_to_misspelled_word(false),
+            F12Action::EditPersonalDictionary => self.open_personal_dictionary_from_shortcut(),
+        }
+    }
+
+    fn open_personal_dictionary_from_shortcut(self: &Rc<Self>) {
+        let language = self.behavior.borrow().spell_check_language.clone();
+        match language {
+            Some(language) => self.edit_personal_dictionary(&language),
+            None => self.toast(ToastKind::Warning, "Spell Check Language is Off"),
+        }
     }
 
     /// Add the currently targeted unrecognized word to the personal dictionary
@@ -427,19 +468,22 @@ impl AppWindow {
     pub(super) fn connect_tab_editing(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         Self::connect_read_only_feedback(this, tab);
 
-        // Allow F12 / Shift+F12 to keep stepping while the standalone Spelling
-        // popover is open, reusing the popover without flickering.
+        // Allow F12 / Shift+F12 / Ctrl+F12 to keep working while the
+        // standalone Spelling popover is open, reusing the popover on step.
         {
             let key_controller = gtk::EventControllerKey::new();
             key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
             let weak = Rc::downgrade(this);
+            let weak_tab = Rc::downgrade(tab);
             key_controller.connect_key_pressed(move |_, key, _, state| {
-                let mods = state & gtk::accelerator_get_default_mod_mask();
-                if key == gdk::Key::F12
-                    && (mods.is_empty() || mods == gdk::ModifierType::SHIFT_MASK)
-                {
+                if let Some(action) = f12_action(key, state) {
                     if let Some(this) = weak.upgrade() {
-                        this.jump_to_misspelled_word(mods.is_empty());
+                        if action == F12Action::EditPersonalDictionary
+                            && let Some(tab) = weak_tab.upgrade()
+                        {
+                            tab.hide_spelling_menu();
+                        }
+                        this.dispatch_f12_action(action);
                     }
                     return glib::Propagation::Stop;
                 }
@@ -1539,4 +1583,81 @@ fn insert_text_like_paste_for(tab: &DocumentTab, text: &str) {
 
     tab.editor_view.scroll_mark_onscreen(&insert_mark);
     tab.editor_view.grab_focus();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum F12Action {
+    NextMisspelled,
+    PreviousMisspelled,
+    EditPersonalDictionary,
+}
+
+fn f12_action(key: gdk::Key, state: gdk::ModifierType) -> Option<F12Action> {
+    f12_action_with_mask(key, state, gtk::accelerator_get_default_mod_mask())
+}
+
+fn f12_action_with_mask(
+    key: gdk::Key,
+    state: gdk::ModifierType,
+    mask: gdk::ModifierType,
+) -> Option<F12Action> {
+    if key != gdk::Key::F12 {
+        return None;
+    }
+    let mods = state & mask;
+    if mods.is_empty() {
+        Some(F12Action::NextMisspelled)
+    } else if mods == gdk::ModifierType::SHIFT_MASK {
+        Some(F12Action::PreviousMisspelled)
+    } else if mods == gdk::ModifierType::CONTROL_MASK {
+        Some(F12Action::EditPersonalDictionary)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f12_action_distinguishes_plain_shift_and_ctrl() {
+        let mask = gdk::ModifierType::SHIFT_MASK
+            | gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK;
+        let lock = gdk::ModifierType::LOCK_MASK;
+
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F12, gdk::ModifierType::empty(), mask),
+            Some(F12Action::NextMisspelled)
+        );
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F12, lock, mask),
+            Some(F12Action::NextMisspelled)
+        );
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F12, gdk::ModifierType::SHIFT_MASK | lock, mask),
+            Some(F12Action::PreviousMisspelled)
+        );
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F12, gdk::ModifierType::CONTROL_MASK | lock, mask),
+            Some(F12Action::EditPersonalDictionary)
+        );
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F12, gdk::ModifierType::ALT_MASK, mask),
+            None
+        );
+        assert_eq!(
+            f12_action_with_mask(
+                gdk::Key::F12,
+                gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
+                mask
+            ),
+            None
+        );
+        assert_eq!(
+            f12_action_with_mask(gdk::Key::F11, gdk::ModifierType::CONTROL_MASK, mask),
+            None
+        );
+    }
 }

@@ -4211,6 +4211,13 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .unwrap()
         .activate(None);
     assert!(buffer.selection_bounds().is_none());
+    window.last_toast.replace(None);
+    window
+        .window
+        .lookup_action("edit-personal-dictionary")
+        .unwrap()
+        .activate(None);
+    assert_toast(&window, ToastKind::Warning, "Spell Check Language is Off");
     open_editor_context_menu(&window);
     assert!(context_menu_model_button(context.upcast_ref(), "Spelling").is_none());
     close_editor_context_menu(&window);

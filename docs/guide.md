@@ -191,6 +191,8 @@ runner.
 | Shortcut | Action |
 | --- | --- |
 | `F5` | Enter Diff Mode after creating a baseline with the header button |
+| `F12` / `Shift+F12` | Select next / previous unrecognized word (when spell check is enabled) |
+| `Ctrl+F12` | Edit Personal Dictionary |
 | `Ctrl+,` | Manage App (Appearance, Behavior, Baselines) |
 | `F9` | Run Script |
 | `Ctrl+T` | Open Terminal |

@@ -1045,8 +1045,8 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.find-in-files", &["<Ctrl><Shift>f"]);
     app.set_accels_for_action("win.find-next", &["F3"]);
     app.set_accels_for_action("win.find-previous", &["<Shift>F3"]);
-    app.set_accels_for_action("win.next-misspelled-word", &["F12"]);
-    app.set_accels_for_action("win.previous-misspelled-word", &["<Shift>F12"]);
+    // F12 / Shift+F12 / Ctrl+F12 are handled in editing.rs (`based-spelling-keys`)
+    // to avoid GTK 4.18's ShortcutController matching `F12` on `Ctrl+F12`.
     app.set_accels_for_action("win.replace", &["<Ctrl>h"]);
     app.set_accels_for_action("win.goto-line", &["<Ctrl>g", "<Ctrl>l"]);
     app.set_accels_for_action("win.insert-symbol", &["<Alt>period"]);

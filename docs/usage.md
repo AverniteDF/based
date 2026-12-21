@@ -426,8 +426,10 @@ notes for details and workarounds.
   paths, email addresses, tokens with digits or underscores, and mixed-case
   identifiers (such as `camelCase`) are skipped. Navigation is a no-op when
   **Spell Check Language** is **Off**, in read-only tabs, Diff Mode, Markdown
-  Preview or process output. The right-click **Spelling** submenu remains
-  suggestions only (no underlines or background checks).
+  Preview or process output. Press **Ctrl+F12** to open the active language's
+  personal dictionary in a tab (or show a **Spell Check Language is Off**
+  warning toast when spelling is **Off**). The right-click **Spelling** submenu
+  remains suggestions only (no underlines or background checks).
 - Find with **Ctrl+F**; if a short single-line selection exists in the editor,
   it pre-populates the Find field (selected so typing immediately replaces it).
   All matches are highlighted live while the bar is open, with a match counter
@@ -1078,10 +1080,13 @@ together. It is disabled when the settings are already at their defaults.
   than substituting another language. **Restore Defaults** resets it to
   **Off**.
 - **Personal Dictionary** (**Edit** button, disabled when **Spell Check
-  Language** is **Off**): closes **Manage App…** and opens the active
+  Language** is **Off**, or **Ctrl+F12** anywhere in the window): closes
+  **Manage App…** and opens the active
   language's Enchant personal dictionary file
   (`$XDG_CONFIG_HOME/enchant/<lang>.dic`, or `~/.config/enchant/<lang>.dic`)
-  in a normal tab, creating an empty file if none exists yet. Saving the file
+  in a normal tab, creating an empty file if none exists yet. Pressing
+  **Ctrl+F12** while **Spell Check Language** is **Off** shows a **Spell Check
+  Language is Off** warning toast. Saving the file
   reloads the spell-check dictionary immediately so edits and removals take
   effect without restarting Based.
 - **Scratchpad autosave**: choose **After 1 second**, **After 5 seconds**
