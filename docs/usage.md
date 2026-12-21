@@ -593,13 +593,12 @@ notes for details and workarounds.
   `No duplicate lines found`, or `Lines are unchanged`). It is unavailable for
   single-line, empty, or read-only documents, in Diff Mode, and in Markdown
   Preview.
-  - **Ascending** / **Descending** sort case-insensitively with an exact-text
-    tie-break.
-  - **Case-Sensitive (Ascending)** / **Case-Sensitive (Descending)** sort by
-    exact Unicode code point order.
-  - **Natural (Ascending)** / **Natural (Descending)** sort case-insensitively
-    while comparing runs of ASCII digits numerically (for example `item2`
-    before `item10`).
+  - **Ascending** and **Descending** submenus each offer:
+    - **Case-Insensitive** — case-insensitive order with an exact-text
+      tie-break.
+    - **Case-Sensitive** — exact Unicode code point order.
+    - **Natural** — case-insensitive order comparing runs of ASCII digits
+      numerically (for example `item2` before `item10`).
   - **Reverse Order** reverses the target lines.
   - **Remove Duplicates** removes exact duplicate lines, keeping the first
     occurrence and reporting the count in a toast (for example

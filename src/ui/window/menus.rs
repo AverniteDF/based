@@ -788,25 +788,25 @@ pub(super) fn build_wrap_lines_menu() -> gio::Menu {
 
 /// Standalone Sort menu without a `< Sort` back row (opened via `Alt+S`).
 pub(super) fn build_sort_menu() -> gio::Menu {
-    let order = gio::Menu::new();
-    order.append(Some("Ascending"), Some("win.sort-ascending"));
-    order.append(Some("Descending"), Some("win.sort-descending"));
-    order.append(
-        Some("Case-Sensitive (Ascending)"),
+    let ascending = gio::Menu::new();
+    ascending.append(Some("Case-Insensitive"), Some("win.sort-ascending"));
+    ascending.append(
+        Some("Case-Sensitive"),
         Some("win.sort-case-sensitive-ascending"),
     );
-    order.append(
-        Some("Case-Sensitive (Descending)"),
+    ascending.append(Some("Natural"), Some("win.sort-natural-ascending"));
+
+    let descending = gio::Menu::new();
+    descending.append(Some("Case-Insensitive"), Some("win.sort-descending"));
+    descending.append(
+        Some("Case-Sensitive"),
         Some("win.sort-case-sensitive-descending"),
     );
-    order.append(
-        Some("Natural (Ascending)"),
-        Some("win.sort-natural-ascending"),
-    );
-    order.append(
-        Some("Natural (Descending)"),
-        Some("win.sort-natural-descending"),
-    );
+    descending.append(Some("Natural"), Some("win.sort-natural-descending"));
+
+    let order = gio::Menu::new();
+    order.append_submenu(Some("Ascending"), &ascending);
+    order.append_submenu(Some("Descending"), &descending);
 
     let transform = gio::Menu::new();
     transform.append(Some("Reverse Order"), Some("win.sort-reverse"));
@@ -1380,33 +1380,44 @@ mod tests {
         let sort = format.item_link(4, gio::MENU_LINK_SUBMENU).unwrap();
         assert_eq!(sort.n_items(), 2);
         let sort_order = sort.item_link(0, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(sort_order.n_items(), 6);
-        for (index, (label, action)) in [
-            ("Ascending", "win.sort-ascending"),
-            ("Descending", "win.sort-descending"),
+        assert_eq!(sort_order.n_items(), 2);
+        for (index, label, items) in [
             (
-                "Case-Sensitive (Ascending)",
-                "win.sort-case-sensitive-ascending",
+                0,
+                "Ascending",
+                [
+                    ("Case-Insensitive", "win.sort-ascending"),
+                    ("Case-Sensitive", "win.sort-case-sensitive-ascending"),
+                    ("Natural", "win.sort-natural-ascending"),
+                ],
             ),
             (
-                "Case-Sensitive (Descending)",
-                "win.sort-case-sensitive-descending",
+                1,
+                "Descending",
+                [
+                    ("Case-Insensitive", "win.sort-descending"),
+                    ("Case-Sensitive", "win.sort-case-sensitive-descending"),
+                    ("Natural", "win.sort-natural-descending"),
+                ],
             ),
-            ("Natural (Ascending)", "win.sort-natural-ascending"),
-            ("Natural (Descending)", "win.sort-natural-descending"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let index = index as i32;
+        ] {
             assert_eq!(
                 attribute(&sort_order, index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
-                Some(*label)
+                Some(label)
             );
-            assert_eq!(
-                attribute(&sort_order, index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
-                Some(*action)
-            );
+            let sub = sort_order.item_link(index, gio::MENU_LINK_SUBMENU).unwrap();
+            assert_eq!(sub.n_items(), 3);
+            for (sub_index, (sub_label, action)) in items.iter().enumerate() {
+                let sub_index = sub_index as i32;
+                assert_eq!(
+                    attribute(&sub, sub_index, gio::MENU_ATTRIBUTE_LABEL).as_deref(),
+                    Some(*sub_label)
+                );
+                assert_eq!(
+                    attribute(&sub, sub_index, gio::MENU_ATTRIBUTE_ACTION).as_deref(),
+                    Some(*action)
+                );
+            }
         }
         let sort_transform = sort.item_link(1, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(sort_transform.n_items(), 2);
@@ -1485,7 +1496,7 @@ mod tests {
                 .item_link(1, gio::MENU_LINK_SECTION)
                 .unwrap()
                 .n_items(),
-            6
+            2
         );
         assert_eq!(
             standalone_sort
