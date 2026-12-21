@@ -148,6 +148,7 @@ pub fn personal_dictionary_path_in(
 /// Forward searches start at or after the end of `(selection_start,
 /// selection_end)`; backward searches end at or before its start. Both
 /// offsets are character offsets matching `GtkTextIter`.
+#[cfg(test)]
 pub fn find_misspelled_word(
     text: &str,
     selection_start: usize,
@@ -160,23 +161,134 @@ pub fn find_misspelled_word(
     } else {
         (selection_end, selection_start)
     };
-    let words = word_candidates(text);
     if forward {
-        let split = words.partition_point(|candidate| candidate.start < sel_end);
-        words[split..]
-            .iter()
-            .chain(words[..split].iter())
-            .find(|candidate| !is_correct(&candidate.word))
-            .cloned()
+        find_misspelled_forward(text, sel_end, None, &mut is_correct)
+            .or_else(|| find_misspelled_forward(text, 0, Some(sel_end), &mut is_correct))
     } else {
-        let split = words.partition_point(|candidate| candidate.end <= sel_start);
-        words[..split]
-            .iter()
-            .rev()
-            .chain(words[split..].iter().rev())
-            .find(|candidate| !is_correct(&candidate.word))
-            .cloned()
+        find_misspelled_backward(text, Some(sel_start), None, &mut is_correct)
+            .or_else(|| find_misspelled_backward(text, None, Some(sel_start), &mut is_correct))
     }
+}
+
+/// Find the first word in `text` with `min_start <= start` (and
+/// `start < max_start` when `max_start` is `Some`) for which `is_correct`
+/// returns `false`. Scans lazily with zero per-word heap allocations.
+pub fn find_misspelled_forward(
+    text: &str,
+    min_start: usize,
+    max_start: Option<usize>,
+    mut is_correct: impl FnMut(&str) -> bool,
+) -> Option<WordSelection> {
+    let mut found = None;
+    for_each_segment_forward(text, |segment, seg_start_char| {
+        if let Some(limit) = max_start
+            && seg_start_char >= limit
+        {
+            return false;
+        }
+        if is_skipped_segment(segment) {
+            return true;
+        }
+        for_each_segment_word(segment, seg_start_char, |start, end, word| {
+            if let Some(limit) = max_start
+                && start >= limit
+            {
+                return false;
+            }
+            if start < min_start {
+                return true;
+            }
+            if !is_correct(word) {
+                found = Some(WordSelection {
+                    start,
+                    end,
+                    word: word.to_owned(),
+                });
+                return false;
+            }
+            true
+        })
+    });
+    found
+}
+
+/// Find the last word in `text` with `end <= max_end` (when `max_end` is
+/// `Some`) and `end > min_end` (when `min_end` is `Some`) for which
+/// `is_correct` returns `false`. Scans lazily from the end of `text` with no
+/// full-document allocation.
+pub fn find_misspelled_backward(
+    text: &str,
+    max_end: Option<usize>,
+    min_end: Option<usize>,
+    mut is_correct: impl FnMut(&str) -> bool,
+) -> Option<WordSelection> {
+    let total_chars = text.chars().count();
+    let mut end_byte = text.len();
+    let mut end_char = total_chars;
+    let mut seg_words: Vec<(usize, usize, &str)> = Vec::new();
+
+    while end_byte > 0 {
+        // Skip trailing delimiters.
+        while let Some(ch) = text[..end_byte].chars().next_back() {
+            if !is_segment_delimiter(ch) {
+                break;
+            }
+            end_byte -= ch.len_utf8();
+            end_char -= 1;
+        }
+        if end_byte == 0 {
+            break;
+        }
+        // Walk back to the start of this segment.
+        let mut start_byte = end_byte;
+        let mut start_char = end_char;
+        while let Some(ch) = text[..start_byte].chars().next_back() {
+            if is_segment_delimiter(ch) {
+                break;
+            }
+            start_byte -= ch.len_utf8();
+            start_char -= 1;
+        }
+        let segment = &text[start_byte..end_byte];
+        let seg_end_char = end_char;
+        end_byte = start_byte;
+        end_char = start_char;
+
+        if let Some(min) = min_end
+            && seg_end_char <= min
+        {
+            break;
+        }
+        if is_skipped_segment(segment) {
+            continue;
+        }
+
+        seg_words.clear();
+        for_each_segment_word(segment, start_char, |start, end, word| {
+            seg_words.push((start, end, word));
+            true
+        });
+        for &(start, end, word) in seg_words.iter().rev() {
+            if let Some(min) = min_end
+                && end <= min
+            {
+                return None;
+            }
+            if let Some(max) = max_end
+                && end > max
+            {
+                continue;
+            }
+            if !is_correct(word) {
+                return Some(WordSelection {
+                    start,
+                    end,
+                    word: word.to_owned(),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Extract spell-checkable word candidates with character offsets into `text`.
@@ -185,10 +297,29 @@ pub fn find_misspelled_word(
 /// underscores (such as `snake_case` or `v2`), mixed-case identifiers (such as
 /// `camelCase` or `GtkSourceView`), and words longer than [`MAX_WORD_CHARS`]
 /// are skipped.
+#[cfg(test)]
 pub fn word_candidates(text: &str) -> Vec<WordSelection> {
     let mut out = Vec::new();
-    let mut chars = text.char_indices().enumerate().peekable();
+    for_each_segment_forward(text, |segment, seg_start_char| {
+        if !is_skipped_segment(segment) {
+            for_each_segment_word(segment, seg_start_char, |start, end, word| {
+                out.push(WordSelection {
+                    start,
+                    end,
+                    word: word.to_owned(),
+                });
+                true
+            });
+        }
+        true
+    });
+    out
+}
 
+/// Visit each delimiter-separated segment in `text` from left to right along
+/// with its starting character offset. Stops early when `visit` returns `false`.
+fn for_each_segment_forward<'a>(text: &'a str, mut visit: impl FnMut(&'a str, usize) -> bool) {
+    let mut chars = text.char_indices().enumerate().peekable();
     while let Some(&(start_char, (start_byte, ch))) = chars.peek() {
         if is_segment_delimiter(ch) {
             chars.next();
@@ -202,14 +333,10 @@ pub fn word_candidates(text: &str) -> Vec<WordSelection> {
             end_byte = byte + c.len_utf8();
             chars.next();
         }
-        let segment = &text[start_byte..end_byte];
-        if is_skipped_segment(segment) {
-            continue;
+        if !visit(&text[start_byte..end_byte], start_char) {
+            break;
         }
-        push_segment_words(segment, start_char, &mut out);
     }
-
-    out
 }
 
 fn is_segment_delimiter(ch: char) -> bool {
@@ -217,13 +344,19 @@ fn is_segment_delimiter(ch: char) -> bool {
 }
 
 fn is_skipped_segment(segment: &str) -> bool {
-    let lower = segment.to_ascii_lowercase();
-    lower.contains("://")
-        || lower.starts_with("www.")
-        || lower.starts_with("mailto:")
-        || segment.contains('/')
-        || segment.contains('\\')
-        || segment.contains('@')
+    let bytes = segment.as_bytes();
+    bytes.contains(&b'/')
+        || bytes.contains(&b'\\')
+        || bytes.contains(&b'@')
+        || segment.contains("://")
+        || starts_with_ascii_ignore_case(bytes, b"www.")
+        || starts_with_ascii_ignore_case(bytes, b"mailto:")
+}
+
+fn starts_with_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .get(..needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle))
 }
 
 fn is_word_body_char(ch: char) -> bool {
@@ -234,7 +367,13 @@ fn is_apostrophe(ch: char) -> bool {
     matches!(ch, '\'' | '’')
 }
 
-fn push_segment_words(segment: &str, segment_start_char: usize, out: &mut Vec<WordSelection>) {
+/// Visit each checkable word inside `segment` from left to right. Returns
+/// `false` if `visit` requested early termination.
+fn for_each_segment_word<'a>(
+    segment: &'a str,
+    segment_start_char: usize,
+    mut visit: impl FnMut(usize, usize, &'a str) -> bool,
+) -> bool {
     let mut chars = segment.char_indices().enumerate().peekable();
     while let Some(&(rel_start, (start_byte, ch))) = chars.peek() {
         if !is_word_body_char(ch) {
@@ -253,20 +392,16 @@ fn push_segment_words(segment: &str, segment_start_char: usize, out: &mut Vec<Wo
         let leading_trimmed = raw.trim_start_matches(is_apostrophe);
         let leading_bytes = raw.len() - leading_trimmed.len();
         let trimmed = leading_trimmed.trim_end_matches(is_apostrophe);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if !is_checkable_word(trimmed) {
+        if trimmed.is_empty() || !is_checkable_word(trimmed) {
             continue;
         }
         let start = segment_start_char + rel_start + raw[..leading_bytes].chars().count();
         let word_chars = trimmed.chars().count();
-        out.push(WordSelection {
-            start,
-            end: start + word_chars,
-            word: trimmed.to_owned(),
-        });
+        if !visit(start, start + word_chars, trimmed) {
+            return false;
+        }
     }
+    true
 }
 
 fn is_checkable_word(word: &str) -> bool {
@@ -468,5 +603,37 @@ mod tests {
                 "expected {bad:?} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn skipped_segment_matches_case_insensitively_without_allocation() {
+        let text = "WWW.exmple.com MAILTO:bad HTTP://exmple.org/foo valid teh";
+        let got: Vec<String> = word_candidates(text)
+            .into_iter()
+            .map(|candidate| candidate.word)
+            .collect();
+        assert_eq!(got, ["valid", "teh"]);
+    }
+
+    #[test]
+    fn find_misspelled_stops_at_first_match_in_both_directions() {
+        let text = "first teh middle ok recieve last";
+        let mut checked = Vec::new();
+        let fwd = find_misspelled_forward(text, 0, None, |word| {
+            checked.push(word.to_owned());
+            word != "teh"
+        })
+        .unwrap();
+        assert_eq!(fwd.word, "teh");
+        assert_eq!(checked, ["first", "teh"]);
+
+        checked.clear();
+        let back = find_misspelled_backward(text, None, None, |word| {
+            checked.push(word.to_owned());
+            word != "recieve"
+        })
+        .unwrap();
+        assert_eq!(back.word, "recieve");
+        assert_eq!(checked, ["last", "recieve"]);
     }
 }

@@ -263,16 +263,79 @@ impl AppWindow {
                 (cursor, cursor)
             }
         };
-        let text = tab.current_text();
+        let (sel_start, sel_end) = if sel_start <= sel_end {
+            (sel_start, sel_end)
+        } else {
+            (sel_end, sel_start)
+        };
+        // Slice along line boundaries so a segment (e.g. a URL or snake_case
+        // identifier) spanning the cursor is never split in half, and only
+        // read the wraparound portion of the buffer when needed.
         let found = {
             let mut speller = tab.speller.borrow_mut();
-            crate::core::spelling::find_misspelled_word(
-                &text,
-                sel_start,
-                sel_end,
-                forward,
-                |word| speller.check_word(word),
-            )
+            if forward {
+                let mut line_start = buffer.iter_at_offset(sel_end as i32);
+                line_start.set_line_offset(0);
+                let base = line_start.offset().max(0) as usize;
+                let end = buffer.end_iter();
+                let slice = buffer.slice(&line_start, &end, true);
+                crate::core::spelling::find_misspelled_forward(
+                    slice.as_str(),
+                    sel_end.saturating_sub(base),
+                    None,
+                    |word| speller.check_word(word),
+                )
+                .map(|mut word| {
+                    word.start += base;
+                    word.end += base;
+                    word
+                })
+                .or_else(|| {
+                    let start = buffer.start_iter();
+                    let mut line_end = buffer.iter_at_offset(sel_end as i32);
+                    if !line_end.ends_line() {
+                        line_end.forward_to_line_end();
+                    }
+                    let slice = buffer.slice(&start, &line_end, true);
+                    crate::core::spelling::find_misspelled_forward(
+                        slice.as_str(),
+                        0,
+                        Some(sel_end),
+                        |word| speller.check_word(word),
+                    )
+                })
+            } else {
+                let start = buffer.start_iter();
+                let mut line_end = buffer.iter_at_offset(sel_start as i32);
+                if !line_end.ends_line() {
+                    line_end.forward_to_line_end();
+                }
+                let slice = buffer.slice(&start, &line_end, true);
+                crate::core::spelling::find_misspelled_backward(
+                    slice.as_str(),
+                    Some(sel_start),
+                    None,
+                    |word| speller.check_word(word),
+                )
+                .or_else(|| {
+                    let mut line_start = buffer.iter_at_offset(sel_start as i32);
+                    line_start.set_line_offset(0);
+                    let base = line_start.offset().max(0) as usize;
+                    let end = buffer.end_iter();
+                    let slice = buffer.slice(&line_start, &end, true);
+                    crate::core::spelling::find_misspelled_backward(
+                        slice.as_str(),
+                        None,
+                        Some(sel_start.saturating_sub(base)),
+                        |word| speller.check_word(word),
+                    )
+                    .map(|mut word| {
+                        word.start += base;
+                        word.end += base;
+                        word
+                    })
+                })
+            }
         };
         let Some(target) = found else {
             tab.spelling_target.replace(None);

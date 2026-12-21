@@ -1193,9 +1193,20 @@ impl DocumentTab {
         if !enabled || !editable {
             return None;
         }
-        let (start, end) = self.selection_offsets()?;
-        let text = self.current_text();
-        crate::ui::spelling::selected_word(enabled, editable, &text, start, end)
+        let (start, end) = self.editor_buffer.selection_bounds()?;
+        let start_offset = start.offset().max(0) as usize;
+        let end_offset = end.offset().max(0) as usize;
+        let selected = self.editor_buffer.slice(&start, &end, true);
+        let mut word = crate::ui::spelling::selected_word(
+            enabled,
+            editable,
+            selected.as_str(),
+            0,
+            end_offset.saturating_sub(start_offset),
+        )?;
+        word.start += start_offset;
+        word.end += start_offset;
+        Some(word)
     }
 
     /// Compute suggestions for the current selection and rebuild the editor
