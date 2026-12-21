@@ -4140,6 +4140,15 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
             .as_deref(),
         Some("the")
     );
+    let main_context = gtk::glib::MainContext::default();
+    while main_context.pending() {
+        main_context.iteration(false);
+    }
+    let before_visible = tab.editor_spelling_menu.is_visible();
+    assert!(
+        before_visible,
+        "Spelling popover closed before advancing from teh"
+    );
     window
         .window
         .lookup_action("next-misspelled-word")
@@ -4149,7 +4158,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(
         buffer.text(&start, &end, false),
         "recieve",
-        "selection=({}, {}), popover_visible={}, target={:?}",
+        "selection=({}, {}), before_visible={before_visible}, after_visible={}, target={:?}",
         start.offset(),
         end.offset(),
         tab.editor_spelling_menu.is_visible(),
@@ -4168,6 +4177,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "teh");
     // Previous wraps back to "recieve".
+    let before_visible = tab.editor_spelling_menu.is_visible();
     window
         .window
         .lookup_action("previous-misspelled-word")
@@ -4177,7 +4187,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     assert_eq!(
         buffer.text(&start, &end, false),
         "recieve",
-        "selection=({}, {}), popover_visible={}, target={:?}",
+        "selection=({}, {}), before_visible={before_visible}, after_visible={}, target={:?}",
         start.offset(),
         end.offset(),
         tab.editor_spelling_menu.is_visible(),
