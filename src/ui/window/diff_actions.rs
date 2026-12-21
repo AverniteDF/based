@@ -252,9 +252,7 @@ impl AppWindow {
                 diff.reset_scroll();
                 tab.update_tab_page();
                 tab.sync_mode_menu();
-                if self.is_active_tab(tab) {
-                    self.update_diff_button();
-                }
+                self.reconcile_tab_chrome(tab);
             }
             Err(err) => {
                 self.show_error("Could not read baseline", &err.to_string());
@@ -494,8 +492,8 @@ impl AppWindow {
         tab.stack.set_visible_child_name("editor");
         tab.update_tab_page();
         tab.sync_mode_menu();
+        self.reconcile_tab_chrome(tab);
         if self.is_active_tab(tab) {
-            self.update_diff_button();
             tab.editor_view.grab_focus();
         }
         self.refresh_explorer_diffs();

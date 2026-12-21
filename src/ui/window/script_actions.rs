@@ -1348,15 +1348,7 @@ impl AppWindow {
     }
 
     fn sync_process_tab_chrome(&self, tab: &DocumentTab) {
-        self.update_title_for(tab);
-        self.update_status_for(tab);
-        if self.is_active_tab(tab) {
-            self.update_file_actions();
-            self.sync_editing_actions_for(tab);
-            self.sync_markdown_action();
-            self.update_diff_button();
-            self.update_search_actions();
-        }
+        self.reconcile_tab_chrome(tab);
     }
 }
 

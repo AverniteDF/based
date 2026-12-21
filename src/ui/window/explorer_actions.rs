@@ -644,10 +644,7 @@ impl AppWindow {
             }
             tab.invalidate_baseline_cache();
             tab.refresh_baseline_differs(&self.store);
-            self.update_title_for(&tab);
-            if self.is_active_tab(&tab) {
-                self.update_diff_button();
-            }
+            self.reconcile_tab_chrome(&tab);
         }
         if plan.kind == MoveKind::Directory {
             self.explorer

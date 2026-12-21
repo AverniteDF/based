@@ -38,29 +38,17 @@ impl AppWindow {
     /// is in Diff Mode. Reload also requires a non-scratchpad file-backed tab.
     /// New File and Open File remain enabled because they open tabs.
     pub(super) fn update_file_actions(&self) {
-        let tab = self.try_active_tab();
-        let enabled = !tab.as_ref().is_some_and(|tab| tab.diff_active());
-        let is_scratchpad = tab
-            .as_ref()
-            .is_some_and(|tab| tab.scratchpad.get().is_some());
-        let is_process = tab.as_ref().is_some_and(|tab| tab.is_process_tab());
-        let process_running = tab.as_ref().is_some_and(|tab| tab.is_process_running());
-        let process_log_active = tab.as_ref().is_some_and(|tab| tab.process_log_active());
-        let has_path = tab
-            .as_ref()
-            .is_some_and(|tab| tab.doc.borrow().path().is_some());
-        self.set_action_enabled("save", !is_process);
-        self.set_action_enabled(
-            "save-as",
-            enabled && !process_running && !process_log_active,
-        );
-        self.set_action_enabled("rename", enabled && !is_scratchpad && !is_process);
-        self.set_action_enabled(
-            "reload",
-            enabled && has_path && !is_scratchpad && !is_process,
-        );
+        let state = self
+            .try_active_tab()
+            .map_or_else(crate::core::workspace::TabModeState::default, |tab| {
+                tab.mode_state()
+            });
+        let caps = crate::core::workspace::TabCapabilities::from_state(state);
+        self.set_action_enabled("save", caps.can_save);
+        self.set_action_enabled("save-as", caps.can_save_as);
+        self.set_action_enabled("rename", caps.can_rename);
+        self.set_action_enabled("reload", caps.can_reload);
         self.update_open_tooltip();
-        self.update_tab_history_ui();
     }
 
     /// The Open button keeps its shortcut tooltip while its menu is not showing.
@@ -165,10 +153,8 @@ impl AppWindow {
             md.reset();
         }
         tab.search_bar.set_search_mode(false);
-        self.update_title_for(tab);
+        self.reconcile_tab_chrome(tab);
         if self.is_active_tab(tab) {
-            self.update_diff_button();
-            self.sync_markdown_action();
             tab.editor_view.grab_focus();
         }
     }
@@ -503,10 +489,7 @@ impl AppWindow {
                 }
                 tab.flags.dirty.set(false);
                 self.clear_edit_for(tab);
-                self.update_title_for(tab);
-                if self.is_active_tab(tab) {
-                    self.update_diff_button();
-                }
+                self.reconcile_tab_chrome(tab);
                 self.refresh_explorer_diffs();
                 Ok(())
             }
@@ -758,14 +741,7 @@ impl AppWindow {
                     self.set_read_only_for(tab, false);
                     tab.sync_mode_menu();
                     tab.update_tab_page();
-                    self.update_title_for(tab);
-                    self.update_status_for(tab);
-                    if self.is_active_tab(tab) {
-                        self.update_diff_button();
-                        self.sync_editing_actions_for(tab);
-                        self.sync_markdown_action();
-                        self.update_search_actions();
-                    }
+                    self.reconcile_tab_chrome(tab);
                 }
                 self.refresh_explorer_if_affected(
                     previous.as_deref(),

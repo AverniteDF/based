@@ -180,6 +180,59 @@ impl TabWorkspace {
     }
 }
 
+/// Input flags describing a tab's current document, mode, and process state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TabModeState {
+    pub has_path: bool,
+    pub is_scratchpad: bool,
+    pub diff_active: bool,
+    pub is_process: bool,
+    pub process_running: bool,
+    pub process_log_active: bool,
+    pub markdown_eligible: bool,
+    pub markdown_active: bool,
+    pub read_only: bool,
+    pub locked_read_only: bool,
+}
+
+/// Pure, GTK-free snapshot of the window actions enabled for a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabCapabilities {
+    pub can_save: bool,
+    pub can_save_as: bool,
+    pub can_rename: bool,
+    pub can_reload: bool,
+    pub markdown_enabled: bool,
+    pub markdown_active: bool,
+    pub in_editor: bool,
+    pub read_only_toggle_enabled: bool,
+    pub edit_actions_enabled: bool,
+    pub in_text_view: bool,
+    pub search_editable: bool,
+}
+
+impl TabCapabilities {
+    /// Derive all action enablement flags from `state` in one place.
+    pub fn from_state(state: TabModeState) -> Self {
+        let not_diff = !state.diff_active;
+        let in_editor = !state.diff_active && !state.markdown_active && !state.process_log_active;
+        let in_text_view = !state.diff_active && !state.markdown_active;
+        Self {
+            can_save: !state.is_process,
+            can_save_as: not_diff && !state.process_running && !state.process_log_active,
+            can_rename: not_diff && !state.is_scratchpad && !state.is_process,
+            can_reload: not_diff && state.has_path && !state.is_scratchpad && !state.is_process,
+            markdown_enabled: state.markdown_eligible,
+            markdown_active: state.markdown_eligible && state.markdown_active,
+            in_editor,
+            read_only_toggle_enabled: in_editor && !state.locked_read_only,
+            edit_actions_enabled: in_editor && !state.read_only,
+            in_text_view,
+            search_editable: in_text_view && !state.process_log_active && !state.read_only,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +348,85 @@ mod tests {
         );
         assert_eq!(ws.tab_for_path(&b1), Some(2));
         assert_eq!(ws.tab_for_path(&b2), Some(1));
+    }
+
+    #[test]
+    fn capabilities_reflect_tab_modes() {
+        let file = TabModeState {
+            has_path: true,
+            markdown_eligible: true,
+            ..TabModeState::default()
+        };
+        let caps = TabCapabilities::from_state(file);
+        assert!(caps.can_save);
+        assert!(caps.can_save_as);
+        assert!(caps.can_rename);
+        assert!(caps.can_reload);
+        assert!(caps.markdown_enabled);
+        assert!(!caps.markdown_active);
+        assert!(caps.in_editor);
+        assert!(caps.read_only_toggle_enabled);
+        assert!(caps.edit_actions_enabled);
+        assert!(caps.in_text_view);
+        assert!(caps.search_editable);
+
+        let diff = TabCapabilities::from_state(TabModeState {
+            diff_active: true,
+            ..file
+        });
+        assert!(diff.can_save);
+        assert!(!diff.can_save_as);
+        assert!(!diff.can_rename);
+        assert!(!diff.can_reload);
+        assert!(!diff.in_editor);
+        assert!(!diff.edit_actions_enabled);
+        assert!(!diff.in_text_view);
+        assert!(!diff.search_editable);
+
+        let scratchpad = TabCapabilities::from_state(TabModeState {
+            is_scratchpad: true,
+            ..file
+        });
+        assert!(scratchpad.can_save);
+        assert!(scratchpad.can_save_as);
+        assert!(!scratchpad.can_rename);
+        assert!(!scratchpad.can_reload);
+
+        let running_process = TabCapabilities::from_state(TabModeState {
+            is_process: true,
+            process_running: true,
+            read_only: true,
+            locked_read_only: true,
+            ..TabModeState::default()
+        });
+        assert!(!running_process.can_save);
+        assert!(!running_process.can_save_as);
+        assert!(!running_process.can_rename);
+        assert!(!running_process.can_reload);
+        assert!(!running_process.read_only_toggle_enabled);
+        assert!(!running_process.edit_actions_enabled);
+        assert!(!running_process.search_editable);
+
+        let process_log = TabCapabilities::from_state(TabModeState {
+            is_process: true,
+            process_log_active: true,
+            read_only: true,
+            locked_read_only: true,
+            ..TabModeState::default()
+        });
+        assert!(!process_log.can_save_as);
+        assert!(!process_log.in_editor);
+        assert!(process_log.in_text_view);
+        assert!(!process_log.search_editable);
+
+        let markdown = TabCapabilities::from_state(TabModeState {
+            markdown_active: true,
+            ..file
+        });
+        assert!(markdown.markdown_enabled);
+        assert!(markdown.markdown_active);
+        assert!(!markdown.in_editor);
+        assert!(!markdown.in_text_view);
+        assert!(!markdown.search_editable);
     }
 }

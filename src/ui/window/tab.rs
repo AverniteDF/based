@@ -993,6 +993,25 @@ impl DocumentTab {
         }
     }
 
+    pub(super) fn mode_state(&self) -> crate::core::workspace::TabModeState {
+        crate::core::workspace::TabModeState {
+            has_path: self.doc.borrow().path().is_some(),
+            is_scratchpad: self.scratchpad.get().is_some(),
+            diff_active: self.diff_active(),
+            is_process: self.is_process_tab(),
+            process_running: self.is_process_running(),
+            process_log_active: self.process_log_active(),
+            markdown_eligible: self.markdown_eligible(),
+            markdown_active: self.markdown_active(),
+            read_only: self.flags.read_only.get(),
+            locked_read_only: self.flags.locked_read_only.get(),
+        }
+    }
+
+    pub(super) fn capabilities(&self) -> crate::core::workspace::TabCapabilities {
+        crate::core::workspace::TabCapabilities::from_state(self.mode_state())
+    }
+
     /// Character offsets (start <= end) of a non-empty selection.
     pub(super) fn selection_offsets(&self) -> Option<(usize, usize)> {
         let (start, end) = self.editor_buffer.selection_bounds()?;

@@ -928,15 +928,25 @@ impl AppWindow {
             return;
         };
         self.flash.cancel();
-        self.update_title_for(&tab);
+        self.reconcile_tab_chrome(&tab);
+    }
+
+    /// Reconcile header chrome, menus, window actions, and status bar for `tab`.
+    /// Updates tab-local title/page state even for inactive tabs, and refreshes
+    /// window-level actions only when `tab` is active.
+    fn reconcile_tab_chrome(&self, tab: &DocumentTab) {
+        self.update_title_for(tab);
+        self.update_status_for(tab);
+        if !self.is_active_tab(tab) {
+            return;
+        }
         menus::update_save_as_label(&self.file_menu, tab.scratchpad.get().is_some());
         self.update_diff_button();
         self.sync_markdown_action();
         self.update_file_actions();
-        self.sync_editing_actions_for(&tab);
+        self.sync_editing_actions_for(tab);
         self.update_search_actions();
         self.update_tab_history_ui();
-        self.update_status_for(&tab);
     }
 
     /// Synchronize `tab`'s canonical path in the workspace with `tab.doc`.
@@ -2042,8 +2052,6 @@ impl AppWindow {
         if !self.flash.is_active() {
             self.diff_button.set_label(label);
         }
-
-        self.update_file_actions();
     }
 
     fn record_user_edit_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
@@ -2083,8 +2091,6 @@ impl AppWindow {
         if !self.is_active_tab(tab) {
             return;
         }
-        self.sync_markdown_action();
-        self.update_file_actions();
         let path = tab.doc.borrow().path().map(Path::to_path_buf);
         let name = tab.display_name();
         let is_scratchpad = tab.scratchpad.get().is_some();

@@ -242,15 +242,14 @@ impl AppWindow {
         let (back, forward) = self.tab_history_targets();
         self.set_action_enabled("nav-back", back.is_some());
         self.set_action_enabled("nav-forward", forward.is_some());
-
-        let top_offset = self.tab_history_top_offset();
-        self.tab_history_overlay
-            .revealer
-            .set_margin_top(top_offset + EDITOR_TOP_INSET);
         self.update_tab_history_overlay_visibility();
     }
 
     pub(super) fn update_tab_history_overlay_visibility(&self) {
+        let top_offset = self.tab_history_top_offset();
+        self.tab_history_overlay
+            .revealer
+            .set_margin_top(top_offset + EDITOR_TOP_INSET);
         let (left, right) = self.alt_keys.get();
         let alt_held = left || right;
         let (back, forward) = self.tab_history_targets();

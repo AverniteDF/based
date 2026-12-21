@@ -36,13 +36,12 @@ impl AppWindow {
             self.set_action_enabled("markdown-preview", false);
             return;
         };
-        let eligible = tab.markdown_eligible();
-        let active = eligible && tab.markdown_active();
+        let caps = tab.capabilities();
         tab.sync_mode_menu();
         if let Some(action) = self.lookup_simple_action("markdown-preview") {
-            action.set_enabled(eligible);
-            if action.state().and_then(|v| v.get::<bool>()) != Some(active) {
-                action.set_state(&active.to_variant());
+            action.set_enabled(caps.markdown_enabled);
+            if action.state().and_then(|v| v.get::<bool>()) != Some(caps.markdown_active) {
+                action.set_state(&caps.markdown_active.to_variant());
             }
         }
     }

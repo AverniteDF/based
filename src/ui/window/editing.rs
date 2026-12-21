@@ -799,18 +799,16 @@ impl AppWindow {
     /// Sync window-level word-wrap, read-only and edit actions to `tab`.
     pub(super) fn sync_editing_actions_for(&self, tab: &DocumentTab) {
         tab.sync_editor_history_actions();
-        let in_editor = !tab.diff_active() && !tab.markdown_active() && !tab.process_log_active();
-        let read_only = tab.flags.read_only.get();
-        let locked_read_only = tab.flags.locked_read_only.get();
+        let caps = tab.capabilities();
         if let Some(action) = self.lookup_simple_action("word-wrap") {
             action.set_state(&tab.word_wrap.get().to_variant());
-            action.set_enabled(in_editor);
+            action.set_enabled(caps.in_editor);
         }
         if let Some(action) = self.lookup_simple_action("read-only") {
-            action.set_state(&read_only.to_variant());
-            action.set_enabled(in_editor && !locked_read_only);
+            action.set_state(&tab.flags.read_only.get().to_variant());
+            action.set_enabled(caps.read_only_toggle_enabled);
         }
-        self.set_edit_actions_enabled(in_editor && !read_only);
+        self.set_edit_actions_enabled(caps.edit_actions_enabled);
     }
 
     /// Enable or disable word wrap on `tab`.

@@ -502,9 +502,10 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             return;
         };
-        let markdown_active = tab.markdown_active();
-        let in_text_view = !tab.diff_active() && !markdown_active;
-        let editable = in_text_view && !tab.process_log_active() && !tab.flags.read_only.get();
+        let caps = tab.capabilities();
+        let markdown_active = caps.markdown_active;
+        let in_text_view = caps.in_text_view;
+        let editable = caps.search_editable;
         let has_query = !tab.search_entry.text().is_empty();
         let has_matches = has_query && active_search_target(&tab).2.occurrences_count() != 0;
 
