@@ -676,6 +676,7 @@ impl DocumentTab {
         self.editor_content_stack
             .add_named(&log_view.root, Some("log"));
         *self.process_log.borrow_mut() = Some(Rc::clone(&log_view));
+        self.apply_editor_scrollbar_hidden();
         log_view
     }
 
@@ -1395,19 +1396,35 @@ impl DocumentTab {
         self.editor_spelling_menu.set_pointing_to(Some(&rect));
     }
 
-    /// Hide or restore the editor's vertical scrollbar while a top-right
-    /// overlay or popover occupies its corner.
+    /// Hide or restore the vertical scrollbars of this tab's editor, process
+    /// log, and Markdown Preview while a top-right overlay or popover occupies
+    /// the corner.
     pub(super) fn set_editor_scrollbar_hidden(&self, hidden: bool) {
         if self.editor_scrollbar_hidden.replace(hidden) == hidden {
             return;
         }
-        let scrollbar = self.editor_scroller.vscrollbar();
-        if hidden {
-            scrollbar.add_css_class("based-hidden-scrollbar");
-            scrollbar.set_can_target(false);
-        } else {
-            scrollbar.remove_css_class("based-hidden-scrollbar");
-            scrollbar.set_can_target(true);
+        self.apply_editor_scrollbar_hidden();
+    }
+
+    /// Apply the current hidden state to every scrollbar this tab has created,
+    /// including lazily instantiated process-log and Markdown Preview views.
+    pub(super) fn apply_editor_scrollbar_hidden(&self) {
+        let hidden = self.editor_scrollbar_hidden.get();
+        let mut scrollbars = vec![self.editor_scroller.vscrollbar()];
+        if let Some(log) = self.process_log.borrow().as_ref() {
+            scrollbars.push(log.scroller.vscrollbar());
+        }
+        if let Some(page) = self.markdown.borrow().as_ref() {
+            scrollbars.push(page.scroller().vscrollbar());
+        }
+        for scrollbar in scrollbars {
+            if hidden {
+                scrollbar.add_css_class("based-hidden-scrollbar");
+                scrollbar.set_can_target(false);
+            } else {
+                scrollbar.remove_css_class("based-hidden-scrollbar");
+                scrollbar.set_can_target(true);
+            }
         }
     }
 

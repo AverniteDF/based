@@ -4474,6 +4474,38 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
     assert_aligned("replace open");
     close_spelling();
 
+    // Markdown Preview and process-log scrollbars follow the same rule.
+    window.enter_markdown_preview_for(&second);
+    assert!(second.markdown_active());
+    let markdown_scrollbar = second.markdown_page().unwrap().scroller().vscrollbar();
+    assert!(!markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(|| window.tab_history_overlay.revealer.reveals_child());
+    wait_for(|| markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(!markdown_scrollbar.can_target());
+    window.alt_keys.set((false, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(|| !markdown_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(markdown_scrollbar.can_target());
+    window.leave_markdown_preview_for(&second);
+    wait_for(|| !second.markdown_active());
+
+    second.set_process_log_active(true);
+    assert!(second.process_log_active());
+    let log_scrollbar = second.process_log_view().unwrap().scroller.vscrollbar();
+    assert!(!log_scrollbar.has_css_class("based-hidden-scrollbar"));
+    window.alt_keys.set((true, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(|| window.tab_history_overlay.revealer.reveals_child());
+    wait_for(|| log_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(!log_scrollbar.can_target());
+    window.alt_keys.set((false, false));
+    window.update_tab_history_overlay_visibility();
+    wait_for(|| !log_scrollbar.has_css_class("based-hidden-scrollbar"));
+    assert!(log_scrollbar.can_target());
+    second.set_process_log_active(false);
+
     window.window.destroy();
 }
 

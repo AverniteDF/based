@@ -78,6 +78,10 @@ pub struct MarkdownPage {
 }
 
 impl MarkdownPage {
+    pub(crate) fn scroller(&self) -> &gtk::ScrolledWindow {
+        &self.scroller
+    }
+
     pub fn new(on_open_link: impl Fn(&str) + 'static) -> Rc<Self> {
         let buffer = sourceview5::Buffer::new(None);
         buffer.set_highlight_syntax(false);
