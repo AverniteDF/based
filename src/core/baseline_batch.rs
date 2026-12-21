@@ -610,8 +610,9 @@ pub fn write_baselines(
             continue;
         }
         match fsutil::read_utf8_limited(canonical, MAX_OPEN_BYTES) {
-            Ok(text) => match store.write_for_canonical(canonical, &text) {
+            Ok(text) => match store.write_for_canonical_if_absent(canonical, &text) {
                 Ok(()) => report.created.push(canonical.clone()),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(err) => report.failed.push((display.clone(), err.to_string())),
             },
             Err(err) => report.failed.push((display.clone(), err.open_message())),

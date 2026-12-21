@@ -115,6 +115,20 @@ impl BaselineStore {
         write_private(&self.root, &path, text, true)
     }
 
+    /// Write a baseline only if no entry already exists at `canonical`'s
+    /// baseline path. Fails with [`io::ErrorKind::AlreadyExists`] without
+    /// modifying an existing baseline.
+    pub fn write_for_canonical_if_absent(&self, canonical: &Path, text: &str) -> io::Result<()> {
+        if text.len() as u64 > MAX_OPEN_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the baseline is larger than the supported size limit",
+            ));
+        }
+        let path = self.baseline_path_for_canonical(canonical);
+        write_private(&self.root, &path, text, false)
+    }
+
     pub fn delete_for_canonical(&self, canonical: &Path) -> io::Result<()> {
         let path = self.baseline_path_for_canonical(canonical);
         delete_file_and_prune(&path, &self.root)
@@ -188,8 +202,19 @@ impl BaselineStore {
     pub fn move_baseline(&self, from: &Path, to: &Path) -> io::Result<bool> {
         let source = self.baseline_path_for_canonical(from);
         let destination = self.baseline_path_for_canonical(to);
-        if source == destination || !source.is_file() {
+        if source == destination {
             return Ok(false);
+        }
+        let source_meta = match fs::symlink_metadata(&source) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        if !source_meta.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to move a baseline that is not a regular file inside the store",
+            ));
         }
         self.transfer(&source, &destination, true, true)?;
         Ok(true)
@@ -983,6 +1008,50 @@ mod tests {
         assert!(!store.has_for_canonical(&canon_b));
         assert!(!store.baseline_path_for_canonical(&canon_target).exists());
         assert!(store.has_for_canonical(&canon_s));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_for_canonical_if_absent_does_not_overwrite() {
+        let dir = test_dir();
+        let store = BaselineStore::at(dir.join("store"));
+        let doc = dir.join("doc.txt");
+        fs::write(&doc, "v1\n").unwrap();
+        let canon = doc.canonicalize().unwrap();
+
+        store
+            .write_for_canonical_if_absent(&canon, "first\n")
+            .unwrap();
+        let err = store
+            .write_for_canonical_if_absent(&canon, "second\n")
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            store.read_for_canonical(&canon).unwrap().as_deref(),
+            Some("first\n")
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_baseline_rejects_symlink_source() {
+        let dir = test_dir();
+        let store = BaselineStore::at(dir.join("store"));
+        let secret = dir.join("secret.txt");
+        fs::write(&secret, "do not copy\n").unwrap();
+        let from = dir.join("from.md");
+        let to = dir.join("to.md");
+        let source = store.baseline_path_for_canonical(&from);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&secret, &source).unwrap();
+
+        let err = store.move_baseline(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!store.has_for_canonical(&to));
+        assert!(fs::symlink_metadata(&source).is_ok());
 
         let _ = fs::remove_dir_all(dir);
     }
