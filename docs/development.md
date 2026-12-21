@@ -434,12 +434,13 @@ To rerun a single group, set `BASED_GTK_SMOKE_GROUP` to `editor`, `tabs`,
 to see which group is running. The default runs every group.
 
 On a ChromeOS/Sommelier host whose Wayland bridge drops the display, force X11:
-`GDK_BACKEND=x11 NO_AT_BRIDGE=1 dbus-run-session -- cargo test --locked gtk_window_smoke -- --ignored`.
+`GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1 dbus-run-session -- cargo test --locked gtk_window_smoke -- --ignored`.
 
 The GitHub Actions workflow runs formatting, clippy with `-D warnings`, the
-unit tests, the ignored smoke test under Xvfb plus a DBus session, and a
-separate `cargo check` on Rust 1.92. The workflow installs `libspelling-1-dev`
-and the `hunspell-en-us` dictionary for the spelling smoke scenario.
+unit tests, the ignored smoke test under Xvfb plus a DBus session with
+`GTK_A11Y=none` and `NO_AT_BRIDGE=1`, and a separate `cargo check` on Rust 1.92.
+The workflow installs `libspelling-1-dev` and the `hunspell-en-us` dictionary
+for the spelling smoke scenario.
 
 ## Production builds
 

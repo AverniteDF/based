@@ -5249,10 +5249,11 @@ fn tab_switcher_scenario(app: &adw::Application, dir: &Path, store: &BaselineSto
     assert!(swatches[1].grab_focus());
     assert!(swatches[1].activate());
     wait_for(|| !window.tab_popover.is_visible() && window.active_tab().id == blue.id);
-    assert_eq!(
-        gtk::prelude::GtkWindowExt::focus(&window.window).as_ref(),
-        Some(blue.editor_view.upcast_ref())
-    );
+    // Popover focus restoration runs from an idle callback after closing.
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window).as_ref()
+            == Some(blue.editor_view.upcast_ref())
+    });
     let section = show_switcher();
     let active_swatches: Vec<_> = buttons(&section.last_child().unwrap())
         .iter()

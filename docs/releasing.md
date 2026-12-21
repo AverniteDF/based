@@ -71,7 +71,7 @@ Run every release check:
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-GDK_BACKEND=x11 NO_AT_BRIDGE=1 dbus-run-session -- \
+GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1 dbus-run-session -- \
   cargo test --locked gtk_window_smoke -- --ignored
 cargo +1.92.0 check --locked
 ```
@@ -139,6 +139,20 @@ git tag -a vX.Y.Z -m "Based X.Y.Z"
 git push origin vX.Y.Z
 ```
 
+The tag push starts a second CI run on the same commit. Wait for that run to
+finish and confirm both jobs succeed before creating the GitHub release:
+
+```sh
+sha=$(git rev-parse HEAD)
+tag_run_id=$(gh run list --commit "$sha" --workflow CI --branch vX.Y.Z \
+  --json databaseId -q '.[0].databaseId')
+gh run watch "$tag_run_id" --exit-status
+```
+
+If the tag run fails, fix the problem on `main` with a corrective commit, wait
+for green CI on the new `HEAD`, and publish a new patch version; do not move or
+force-push the public tag (see section 9).
+
 Do not move or force-push an existing release tag without explicit approval.
 
 ## 6. GitHub authentication
@@ -181,7 +195,7 @@ synopsis='One sentence summarizing this release.'
 } > /tmp/based-X.Y.Z-release.md
 ```
 
-Create the release after the tag is pushed:
+Create the release after the tag is pushed and its CI run is green:
 
 ```sh
 gh release create vX.Y.Z \
@@ -239,6 +253,9 @@ Optionally redeploy locally with `./install.sh`.
   GitHub release before deleting the tag.
 - If CI fails before the tag is created, push a corrective commit and wait for
   a fresh run on the new `HEAD`. There is no tag to move yet.
+- If the tag-push CI run fails after the tag is created, do not move the tag:
+  push a corrective commit to `main`, wait for green CI, and publish a new
+  patch release (optionally noting the superseded release).
 - Prefer a corrective commit and a new version over moving a public tag.
 - Never force-push `main` by default.
 
@@ -256,6 +273,7 @@ Optionally redeploy locally with `./install.sh`.
 - [ ] `RELEASE_DATE` is updated.
 - [ ] fmt, clippy, unit tests, the GTK smoke test and the 1.92 check pass.
 - [ ] CI is green on the release commit before the tag is created.
+- [ ] CI is green on the tag push before the GitHub release is published.
 - [ ] The installed build's **About** shows the new version and date.
 - [ ] The release commit is `HEAD`; the tree is clean.
 - [ ] `main` and the annotated tag are pushed after approval and point at the
