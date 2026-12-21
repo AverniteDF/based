@@ -4,6 +4,7 @@
 //! literal tabs and slot line endings (so a missing trailing newline at the end
 //! of the target range never moves into the middle of the text).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
@@ -127,46 +128,28 @@ pub fn sort_lines(
             }
         }
         SortMode::Ascending => {
-            contents.sort_by(|a, b| cmp_case_insensitive(a, b));
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            sort_with_lowercase_key(&mut contents, false, false);
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
         SortMode::Descending => {
-            contents.sort_by(|a, b| cmp_case_insensitive(b, a));
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            sort_with_lowercase_key(&mut contents, true, false);
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
         SortMode::CaseSensitiveAscending => {
             contents.sort();
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
         SortMode::CaseSensitiveDescending => {
             contents.sort_by(|a, b| b.cmp(a));
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
         SortMode::NaturalAscending => {
-            contents.sort_by(|a, b| cmp_natural_ci(a, b));
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            sort_with_lowercase_key(&mut contents, false, true);
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
         SortMode::NaturalDescending => {
-            contents.sort_by(|a, b| cmp_natural_ci(b, a));
-            for (content, eol) in contents.iter().zip(eols.iter()) {
-                out.push_str(content);
-                out.push_str(eol);
-            }
+            sort_with_lowercase_key(&mut contents, true, true);
+            push_lines_with_eols(&mut out, &contents, &eols);
         }
     }
 
@@ -191,25 +174,43 @@ fn split_line_eol(line: &str) -> (&str, &str) {
     }
 }
 
-fn cmp_case_insensitive(a: &str, b: &str) -> Ordering {
-    let mut a_chars = a.chars().flat_map(char::to_lowercase);
-    let mut b_chars = b.chars().flat_map(char::to_lowercase);
-    loop {
-        match (a_chars.next(), b_chars.next()) {
-            (Some(ac), Some(bc)) => match ac.cmp(&bc) {
-                Ordering::Equal => continue,
-                ord => return ord,
-            },
-            (Some(_), None) => return Ordering::Greater,
-            (None, Some(_)) => return Ordering::Less,
-            (None, None) => return a.cmp(b),
-        }
+fn push_lines_with_eols(out: &mut String, contents: &[&str], eols: &[&str]) {
+    for (content, eol) in contents.iter().zip(eols.iter()) {
+        out.push_str(content);
+        out.push_str(eol);
     }
 }
 
-/// Compare two strings in case-insensitive natural order, comparing runs of
+fn lowercase_key(s: &str) -> Cow<'_, str> {
+    if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.to_lowercase())
+    }
+}
+
+/// Precompute lowercased sort keys once per line so case-insensitive and
+/// natural sorts share identical Unicode case folding and avoid repeated
+/// folding inside `sort_by`.
+fn sort_with_lowercase_key(contents: &mut [&str], descending: bool, natural: bool) {
+    let mut keyed: Vec<(Cow<'_, str>, &str)> =
+        contents.iter().map(|&s| (lowercase_key(s), s)).collect();
+    keyed.sort_by(|(ak, a), (bk, b)| {
+        let ord = if natural {
+            cmp_natural_lowercased(ak, bk).then_with(|| a.cmp(b))
+        } else {
+            ak.cmp(bk).then_with(|| a.cmp(b))
+        };
+        if descending { ord.reverse() } else { ord }
+    });
+    for (dst, (_, src)) in contents.iter_mut().zip(keyed) {
+        *dst = src;
+    }
+}
+
+/// Compare two already-lowercased strings in natural order, comparing runs of
 /// ASCII digits numerically without risking integer overflow.
-fn cmp_natural_ci(a: &str, b: &str) -> Ordering {
+fn cmp_natural_lowercased(a: &str, b: &str) -> Ordering {
     let mut ai = 0;
     let mut bi = 0;
     let ab = a.as_bytes();
@@ -236,7 +237,7 @@ fn cmp_natural_ci(a: &str, b: &str) -> Ordering {
 
         let a_char = a[ai..].chars().next().unwrap();
         let b_char = b[bi..].chars().next().unwrap();
-        match cmp_char_ci(a_char, b_char) {
+        match a_char.cmp(&b_char) {
             Ordering::Equal => {
                 ai += a_char.len_utf8();
                 bi += b_char.len_utf8();
@@ -245,11 +246,7 @@ fn cmp_natural_ci(a: &str, b: &str) -> Ordering {
         }
     }
 
-    match (ai < ab.len(), bi < bb.len()) {
-        (true, false) => Ordering::Greater,
-        (false, true) => Ordering::Less,
-        _ => a.cmp(b),
-    }
+    (ai < ab.len()).cmp(&(bi < bb.len()))
 }
 
 fn take_digits(bytes: &[u8], start: usize) -> usize {
@@ -277,10 +274,6 @@ fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
         .position(|&b| b != b'0')
         .unwrap_or(digits.len());
     &digits[first_nonzero..]
-}
-
-fn cmp_char_ci(a: char, b: char) -> Ordering {
-    a.to_lowercase().cmp(b.to_lowercase())
 }
 
 #[cfg(test)]
