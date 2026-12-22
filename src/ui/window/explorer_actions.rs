@@ -325,6 +325,14 @@ impl AppWindow {
         );
         dialog.set_extra_child(Some(&entry));
         dialog.set_focus(Some(&entry));
+        {
+            let entry_weak = entry.downgrade();
+            dialog.connect_map(move |_| {
+                if let Some(e) = entry_weak.upgrade() {
+                    e.grab_focus();
+                }
+            });
+        }
 
         let this = self.clone();
         dialogs::choose(&dialog, &self.window, move |response| {

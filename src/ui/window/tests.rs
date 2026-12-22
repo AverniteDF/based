@@ -1147,17 +1147,47 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     wait_for(|| !window.explorer.item_popover.is_visible());
 
     // Right-clicking empty space below the rows opens the New File / New Folder popover.
-    let (scroller_w, scroller_h) = window.explorer.scroller_size_for_test();
-    assert!(
-        window.explorer.open_context_popover_at_for_test(
+    for menu_label in ["New File…", "New Folder…"] {
+        let (scroller_w, scroller_h) = window.explorer.scroller_size_for_test();
+        assert!(window.explorer.open_context_popover_at_for_test(
             f64::from(scroller_w / 2),
             f64::from(scroller_h - 10)
-        )
-    );
-    wait_for(|| window.explorer.item_popover.is_visible());
-    assert!(window.explorer.last_delete_button_for_test().is_none());
-    window.explorer.item_popover.popdown();
-    wait_for(|| !window.explorer.item_popover.is_visible());
+        ));
+        wait_for(|| window.explorer.item_popover.is_visible());
+        assert!(window.explorer.last_delete_button_for_test().is_none());
+        let menu = window.explorer.item_popover.child().unwrap();
+        find_response_button(&menu, menu_label)
+            .unwrap()
+            .emit_clicked();
+        wait_for(|| {
+            window
+                .window
+                .visible_dialog()
+                .is_some_and(|d| d.is_mapped())
+        });
+        let dialog = window
+            .window
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        let entry = widgets(dialog.upcast_ref())
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::Entry>().ok())
+            .expect("new entry dialog text field");
+        wait_for(|| {
+            gtk::prelude::GtkWindowExt::focus(&window.window)
+                .as_ref()
+                .is_some_and(|w| {
+                    w == entry.upcast_ref::<gtk::Widget>()
+                        || w.is_ancestor(entry.upcast_ref::<gtk::Widget>())
+                })
+        });
+        find_response_button(dialog.upcast_ref(), "Cancel")
+            .unwrap()
+            .emit_clicked();
+        wait_for(|| window.window.visible_dialog().is_none());
+    }
 
     // Creating a file and folder from the sidebar.
     window.create_explorer_folder(&root, "created_dir");
