@@ -8267,7 +8267,9 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     // the same parent folder, stopping at that folder's boundary.
     let right_dir = dir.join("explorer-right-nav");
     let right_folder = right_dir.join("folder");
+    let right_empty = right_dir.join("empty");
     std::fs::create_dir_all(&right_folder).unwrap();
+    std::fs::create_dir_all(&right_empty).unwrap();
     let right_a = right_folder.join("a.md");
     let right_b = right_folder.join("b.md");
     let right_top = right_dir.join("top.md");
@@ -8277,6 +8279,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     }
     let right_dir = right_dir.canonicalize().unwrap();
     let right_folder = right_folder.canonicalize().unwrap();
+    let right_empty = right_empty.canonicalize().unwrap();
     let right_a = right_a.canonicalize().unwrap();
     let right_b = right_b.canonicalize().unwrap();
     let right_top = right_top.canonicalize().unwrap();
@@ -8316,7 +8319,33 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         window.explorer.selected_paths_for_test(),
         vec![right_z.clone()]
     );
-    assert_eq!(window.explorer.root_folder(), Some(right_dir));
+
+    // Leaving an empty folder with Left or Backspace returns to its parent
+    // and selects the folder just left.
+    window.explorer.select_path_for_test(&right_empty);
+    window.explorer.focus_tree();
+    assert!(press_tree_key(gdk::Key::Return));
+    assert_eq!(window.explorer.root_folder(), Some(right_empty.clone()));
+    assert!(window.explorer.selected_paths_for_test().is_empty());
+    assert!(tree_focused());
+    assert!(press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.root_folder(), Some(right_dir.clone()));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_empty.clone()]
+    );
+    assert!(tree_focused());
+    assert!(press_tree_key(gdk::Key::Return));
+    assert_eq!(window.explorer.root_folder(), Some(right_empty.clone()));
+    assert!(window.explorer.selected_paths_for_test().is_empty());
+    assert!(press_tree_key(gdk::Key::BackSpace));
+    assert_eq!(window.explorer.root_folder(), Some(right_dir.clone()));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_empty.clone()]
+    );
+    assert!(tree_focused());
+
     window.set_explorer_folder(&root);
     gtk::test_widget_wait_for_draw(&window.window);
 

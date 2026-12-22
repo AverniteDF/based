@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Left** and **Backspace** now leave an empty Folder Sidebar root for its
+  parent and select the folder just left, and parent navigation from a focused
+  tree restores that selection even when the current listing has no rows.
 - Tab and Shift+Tab in the Folder Sidebar now leave the file tree through the
   normal focus order instead of moving keyboard focus invisibly among rows,
   and row shading is hidden while focus is outside the tree and restored when

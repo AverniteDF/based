@@ -2648,27 +2648,31 @@ impl ExplorerPanel {
     }
 
     fn navigate_left(&self) -> bool {
-        let Some((pos, _)) = self.single_selected_entry() else {
+        let selected = self.selected_entries();
+        if selected.len() > 1 {
             return false;
-        };
-        let Some(tree_model) = self.tree_model.borrow().clone() else {
-            return false;
-        };
-        let Some(row) = tree_model.row(pos) else {
-            return false;
-        };
-        if row.is_expandable() && row.is_expanded() {
-            row.set_expanded(false);
-            self.list_view
-                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-            self.focus_tree();
-            return true;
         }
-        if let Some(parent) = row.parent()
-            && let Some(selection) = self.selection.borrow().as_ref()
-        {
-            self.select_and_focus_row(selection, parent.position());
-            return true;
+        if let Some((pos, _)) = selected.first() {
+            let pos = *pos;
+            let Some(tree_model) = self.tree_model.borrow().clone() else {
+                return false;
+            };
+            let Some(row) = tree_model.row(pos) else {
+                return false;
+            };
+            if row.is_expandable() && row.is_expanded() {
+                row.set_expanded(false);
+                self.list_view
+                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                self.focus_tree();
+                return true;
+            }
+            if let Some(parent) = row.parent()
+                && let Some(selection) = self.selection.borrow().as_ref()
+            {
+                self.select_and_focus_row(selection, parent.position());
+                return true;
+            }
         }
         if self.parent_folder().is_some() {
             (self.on_action)(ExplorerAction::OpenParentFolder);

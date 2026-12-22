@@ -119,9 +119,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   menu returns keyboard focus to the previously focused work area. To the
   right of the folder button is an Up button that moves the sidebar to the
   parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
-  open. When a file or folder row has keyboard focus, moving up selects and
-  focuses the folder just left, or the first row when that folder is not listed
-  (for example when it is hidden); otherwise focus stays where it was, such as
+  open. When the tree has keyboard focus, moving up selects and focuses the
+  folder just left, or the first row when that folder is not listed (for
+  example when it is hidden); otherwise focus stays where it was, such as
   in the editor or on the Up button. Both are disabled at the filesystem root
   and at the Trash root.
   The lazy-loading file tree is
@@ -185,8 +185,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   collapses an expanded folder, otherwise selects its parent row when that row
   is in the current listing, and otherwise moves the sidebar root up one level
   while selecting the folder just left, or its first row when that folder is
-  not listed. This fallback applies only to a single focused row and does
-  nothing at the filesystem or Trash root. The tree is one Tab stop: Tab and
+  not listed. This fallback applies to a single focused row or an empty
+  listing whose tree has focus, and does nothing for multi-selection or at the
+  filesystem or Trash root. The tree is one Tab stop: Tab and
   Shift+Tab move to the next or previous control without clearing the selected
   row. A focused row uses shading only, never a blue focus outline, and the
   shading is hidden while focus is outside the tree and restored when focus

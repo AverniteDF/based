@@ -1351,11 +1351,10 @@ impl AppWindow {
         let Some(previous) = self.explorer.root_folder() else {
             return;
         };
-        let row_focused = gtk::prelude::GtkWindowExt::focus(&self.window)
-            .is_some_and(|focus| self.explorer.is_tree_widget(&focus))
-            && self.explorer.has_selection();
+        let tree_focused = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .is_some_and(|focus| self.explorer.is_tree_widget(&focus));
         self.explorer.folder_popover.popdown();
-        let focus = if row_focused {
+        let focus = if tree_focused {
             ExplorerFocus::Path(previous)
         } else {
             ExplorerFocus::Keep
