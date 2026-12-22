@@ -25,12 +25,16 @@ use super::{AppWindow, NO_CHANGES_LABEL, add_action, connect_button};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AfterDiscardReview {
     ReturnToEditor,
+    ReturnToCompareSummary,
+    SwapSides,
     Close(CloseTarget),
 }
 
 fn discard_review_body(target: AfterDiscardReview) -> String {
     let action = match target {
         AfterDiscardReview::ReturnToEditor => "return to editing",
+        AfterDiscardReview::ReturnToCompareSummary => "close this review",
+        AfterDiscardReview::SwapSides => "swap sides",
         AfterDiscardReview::Close(CloseTarget::Tab(_)) => "close this tab",
         AfterDiscardReview::Close(CloseTarget::Window) => "continue quitting",
     };
@@ -40,6 +44,8 @@ fn discard_review_body(target: AfterDiscardReview) -> String {
 fn discard_review_button(target: AfterDiscardReview) -> &'static str {
     match target {
         AfterDiscardReview::ReturnToEditor => "Discard and End Review",
+        AfterDiscardReview::ReturnToCompareSummary => "Discard and Close Review",
+        AfterDiscardReview::SwapSides => "Discard and Swap",
         AfterDiscardReview::Close(CloseTarget::Tab(_)) => "Discard and Close",
         AfterDiscardReview::Close(CloseTarget::Window) => "Discard and Quit",
     }
@@ -67,7 +73,7 @@ impl AppWindow {
                     return glib::Propagation::Proceed;
                 };
                 // The sidebar, dialogs and popovers own their keyboard navigation.
-                if !tab.diff_active()
+                if (!tab.diff_active() && !tab.compare_active())
                     || this.window.visible_dialog().is_some()
                     || gtk::prelude::GtkWindowExt::focus(&this.window).is_some_and(|focus| {
                         this.explorer.is_sidebar_widget(&focus)
@@ -82,6 +88,39 @@ impl AppWindow {
                 // Lock and Num Lock are not significant modifiers.
                 if modifiers.intersects(gtk::accelerator_get_default_mod_mask()) {
                     return glib::Propagation::Proceed;
+                }
+
+                if tab.compare_active() {
+                    if keyval == gdk::Key::F5 {
+                        this.compare_refresh_for(&tab);
+                        return glib::Propagation::Stop;
+                    }
+                    if !tab.compare_review_active() {
+                        return glib::Propagation::Proceed;
+                    }
+                    match keyval {
+                        gdk::Key::Up => this.compare_focus_relative_for(&tab, -1),
+                        gdk::Key::Down => this.compare_focus_relative_for(&tab, 1),
+                        gdk::Key::Right => this.compare_accept_focused_for(&tab),
+                        gdk::Key::Left => this.compare_undo_accept_for(&tab),
+                        gdk::Key::Return | gdk::Key::KP_Enter => {
+                            if !this.compare_toggle_inspection_for(&tab) {
+                                return glib::Propagation::Proceed;
+                            }
+                        }
+                        gdk::Key::Escape => {
+                            if tab.is_inspecting() {
+                                this.compare_toggle_inspection_for(&tab);
+                            } else {
+                                this.confirm_discard_review_for(
+                                    &tab,
+                                    AfterDiscardReview::ReturnToCompareSummary,
+                                );
+                            }
+                        }
+                        _ => return glib::Propagation::Proceed,
+                    }
+                    return glib::Propagation::Stop;
                 }
 
                 match keyval {
@@ -158,6 +197,10 @@ impl AppWindow {
 
     pub(super) fn enter_diff(self: &Rc<Self>) {
         let tab = self.active_tab();
+        if tab.compare_active() {
+            self.compare_refresh_for(&tab);
+            return;
+        }
         if tab.diff_active() {
             return;
         }
@@ -339,6 +382,8 @@ impl AppWindow {
     ) {
         match target {
             AfterDiscardReview::ReturnToEditor => self.close_diff_view_for(tab),
+            AfterDiscardReview::ReturnToCompareSummary => self.compare_close_review_for(tab),
+            AfterDiscardReview::SwapSides => self.compare_swap_sides_confirmed_for(tab),
             AfterDiscardReview::Close(target) => self.finish_close_for(tab, target),
         }
     }

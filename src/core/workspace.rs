@@ -12,6 +12,16 @@ pub type TabId = u64;
 pub struct TabEntry {
     pub id: TabId,
     pub path: Option<PathBuf>,
+    pub pair: Option<(PathBuf, PathBuf)>,
+}
+
+/// Normalize two canonical paths into an unordered pair key `{min, max}`.
+pub fn canonical_pair_key(a: &Path, b: &Path) -> (PathBuf, PathBuf) {
+    if a <= b {
+        (a.to_path_buf(), b.to_path_buf())
+    } else {
+        (b.to_path_buf(), a.to_path_buf())
+    }
 }
 
 /// Outcome of deciding how to handle opening a canonical document path.
@@ -32,6 +42,7 @@ pub struct TabWorkspace {
     entries: Vec<TabEntry>,
     active: Option<TabId>,
     by_path: BTreeMap<PathBuf, TabId>,
+    by_pair: BTreeMap<(PathBuf, PathBuf), TabId>,
 }
 
 impl TabWorkspace {
@@ -44,11 +55,15 @@ impl TabWorkspace {
         if let Some(ref p) = path {
             self.by_path.insert(p.clone(), id);
         }
-        self.entries.push(TabEntry { id, path });
+        self.entries.push(TabEntry {
+            id,
+            path,
+            pair: None,
+        });
     }
 
-    /// Remove a closed tab, clearing its canonical path ownership and clearing
-    /// `active` if it was the active tab.
+    /// Remove a closed tab, clearing its canonical path and pair ownership and
+    /// clearing `active` if it was the active tab.
     pub fn remove(&mut self, id: TabId) -> Option<TabEntry> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         let entry = self.entries.remove(index);
@@ -56,6 +71,11 @@ impl TabWorkspace {
             && self.by_path.get(p) == Some(&id)
         {
             self.by_path.remove(p);
+        }
+        if let Some(ref pair) = entry.pair
+            && self.by_pair.get(pair) == Some(&id)
+        {
+            self.by_pair.remove(pair);
         }
         if self.active == Some(id) {
             self.active = None;
@@ -76,6 +96,43 @@ impl TabWorkspace {
     /// Return the tab ID that currently owns `canonical`, if any.
     pub fn tab_for_path(&self, canonical: &Path) -> Option<TabId> {
         self.by_path.get(canonical).copied()
+    }
+
+    /// Return the compare tab ID that currently owns the unordered canonical
+    /// pair `{a, b}`, if any.
+    pub fn tab_for_pair(&self, a: &Path, b: &Path) -> Option<TabId> {
+        let key = canonical_pair_key(a, b);
+        self.by_pair.get(&key).copied()
+    }
+
+    /// Update the unordered canonical compare pair owned by `id`. If another
+    /// tab already owns that pair, leaves the workspace unchanged and returns
+    /// `Err(owner_id)`.
+    pub fn set_pair(
+        &mut self,
+        id: TabId,
+        new_pair: Option<(PathBuf, PathBuf)>,
+    ) -> Result<(), TabId> {
+        let normalized = new_pair.map(|(a, b)| canonical_pair_key(&a, &b));
+        if let Some(ref key) = normalized
+            && let Some(&owner) = self.by_pair.get(key)
+            && owner != id
+        {
+            return Err(owner);
+        }
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
+            return Ok(());
+        };
+        if let Some(old) = entry.pair.take()
+            && self.by_pair.get(&old) == Some(&id)
+        {
+            self.by_pair.remove(&old);
+        }
+        if let Some(ref key) = normalized {
+            self.by_pair.insert(key.clone(), id);
+        }
+        entry.pair = normalized;
+        Ok(())
     }
 
     /// Decide what opening `canonical` should do given the currently active tab.
@@ -452,5 +509,28 @@ mod tests {
         assert!(!compare.edit_actions_enabled);
         assert!(!compare.in_text_view);
         assert!(!compare.search_editable);
+    }
+
+    #[test]
+    fn enforces_unique_unordered_compare_pairs_without_blocking_document_paths() {
+        let mut ws = TabWorkspace::new();
+        let a = PathBuf::from("/notes/a.md");
+        let b = PathBuf::from("/notes/b.md");
+        ws.insert(1, Some(a.clone()));
+        ws.insert(2, None);
+
+        assert_eq!(ws.set_pair(2, Some((b.clone(), a.clone()))), Ok(()));
+        assert_eq!(ws.tab_for_pair(&a, &b), Some(2));
+        assert_eq!(ws.tab_for_pair(&b, &a), Some(2));
+        // Document path ownership remains completely independent.
+        assert_eq!(ws.tab_for_path(&a), Some(1));
+        assert_eq!(ws.tab_for_path(&b), None);
+
+        // Another tab cannot claim the reversed pair.
+        assert_eq!(ws.set_pair(1, Some((a.clone(), b.clone()))), Err(2));
+
+        // Removing the compare tab frees the pair.
+        ws.remove(2);
+        assert_eq!(ws.tab_for_pair(&a, &b), None);
     }
 }

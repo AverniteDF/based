@@ -21,6 +21,7 @@ use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
 use crate::core::indent::IndentStyle;
 use crate::core::process_stream;
+use crate::core::review_target::ReviewTarget;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::scripts::CancelHandle;
 use crate::core::session::DiffSession;
@@ -252,6 +253,76 @@ impl ProcessTabState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompareSummaryKind {
+    Identical,
+    ReviewClosed,
+}
+
+/// Per-tab state for a Compare Files (and later Folder Compare) tab.
+pub(super) struct CompareTabState {
+    pub(super) left: RefCell<PathBuf>,
+    pub(super) right: RefCell<PathBuf>,
+    pub(super) left_mtime: Cell<Option<SystemTime>>,
+    pub(super) right_mtime: Cell<Option<SystemTime>>,
+    pub(super) original_left_text: RefCell<String>,
+    pub(super) review_target: RefCell<Option<ReviewTarget>>,
+    pub(super) session: RefCell<Option<DiffSession>>,
+    pub(super) diff_page: RefCell<Option<Rc<DiffPage>>>,
+    pub(super) stack: gtk::Stack,
+    pub(super) summary_title: gtk::Label,
+    pub(super) summary_subtitle: gtk::Label,
+    pub(super) summary_kind: Cell<CompareSummaryKind>,
+}
+
+impl CompareTabState {
+    pub(super) fn display_name(&self) -> String {
+        let left_name = self
+            .left
+            .borrow()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.left.borrow().display().to_string());
+        let right_name = self
+            .right
+            .borrow()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.right.borrow().display().to_string());
+        format!("{left_name} | {right_name}")
+    }
+
+    pub(super) fn tooltip(&self) -> String {
+        format!(
+            "{}\n{}",
+            self.left.borrow().display(),
+            self.right.borrow().display()
+        )
+    }
+
+    pub(super) fn review_active(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("review")
+    }
+
+    pub(super) fn is_inspecting(&self) -> bool {
+        self.review_active()
+            && self
+                .session
+                .borrow()
+                .as_ref()
+                .is_some_and(DiffSession::is_inspecting)
+    }
+
+    pub(super) fn has_accepted_diff(&self) -> bool {
+        self.review_active()
+            && self
+                .session
+                .borrow()
+                .as_ref()
+                .is_some_and(DiffSession::baseline_changed)
+    }
+}
+
 pub(super) struct DocumentTab {
     pub(super) id: u64,
     page: OnceCell<adw::TabPage>,
@@ -328,6 +399,8 @@ pub(super) struct DocumentTab {
     pub(super) diff_state: RefCell<Option<DiffSession>>,
     /// Lazily instantiated read-only Markdown Preview view for this tab.
     pub(super) markdown: RefCell<Option<Rc<MarkdownPage>>>,
+    /// Optional Compare Files / Folder Compare state for this tab.
+    pub(super) compare: RefCell<Option<Rc<CompareTabState>>>,
     pub(super) last_copy_view: glib::WeakRef<sourceview5::View>,
 }
 
@@ -615,6 +688,7 @@ impl DocumentTab {
             diff: RefCell::new(None),
             diff_state: RefCell::new(None),
             markdown: RefCell::new(None),
+            compare: RefCell::new(None),
             last_copy_view,
         })
     }
@@ -631,6 +705,27 @@ impl DocumentTab {
 
     pub(super) fn diff_active(&self) -> bool {
         self.stack.visible_child_name().as_deref() == Some("diff")
+    }
+
+    pub(super) fn compare_active(&self) -> bool {
+        self.compare.borrow().is_some()
+    }
+
+    pub(super) fn compare_review_active(&self) -> bool {
+        self.compare
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.review_active())
+    }
+
+    pub(super) fn clear_compare_state(&self) {
+        if let Some(compare) = self.compare.borrow_mut().take() {
+            compare.session.borrow_mut().take();
+            compare.review_target.borrow_mut().take();
+            compare.diff_page.borrow_mut().take();
+            self.stack.set_visible_child_name("editor");
+            self.stack.remove(&compare.stack);
+        }
     }
 
     pub(super) fn diff_page(&self) -> Option<Rc<DiffPage>> {
@@ -728,6 +823,9 @@ impl DocumentTab {
     /// read-only scratchpad this padlock reaches only the header bar.
     /// Writable documents have no icon.
     pub(super) fn tab_icon_name(&self) -> Option<&'static str> {
+        if self.compare_active() {
+            return None;
+        }
         if self.process.borrow().is_some() {
             return Some(if self.is_process_running() {
                 "media-playback-start-symbolic"
@@ -873,6 +971,7 @@ impl DocumentTab {
     pub(super) fn is_empty_untitled(&self) -> bool {
         self.scratchpad.get().is_none()
             && !self.is_process_tab()
+            && !self.compare_active()
             && self.doc.borrow().path().is_none()
             && self.untitled_name.borrow().is_none()
             && self.editor_buffer.char_count() == 0
@@ -883,6 +982,9 @@ impl DocumentTab {
     }
 
     pub(super) fn display_name(&self) -> String {
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            return compare.display_name();
+        }
         if let Some(pad) = self.scratchpad.get() {
             return pad.name().to_string();
         }
@@ -902,6 +1004,9 @@ impl DocumentTab {
     /// order, then named tabs (case-insensitive by display name, tie-broken by
     /// path), then plain untitled tabs in creation order.
     pub(super) fn sort_key(&self) -> TabSortKey {
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            return TabSortKey::for_name(&compare.display_name(), self.id);
+        }
         if let Some(pad) = self.scratchpad.get() {
             return TabSortKey::Scratchpad(pad);
         }
@@ -925,6 +1030,17 @@ impl DocumentTab {
         if self.scratchpad.get().is_some() {
             page.set_title("");
             page.set_tooltip("");
+            return;
+        }
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            page.set_icon(None::<&gio::Icon>);
+            let prefix = if compare.has_accepted_diff() {
+                "▲ ⇄  "
+            } else {
+                "⇄  "
+            };
+            page.set_title(&format!("{prefix}{}", compare.display_name()));
+            page.set_tooltip(&compare.tooltip());
             return;
         }
         if let Some(proc) = self.process.borrow().as_ref() {
@@ -998,8 +1114,8 @@ impl DocumentTab {
             has_path: self.doc.borrow().path().is_some(),
             is_scratchpad: self.scratchpad.get().is_some(),
             diff_active: self.diff_active(),
-            compare_active: false,
-            compare_review_active: false,
+            compare_active: self.compare_active(),
+            compare_review_active: self.compare_review_active(),
             is_process: self.is_process_tab(),
             process_running: self.is_process_running(),
             process_log_active: self.process_log_active(),
@@ -1021,6 +1137,9 @@ impl DocumentTab {
     }
 
     pub(super) fn is_inspecting(&self) -> bool {
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            return compare.is_inspecting();
+        }
         self.diff_state
             .borrow()
             .as_ref()
@@ -1028,6 +1147,9 @@ impl DocumentTab {
     }
 
     pub(super) fn has_accepted_diff(&self) -> bool {
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            return compare.has_accepted_diff();
+        }
         self.diff_state
             .borrow()
             .as_ref()

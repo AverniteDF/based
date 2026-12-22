@@ -1,0 +1,701 @@
+//! Compare Files tab wiring: opening two files for side-by-side review,
+//! safe `ReviewTarget::FilePair` commits with open-tab conflict checks and
+//! `FileVersion` external-change protection, **Swap Sides**, and summary view.
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use adw::prelude::*;
+
+use crate::core::MAX_OPEN_BYTES;
+use crate::core::fsutil::{self, FileVersion};
+use crate::core::review_target::{ReviewTarget, ReviewToolbarWording};
+use crate::core::session::DiffSession;
+use crate::ui::dialogs::{self, Response};
+use crate::ui::diff_page::DiffPage;
+use crate::ui::diff_toolbar::DiffToolbarState;
+use crate::ui::file_chooser_dialog::{self, ChooserRequest};
+use crate::ui::toast::ToastKind;
+
+use super::AppWindow;
+use super::diff_actions::AfterDiscardReview;
+use super::tab::{CompareSummaryKind, CompareTabState, DocumentTab};
+
+impl AppWindow {
+    /// Open the custom file chooser to pick the right-hand file to compare
+    /// against `left`.
+    pub(super) fn prompt_compare_file_with(self: &Rc<Self>, left: PathBuf) {
+        let initial_folder = left.parent().map(Path::to_path_buf);
+        let request = ChooserRequest::open_file("Compare With…")
+            .accept_label("Compare")
+            .initial_folder(initial_folder)
+            .show_recent_folders(self.behavior.borrow().remember_recent);
+        let this = self.clone();
+        file_chooser_dialog::choose_file(&self.window, request, move |picked| {
+            if let Some(right) = picked {
+                this.open_file_pair_compare(&left, &right);
+            }
+        });
+    }
+
+    /// Open a Compare Files tab for `(left, right)`, focusing the existing tab
+    /// if the unordered canonical pair `{left, right}` is already open.
+    pub(super) fn open_file_pair_compare(self: &Rc<Self>, left: &Path, right: &Path) {
+        let left_canonical = match fs::canonicalize(left) {
+            Ok(path) => path,
+            Err(err) => {
+                self.show_error("Could not open left file", &err.to_string());
+                return;
+            }
+        };
+        let right_canonical = match fs::canonicalize(right) {
+            Ok(path) => path,
+            Err(err) => {
+                self.show_error("Could not open right file", &err.to_string());
+                return;
+            }
+        };
+        if left_canonical == right_canonical {
+            self.toast(ToastKind::Warning, "Cannot compare a file with itself");
+            return;
+        }
+
+        if let Some(existing_id) = self
+            .workspace
+            .borrow()
+            .tab_for_pair(&left_canonical, &right_canonical)
+            && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == existing_id)
+        {
+            self.tab_view.set_selected_page(existing.page());
+            return;
+        }
+
+        let (left_text, left_mtime, left_version) =
+            match fsutil::read_utf8_limited_with_meta(&left_canonical, MAX_OPEN_BYTES) {
+                Ok(data) => data,
+                Err(err) => {
+                    self.show_error("Could not read left file", &err.to_string());
+                    return;
+                }
+            };
+        let (right_text, right_mtime, right_version) =
+            match fsutil::read_utf8_limited_with_meta(&right_canonical, MAX_OPEN_BYTES) {
+                Ok(data) => data,
+                Err(err) => {
+                    self.show_error("Could not read right file", &err.to_string());
+                    return;
+                }
+            };
+
+        let tab = if let Some(empty) = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|t| t.is_empty_untitled())
+            .cloned()
+        {
+            self.tab_view.set_selected_page(empty.page());
+            empty
+        } else {
+            self.new_tab_and_select()
+        };
+
+        if let Err(owner) = self.workspace.borrow_mut().set_pair(
+            tab.id,
+            Some((left_canonical.clone(), right_canonical.clone())),
+        ) {
+            if let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner) {
+                self.tab_view.set_selected_page(existing.page());
+            }
+            return;
+        }
+
+        let compare = self.build_compare_tab_state(
+            &tab,
+            left_canonical.clone(),
+            right_canonical.clone(),
+            Some(left_mtime),
+            Some(right_mtime),
+            left_text.clone(),
+            left_version,
+            right_version,
+            right_text.clone(),
+        );
+        tab.stack.add_named(&compare.stack, Some("compare"));
+        tab.stack.set_visible_child_name("compare");
+        *tab.compare.borrow_mut() = Some(compare.clone());
+
+        if left_text == right_text {
+            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
+        } else {
+            self.show_compare_review(&tab, &compare, right_text, left_text);
+        }
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(&tab);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_compare_tab_state(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        left: PathBuf,
+        right: PathBuf,
+        left_mtime: Option<std::time::SystemTime>,
+        right_mtime: Option<std::time::SystemTime>,
+        left_text: String,
+        left_version: FileVersion,
+        right_version: FileVersion,
+        right_text: String,
+    ) -> Rc<CompareTabState> {
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::None);
+        stack.set_hexpand(true);
+        stack.set_vexpand(true);
+
+        let summary = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        summary.set_halign(gtk::Align::Center);
+        summary.set_valign(gtk::Align::Center);
+        summary.set_margin_start(24);
+        summary.set_margin_end(24);
+        summary.set_margin_top(24);
+        summary.set_margin_bottom(24);
+
+        let summary_title = gtk::Label::new(Some("Files are identical"));
+        summary_title.add_css_class("title-2");
+        let summary_subtitle = gtk::Label::new(None);
+        summary_subtitle.add_css_class("dim-label");
+        summary_subtitle.set_wrap(true);
+        summary_subtitle.set_justify(gtk::Justification::Center);
+
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        buttons.set_halign(gtk::Align::Center);
+        let swap_btn = gtk::Button::with_label("Swap Sides");
+        let recompare_btn = gtk::Button::with_label("Re-compare");
+        let close_btn = gtk::Button::with_label("Close Tab");
+        buttons.append(&swap_btn);
+        buttons.append(&recompare_btn);
+        buttons.append(&close_btn);
+
+        summary.append(&summary_title);
+        summary.append(&summary_subtitle);
+        summary.append(&buttons);
+        stack.add_named(&summary, Some("summary"));
+
+        let target = ReviewTarget::FilePair {
+            left: left.clone(),
+            right: right.clone(),
+            left_version,
+            right_version,
+            original_right_text: right_text,
+        };
+
+        let state = Rc::new(CompareTabState {
+            left: RefCell::new(left),
+            right: RefCell::new(right),
+            left_mtime: Cell::new(left_mtime),
+            right_mtime: Cell::new(right_mtime),
+            original_left_text: RefCell::new(left_text),
+            review_target: RefCell::new(Some(target)),
+            session: RefCell::new(None),
+            diff_page: RefCell::new(None),
+            stack,
+            summary_title,
+            summary_subtitle,
+            summary_kind: Cell::new(CompareSummaryKind::Identical),
+        });
+
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            swap_btn.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.compare_swap_sides_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            recompare_btn.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.compare_refresh_for(&tab);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            close_btn.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    this.tab_view.close_page(tab.page());
+                }
+            });
+        }
+
+        state
+    }
+
+    fn ensure_compare_diff_page(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+    ) -> Rc<DiffPage> {
+        if let Some(page) = compare.diff_page.borrow().clone() {
+            return page;
+        }
+        let page = DiffPage::new(self.behavior.borrow().tab_width);
+        page.set_toolbar_wording(ReviewToolbarWording::FILE_PAIR);
+        compare.stack.add_named(&page.root, Some("review"));
+
+        let connect_btn = |button: &gtk::Button, action: fn(&Rc<AppWindow>, &Rc<DocumentTab>)| {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    action(&this, &tab);
+                }
+            });
+        };
+        connect_btn(&page.exit_button, |this, tab| {
+            this.compare_on_exit_clicked_for(tab);
+        });
+        connect_btn(&page.inspect_button, |this, tab| {
+            this.compare_toggle_inspection_for(tab);
+        });
+        connect_btn(&page.accept_button, |this, tab| {
+            this.compare_accept_focused_for(tab);
+        });
+        connect_btn(&page.accept_all_button, |this, tab| {
+            this.compare_accept_all_for(tab);
+        });
+        connect_btn(&page.undo_button, |this, tab| {
+            this.compare_undo_accept_for(tab);
+        });
+        connect_btn(&page.swap_button, |this, tab| {
+            this.compare_swap_sides_for(tab);
+        });
+        connect_btn(&page.previous_button, |this, tab| {
+            this.compare_focus_relative_for(tab, -1);
+        });
+        connect_btn(&page.next_button, |this, tab| {
+            this.compare_focus_relative_for(tab, 1);
+        });
+
+        Self::connect_diff_copy_signals(self, tab, &page);
+        *compare.diff_page.borrow_mut() = Some(page.clone());
+        page
+    }
+
+    fn show_compare_summary(&self, compare: &CompareTabState, kind: CompareSummaryKind) {
+        compare.summary_kind.set(kind);
+        let title = match kind {
+            CompareSummaryKind::Identical => "Files are identical",
+            CompareSummaryKind::ReviewClosed => "Review closed",
+        };
+        compare.summary_title.set_text(title);
+        compare.summary_subtitle.set_text(&compare.tooltip());
+        compare.session.borrow_mut().take();
+        compare.stack.set_visible_child_name("summary");
+    }
+
+    fn show_compare_review(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        right_text: String,
+        left_text: String,
+    ) {
+        let page = self.ensure_compare_diff_page(tab, compare);
+        *compare.session.borrow_mut() = Some(DiffSession::new(right_text, left_text));
+        self.update_compare_headers(compare, &page);
+        page.begin_review();
+        compare.stack.set_visible_child_name("review");
+        self.render_compare_for(tab, compare);
+        page.reset_scroll();
+    }
+
+    fn update_compare_headers(&self, compare: &CompareTabState, page: &DiffPage) {
+        let left = compare.left.borrow();
+        let right = compare.right.borrow();
+        page.set_document_path(Some(&left));
+        page.set_right_path(Some(&right));
+        page.set_left_time(compare.left_mtime.get(), "Last saved");
+        page.set_right_time(compare.right_mtime.get(), "Last saved");
+        page.set_toolbar_wording(ReviewToolbarWording::FILE_PAIR);
+    }
+
+    fn render_compare_for(&self, tab: &DocumentTab, compare: &CompareTabState) {
+        let Some(page) = compare.diff_page.borrow().clone() else {
+            return;
+        };
+        let state = compare.session.borrow();
+        let Some(session) = state.as_ref() else {
+            return;
+        };
+        self.update_compare_headers(compare, &page);
+        page.render(session);
+        if self.is_active_tab(tab) {
+            page.active_left_view().grab_focus();
+        }
+    }
+
+    fn change_compare_session_for(
+        &self,
+        tab: &DocumentTab,
+        change: impl FnOnce(&mut DiffSession) -> bool,
+    ) -> bool {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return false;
+        };
+        let changed = compare.session.borrow_mut().as_mut().is_some_and(change);
+        if changed {
+            self.render_compare_for(tab, &compare);
+            tab.update_tab_page();
+        }
+        changed
+    }
+
+    pub(super) fn compare_accept_focused_for(&self, tab: &DocumentTab) {
+        let mut error = None;
+        self.change_compare_session_for(tab, |session| match session.accept_focused() {
+            Ok(changed) => changed,
+            Err(err) => {
+                error = Some(err);
+                false
+            }
+        });
+        if let Some(err) = error {
+            self.show_error("Could not accept change", &err);
+        }
+    }
+
+    pub(super) fn compare_accept_all_for(&self, tab: &DocumentTab) {
+        self.change_compare_session_for(tab, DiffSession::accept_all);
+    }
+
+    pub(super) fn compare_undo_accept_for(&self, tab: &DocumentTab) {
+        self.change_compare_session_for(tab, DiffSession::undo);
+    }
+
+    pub(super) fn compare_toggle_inspection_for(&self, tab: &DocumentTab) -> bool {
+        self.change_compare_session_for(tab, DiffSession::toggle_inspection)
+    }
+
+    pub(super) fn compare_focus_relative_for(&self, tab: &DocumentTab, direction: i32) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let Some(page) = compare.diff_page.borrow().clone() else {
+            return;
+        };
+        let previous = {
+            let mut state = compare.session.borrow_mut();
+            let Some(session) = state.as_mut() else {
+                return;
+            };
+            let previous = (session.focus(), session.inline_focus());
+            if !session.focus_relative(direction) {
+                return;
+            }
+            previous
+        };
+        let state = compare.session.borrow();
+        let session = state.as_ref().unwrap();
+        if session.is_inspecting() {
+            if (session.focus(), session.inline_focus()) != previous {
+                page.render(session);
+            }
+        } else {
+            let toolbar = DiffToolbarState::for_session(session);
+            page.set_focus(session.diff(), session.focus(), toolbar.can_accept);
+        }
+    }
+
+    fn compare_on_exit_clicked_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.is_inspecting() && !tab.has_accepted_diff() {
+            self.compare_toggle_inspection_for(tab);
+        } else if !tab.has_accepted_diff() {
+            self.compare_close_review_for(tab);
+        } else {
+            self.compare_confirm_for(tab, None);
+        }
+    }
+
+    pub(super) fn compare_close_review_for(&self, tab: &DocumentTab) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let identical = compare
+            .session
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.diff().is_empty() && !s.baseline_changed());
+        self.show_compare_summary(
+            &compare,
+            if identical {
+                CompareSummaryKind::Identical
+            } else {
+                CompareSummaryKind::ReviewClosed
+            },
+        );
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(tab);
+    }
+
+    /// Re-read both files from disk and refresh the comparison.
+    pub(super) fn compare_refresh_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let left = compare.left.borrow().clone();
+        let right = compare.right.borrow().clone();
+        let (left_text, left_mtime, left_version) =
+            match fsutil::read_utf8_limited_with_meta(&left, MAX_OPEN_BYTES) {
+                Ok(data) => data,
+                Err(err) => {
+                    self.show_error("Could not read left file", &err.to_string());
+                    return;
+                }
+            };
+        let (right_text, right_mtime, right_version) =
+            match fsutil::read_utf8_limited_with_meta(&right, MAX_OPEN_BYTES) {
+                Ok(data) => data,
+                Err(err) => {
+                    self.show_error("Could not read right file", &err.to_string());
+                    return;
+                }
+            };
+        compare.left_mtime.set(Some(left_mtime));
+        compare.right_mtime.set(Some(right_mtime));
+        *compare.original_left_text.borrow_mut() = left_text.clone();
+        *compare.review_target.borrow_mut() = Some(ReviewTarget::FilePair {
+            left,
+            right,
+            left_version,
+            right_version,
+            original_right_text: right_text.clone(),
+        });
+        if left_text == right_text {
+            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
+        } else {
+            self.show_compare_review(tab, &compare, right_text, left_text);
+        }
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(tab);
+    }
+
+    /// Swap left and right sides at the tab level, confirming discard if
+    /// uncommitted accepts exist in the review.
+    pub(super) fn compare_swap_sides_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if tab.has_accepted_diff() {
+            self.confirm_discard_review_for(tab, AfterDiscardReview::SwapSides);
+        } else {
+            self.compare_swap_sides_confirmed_for(tab);
+        }
+    }
+
+    pub(super) fn compare_swap_sides_confirmed_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let new_left = compare.right.borrow().clone();
+        let new_right = compare.left.borrow().clone();
+        *compare.left.borrow_mut() = new_left;
+        *compare.right.borrow_mut() = new_right;
+
+        let prev_left_mtime = compare.left_mtime.get();
+        compare.left_mtime.set(compare.right_mtime.get());
+        compare.right_mtime.set(prev_left_mtime);
+
+        let prev_left_text = compare.original_left_text.borrow().clone();
+        let prev_right_text = {
+            let mut target = compare.review_target.borrow_mut();
+            let text = match target.as_ref() {
+                Some(ReviewTarget::FilePair {
+                    original_right_text,
+                    ..
+                }) => original_right_text.clone(),
+                _ => String::new(),
+            };
+            if let Some(target) = target.as_mut() {
+                target.swap_file_pair(prev_left_text.clone());
+            }
+            text
+        };
+        *compare.original_left_text.borrow_mut() = prev_right_text.clone();
+
+        if prev_right_text == prev_left_text {
+            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
+        } else {
+            self.show_compare_review(tab, &compare, prev_left_text, prev_right_text);
+        }
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(tab);
+    }
+
+    /// Commit accepted hunks in a `FilePair` review to the right-hand file.
+    pub(super) fn compare_confirm_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        expected_override: Option<Option<FileVersion>>,
+    ) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let (left, right, right_version, original_right_text) = {
+            let target = compare.review_target.borrow();
+            let Some(ReviewTarget::FilePair {
+                left,
+                right,
+                right_version,
+                original_right_text,
+                ..
+            }) = target.as_ref()
+            else {
+                return;
+            };
+            (
+                left.clone(),
+                right.clone(),
+                *right_version,
+                original_right_text.clone(),
+            )
+        };
+
+        // Refuse Confirm if either side is open in a dirty editor tab.
+        for side_path in [&left, &right] {
+            if let Some(open) = self.tab_for_canonical_path(side_path)
+                && open.flags.dirty.get()
+            {
+                let name = open.display_name();
+                self.show_error(
+                    "Unsaved changes in open tab",
+                    &format!("Save or discard {name} in its tab first."),
+                );
+                return;
+            }
+        }
+
+        // External-change check matching Document::disk_change semantics:
+        // compare FileVersion first, and only prompt if bytes actually differ.
+        if expected_override.is_none()
+            && let Ok((disk_text, _, disk_version)) =
+                fsutil::read_utf8_limited_with_meta(&right, MAX_OPEN_BYTES)
+            && disk_version != right_version
+            && disk_text != original_right_text
+        {
+            let this = self.clone();
+            let tab = tab.clone();
+            let right_name = right
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| right.display().to_string());
+            let body = format!("{right_name} changed on disk since this comparison opened.");
+            dialogs::ask(
+                &self.window,
+                "Right file changed on disk",
+                &body,
+                &[
+                    Response::new("cancel", "Cancel"),
+                    Response::destructive("overwrite", "Overwrite"),
+                ],
+                "cancel",
+                "cancel",
+                move |response| {
+                    if response == "overwrite" {
+                        // Revalidate the tab still owns this compare pair.
+                        if tab
+                            .compare
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|c| *c.left.borrow() == left && *c.right.borrow() == right)
+                        {
+                            this.compare_confirm_for(&tab, Some(None));
+                        }
+                    }
+                },
+            );
+            return;
+        }
+
+        let committed_text = {
+            let state = compare.session.borrow();
+            let Some(session) = state.as_ref() else {
+                return;
+            };
+            if !session.baseline_changed() {
+                return;
+            }
+            session.baseline().to_owned()
+        };
+
+        let written = {
+            let target = compare.review_target.borrow();
+            let Some(target) = target.as_ref() else {
+                return;
+            };
+            match target.commit(&self.store, &committed_text, expected_override) {
+                Ok(Some(written)) => written,
+                Ok(None) => return,
+                Err(err) => {
+                    self.show_error("Could not write right file", &err.to_string());
+                    return;
+                }
+            }
+        };
+
+        if let Some(target) = compare.review_target.borrow_mut().as_mut() {
+            target.adopt_written(written, committed_text.clone());
+        }
+        compare.right_mtime.set(written.mtime);
+
+        // Silently reload a clean open tab of the right file so it matches disk.
+        if let Some(open_right) = self.tab_for_canonical_path(&right)
+            && !open_right.flags.dirty.get()
+        {
+            self.load_path_into_tab(&open_right, &right);
+        }
+
+        let complete = compare
+            .session
+            .borrow()
+            .as_ref()
+            .is_none_or(|s| s.diff().is_empty());
+        if complete {
+            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
+            self.reconcile_tab_chrome(tab);
+        } else {
+            if let Some(page) = compare.diff_page.borrow().clone() {
+                let mut state = compare.session.borrow_mut();
+                let session = state.as_mut().unwrap();
+                session.mark_committed();
+                self.update_compare_headers(&compare, &page);
+                page.update_toolbar(DiffToolbarState::for_session(session));
+                if self.is_active_tab(tab) {
+                    page.active_left_view().grab_focus();
+                }
+            }
+            tab.update_tab_page();
+        }
+        self.toast(ToastKind::Success, "Updated right file");
+    }
+
+    /// Helper to load disk contents into a clean open tab after a compare write.
+    fn load_path_into_tab(&self, tab: &Rc<DocumentTab>, path: &Path) {
+        if tab.doc.borrow_mut().reload().is_ok() {
+            let text = tab.doc.borrow().text().to_owned();
+            tab.set_editor_text(&text);
+            tab.flags.dirty.set(false);
+            tab.status_state.clear_edit();
+            tab.status_state.invalidate_text();
+            tab.status.set_last_edit(None);
+            tab.invalidate_baseline_cache();
+            self.reconcile_tab_chrome(tab);
+        } else {
+            // Fallback: ensure the path is known and keep UI synced.
+            let _ = path;
+        }
+    }
+}

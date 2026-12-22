@@ -74,6 +74,7 @@ pub(crate) enum ExplorerAction {
     CopyFullPathWithToast(PathBuf),
     DeleteEntries(Vec<ExplorerEntry>),
     CreateBaselines(Vec<PathBuf>),
+    CompareFileWith(PathBuf),
     TrashOpenFile(PathBuf),
     TrashRestoreEntries(Vec<TrashEntry>),
     TrashDeleteEntries(Vec<TrashEntry>),
@@ -3051,6 +3052,12 @@ impl ExplorerPanel {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         } else {
             add_button("Open", ExplorerAction::OpenFiles(vec![entry.path.clone()]));
+            if !in_trash {
+                add_button(
+                    "Compare With…",
+                    ExplorerAction::CompareFileWith(entry.path.clone()),
+                );
+            }
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
 

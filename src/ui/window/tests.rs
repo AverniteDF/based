@@ -1020,6 +1020,7 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     wait_for(|| window.explorer.item_popover.is_visible());
     let file_menu = popover.child().unwrap();
     let open = find_response_button(&file_menu, "Open").unwrap();
+    let compare_with = find_response_button(&file_menu, "Compare With…").unwrap();
     let cut = find_response_button(&file_menu, "Cut").unwrap();
     let copy = find_response_button(&file_menu, "Copy").unwrap();
     let copy_path = find_response_button(&file_menu, "Copy full path").unwrap();
@@ -1034,7 +1035,14 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
 
     cut.set_sensitive(false);
     assert!(press_menu_key(gdk::Key::Down));
+    assert!(
+        compare_with.is_focus(),
+        "Down from Open should move to Compare With…"
+    );
+    assert!(press_menu_key(gdk::Key::Down));
     assert!(copy.is_focus(), "Down should skip the disabled Cut action");
+    assert!(press_menu_key(gdk::Key::KP_Up));
+    assert!(compare_with.is_focus());
     assert!(press_menu_key(gdk::Key::KP_Up));
     assert!(open.is_focus());
     assert!(press_menu_key(gdk::Key::Up));
@@ -1071,6 +1079,12 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
             .is_focus()
     );
     assert!(window.window.gets_focus_visible());
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(
+        find_response_button(&keyboard_menu, "Compare With…")
+            .unwrap()
+            .is_focus()
+    );
     assert!(press_menu_key(gdk::Key::Down));
     assert!(
         find_response_button(&keyboard_menu, "Cut")

@@ -27,6 +27,7 @@ mod file_actions;
 mod flags;
 mod flash;
 mod focus;
+mod folder_compare_actions;
 mod history;
 mod markdown_actions;
 mod menus;
@@ -1009,6 +1010,8 @@ impl AppWindow {
         }
         tab.search_bar.set_search_mode(false);
         tab.search_entry.set_text("");
+        tab.clear_compare_state();
+        let _ = self.workspace.borrow_mut().set_pair(tab.id, None);
         tab.clear_process_state();
         let was_scratchpad = tab.scratchpad.take().is_some();
         if was_scratchpad {
@@ -2088,6 +2091,16 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             return;
         };
+        if tab.compare_active() {
+            self.diff_button.set_sensitive(false);
+            self.diff_button.set_tooltip_text(None);
+            self.diff_button.add_css_class("flat");
+            self.diff_button.remove_css_class("suggested-action");
+            if !self.flash.is_active() {
+                self.diff_button.set_label(REVIEW_LABEL);
+            }
+            return;
+        }
         let differs = tab.refresh_baseline_differs(&self.store);
 
         let has_path = tab.doc.borrow().path().is_some();
@@ -2165,6 +2178,19 @@ impl AppWindow {
             self.set_tab_widget_tooltip_enabled(tab, false);
         }
         if !self.is_active_tab(tab) {
+            return;
+        }
+        if let Some(compare) = tab.compare.borrow().as_ref() {
+            let name = compare.display_name();
+            self.window.remove_css_class(theme::DIRTY_CLASS);
+            self.title_icon.set_visible(false);
+            self.title_label
+                .set_markup(&title_markup(&format!("⇄  {name}"), None, false));
+            self.subtitle_label.set_text("");
+            self.subtitle_label.set_visible(false);
+            self.title_box.set_tooltip_text(Some(&compare.tooltip()));
+            self.window.set_title(Some(&format!("⇄  {name} — Based")));
+            self.explorer.set_active_file(None);
             return;
         }
         let path = tab.doc.borrow().path().map(Path::to_path_buf);

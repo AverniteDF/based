@@ -70,6 +70,9 @@ impl AppWindow {
             ExplorerAction::CreateBaselines(paths) => {
                 self.open_create_baselines_dialog(paths);
             }
+            ExplorerAction::CompareFileWith(path) => {
+                self.prompt_compare_file_with(path);
+            }
             ExplorerAction::TrashOpenFile(path) => self.open_path_in_tab(&path, false),
             ExplorerAction::TrashRestoreEntries(entries) => self.restore_trash_entries(&entries),
             ExplorerAction::TrashDeleteEntries(entries) => self.delete_trash_entries(&entries),

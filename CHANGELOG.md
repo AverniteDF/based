@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Right-clicking a single file in the Folder Sidebar (outside Trash) now offers
+  **Compare With…** to open two UTF-8 files side by side in a compare tab
+  (`⇄ left | right`), reusing Diff Mode review controls with **Swap Sides**,
+  in-place atomic right-file writes on **Confirm** (with open-tab conflict and
+  external-change checks), **F5** refresh, and a summary view when the files
+  match or the review is closed.
+
 ## [1.7.1] - 2026-12-21
 
 ### Changed

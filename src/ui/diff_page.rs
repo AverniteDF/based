@@ -87,6 +87,7 @@ pub struct DiffPage {
     pub accept_button: gtk::Button,
     pub accept_all_button: gtk::Button,
     pub undo_button: gtk::Button,
+    pub swap_button: gtk::Button,
     pub exit_button: gtk::Button,
     scroll_pending: Cell<bool>,
     scroll_generation: Cell<u64>,
@@ -334,6 +335,8 @@ impl DiffPage {
         let accept_all_button = gtk::Button::with_label("Accept All");
         accept_all_button.set_tooltip_text(Some("Accept all remaining hunks"));
         let undo_button = icon_button("edit-undo-symbolic", "Undo last accept (Left)");
+        let swap_button = gtk::Button::with_label("Swap Sides");
+        swap_button.set_visible(false);
         let exit_button = gtk::Button::new();
         exit_button.add_css_class("flat");
         apply_exit_state(
@@ -352,6 +355,7 @@ impl DiffPage {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         toolbar.append(&spacer);
+        toolbar.append(&swap_button);
         toolbar.append(&exit_button);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -405,6 +409,7 @@ impl DiffPage {
             accept_button,
             accept_all_button,
             undo_button,
+            swap_button,
             exit_button,
             scroll_pending: Cell::new(false),
             scroll_generation: Cell::new(0),
@@ -1610,12 +1615,13 @@ impl DiffPage {
     }
 
     /// Configure Confirm button tooltips for baseline vs file-pair reviews.
-    #[allow(dead_code)]
     pub(super) fn set_toolbar_wording(
         &self,
         wording: crate::core::review_target::ReviewToolbarWording,
     ) {
         self.toolbar_wording.set(wording);
+        self.swap_button
+            .set_visible(wording == crate::core::review_target::ReviewToolbarWording::FILE_PAIR);
     }
 
     /// The live side's timestamp and whether it came from an in-memory edit

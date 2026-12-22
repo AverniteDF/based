@@ -196,11 +196,26 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   active tab's file is shown in bold independently of sidebar selection.
   Dragging a file from
   an external file manager onto the tab bar or editor area opens it in a tab (or
-  focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
+  focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Compare With…** (for
+  files outside Trash), **Cut**, **Copy**,
    **Paste** (when
    an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
    **Copy full path**, and **Move to Trash**, which
    arms on the first click and moves the live item to Trash on the second.
+  **Compare With…** prompts for a second file and opens both files side by side
+  in a compare tab titled `⇄ left | right` (with both full paths as the tooltip
+  and pane headers). Opening the same pair in either order focuses the existing
+  tab. Reviews reuse the Diff Mode keyboard and toolbar controls (`Up`/`Down`,
+  `Right`/`Left`, `Enter`, `Esc`, **Inspect**, **Accept All**, and **Confirm**);
+  **Confirm** writes the right-hand file in place using atomic replacement,
+  refuses to write if either file is open in a dirty tab (**Save or discard
+  `<name>` in its tab first.**), prompts **Overwrite** / **Cancel** if the
+  right file changed on disk, and silently reloads a clean open tab of the right
+  file. **Swap Sides** reverses the merge direction at the tab level (prompting
+  to discard accepted changes if any are uncommitted). **F5** refreshes both
+  files from disk. If the files match or you close the review with **Esc** /
+  **Close**, the tab shows a summary view (**Files are identical** or **Review
+  closed**) with **Swap Sides**, **Re-compare**, and **Close Tab**.
   Right-clicking inside a multi-selection keeps the selection and shows
    multi-item actions (**Open** when all selected items are files, **Cut**,
    **Copy**, **Create Baselines…** when no selected item is in Trash,
