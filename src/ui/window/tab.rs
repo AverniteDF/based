@@ -280,6 +280,7 @@ pub(super) struct CompareTabState {
     pub(super) active_rel_path: RefCell<Option<PathBuf>>,
     pub(super) show_hidden: Cell<bool>,
     pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    pub(super) stale_next_check: Cell<std::time::Instant>,
 }
 
 impl CompareTabState {
@@ -726,7 +727,8 @@ impl DocumentTab {
     }
 
     pub(super) fn clear_compare_state(&self) {
-        if let Some(compare) = self.compare.borrow_mut().take() {
+        let compare = self.compare.borrow_mut().take();
+        if let Some(compare) = compare {
             if let Some(cancel) = compare.scan_cancel.borrow_mut().take() {
                 cancel.store(true, Ordering::Relaxed);
             }

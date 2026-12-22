@@ -10,7 +10,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const STALE_CHECK_BASE_INTERVAL: Duration = Duration::from_secs(1);
+const STALE_CHECK_FAST_THRESHOLD: Duration = Duration::from_millis(200);
+const STALE_CHECK_MAX_INTERVAL: Duration = Duration::from_secs(30);
+
+fn stale_check_interval(elapsed: Duration) -> Duration {
+    if elapsed <= STALE_CHECK_FAST_THRESHOLD {
+        STALE_CHECK_BASE_INTERVAL
+    } else {
+        elapsed.saturating_mul(10).min(STALE_CHECK_MAX_INTERVAL)
+    }
+}
 
 use adw::prelude::*;
 use gtk::glib;
@@ -162,6 +174,7 @@ impl AppWindow {
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
+            stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
         });
 
         tab.stack.add_named(&compare.stack, Some("compare"));
@@ -183,7 +196,7 @@ impl AppWindow {
         let weak_tab = Rc::downgrade(tab);
         let weak_compare = Rc::downgrade(compare);
         let checking = Rc::new(Cell::new(false));
-        glib::timeout_add_local(Duration::from_secs(1), move || {
+        glib::timeout_add_local(STALE_CHECK_BASE_INTERVAL, move || {
             let (Some(this), Some(tab), Some(compare)) = (
                 weak_this.upgrade(),
                 weak_tab.upgrade(),
@@ -199,6 +212,7 @@ impl AppWindow {
                 || !this.is_active_tab(&tab)
                 || compare.scan_cancel.borrow().is_some()
                 || checking.get()
+                || Instant::now() < compare.stale_next_check.get()
             {
                 return glib::ControlFlow::Continue;
             }
@@ -218,22 +232,27 @@ impl AppWindow {
                 ..ScanOptions::default()
             };
             checking.set(true);
-            let (tx, rx) = mpsc::channel::<bool>();
+            let (tx, rx) = mpsc::channel::<(bool, Duration)>();
             thread::spawn(move || {
+                let started = Instant::now();
                 let matches = folder_compare::folder_snapshot_matches(&tree, options);
-                let _ = tx.send(matches);
+                let _ = tx.send((matches, started.elapsed()));
             });
             let weak_compare_res = Rc::downgrade(&compare);
             let checking_res = checking.clone();
             glib::timeout_add_local(Duration::from_millis(50), move || match rx.try_recv() {
-                Ok(matches) => {
+                Ok((matches, elapsed)) => {
                     checking_res.set(false);
-                    if !matches
-                        && let Some(compare) = weak_compare_res.upgrade()
-                        && compare.scan_cancel.borrow().is_none()
-                        && let Some(page) = compare.folder_page.borrow().as_ref()
-                    {
-                        page.set_stale(true);
+                    if let Some(compare) = weak_compare_res.upgrade() {
+                        compare
+                            .stale_next_check
+                            .set(Instant::now() + stale_check_interval(elapsed));
+                        if !matches
+                            && compare.scan_cancel.borrow().is_none()
+                            && let Some(page) = compare.folder_page.borrow().as_ref()
+                        {
+                            page.set_stale(true);
+                        }
                     }
                     glib::ControlFlow::Break
                 }
@@ -287,6 +306,9 @@ impl AppWindow {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         *compare.scan_cancel.borrow_mut() = Some(cancel.clone());
+        compare
+            .stale_next_check
+            .set(Instant::now() + STALE_CHECK_BASE_INTERVAL);
 
         let left = compare.left.borrow().clone();
         let right = compare.right.borrow().clone();
@@ -614,6 +636,7 @@ impl AppWindow {
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
+            stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
         });
 
         {
@@ -1177,5 +1200,30 @@ impl AppWindow {
             // Fallback: ensure the path is known and keep UI synced.
             let _ = path;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_check_interval_backs_off_when_slow() {
+        assert_eq!(
+            stale_check_interval(Duration::from_millis(0)),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            stale_check_interval(Duration::from_millis(200)),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            stale_check_interval(Duration::from_millis(250)),
+            Duration::from_millis(2500)
+        );
+        assert_eq!(
+            stale_check_interval(Duration::from_secs(5)),
+            Duration::from_secs(30)
+        );
     }
 }

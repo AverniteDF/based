@@ -367,6 +367,7 @@ fn review_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     focused_line_number_scenario(app, dir, store);
     trailing_blank_marker_scenario(app, dir, store);
     long_diff_scroll_scenario(app, dir, store);
+    compare_files_scenario(app, dir, store);
 }
 
 fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -15319,4 +15320,157 @@ fn manage_app_keyboard_navigation_scenario(
     wait_for(|| window.window.visible_dialog().is_none());
     window.window.destroy();
     store.delete_baseline_path(&orphan_baseline).unwrap();
+}
+
+fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let compare_dir = dir.join("compare-files");
+    std::fs::create_dir_all(&compare_dir).unwrap();
+    let left_path = compare_dir.join("left.txt");
+    let right_path = compare_dir.join("right.txt");
+    std::fs::write(&left_path, "alpha\nbeta\n").unwrap();
+    std::fs::write(&right_path, "alpha\ngamma\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    let controllers = window.window.observe_controllers();
+    let keys = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .filter_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
+        .find(|controller| controller.name().as_deref() == Some("based-diff-keys"))
+        .unwrap();
+    let press = |key: gtk::gdk::Key| {
+        keys.emit_by_name::<bool>(
+            "key-pressed",
+            &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
+        )
+    };
+
+    // 1. Open Compare Files on two differing files.
+    let compare_tab = window
+        .open_file_pair_compare(&left_path, &right_path)
+        .expect("compare tab should open");
+    assert!(compare_tab.compare_review_active());
+    let compare_state = compare_tab.compare.borrow().clone().unwrap();
+    let weak_compare = Rc::downgrade(&compare_state);
+    assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
+
+    // 2. Accept All -> Esc -> Discard and Close Review -> summary is "Review closed".
+    window.compare_accept_all_for(&compare_tab);
+    assert!(compare_tab.has_accepted_diff());
+    assert!(press(gtk::gdk::Key::Escape));
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    find_response_button(dialog.upcast_ref(), "Discard and Close Review")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert!(!compare_tab.compare_review_active());
+    assert_eq!(compare_state.summary_title.text(), "Review closed");
+    assert_eq!(
+        std::fs::read_to_string(&right_path).unwrap(),
+        "alpha\ngamma\n"
+    );
+
+    // 3. Re-compare -> Accept All -> Confirm -> right file matches left & summary is "Files are identical".
+    window.compare_refresh_for(&compare_tab);
+    assert!(compare_tab.compare_review_active());
+    window.compare_accept_all_for(&compare_tab);
+    window.compare_confirm_for(&compare_tab, None);
+    assert_eq!(
+        std::fs::read_to_string(&right_path).unwrap(),
+        "alpha\nbeta\n"
+    );
+    assert!(!compare_tab.compare_review_active());
+    assert_eq!(compare_state.summary_title.text(), "Files are identical");
+
+    // 4. Swap Sides and unordered pair deduplication.
+    window.compare_swap_sides_for(&compare_tab);
+    assert_eq!(compare_tab.display_name(), "right.txt | left.txt");
+    let tab_count = window.tabs.borrow().len();
+    let dedup = window
+        .open_file_pair_compare(&left_path, &right_path)
+        .expect("deduplicated compare tab");
+    assert_eq!(dedup.id, compare_tab.id);
+    assert_eq!(window.tabs.borrow().len(), tab_count);
+    window.compare_swap_sides_for(&compare_tab);
+    assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
+
+    // 5. Dirty open editor tab for one compared file refuses Confirm without modifying disk.
+    std::fs::write(&left_path, "alpha\ndelta\n").unwrap();
+    window.compare_refresh_for(&compare_tab);
+    assert!(compare_tab.compare_review_active());
+    window.compare_accept_all_for(&compare_tab);
+    window.open_path_in_tab(&right_path, false);
+    let right_tab = window.active_tab();
+    assert_ne!(right_tab.id, compare_tab.id);
+    right_tab.set_editor_text("unsaved edit\n");
+    right_tab.flags.dirty.set(true);
+    window.tab_view.set_selected_page(compare_tab.page());
+    window.compare_confirm_for(&compare_tab, None);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Unsaved changes in open tab")
+    );
+    find_response_button(dialog.upcast_ref(), "Close")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    assert_eq!(
+        std::fs::read_to_string(&right_path).unwrap(),
+        "alpha\nbeta\n"
+    );
+
+    // 6. Clean close releases compare tab state and removes temp dir.
+    right_tab.flags.dirty.set(false);
+    window.tab_view.close_page(right_tab.page());
+    wait_for(|| window.tabs.borrow().iter().all(|t| t.id != right_tab.id));
+    drop(right_tab);
+    drop(dedup);
+    drop(compare_state);
+    window.tab_view.close_page(compare_tab.page());
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    find_response_button(dialog.upcast_ref(), "Discard and Close")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    drop(compare_tab);
+    wait_for(|| weak_compare.strong_count() == 0);
+
+    window.window.destroy();
+    std::fs::remove_dir_all(&compare_dir).unwrap();
 }

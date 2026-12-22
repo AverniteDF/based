@@ -49,6 +49,11 @@ src/
                         Places discovery, navigation history and persisted prefs
     find_in_files.rs    optionally recursive UTF-8 literal search with glob filters,
                         cancellable matching and bounded hit previews
+    folder_compare.rs   GTK-free recursive folder comparison scanner, symlink
+                        and cycle rules, nested-root exclusion, roll-ups,
+                        staleness snapshot check, and pair refresh/swap
+    review_target.rs    ReviewTarget::{Baseline, FilePair} commit/swap rules
+                        and parameterized DiffPage toolbar wording
     indent.rs           per-line space/tab indentation edits:
                         increase, decrease, double, halve and keyboard variants
     whitespace.rs       leading/trailing ASCII space/tab detection, non-empty
@@ -119,6 +124,10 @@ src/
       diff_actions.rs   Diff Mode wiring: applies session results to the
                         baseline store and the UI, Diff Mode keys, Create
                         Baseline and Confirm
+      folder_compare_actions.rs  Compare Files and Folder Compare tab wiring:
+                        unordered pair deduplication, FilePair commits with
+                        open-tab conflict checks, Swap Sides, background scans,
+                        and adaptive-backoff staleness watcher
       markdown_actions.rs per-tab Markdown Preview mode wiring (`Alt+P`)
                         and link handling
       menus.rs          menu models (including the Open menu), shared menu
@@ -144,6 +153,8 @@ src/
     explorer.rs         optional, collapsible folder-scoped Folder Sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
     file_chooser_dialog.rs custom themed adw::Dialog file and folder chooser
+    folder_compare_page.rs Folder Compare tree UI: filter toggles, aligned
+                        columns, progress/cancel bar, and staleness Refresh state
     gutter_selection.rs whole-line selection from left line-number gutters
     line_numbers.rs     shared line-number gutter renderer for editor and Diff Mode
     markdown_page.rs    read-only Markdown Preview view (`sourceview5::View` +

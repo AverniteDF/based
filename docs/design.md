@@ -410,6 +410,34 @@ update both inspection foreground/background pairs.
 - **Inline change model.** `core::inline` represents paired baseline/live byte ranges, not GTK line or visual-row coordinates. Equally sized line blocks are paired positionally using the existing diff policy. Consecutive word-token Delete/Insert runs form one atomic replacement; equal non-whitespace tokens separate review units, while equal whitespace — including matching line breaks and indentation between consecutive lines of the same hunk — bridges adjacent changes into one phrase-level unit. Bridged whitespace extends both ranges when a change continues, and identical leading/trailing whitespace is trimmed from review units, so applying one never duplicates whitespace. Line terminators are separate units and never normalized. A wholly inserted/deleted hunk is one atomic block: the complete non-empty excerpt uses the stronger focused-red background, Right accepts it in one undoable step, and Up/Down moves to another change rather than another line. Unequal non-empty multiline replacements — and equal-length multiline replacements whose paired lines share no meaningful unchanged content (such as unrelated blocks matching only stray punctuation) — use an atomic block fallback and whole-line highlights rather than guessing a pairing. Applying a change validates UTF-8 range boundaries and replaces only its baseline range. The session regenerates changes after every accept/undo, retaining exact undo selection and advancing by immutable live coordinates. Deterministic randomized tests cover arbitrary acceptance order, regrouping, Unicode, whitespace, mixed endings and convergence to byte-identical live text.
 - **Persistent full diff.** Each pane has a transition-free GTK stack holding full-document and inspection views with distinct buffers and adjustments. Inspection never replaces or rewraps the full-document buffers. A session content revision changes only on Accept/Undo; the full diff updates its baseline incrementally and caches whole-document statistics at that revision. A plain toggle does not fetch or edit full buffer text, recompute whole-document statistics, retag the full diff, or queue scroll placement. Full-diff viewport positions are retained naturally, without opacity masking or viewport snapshots. Inspection navigation and text changes position the retained full views at the recomputed hunk, synchronously validating their anchors before they are shown; generation-guarded placement also handles deferred GTK layout. Full and inspection placement have independent generations. Unmapping cancels both. The long-document smoke scenario checks retained buffer identities, zero buffer edits and zero scroll requests for plain toggles, exact vertical/horizontal position retention, return latency, and hunk visibility on presented frames through navigation, Accept/Undo and rapid transitions.
 
+#### Compare Files and Folder Compare
+
+Compare tabs reuse the same `DiffSession` (left → right) and `DiffPage` as
+Diff Mode via `core::review_target::ReviewTarget::{Baseline, FilePair}` and
+parameterized toolbar wording. **Swap Sides** exchanges left and right at the
+tab level (prompting before discarding uncommitted accepts). Closing a review
+without committing shows **Review closed**; confirming all changes writes the
+right-hand file and switches to **Files are identical** (or returns to the
+Folder Compare tree and refreshes the row).
+
+- **Pair identity:** `TabWorkspace` tracks each compare tab by its unordered
+  canonical pair `{min(A, B), max(A, B)}`. Opening `(B, A)` focuses the
+  existing tab instead of opening a duplicate.
+- **Write rules:** `ReviewTarget::FilePair` commits use the same atomic
+  temp-then-rename live-file write rules as ordinary saves (never baseline
+  private-store rules). **Confirm** refuses to write while either side is open
+  in a dirty editor tab, checks `FileVersion` and bytes against the snapshot
+  taken at open/refresh (prompting **Cancel / Overwrite** on real external
+  changes), and silently reloads a clean open tab of the right-hand file.
+- **Folder Compare and staleness:** `core::folder_compare` scans both trees on
+  a background thread with symlink/cycle protection, nested-root exclusion,
+  status roll-ups, and a truncation cap. While a Folder Compare tab is active
+  and idle, a background metadata-only watcher calls
+  `folder_snapshot_matches` to highlight the **Refresh** button when either
+  tree changes on disk. It polls every 1 s when checks complete in `<= 200 ms`,
+  backs off to `10 × elapsed` (capped at 30 s) when slower, and resets to 1 s
+  on **Refresh** / `F5` or a new scan.
+
 ### 5.3 Navigation and Commit Keys
 
 Neither pane is editable in Diff Mode, so arrow keys are free to drive hunk actions:
