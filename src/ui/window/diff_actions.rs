@@ -11,6 +11,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::core::pending::{CloseTarget, ExternalCheck, PendingAction};
+use crate::core::review_target::ReviewTarget;
 use crate::core::session::DiffSession;
 use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
@@ -348,8 +349,9 @@ impl AppWindow {
             self.show_error(heading, "The document has no saved path.");
             return false;
         };
-        match self.store.write_for_canonical(&path, text) {
-            Ok(()) => {
+        let target = ReviewTarget::Baseline { live_path: path };
+        match target.commit(&self.store, text, None) {
+            Ok(_) => {
                 tab.invalidate_baseline_cache();
                 true
             }

@@ -186,6 +186,8 @@ pub struct TabModeState {
     pub has_path: bool,
     pub is_scratchpad: bool,
     pub diff_active: bool,
+    pub compare_active: bool,
+    pub compare_review_active: bool,
     pub is_process: bool,
     pub process_running: bool,
     pub process_log_active: bool,
@@ -214,16 +216,21 @@ pub struct TabCapabilities {
 impl TabCapabilities {
     /// Derive all action enablement flags from `state` in one place.
     pub fn from_state(state: TabModeState) -> Self {
-        let not_diff = !state.diff_active;
-        let in_editor = !state.diff_active && !state.markdown_active && !state.process_log_active;
-        let in_text_view = !state.diff_active && !state.markdown_active;
+        let not_diff = !state.diff_active && !state.compare_active;
+        let in_editor = !state.diff_active
+            && !state.compare_active
+            && !state.markdown_active
+            && !state.process_log_active;
+        let in_text_view = !state.diff_active && !state.compare_active && !state.markdown_active;
         Self {
-            can_save: !state.is_process,
+            can_save: !state.is_process && !state.compare_active,
             can_save_as: not_diff && !state.process_running && !state.process_log_active,
             can_rename: not_diff && !state.is_scratchpad && !state.is_process,
             can_reload: not_diff && state.has_path && !state.is_scratchpad && !state.is_process,
-            markdown_enabled: state.markdown_eligible,
-            markdown_active: state.markdown_eligible && state.markdown_active,
+            markdown_enabled: !state.compare_active && state.markdown_eligible,
+            markdown_active: !state.compare_active
+                && state.markdown_eligible
+                && state.markdown_active,
             in_editor,
             read_only_toggle_enabled: in_editor && !state.locked_read_only,
             edit_actions_enabled: in_editor && !state.read_only,
@@ -428,5 +435,22 @@ mod tests {
         assert!(!markdown.in_editor);
         assert!(!markdown.in_text_view);
         assert!(!markdown.search_editable);
+
+        let compare = TabCapabilities::from_state(TabModeState {
+            compare_active: true,
+            compare_review_active: true,
+            ..file
+        });
+        assert!(!compare.can_save);
+        assert!(!compare.can_save_as);
+        assert!(!compare.can_rename);
+        assert!(!compare.can_reload);
+        assert!(!compare.markdown_enabled);
+        assert!(!compare.markdown_active);
+        assert!(!compare.in_editor);
+        assert!(!compare.read_only_toggle_enabled);
+        assert!(!compare.edit_actions_enabled);
+        assert!(!compare.in_text_view);
+        assert!(!compare.search_editable);
     }
 }

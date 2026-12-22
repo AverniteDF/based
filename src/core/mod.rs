@@ -28,6 +28,7 @@ pub mod process_stream;
 pub mod recent;
 pub mod relink;
 pub mod rename;
+pub mod review_target;
 pub mod scratchpads;
 pub mod script_state;
 pub mod scripts;

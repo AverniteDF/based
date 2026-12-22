@@ -1,5 +1,6 @@
 //! Toolkit-independent view state for the Diff Mode toolbar.
 
+use crate::core::review_target::ReviewToolbarWording;
 use crate::core::session::DiffSession;
 
 /// The toolbar controls derived from a review session.
@@ -65,12 +66,12 @@ impl ExitState {
         }
     }
 
-    pub(super) fn tooltip(self) -> Option<&'static str> {
+    pub(super) fn tooltip(self, wording: ReviewToolbarWording) -> Option<&'static str> {
         match self {
             Self::Close => None,
             Self::Back => Some("Return to full view (Enter)"),
-            Self::Confirm => Some("Update baseline"),
-            Self::ConfirmAll => Some("Sync baseline"),
+            Self::Confirm => Some(wording.confirm_tooltip),
+            Self::ConfirmAll => Some(wording.confirm_all_tooltip),
         }
     }
 }
@@ -165,12 +166,22 @@ mod tests {
 
     #[test]
     fn confirm_tooltip_describes_the_pending_write() {
-        assert_eq!(ExitState::Close.tooltip(), None);
+        let base = ReviewToolbarWording::BASELINE;
+        assert_eq!(ExitState::Close.tooltip(base), None);
         assert_eq!(
-            ExitState::Back.tooltip(),
+            ExitState::Back.tooltip(base),
             Some("Return to full view (Enter)")
         );
-        assert_eq!(ExitState::Confirm.tooltip(), Some("Update baseline"));
-        assert_eq!(ExitState::ConfirmAll.tooltip(), Some("Sync baseline"));
+        assert_eq!(ExitState::Confirm.tooltip(base), Some("Update baseline"));
+        assert_eq!(ExitState::ConfirmAll.tooltip(base), Some("Sync baseline"));
+
+        let pair = ReviewToolbarWording::FILE_PAIR;
+        assert_eq!(ExitState::Close.tooltip(pair), None);
+        assert_eq!(
+            ExitState::Back.tooltip(pair),
+            Some("Return to full view (Enter)")
+        );
+        assert_eq!(ExitState::Confirm.tooltip(pair), Some("Update right file"));
+        assert_eq!(ExitState::ConfirmAll.tooltip(pair), Some("Sync right file"));
     }
 }

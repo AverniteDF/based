@@ -998,6 +998,8 @@ impl DocumentTab {
             has_path: self.doc.borrow().path().is_some(),
             is_scratchpad: self.scratchpad.get().is_some(),
             diff_active: self.diff_active(),
+            compare_active: false,
+            compare_review_active: false,
             is_process: self.is_process_tab(),
             process_running: self.is_process_running(),
             process_log_active: self.process_log_active(),

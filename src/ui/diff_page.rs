@@ -60,7 +60,9 @@ pub struct DiffPage {
     right_title: gtk::Label,
     left_time: gtk::Label,
     right_time: gtk::Label,
-    document_path: RefCell<Option<PathBuf>>,
+    left_path: RefCell<Option<PathBuf>>,
+    right_path: RefCell<Option<PathBuf>>,
+    toolbar_wording: Cell<crate::core::review_target::ReviewToolbarWording>,
     left_status: StatusBar,
     right_status: StatusBar,
     left_scroller: gtk::ScrolledWindow,
@@ -334,7 +336,12 @@ impl DiffPage {
         let undo_button = icon_button("edit-undo-symbolic", "Undo last accept (Left)");
         let exit_button = gtk::Button::new();
         exit_button.add_css_class("flat");
-        apply_exit_state(&exit_button, ExitState::Close, 0);
+        apply_exit_state(
+            &exit_button,
+            ExitState::Close,
+            0,
+            crate::core::review_target::ReviewToolbarWording::BASELINE,
+        );
 
         toolbar.append(&next_button);
         toolbar.append(&previous_button);
@@ -371,7 +378,9 @@ impl DiffPage {
             right_title,
             left_time,
             right_time,
-            document_path: RefCell::new(None),
+            left_path: RefCell::new(None),
+            right_path: RefCell::new(None),
+            toolbar_wording: Cell::new(crate::core::review_target::ReviewToolbarWording::BASELINE),
             left_status,
             right_status,
             left_scroller,
@@ -1260,7 +1269,12 @@ impl DiffPage {
         self.accept_all_button.set_visible(!inspecting);
         self.accept_button.set_sensitive(toolbar.can_accept);
         self.undo_button.set_sensitive(toolbar.can_undo);
-        apply_exit_state(&self.exit_button, toolbar.exit, toolbar.accepted_hunks);
+        apply_exit_state(
+            &self.exit_button,
+            toolbar.exit,
+            toolbar.accepted_hunks,
+            self.toolbar_wording.get(),
+        );
     }
 
     fn clear_full_focus(&self) {
@@ -1585,33 +1599,66 @@ impl DiffPage {
 
     /// The live document path is shown in the left header for this review.
     pub(super) fn set_document_path(&self, path: Option<&Path>) {
-        self.document_path.replace(path.map(Path::to_path_buf));
+        self.left_path.replace(path.map(Path::to_path_buf));
+    }
+
+    /// Optional path shown in the right header for file-pair reviews; `None`
+    /// keeps the default `"Baseline"` heading.
+    #[allow(dead_code)]
+    pub(super) fn set_right_path(&self, path: Option<&Path>) {
+        self.right_path.replace(path.map(Path::to_path_buf));
+    }
+
+    /// Configure Confirm button tooltips for baseline vs file-pair reviews.
+    #[allow(dead_code)]
+    pub(super) fn set_toolbar_wording(
+        &self,
+        wording: crate::core::review_target::ReviewToolbarWording,
+    ) {
+        self.toolbar_wording.set(wording);
     }
 
     /// The live side's timestamp and whether it came from an in-memory edit
     /// rather than the file's last save.
     pub(super) fn set_document_time(&self, at: Option<SystemTime>, edited: bool) {
         let tooltip = if edited { "Last edit" } else { "Last saved" };
+        self.set_left_time(at, tooltip);
+    }
+
+    pub(super) fn set_left_time(&self, at: Option<SystemTime>, tooltip: &str) {
         set_time_label(&self.left_time, at, tooltip);
     }
 
     pub(super) fn set_baseline_time(&self, at: Option<SystemTime>) {
-        set_time_label(&self.right_time, at, "Last saved");
+        self.set_right_time(at, "Last saved");
+    }
+
+    pub(super) fn set_right_time(&self, at: Option<SystemTime>, tooltip: &str) {
+        set_time_label(&self.right_time, at, tooltip);
     }
 
     /// Pane headers stay the same in full diff and inspection, even on empty
-    /// sides. The left title shortens the home directory, with the full
-    /// canonical path as its tooltip, or "Document" if no path was supplied.
+    /// sides. Each title shortens the home directory with the full canonical
+    /// path as its tooltip, falling back to `"Document"` / `"Baseline"`.
     fn set_headers(&self) {
-        let path = self.document_path.borrow();
-        let text = path.as_deref().map(|path| path.display().to_string());
-        let display = path
+        let home = glib::home_dir();
+        let left_path = self.left_path.borrow();
+        let left_text = left_path.as_deref().map(|path| path.display().to_string());
+        let left_display = left_path
             .as_deref()
-            .map(|path| super::display_path(path, &glib::home_dir()));
+            .map(|path| super::display_path(path, &home));
         self.left_title
-            .set_text(display.as_deref().unwrap_or("Document"));
-        self.left_title.set_tooltip_text(text.as_deref());
-        self.right_title.set_text("Baseline");
+            .set_text(left_display.as_deref().unwrap_or("Document"));
+        self.left_title.set_tooltip_text(left_text.as_deref());
+
+        let right_path = self.right_path.borrow();
+        let right_text = right_path.as_deref().map(|path| path.display().to_string());
+        let right_display = right_path
+            .as_deref()
+            .map(|path| super::display_path(path, &home));
+        self.right_title
+            .set_text(right_display.as_deref().unwrap_or("Baseline"));
+        self.right_title.set_tooltip_text(right_text.as_deref());
     }
 }
 
@@ -1714,9 +1761,14 @@ fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     button
 }
 
-fn apply_exit_state(button: &gtk::Button, state: ExitState, accepted: usize) {
+fn apply_exit_state(
+    button: &gtk::Button,
+    state: ExitState,
+    accepted: usize,
+    wording: crate::core::review_target::ReviewToolbarWording,
+) {
     button.set_label(&state.label(accepted));
-    button.set_tooltip_text(state.tooltip());
+    button.set_tooltip_text(state.tooltip(wording));
     if state == ExitState::ConfirmAll {
         button.add_css_class("success");
     } else {
