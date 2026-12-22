@@ -597,6 +597,7 @@ impl AppWindow {
         this.sync_tab_reorder_shortcuts();
         Self::connect_tab_menu(&this);
         Self::connect_tab_drag_block(&this);
+        Self::connect_clipped_tab_click(&this);
         Self::connect_tab_area_file_drop(&this, &tab_area);
         let mut popovers = Vec::new();
         if let Some(popover) = main_menu.popover() {
@@ -1671,6 +1672,48 @@ impl AppWindow {
             });
         }
         this.tab_bar.add_controller(drag);
+    }
+
+    /// Ensure a primary click on a partially offscreen tab header activates that
+    /// tab on the first click. On some libadwaita builds, `AdwTabBox` scrolls a
+    /// clipped tab into view without changing the selected page.
+    fn connect_clipped_tab_click(this: &Rc<Self>) {
+        let click = gtk::GestureClick::new();
+        click.set_name(Some("based-clipped-tab-click"));
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        click.connect_pressed(move |_, n_press, x, y| {
+            if n_press != 1 {
+                return;
+            }
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let Some(page) = tab_page_at(&this.tab_bar, x, y) else {
+                return;
+            };
+            if this.tab_view.selected_page().as_ref() == Some(&page) {
+                return;
+            }
+            if !is_tab_widget_partially_offscreen(&this.tab_bar, &page) {
+                return;
+            }
+            let weak = Rc::downgrade(&this);
+            let page_weak = page.downgrade();
+            glib::idle_add_local_once(move || {
+                let (Some(this), Some(page)) = (weak.upgrade(), page_weak.upgrade()) else {
+                    return;
+                };
+                if this.tab_for_page(&page).is_none() {
+                    return;
+                }
+                if this.tab_view.selected_page().as_ref() != Some(&page) {
+                    this.tab_view.set_selected_page(&page);
+                }
+            });
+        });
+        this.tab_bar.add_controller(click);
     }
 
     /// Dropping a file from an external file manager onto the tab bar or editor
@@ -3586,6 +3629,20 @@ fn find_tab_widget(root: &gtk::Widget, page: &adw::TabPage) -> Option<gtk::Widge
         }
     }
     None
+}
+
+/// Return `true` when `page`'s tab header is currently partially clipped by
+/// `tab_bar`'s horizontal viewport.
+fn is_tab_widget_partially_offscreen(tab_bar: &adw::TabBar, page: &adw::TabPage) -> bool {
+    let Some(tab_widget) = find_tab_widget(tab_bar.upcast_ref(), page) else {
+        return false;
+    };
+    let Some(scrolled) = find_ancestor_scrolled_window(&tab_widget, tab_bar.upcast_ref()) else {
+        return false;
+    };
+    let start_value = scrolled.hadjustment().value();
+    tab_scroll_bounds(&scrolled, &tab_widget, start_value)
+        .is_some_and(|bounds| bounds.left < 0.0 || bounds.right > bounds.visible_width)
 }
 
 /// Return `true` when `(x, y)` inside `tab_view` lies over a document content

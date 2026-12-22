@@ -40,6 +40,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Clicking a partially offscreen tab header now activates that tab on the
+  first click instead of only scrolling it into view.
 - Fixed a crash when running **Compare With…** on a file or folder pair that
   is already open in an inactive tab.
 - **Copy Selected Text** now targets the active compare pane during **Compare
