@@ -1,0 +1,979 @@
+//! GTK-free recursive folder comparison model, scanner, roll-up, single-pair
+//! refresh, and in-place side swapping.
+//!
+//! Scans compare pairs cheaply (size first, then streamed byte comparison)
+//! without building text diffs or loading whole files into memory.
+
+#![allow(dead_code)]
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::time::SystemTime;
+
+use crate::core::MAX_OPEN_BYTES;
+use crate::core::fsutil;
+
+/// Explicit entry limit for folder comparison scans (distinct from
+/// `core::explorer::MAX_ENTRIES_PER_DIR`).
+pub const DEFAULT_MAX_SCAN_ENTRIES: usize = 50_000;
+
+/// Chunk size for streamed equal-size byte comparisons.
+const COMPARE_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Entry kind observed on one side of a comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Dir,
+    /// Symlink pointing to a regular file (its target is compared by bytes).
+    SymlinkFile,
+    /// Symlink pointing to a directory (never followed into subdirectories).
+    SymlinkDir,
+    /// Broken symlink (target cannot be resolved).
+    BrokenSymlink,
+    Other,
+}
+
+impl EntryKind {
+    pub fn is_dir_like(self) -> bool {
+        matches!(self, Self::Dir)
+    }
+
+    pub fn is_file_like(self) -> bool {
+        matches!(self, Self::File | Self::SymlinkFile)
+    }
+}
+
+/// Comparison status for a file or folder node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareStatus {
+    Identical,
+    Different,
+    LeftOnly,
+    RightOnly,
+    TypeDiffers,
+    BinaryDiffers,
+    TooLarge,
+    Unreadable,
+}
+
+impl CompareStatus {
+    /// True when this status represents any difference (including missing or
+    /// unreadable entries) for folder roll-ups and summary counts.
+    pub fn is_diff(self) -> bool {
+        self != Self::Identical
+    }
+
+    /// Flip directional statuses when swapping Left ↔ Right.
+    pub fn swapped(self) -> Self {
+        match self {
+            Self::LeftOnly => Self::RightOnly,
+            Self::RightOnly => Self::LeftOnly,
+            other => other,
+        }
+    }
+}
+
+/// Aggregate entry counts across file leaves in a [`CompareTree`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompareCounts {
+    pub identical: usize,
+    pub different: usize,
+    pub left_only: usize,
+    pub right_only: usize,
+    pub type_differs: usize,
+    pub binary_differs: usize,
+    pub too_large: usize,
+    pub unreadable: usize,
+}
+
+impl CompareCounts {
+    fn record(&mut self, status: CompareStatus) {
+        match status {
+            CompareStatus::Identical => self.identical += 1,
+            CompareStatus::Different => self.different += 1,
+            CompareStatus::LeftOnly => self.left_only += 1,
+            CompareStatus::RightOnly => self.right_only += 1,
+            CompareStatus::TypeDiffers => self.type_differs += 1,
+            CompareStatus::BinaryDiffers => self.binary_differs += 1,
+            CompareStatus::TooLarge => self.too_large += 1,
+            CompareStatus::Unreadable => self.unreadable += 1,
+        }
+    }
+
+    pub fn swap_sides(&mut self) {
+        std::mem::swap(&mut self.left_only, &mut self.right_only);
+    }
+
+    pub fn total_diffs(&self) -> usize {
+        self.different
+            + self.left_only
+            + self.right_only
+            + self.type_differs
+            + self.binary_differs
+            + self.too_large
+            + self.unreadable
+    }
+}
+
+/// One node in the merged comparison tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareNode {
+    pub name: String,
+    pub rel_path: PathBuf,
+    pub kind_left: Option<EntryKind>,
+    pub kind_right: Option<EntryKind>,
+    pub size_left: Option<u64>,
+    pub size_right: Option<u64>,
+    pub mtime_left: Option<SystemTime>,
+    pub mtime_right: Option<SystemTime>,
+    pub status: CompareStatus,
+    pub children: Vec<CompareNode>,
+}
+
+impl CompareNode {
+    pub fn is_dir(&self) -> bool {
+        self.kind_left.is_some_and(EntryKind::is_dir_like)
+            || self.kind_right.is_some_and(EntryKind::is_dir_like)
+    }
+
+    /// Recompute this folder's roll-up status from its children.
+    fn recompute_rollup(&mut self) {
+        if self.kind_left.is_none() {
+            self.status = CompareStatus::RightOnly;
+            return;
+        }
+        if self.kind_right.is_none() {
+            self.status = CompareStatus::LeftOnly;
+            return;
+        }
+        if self.kind_left == Some(EntryKind::Dir) && self.kind_right == Some(EntryKind::Dir) {
+            if self.children.iter().any(|c| c.status.is_diff()) {
+                self.status = CompareStatus::Different;
+            } else {
+                self.status = CompareStatus::Identical;
+            }
+        }
+    }
+
+    fn swap_sides_recursive(&mut self) {
+        std::mem::swap(&mut self.kind_left, &mut self.kind_right);
+        std::mem::swap(&mut self.size_left, &mut self.size_right);
+        std::mem::swap(&mut self.mtime_left, &mut self.mtime_right);
+        self.status = self.status.swapped();
+        for child in &mut self.children {
+            child.swap_sides_recursive();
+        }
+    }
+
+    fn collect_counts(&self, counts: &mut CompareCounts) {
+        if self.kind_left == Some(EntryKind::Dir) && self.kind_right == Some(EntryKind::Dir) {
+            for child in &self.children {
+                child.collect_counts(counts);
+            }
+        } else {
+            counts.record(self.status);
+        }
+    }
+}
+
+/// Complete merged tree produced by [`scan_folders`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareTree {
+    pub left_root: PathBuf,
+    pub right_root: PathBuf,
+    pub nodes: Vec<CompareNode>,
+    pub counts: CompareCounts,
+    pub truncated: bool,
+}
+
+impl CompareTree {
+    /// Flip the entire comparison tree left ↔ right in place without rescanning.
+    pub fn swap_sides(&mut self) {
+        std::mem::swap(&mut self.left_root, &mut self.right_root);
+        for node in &mut self.nodes {
+            node.swap_sides_recursive();
+        }
+        self.counts.swap_sides();
+    }
+
+    /// Recompute aggregate leaf counts from `self.nodes`.
+    pub fn recompute_counts(&mut self) {
+        let mut counts = CompareCounts::default();
+        for node in &self.nodes {
+            node.collect_counts(&mut counts);
+        }
+        self.counts = counts;
+    }
+
+    /// Update the status of a single leaf node (for example after opening a
+    /// pair and discovering it is `BinaryDiffers` or `TooLarge`) and refresh
+    /// ancestor folder roll-ups and summary counts.
+    pub fn set_node_status(&mut self, rel_path: &Path, status: CompareStatus) -> bool {
+        if set_status_in_slice(&mut self.nodes, rel_path, status) {
+            self.recompute_counts();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Re-stat and re-compare a single relative path against disk, updating
+    /// the node and its ancestor roll-ups and summary counts.
+    pub fn refresh_pair(&mut self, rel_path: &Path) -> bool {
+        let updated =
+            refresh_in_slice(&mut self.nodes, &self.left_root, &self.right_root, rel_path);
+        if updated {
+            self.recompute_counts();
+        }
+        updated
+    }
+}
+
+fn set_status_in_slice(nodes: &mut [CompareNode], rel_path: &Path, status: CompareStatus) -> bool {
+    for node in nodes {
+        if node.rel_path == rel_path {
+            node.status = status;
+            return true;
+        }
+        if rel_path.starts_with(&node.rel_path)
+            && set_status_in_slice(&mut node.children, rel_path, status)
+        {
+            node.recompute_rollup();
+            return true;
+        }
+    }
+    false
+}
+
+fn refresh_in_slice(
+    nodes: &mut [CompareNode],
+    left_root: &Path,
+    right_root: &Path,
+    rel_path: &Path,
+) -> bool {
+    for node in nodes {
+        if node.rel_path == rel_path {
+            let left_path = left_root.join(rel_path);
+            let right_path = right_root.join(rel_path);
+            let left_meta = probe_entry(&left_path);
+            let right_meta = probe_entry(&right_path);
+            node.kind_left = left_meta.as_ref().map(|m| m.kind);
+            node.size_left = left_meta.as_ref().and_then(|m| m.size);
+            node.mtime_left = left_meta.as_ref().and_then(|m| m.mtime);
+            node.kind_right = right_meta.as_ref().map(|m| m.kind);
+            node.size_right = right_meta.as_ref().and_then(|m| m.size);
+            node.mtime_right = right_meta.as_ref().and_then(|m| m.mtime);
+            node.status = classify_pair(
+                left_meta.as_ref().map(|m| (m.kind, m.size)),
+                right_meta.as_ref().map(|m| (m.kind, m.size)),
+                &left_path,
+                &right_path,
+            );
+            return true;
+        }
+        if rel_path.starts_with(&node.rel_path)
+            && refresh_in_slice(&mut node.children, left_root, right_root, rel_path)
+        {
+            node.recompute_rollup();
+            return true;
+        }
+    }
+    false
+}
+
+/// Errors that can abort a folder comparison before producing a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScanError {
+    IdenticalRoots,
+    Cancelled,
+    Io(String),
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IdenticalRoots => write!(f, "Cannot compare a folder with itself."),
+            Self::Cancelled => write!(f, "Comparison cancelled."),
+            Self::Io(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
+
+/// Options controlling [`scan_folders`].
+#[derive(Clone, Copy, Debug)]
+pub struct ScanOptions {
+    pub show_hidden: bool,
+    pub max_entries: usize,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            show_hidden: false,
+            max_entries: DEFAULT_MAX_SCAN_ENTRIES,
+        }
+    }
+}
+
+/// Scan `left_root` and `right_root` recursively and return a merged
+/// [`CompareTree`]. Both roots are canonicalized; identical roots are refused.
+/// Nested roots are allowed with the inner root excluded from the outer walk.
+pub fn scan_folders(
+    left_root: &Path,
+    right_root: &Path,
+    options: ScanOptions,
+    cancel: &Arc<AtomicBool>,
+    mut on_progress: impl FnMut(usize),
+) -> Result<CompareTree, ScanError> {
+    let left_canon = fs::canonicalize(left_root).map_err(|e| ScanError::Io(e.to_string()))?;
+    let right_canon = fs::canonicalize(right_root).map_err(|e| ScanError::Io(e.to_string()))?;
+    if left_canon == right_canon {
+        return Err(ScanError::IdenticalRoots);
+    }
+
+    let exclude_from_left = right_canon
+        .starts_with(&left_canon)
+        .then_some(right_canon.as_path());
+    let exclude_from_right = left_canon
+        .starts_with(&right_canon)
+        .then_some(left_canon.as_path());
+
+    let mut visited = 0usize;
+    let mut truncated = false;
+
+    let nodes = walk_pair(
+        &left_canon,
+        &right_canon,
+        Path::new(""),
+        exclude_from_left,
+        exclude_from_right,
+        options,
+        cancel,
+        &mut visited,
+        &mut truncated,
+        &mut on_progress,
+    )?;
+
+    let mut tree = CompareTree {
+        left_root: left_canon,
+        right_root: right_canon,
+        nodes,
+        counts: CompareCounts::default(),
+        truncated,
+    };
+    tree.recompute_counts();
+    Ok(tree)
+}
+
+#[derive(Clone, Debug)]
+struct EntryMeta {
+    kind: EntryKind,
+    size: Option<u64>,
+    mtime: Option<SystemTime>,
+}
+
+fn probe_entry(path: &Path) -> Option<EntryMeta> {
+    let sym = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            return Some(EntryMeta {
+                kind: EntryKind::Other,
+                size: None,
+                mtime: None,
+            });
+        }
+    };
+    let ft = sym.file_type();
+    if ft.is_symlink() {
+        match fs::metadata(path) {
+            Ok(target) if target.is_dir() => Some(EntryMeta {
+                kind: EntryKind::SymlinkDir,
+                size: None,
+                mtime: sym.modified().ok(),
+            }),
+            Ok(target) if target.is_file() => Some(EntryMeta {
+                kind: EntryKind::SymlinkFile,
+                size: Some(target.len()),
+                mtime: target.modified().ok(),
+            }),
+            Ok(_) => Some(EntryMeta {
+                kind: EntryKind::Other,
+                size: None,
+                mtime: sym.modified().ok(),
+            }),
+            Err(_) => Some(EntryMeta {
+                kind: EntryKind::BrokenSymlink,
+                size: None,
+                mtime: sym.modified().ok(),
+            }),
+        }
+    } else if ft.is_dir() {
+        Some(EntryMeta {
+            kind: EntryKind::Dir,
+            size: None,
+            mtime: sym.modified().ok(),
+        })
+    } else if ft.is_file() {
+        Some(EntryMeta {
+            kind: EntryKind::File,
+            size: Some(sym.len()),
+            mtime: sym.modified().ok(),
+        })
+    } else {
+        Some(EntryMeta {
+            kind: EntryKind::Other,
+            size: None,
+            mtime: sym.modified().ok(),
+        })
+    }
+}
+
+fn read_dir_entries(
+    dir: &Path,
+    show_hidden: bool,
+    excluded_root: Option<&Path>,
+) -> BTreeMap<String, EntryMeta> {
+    let mut map = BTreeMap::new();
+    let Ok(read) = fs::read_dir(dir) else {
+        return map;
+    };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if let Some(excluded) = excluded_root
+            && path == excluded
+        {
+            continue;
+        }
+        if let Some(meta) = probe_entry(&path) {
+            map.insert(name, meta);
+        }
+    }
+    map
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_pair(
+    left_dir: &Path,
+    right_dir: &Path,
+    rel_dir: &Path,
+    exclude_from_left: Option<&Path>,
+    exclude_from_right: Option<&Path>,
+    options: ScanOptions,
+    cancel: &Arc<AtomicBool>,
+    visited: &mut usize,
+    truncated: &mut bool,
+    on_progress: &mut impl FnMut(usize),
+) -> Result<Vec<CompareNode>, ScanError> {
+    if cancel.load(AtomicOrdering::Relaxed) {
+        return Err(ScanError::Cancelled);
+    }
+
+    let left_entries = if left_dir.is_dir() {
+        read_dir_entries(left_dir, options.show_hidden, exclude_from_left)
+    } else {
+        BTreeMap::new()
+    };
+    let right_entries = if right_dir.is_dir() {
+        read_dir_entries(right_dir, options.show_hidden, exclude_from_right)
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut names: Vec<String> = left_entries
+        .keys()
+        .chain(right_entries.keys())
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+
+    let mut nodes = Vec::new();
+    for name in names {
+        if cancel.load(AtomicOrdering::Relaxed) {
+            return Err(ScanError::Cancelled);
+        }
+        if *visited >= options.max_entries {
+            *truncated = true;
+            break;
+        }
+        *visited += 1;
+        if (*visited).is_multiple_of(64) {
+            on_progress(*visited);
+        }
+
+        let left_meta = left_entries.get(&name);
+        let right_meta = right_entries.get(&name);
+        let rel_path = if rel_dir.as_os_str().is_empty() {
+            PathBuf::from(&name)
+        } else {
+            rel_dir.join(&name)
+        };
+        let left_path = left_dir.join(&name);
+        let right_path = right_dir.join(&name);
+
+        let kind_left = left_meta.map(|m| m.kind);
+        let kind_right = right_meta.map(|m| m.kind);
+        let mut children = Vec::new();
+
+        let status = match (kind_left, kind_right) {
+            (Some(EntryKind::Dir), Some(EntryKind::Dir)) => {
+                children = walk_pair(
+                    &left_path,
+                    &right_path,
+                    &rel_path,
+                    exclude_from_left,
+                    exclude_from_right,
+                    options,
+                    cancel,
+                    visited,
+                    truncated,
+                    on_progress,
+                )?;
+                if children.iter().any(|c| c.status.is_diff()) {
+                    CompareStatus::Different
+                } else {
+                    CompareStatus::Identical
+                }
+            }
+            _ => classify_pair(
+                left_meta.map(|m| (m.kind, m.size)),
+                right_meta.map(|m| (m.kind, m.size)),
+                &left_path,
+                &right_path,
+            ),
+        };
+
+        nodes.push(CompareNode {
+            name,
+            rel_path,
+            kind_left,
+            kind_right,
+            size_left: left_meta.and_then(|m| m.size),
+            size_right: right_meta.and_then(|m| m.size),
+            mtime_left: left_meta.and_then(|m| m.mtime),
+            mtime_right: right_meta.and_then(|m| m.mtime),
+            status,
+            children,
+        });
+    }
+
+    sort_nodes(&mut nodes);
+    Ok(nodes)
+}
+
+/// Sort nodes directories-first, then case-insensitively with exact-name
+/// tie-breaking, matching `core::explorer::list_directory`.
+fn sort_nodes(nodes: &mut [CompareNode]) {
+    nodes.sort_by(|a, b| match (a.is_dir(), b.is_dir()) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => a
+            .name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name)),
+    });
+}
+
+fn classify_pair(
+    left: Option<(EntryKind, Option<u64>)>,
+    right: Option<(EntryKind, Option<u64>)>,
+    left_path: &Path,
+    right_path: &Path,
+) -> CompareStatus {
+    match (left, right) {
+        (Some((EntryKind::BrokenSymlink, _)), _) | (_, Some((EntryKind::BrokenSymlink, _))) => {
+            CompareStatus::Unreadable
+        }
+        (Some(_), None) => CompareStatus::LeftOnly,
+        (None, Some(_)) => CompareStatus::RightOnly,
+        (None, None) => CompareStatus::Unreadable,
+        (Some((kl, sl)), Some((kr, sr))) => {
+            if kl == EntryKind::Dir && kr == EntryKind::Dir {
+                return CompareStatus::Identical;
+            }
+            if kl.is_file_like() && kr.is_file_like() {
+                if sl != sr {
+                    return CompareStatus::Different;
+                }
+                return compare_files_streamed(left_path, right_path);
+            }
+            CompareStatus::TypeDiffers
+        }
+    }
+}
+
+fn compare_files_streamed(left_path: &Path, right_path: &Path) -> CompareStatus {
+    let Ok(mut left_file) = File::open(left_path) else {
+        return CompareStatus::Unreadable;
+    };
+    let Ok(mut right_file) = File::open(right_path) else {
+        return CompareStatus::Unreadable;
+    };
+    let mut left_buf = vec![0u8; COMPARE_CHUNK_BYTES];
+    let mut right_buf = vec![0u8; COMPARE_CHUNK_BYTES];
+    loop {
+        let Ok(n_left) = left_file.read(&mut left_buf) else {
+            return CompareStatus::Unreadable;
+        };
+        let Ok(n_right) = right_file.read(&mut right_buf) else {
+            return CompareStatus::Unreadable;
+        };
+        if n_left != n_right || left_buf[..n_left] != right_buf[..n_right] {
+            return CompareStatus::Different;
+        }
+        if n_left == 0 {
+            return CompareStatus::Identical;
+        }
+    }
+}
+
+/// On-demand classification when opening a file pair as UTF-8 text. Returns a
+/// refined status if either side is oversized, binary (NUL / invalid UTF-8), or
+/// unreadable.
+#[allow(dead_code)]
+pub fn classify_opened_pair(left_path: &Path, right_path: &Path) -> Result<(), CompareStatus> {
+    for path in [left_path, right_path] {
+        match fsutil::read_utf8_limited(path, MAX_OPEN_BYTES) {
+            Ok(_) => {}
+            Err(fsutil::ReadError::TooLarge { .. }) => return Err(CompareStatus::TooLarge),
+            Err(fsutil::ReadError::NulByte) | Err(fsutil::ReadError::NotUtf8) => {
+                return Err(CompareStatus::BinaryDiffers);
+            }
+            Err(_) => return Err(CompareStatus::Unreadable),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::time::UNIX_EPOCH;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "based-folder-compare-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn find_node<'a>(nodes: &'a [CompareNode], rel: &str) -> Option<&'a CompareNode> {
+        let target = Path::new(rel);
+        for node in nodes {
+            if node.rel_path == target {
+                return Some(node);
+            }
+            if let Some(found) = find_node(&node.children, rel) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn refuses_identical_roots() {
+        let dir = temp_dir("identical-roots");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let err = scan_folders(&dir, &dir, ScanOptions::default(), &cancel, |_| {}).unwrap_err();
+        assert_eq!(err, ScanError::IdenticalRoots);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn classifies_statuses_rollup_and_hidden_filter() {
+        let base = temp_dir("statuses");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(left.join("sub")).unwrap();
+        fs::create_dir_all(right.join("sub")).unwrap();
+        fs::create_dir_all(left.join("same_dir")).unwrap();
+        fs::create_dir_all(right.join("same_dir")).unwrap();
+
+        fs::write(left.join("same.txt"), "hello").unwrap();
+        fs::write(right.join("same.txt"), "hello").unwrap();
+
+        fs::write(left.join("same_dir/a.txt"), "x").unwrap();
+        fs::write(right.join("same_dir/a.txt"), "x").unwrap();
+
+        fs::write(left.join("diff_size.txt"), "short").unwrap();
+        fs::write(right.join("diff_size.txt"), "longer text").unwrap();
+
+        fs::write(left.join("diff_same_size.txt"), "abc").unwrap();
+        fs::write(right.join("diff_same_size.txt"), "abd").unwrap();
+
+        fs::write(left.join("only_left.txt"), "l").unwrap();
+        fs::write(right.join("only_right.txt"), "r").unwrap();
+
+        // File vs directory type mismatch.
+        fs::write(left.join("mismatch"), "file").unwrap();
+        fs::create_dir_all(right.join("mismatch")).unwrap();
+
+        // Difference inside subfolder triggers roll-up.
+        fs::write(left.join("sub/nested.txt"), "one").unwrap();
+        fs::write(right.join("sub/nested.txt"), "two").unwrap();
+
+        // Hidden file.
+        fs::write(left.join(".hidden"), "secret").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(&left, &right, ScanOptions::default(), &cancel, |_| {}).unwrap();
+
+        assert!(!tree.truncated);
+        assert!(find_node(&tree.nodes, ".hidden").is_none());
+        assert_eq!(
+            find_node(&tree.nodes, "same.txt").unwrap().status,
+            CompareStatus::Identical
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "same_dir").unwrap().status,
+            CompareStatus::Identical
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "diff_size.txt").unwrap().status,
+            CompareStatus::Different
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "diff_same_size.txt").unwrap().status,
+            CompareStatus::Different
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "only_left.txt").unwrap().status,
+            CompareStatus::LeftOnly
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "only_right.txt").unwrap().status,
+            CompareStatus::RightOnly
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "mismatch").unwrap().status,
+            CompareStatus::TypeDiffers
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "sub").unwrap().status,
+            CompareStatus::Different
+        );
+        assert_eq!(tree.counts.identical, 2);
+        assert_eq!(tree.counts.different, 3);
+        assert_eq!(tree.counts.left_only, 1);
+        assert_eq!(tree.counts.right_only, 1);
+        assert_eq!(tree.counts.type_differs, 1);
+
+        // Hidden files appear when show_hidden is true.
+        let tree_hidden = scan_folders(
+            &left,
+            &right,
+            ScanOptions {
+                show_hidden: true,
+                ..ScanOptions::default()
+            },
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            find_node(&tree_hidden.nodes, ".hidden").unwrap().status,
+            CompareStatus::LeftOnly
+        );
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn symlink_rules_and_cycle_prevention() {
+        let base = temp_dir("symlinks");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+
+        // Symlink loop pointing to root itself must not recurse.
+        symlink(&left, left.join("loop")).unwrap();
+
+        // Broken symlink -> Unreadable.
+        symlink(base.join("does-not-exist"), left.join("broken")).unwrap();
+
+        // Symlink-to-dir vs real dir -> TypeDiffers.
+        let ext_dir = base.join("ext_dir");
+        fs::create_dir_all(&ext_dir).unwrap();
+        symlink(&ext_dir, left.join("dir_link")).unwrap();
+        fs::create_dir_all(right.join("dir_link")).unwrap();
+
+        // Symlink-to-regular-file vs regular file -> byte comparison.
+        let ext_file = base.join("ext.txt");
+        fs::write(&ext_file, "same content").unwrap();
+        symlink(&ext_file, left.join("file_link.txt")).unwrap();
+        fs::write(right.join("file_link.txt"), "same content").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(&left, &right, ScanOptions::default(), &cancel, |_| {}).unwrap();
+
+        assert_eq!(
+            find_node(&tree.nodes, "loop").unwrap().status,
+            CompareStatus::LeftOnly
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "broken").unwrap().status,
+            CompareStatus::Unreadable
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "dir_link").unwrap().status,
+            CompareStatus::TypeDiffers
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "file_link.txt").unwrap().status,
+            CompareStatus::Identical
+        );
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn nested_roots_exclude_inner_root() {
+        let outer = temp_dir("nested");
+        let inner = outer.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(outer.join("top.txt"), "outer").unwrap();
+        fs::write(inner.join("top.txt"), "inner").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(&outer, &inner, ScanOptions::default(), &cancel, |_| {}).unwrap();
+        assert!(find_node(&tree.nodes, "inner").is_none());
+        assert_eq!(
+            find_node(&tree.nodes, "top.txt").unwrap().status,
+            CompareStatus::Different
+        );
+
+        let _ = fs::remove_dir_all(outer);
+    }
+
+    #[test]
+    fn respects_cancellation_and_truncation() {
+        let base = temp_dir("cancel-trunc");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        for i in 0..5 {
+            fs::write(left.join(format!("f{i}.txt")), "x").unwrap();
+        }
+
+        let cancelled = Arc::new(AtomicBool::new(true));
+        assert_eq!(
+            scan_folders(&left, &right, ScanOptions::default(), &cancelled, |_| {}).unwrap_err(),
+            ScanError::Cancelled
+        );
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(
+            &left,
+            &right,
+            ScanOptions {
+                show_hidden: false,
+                max_entries: 2,
+            },
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert!(tree.truncated);
+        assert_eq!(tree.nodes.len(), 2);
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn refresh_pair_and_swap_sides_update_rollups_and_counts() {
+        let base = temp_dir("refresh-swap");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(left.join("sub")).unwrap();
+        fs::create_dir_all(right.join("sub")).unwrap();
+        fs::write(left.join("sub/note.txt"), "hello").unwrap();
+        fs::write(right.join("sub/note.txt"), "world").unwrap();
+        fs::write(left.join("only_l.txt"), "l").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut tree =
+            scan_folders(&left, &right, ScanOptions::default(), &cancel, |_| {}).unwrap();
+        assert_eq!(
+            find_node(&tree.nodes, "sub").unwrap().status,
+            CompareStatus::Different
+        );
+        assert_eq!(tree.counts.left_only, 1);
+        assert_eq!(tree.counts.right_only, 0);
+
+        // Make the nested file match and refresh just that pair.
+        fs::write(right.join("sub/note.txt"), "hello").unwrap();
+        assert!(tree.refresh_pair(Path::new("sub/note.txt")));
+        assert_eq!(
+            find_node(&tree.nodes, "sub/note.txt").unwrap().status,
+            CompareStatus::Identical
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "sub").unwrap().status,
+            CompareStatus::Identical
+        );
+        assert_eq!(tree.counts.different, 0);
+        assert_eq!(tree.counts.identical, 1);
+
+        // Swap sides flips roots, metadata, LeftOnly <-> RightOnly, and counts.
+        let prev_left_root = tree.left_root.clone();
+        let prev_right_root = tree.right_root.clone();
+        tree.swap_sides();
+        assert_eq!(tree.left_root, prev_right_root);
+        assert_eq!(tree.right_root, prev_left_root);
+        assert_eq!(
+            find_node(&tree.nodes, "only_l.txt").unwrap().status,
+            CompareStatus::RightOnly
+        );
+        assert_eq!(tree.counts.left_only, 0);
+        assert_eq!(tree.counts.right_only, 1);
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn classify_opened_pair_flags_binary_and_too_large() {
+        let base = temp_dir("opened-pair");
+        let text = base.join("a.txt");
+        let bin = base.join("b.bin");
+        let huge = base.join("huge.txt");
+        fs::write(&text, "plain text").unwrap();
+        fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
+        let f = File::create(&huge).unwrap();
+        f.set_len(MAX_OPEN_BYTES + 1).unwrap();
+
+        assert_eq!(classify_opened_pair(&text, &text), Ok(()));
+        assert_eq!(
+            classify_opened_pair(&text, &bin),
+            Err(CompareStatus::BinaryDiffers)
+        );
+        assert_eq!(
+            classify_opened_pair(&text, &huge),
+            Err(CompareStatus::TooLarge)
+        );
+
+        let _ = fs::remove_dir_all(base);
+    }
+}
