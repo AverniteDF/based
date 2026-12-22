@@ -21,6 +21,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Left only** / **Right only** / **Hidden** filters, **Swap Sides**, **Open
   Left** / **Open Right**, **F5** refresh, and drill-in pair review that
   refreshes the row and advances to the next difference on return.
+- Open Compare Files and Folder Compare tabs are now saved and restored across
+  launches when **Remember session state** is enabled, and Folder Compare
+  highlights **Refresh** in blue when either folder changes on disk.
 
 ## [1.7.1] - 2026-12-21
 

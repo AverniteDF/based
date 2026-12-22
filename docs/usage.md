@@ -235,7 +235,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   row offers **Open Left**, **Open Right**, and **Refresh**. **F5** rescans
   the folders (or refreshes the active pair). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when
-  either folder changes on disk. **Create Baselines…** opens the modal **Create
+  either folder changes on disk. With **Remember session state** enabled, open
+  Compare Files and Folder Compare tabs are restored on relaunch (skipping any
+  pair whose paths are no longer available). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
   background (**Scanning files…**, updating once per second with the count of
   scanned files on longer scans) and presents a checkbox tree of every

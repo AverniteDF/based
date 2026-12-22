@@ -68,24 +68,28 @@ impl AppWindow {
 
     /// Open a Folder Compare tab for `(left, right)`, focusing the existing tab
     /// if the unordered canonical pair `{left, right}` is already open.
-    pub(super) fn open_folder_pair_compare(self: &Rc<Self>, left: &Path, right: &Path) {
+    pub(super) fn open_folder_pair_compare(
+        self: &Rc<Self>,
+        left: &Path,
+        right: &Path,
+    ) -> Option<Rc<DocumentTab>> {
         let left_canonical = match fs::canonicalize(left) {
             Ok(path) => path,
             Err(err) => {
                 self.show_error("Could not open left folder", &err.to_string());
-                return;
+                return None;
             }
         };
         let right_canonical = match fs::canonicalize(right) {
             Ok(path) => path,
             Err(err) => {
                 self.show_error("Could not open right folder", &err.to_string());
-                return;
+                return None;
             }
         };
         if left_canonical == right_canonical {
             self.toast(ToastKind::Warning, "Cannot compare a folder with itself");
-            return;
+            return None;
         }
         if let Some(existing_id) = self
             .workspace
@@ -94,7 +98,7 @@ impl AppWindow {
             && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == existing_id)
         {
             self.tab_view.set_selected_page(existing.page());
-            return;
+            return Some(existing.clone());
         }
 
         let tab = if let Some(empty) = self
@@ -116,8 +120,9 @@ impl AppWindow {
         ) {
             if let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner) {
                 self.tab_view.set_selected_page(existing.page());
+                return Some(existing.clone());
             }
-            return;
+            return None;
         }
 
         let stack = gtk::Stack::new();
@@ -166,6 +171,7 @@ impl AppWindow {
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);
         self.start_folder_stale_watcher(&tab, &compare);
+        Some(tab)
     }
 
     fn start_folder_stale_watcher(
@@ -435,24 +441,28 @@ impl AppWindow {
 
     /// Open a Compare Files tab for `(left, right)`, focusing the existing tab
     /// if the unordered canonical pair `{left, right}` is already open.
-    pub(super) fn open_file_pair_compare(self: &Rc<Self>, left: &Path, right: &Path) {
+    pub(super) fn open_file_pair_compare(
+        self: &Rc<Self>,
+        left: &Path,
+        right: &Path,
+    ) -> Option<Rc<DocumentTab>> {
         let left_canonical = match fs::canonicalize(left) {
             Ok(path) => path,
             Err(err) => {
                 self.show_error("Could not open left file", &err.to_string());
-                return;
+                return None;
             }
         };
         let right_canonical = match fs::canonicalize(right) {
             Ok(path) => path,
             Err(err) => {
                 self.show_error("Could not open right file", &err.to_string());
-                return;
+                return None;
             }
         };
         if left_canonical == right_canonical {
             self.toast(ToastKind::Warning, "Cannot compare a file with itself");
-            return;
+            return None;
         }
 
         if let Some(existing_id) = self
@@ -462,7 +472,7 @@ impl AppWindow {
             && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == existing_id)
         {
             self.tab_view.set_selected_page(existing.page());
-            return;
+            return Some(existing.clone());
         }
 
         let (left_text, left_mtime, left_version) =
@@ -470,7 +480,7 @@ impl AppWindow {
                 Ok(data) => data,
                 Err(err) => {
                     self.show_error("Could not read left file", &err.to_string());
-                    return;
+                    return None;
                 }
             };
         let (right_text, right_mtime, right_version) =
@@ -478,7 +488,7 @@ impl AppWindow {
                 Ok(data) => data,
                 Err(err) => {
                     self.show_error("Could not read right file", &err.to_string());
-                    return;
+                    return None;
                 }
             };
 
@@ -501,8 +511,9 @@ impl AppWindow {
         ) {
             if let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner) {
                 self.tab_view.set_selected_page(existing.page());
+                return Some(existing.clone());
             }
-            return;
+            return None;
         }
 
         let compare = self.build_compare_tab_state(
@@ -527,6 +538,7 @@ impl AppWindow {
         }
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
+        Some(tab)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -979,6 +991,24 @@ impl AppWindow {
         }
         tab.update_tab_page();
         self.reconcile_tab_chrome(tab);
+    }
+
+    /// Restore a saved compare tab silently without surfacing error dialogs if
+    /// either root is missing or invalid.
+    pub(super) fn restore_compare_tab(
+        self: &Rc<Self>,
+        left: &Path,
+        right: &Path,
+    ) -> Option<Rc<DocumentTab>> {
+        let left_meta = fs::metadata(left).ok()?;
+        let right_meta = fs::metadata(right).ok()?;
+        if left_meta.is_dir() && right_meta.is_dir() {
+            self.open_folder_pair_compare(left, right)
+        } else if left_meta.is_file() && right_meta.is_file() {
+            self.open_file_pair_compare(left, right)
+        } else {
+            None
+        }
     }
 
     /// Commit accepted hunks in a `FilePair` review to the right-hand file.

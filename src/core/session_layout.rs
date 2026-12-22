@@ -31,6 +31,7 @@ impl Default for TabViewState {
 pub enum SessionTab {
     File { path: PathBuf, view: TabViewState },
     Scratchpad { pad: Scratchpad, view: TabViewState },
+    Compare { left: PathBuf, right: PathBuf },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +90,14 @@ impl SessionLayout {
                         pad.file_name(),
                         view.read_only,
                         view.word_wrap
+                    );
+                }
+                SessionTab::Compare { left, right } => {
+                    let _ = writeln!(
+                        text,
+                        "compare\t{active}\t{}\t{}",
+                        encode_path(left),
+                        encode_path(right)
                     );
                 }
             }
@@ -152,6 +161,14 @@ impl SessionLayout {
                             layout.active = Some(layout.tabs.len());
                         }
                         layout.tabs.push(tab);
+                    }
+                }
+                ["compare", active, left, right] => {
+                    if let (Some(left), Some(right)) = (decode_path(left), decode_path(right)) {
+                        if *active == "true" {
+                            layout.active = Some(layout.tabs.len());
+                        }
+                        layout.tabs.push(SessionTab::Compare { left, right });
                     }
                 }
                 ["sidebar", visible, width, folder] => {
@@ -224,6 +241,10 @@ mod tests {
                         word_wrap: false,
                         markdown_preview: false,
                     },
+                },
+                SessionTab::Compare {
+                    left: unusual_path.clone(),
+                    right: PathBuf::from("/notes/other"),
                 },
             ],
             active: Some(1),

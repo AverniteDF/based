@@ -25,7 +25,12 @@ fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
         word_wrap: tab.word_wrap.get(),
         markdown_preview: tab.markdown_active(),
     };
-    if let Some(pad) = tab.scratchpad.get() {
+    if let Some(compare) = tab.compare.borrow().as_ref() {
+        Some(SessionTab::Compare {
+            left: compare.left.borrow().clone(),
+            right: compare.right.borrow().clone(),
+        })
+    } else if let Some(pad) = tab.scratchpad.get() {
         Some(SessionTab::Scratchpad {
             pad,
             view: TabViewState {
@@ -144,14 +149,21 @@ impl AppWindow {
         let mut active = None;
         for (index, identity) in layout.tabs.into_iter().enumerate() {
             let (tab, view) = match identity {
-                SessionTab::File { path, view } => (self.restore_file_tab(&path), view),
-                SessionTab::Scratchpad { pad, view } => (self.load_scratchpad(pad).ok(), view),
+                SessionTab::File { path, view } => (self.restore_file_tab(&path), Some(view)),
+                SessionTab::Scratchpad { pad, view } => {
+                    (self.load_scratchpad(pad).ok(), Some(view))
+                }
+                SessionTab::Compare { left, right } => {
+                    (self.restore_compare_tab(&left, &right), None)
+                }
             };
             if let Some(tab) = tab {
-                self.set_word_wrap_for(&tab, view.word_wrap);
-                self.set_read_only_for(&tab, view.read_only);
-                if view.markdown_preview {
-                    self.enter_markdown_preview_for(&tab);
+                if let Some(view) = view {
+                    self.set_word_wrap_for(&tab, view.word_wrap);
+                    self.set_read_only_for(&tab, view.read_only);
+                    if view.markdown_preview {
+                        self.enter_markdown_preview_for(&tab);
+                    }
                 }
                 let page = tab.page();
                 first.get_or_insert_with(|| page.clone());
