@@ -83,6 +83,8 @@ pub(crate) enum ExplorerAction {
     ReturnFocus,
 }
 
+type OnSelectFolder = Rc<dyn Fn(&Path, bool)>;
+
 pub(crate) struct ExplorerPanel {
     pub(crate) root: gtk::Box,
     pub(crate) top_bar: gtk::Box,
@@ -124,8 +126,9 @@ pub(crate) struct ExplorerPanel {
     search_recursive: Cell<bool>,
     trash_sort: Cell<(TrashSortColumn, SortDirection)>,
     item_popover_action_chosen: Rc<Cell<bool>>,
+    folder_popover_row_focused: Cell<bool>,
     on_open_file: Rc<dyn Fn(&Path)>,
-    on_select_folder: Rc<dyn Fn(&Path)>,
+    on_select_folder: OnSelectFolder,
     baseline_inputs: Box<dyn Fn(&Path) -> BaselineInputs>,
     on_action: Rc<dyn Fn(ExplorerAction)>,
     #[cfg(test)]
@@ -144,7 +147,7 @@ impl ExplorerPanel {
         trash_store: TrashStore,
         recent_folders: RecentDocuments,
         on_open_file: impl Fn(&Path) + 'static,
-        on_select_folder: impl Fn(&Path) + 'static,
+        on_select_folder: impl Fn(&Path, bool) + 'static,
         baseline_inputs: impl Fn(&Path) -> BaselineInputs + 'static,
         on_action: impl Fn(ExplorerAction) + 'static,
         on_folder_context_menu: impl Fn(&gtk::Popover) + 'static,
@@ -459,6 +462,7 @@ impl ExplorerPanel {
             search_recursive: Cell::new(false),
             trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
             item_popover_action_chosen,
+            folder_popover_row_focused: Cell::new(false),
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
             baseline_inputs: Box::new(baseline_inputs),
@@ -617,9 +621,7 @@ impl ExplorerPanel {
                             this.activate_selected_with_space();
                             true
                         }
-                        gdk::Key::Right | gdk::Key::KP_Right => {
-                            this.expand_or_collapse_selected(true)
-                        }
+                        gdk::Key::Right | gdk::Key::KP_Right => this.expand_selected(),
                         gdk::Key::Left | gdk::Key::KP_Left | gdk::Key::BackSpace => {
                             this.navigate_left()
                         }
@@ -718,6 +720,16 @@ impl ExplorerPanel {
         widget == self.root.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.root)
     }
 
+    fn focus_is_on_selected_row(&self) -> bool {
+        self.has_selection()
+            && self
+                .list_view
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok())
+                .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
+                .is_some_and(|focus| self.is_tree_widget(&focus))
+    }
+
     pub(crate) fn contains_path(&self, path: &Path) -> bool {
         self.root_folder
             .borrow()
@@ -741,8 +753,8 @@ impl ExplorerPanel {
         }
     }
 
-    pub(crate) fn set_folder(&self, dir: &Path) -> Result<(), String> {
-        self.load_folder(dir, true)
+    pub(crate) fn set_folder(&self, dir: &Path, record_recent: bool) -> Result<(), String> {
+        self.load_folder(dir, record_recent)
     }
 
     pub(crate) fn restore_folder(&self, dir: &Path) -> Result<(), String> {
@@ -1149,7 +1161,7 @@ impl ExplorerPanel {
             sync_button.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     let dir = state.browse_dir.borrow().clone();
-                    (this.on_select_folder)(&dir);
+                    (this.on_select_folder)(&dir, false);
                     update_search_sync_button(&this, &state);
                 }
             });
@@ -1567,6 +1579,8 @@ impl ExplorerPanel {
     }
 
     fn open_folder_popover(self: &Rc<Self>) {
+        self.folder_popover_row_focused
+            .set(self.focus_is_on_selected_row());
         if let Some(entry) = self.rebuild_folder_popover() {
             self.folder_popover.popup();
             let entry = entry.downgrade();
@@ -1587,6 +1601,7 @@ impl ExplorerPanel {
         focus_recent: Option<usize>,
     ) -> Option<gtk::Entry> {
         let root = self.root_folder.borrow().clone()?;
+        let focus_first = self.folder_popover_row_focused.get();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.set_size_request(POPOVER_MIN_WIDTH, -1);
         content.set_margin_top(6);
@@ -1602,7 +1617,7 @@ impl ExplorerPanel {
             let on_select = self.on_select_folder.clone();
             populate_breadcrumbs_box(&breadcrumbs_box, &root, &self.on_action, move |target| {
                 popover.popdown();
-                on_select(target);
+                on_select(target, focus_first);
             });
         }
         let breadcrumb_buttons: Vec<gtk::Widget> =
@@ -1621,7 +1636,7 @@ impl ExplorerPanel {
                 let on_select = self.on_select_folder.clone();
                 move |target| {
                     popover.popdown();
-                    on_select(target);
+                    on_select(target, focus_first);
                 }
             },
             {
@@ -1662,7 +1677,7 @@ impl ExplorerPanel {
                         let target = dir.clone();
                         move || {
                             popover.popdown();
-                            on_select(&target);
+                            on_select(&target, focus_first);
                         }
                     },
                     {
@@ -1822,7 +1837,7 @@ impl ExplorerPanel {
                     if let Some(dialog) = dialog_weak.upgrade() {
                         dialog.close();
                     }
-                    on_select(target);
+                    on_select(target, false);
                 }
             },
             {
@@ -2548,10 +2563,10 @@ impl ExplorerPanel {
         self.list_view.grab_focus();
     }
 
-    /// Select and focus the row for `path`, falling back to the tree when the
-    /// file is not present in the current listing (for example because it is
-    /// hidden or was deleted).
-    pub(crate) fn focus_path_or_tree(&self, path: &Path) {
+    /// Select and focus the row for `path`, falling back to the first row when
+    /// the file is not present in the current listing (for example because it
+    /// is hidden or was deleted).
+    pub(crate) fn focus_path_or_first_row(&self, path: &Path) {
         let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let (Some(tree_model), Some(selection)) = (
             self.tree_model.borrow().clone(),
@@ -2573,7 +2588,7 @@ impl ExplorerPanel {
                 return;
             }
         }
-        self.focus_tree();
+        self.focus_first_row_or_tree();
     }
 
     /// Select and focus the first row of the current listing. An empty listing
@@ -2632,7 +2647,7 @@ impl ExplorerPanel {
         false
     }
 
-    fn expand_or_collapse_selected(&self, expand: bool) -> bool {
+    fn expand_selected(&self) -> bool {
         let Some((pos, _)) = self.single_selected_entry() else {
             return false;
         };
@@ -2642,35 +2657,11 @@ impl ExplorerPanel {
         let Some(row) = tree_model.row(pos) else {
             return false;
         };
-        if row.is_expandable() {
-            if expand && !row.is_expanded() {
-                row.set_expanded(true);
-                self.list_view
-                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-                self.focus_tree();
-                return true;
-            }
-            if !expand && row.is_expanded() {
-                row.set_expanded(false);
-                self.list_view
-                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-                self.focus_tree();
-                return true;
-            }
-        }
-        if !expand
-            && let Some(parent) = row.parent()
-            && let Some(selection) = self.selection.borrow().as_ref()
-        {
-            let parent_pos = parent.position();
-            self.check_mode.set(false);
-            selection.select_item(parent_pos, true);
-            self.selection_anchor.set(Some(parent_pos));
-            sync_selection_icons_for(&self.list_view, selection, false);
+        if row.is_expandable() && !row.is_expanded() {
+            row.set_expanded(true);
             self.list_view
-                .scroll_to(parent_pos, gtk::ListScrollFlags::FOCUS, None);
+                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
             self.focus_tree();
-            return true;
         }
         true
     }
@@ -4977,7 +4968,7 @@ fn populate_recent_folders_dialog_list(
                 if let Some(dialog) = dialog_weak.upgrade() {
                     dialog.close();
                 }
-                on_select(&target_open);
+                on_select(&target_open, false);
             },
             move || {
                 if let (Some(panel), Some(dialog), Some(toasts), Some(container), Some(entry)) = (

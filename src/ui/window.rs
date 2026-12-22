@@ -269,6 +269,12 @@ fn sync_pinned_list_scroller_policy(
     );
 }
 
+enum ExplorerFocus {
+    Keep,
+    FirstRow,
+    Path(PathBuf),
+}
+
 impl AppWindow {
     #[cfg(test)]
     fn with_store(app: &adw::Application, store: BaselineStore) -> Rc<Self> {
@@ -411,9 +417,9 @@ impl AppWindow {
                         this.open_from_explorer(path);
                     }
                 },
-                move |path| {
+                move |path, focus_first| {
                     if let Some(this) = folder_owner.borrow().as_ref().and_then(Weak::upgrade) {
-                        this.set_explorer_folder(path);
+                        this.navigate_explorer_folder_from_popover(path, focus_first);
                     }
                 },
                 move |dir| {
@@ -1349,15 +1355,49 @@ impl AppWindow {
             .is_some_and(|focus| self.explorer.is_tree_widget(&focus))
             && self.explorer.has_selection();
         self.explorer.folder_popover.popdown();
-        if self.set_explorer_folder(&parent) && row_focused {
-            self.explorer.focus_path_or_tree(&previous);
-        }
+        let focus = if row_focused {
+            ExplorerFocus::Path(previous)
+        } else {
+            ExplorerFocus::Keep
+        };
+        self.change_explorer_folder(&parent, false, focus);
     }
 
     pub(super) fn set_explorer_folder(&self, dir: &Path) -> bool {
-        match self.explorer.set_folder(dir) {
+        self.change_explorer_folder(dir, true, ExplorerFocus::Keep)
+    }
+
+    pub(super) fn navigate_explorer_folder_first_row(&self, dir: &Path) -> bool {
+        self.change_explorer_folder(dir, false, ExplorerFocus::FirstRow)
+    }
+
+    fn navigate_explorer_folder_from_popover(&self, dir: &Path, focus_first: bool) -> bool {
+        let focus = if focus_first {
+            ExplorerFocus::FirstRow
+        } else {
+            ExplorerFocus::Keep
+        };
+        self.change_explorer_folder(dir, false, focus)
+    }
+
+    fn change_explorer_folder(
+        &self,
+        dir: &Path,
+        record_recent: bool,
+        focus: ExplorerFocus,
+    ) -> bool {
+        match self.explorer.set_folder(dir, record_recent) {
             Ok(()) => {
                 self.set_explorer_visible(true);
+                match focus {
+                    ExplorerFocus::Keep => {}
+                    ExplorerFocus::FirstRow => {
+                        self.explorer.focus_first_row_or_tree();
+                    }
+                    ExplorerFocus::Path(path) => {
+                        self.explorer.focus_path_or_first_row(&path);
+                    }
+                }
                 true
             }
             Err(err) => {
@@ -1890,7 +1930,7 @@ impl AppWindow {
             if let Some(this) = weak.upgrade()
                 && this.explorer.root_folder().as_deref() == Some(folder.as_path())
             {
-                this.explorer.focus_path_or_tree(&path);
+                this.explorer.focus_path_or_first_row(&path);
             }
         });
     }

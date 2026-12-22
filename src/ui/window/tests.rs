@@ -5859,9 +5859,9 @@ fn tab_menu_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) 
     assert_eq!(window.active_tab().id, tab_untitled.id);
     window
         .explorer
-        .focus_path_or_tree(&dir.join("tab-menu-missing.md"));
+        .focus_path_or_first_row(&dir.join("tab-menu-missing.md"));
     assert!(tree_focused());
-    assert!(selected_a());
+    assert_eq!(window.explorer.selected_positions_for_test(), [0]);
 
     let model = window.explorer.selection_model().unwrap();
     window.set_explorer_visible(false);
@@ -7306,7 +7306,9 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     }
     let folder_a = dir.join("recent-toggle-a");
     let folder_b = dir.join("recent-toggle-b");
-    std::fs::create_dir_all(&folder_a).unwrap();
+    let folder_child = folder_a.join("child");
+    std::fs::create_dir_all(&folder_child).unwrap();
+    std::fs::write(folder_child.join("nested.txt"), "nested\n").unwrap();
     std::fs::create_dir_all(&folder_b).unwrap();
     let first = first_file.canonicalize().unwrap();
     let third = third_file.canonicalize().unwrap();
@@ -7331,6 +7333,24 @@ fn recent_toggle_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     AppWindow::open_path(&window, &first_file);
     window.set_explorer_folder(&folder_a);
     assert_eq!(window.recent_entries(), vec![first.clone()]);
+    assert_eq!(
+        window.explorer.existing_recent_folders(),
+        vec![folder_a.clone()]
+    );
+    let folder_child = folder_child.canonicalize().unwrap();
+    window.explorer.activate_for_test(0);
+    assert_eq!(window.explorer.root_folder(), Some(folder_child.clone()));
+    assert_eq!(
+        window.explorer.existing_recent_folders(),
+        vec![folder_a.clone()]
+    );
+    for _ in 0..2 {
+        window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .activate(None);
+    }
     assert_eq!(
         window.explorer.existing_recent_folders(),
         vec![folder_a.clone()]
@@ -8018,6 +8038,8 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     window.set_explorer_folder(&sub);
     assert_eq!(window.explorer.folder_button_text(), "alpha/");
     assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
+    window.explorer.select_path_for_test(&f_sub);
+    window.explorer.focus_tree();
 
     window.explorer.folder_button.emit_clicked();
     assert!(window.explorer.folder_popover.is_visible());
@@ -8026,6 +8048,29 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     parent_btn.emit_clicked();
     assert!(!window.explorer.folder_popover.is_visible());
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        [sub.canonicalize().unwrap()]
+    );
+    assert!(
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    );
+
+    // When focus was outside the tree before the popover opened, choosing a
+    // breadcrumb does not select a row in the target folder.
+    window.set_explorer_folder(&sub);
+    let crumb_editor = window.active_tab().editor_view.clone();
+    crumb_editor.grab_focus();
+    wait_for(|| crumb_editor.is_focus());
+    window.explorer.folder_button.emit_clicked();
+    assert!(window.explorer.folder_popover.is_visible());
+    let popover_child = window.explorer.folder_popover.child().unwrap();
+    let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
+    parent_btn.emit_clicked();
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert!(window.explorer.selected_paths_for_test().is_empty());
+    wait_for(|| crumb_editor.is_focus());
 
     // The Up button and window-wide Ctrl+Alt+Up move to the parent folder,
     // leaving keyboard focus in the editor.

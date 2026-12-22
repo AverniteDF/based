@@ -101,8 +101,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (`Shift+Ctrl+O`),
   and up to nine other recent folders with per-entry remove buttons (ten folder
   paths are remembered, including the current root, which is omitted from the
-  list; the filesystem root is never remembered or listed as a recent folder);
-  right-clicking any breadcrumb segment or recent folder copies its full
+  list; the filesystem root is never remembered or listed as a recent folder;
+  only explicit folder opens are added, while tree navigation and choices from
+  this popover do not add entries). When a tree row had keyboard focus before
+  this popover opened, choosing a folder from it selects and focuses the first
+  row in the target folder. Right-clicking any breadcrumb segment or recent
+  folder copies its full
   path). Both this popover
   and the **Open Folder** (`Ctrl+B`) dialog support keyboard navigation with
   **Up**/**Down** (wrapping across sections and rows), **Left**/**Right** (stepping
@@ -116,7 +120,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   right of the folder button is an Up button that moves the sidebar to the
   parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
   open. When a file or folder row has keyboard focus, moving up selects and
-  focuses the folder just left; otherwise focus stays where it was, such as
+  focuses the folder just left, or the first row when that folder is not listed
+  (for example when it is hidden); otherwise focus stays where it was, such as
   in the editor or on the Up button. Both are disabled at the filesystem root
   and at the Trash root.
   The lazy-loading file tree is
@@ -177,8 +182,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   expands/collapses it. **Right** expands folders. **Left** or **Backspace**
   collapses an expanded folder, otherwise selects its parent row when that row
   is in the current listing, and otherwise moves the sidebar root up one level
-  while selecting the folder just left. This fallback applies only to a single
-  focused row and does nothing at the filesystem or Trash root. Clicking a
+  while selecting the folder just left, or its first row when that folder is
+  not listed. This fallback applies only to a single focused row and does
+  nothing at the filesystem or Trash root. Clicking a
   folder's disclosure arrow expands/collapses and focuses it in one click. The
   active tab's file is shown in bold independently of sidebar selection.
   Dragging a file from

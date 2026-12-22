@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Recent folders now record only explicit folder opens; tree navigation and
+  choices from the folder popover no longer add entries.
+- Choosing a folder from the folder popover while a sidebar row had focus
+  selects and focuses the first row in the target folder. Moving up when the
+  folder just left is not listed (for example when hidden) now selects the
+  first row instead of leaving focus without a visible row.
 - In the Folder Sidebar, **Left** and **Backspace** on a focused row now
   collapse an expanded folder, select its parent row, or move the sidebar root
   up one level and select the folder just left when already at the top of the

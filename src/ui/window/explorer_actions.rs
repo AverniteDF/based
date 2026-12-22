@@ -38,9 +38,7 @@ impl AppWindow {
                 }
             }
             ExplorerAction::OpenAsRoot(dir) => {
-                if self.set_explorer_folder(&dir) {
-                    self.explorer.focus_first_row_or_tree();
-                }
+                self.navigate_explorer_folder_first_row(&dir);
             }
             ExplorerAction::OpenParentFolder => self.move_explorer_to_parent(),
             ExplorerAction::FindInFolder(dir) => self.open_find_in_folder(dir),
