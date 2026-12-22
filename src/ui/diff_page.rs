@@ -929,11 +929,19 @@ impl DiffPage {
         focus: Option<usize>,
         can_accept: bool,
     ) {
+        let next_focus = focus.and_then(|index| diff.hunks.get(index)).copied();
+        let focus_changed = self.full_focus.get() != next_focus;
         self.inspect_button.set_sensitive(can_accept);
         self.accept_button.set_sensitive(can_accept);
-        self.full_focus
-            .set(focus.and_then(|index| diff.hunks.get(index)).copied());
+        self.full_focus.set(next_focus);
         self.clear_full_focus();
+        if focus_changed {
+            for buffer in [&self.left_buffer, &self.right_buffer] {
+                if let Some((start, _)) = buffer.selection_bounds() {
+                    buffer.place_cursor(&start);
+                }
+            }
+        }
         self.apply_focus(diff, focus);
         self.scroll_to_focus(diff, focus);
     }

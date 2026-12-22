@@ -30,6 +30,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Copy Selected Text** now selects all and copies the focused pane when no
   text is selected in Diff Mode, Compare review, or hunk inspection, matching
   editor behavior (an empty buffer still shows **No selected text to copy!**).
+- In full Diff Mode and Compare review, changing the focused hunk now clears
+  any existing text selection in both panes to avoid stale copies.
 
 ### Fixed
 

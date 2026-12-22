@@ -2482,7 +2482,10 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
     assert_eq!(clipboard_text(&window), "changed");
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
 
+    assert!(window.diff().left_view.buffer().has_selection());
     window.focus_relative(1);
+    assert!(!window.diff().left_view.buffer().has_selection());
+    assert!(!window.diff().right_view.buffer().has_selection());
     window.diff().inspect_button.emit_clicked();
     // Inline review highlighting is not a user text selection; with no
     // selection in inspection, select-all and copy the active inspection pane

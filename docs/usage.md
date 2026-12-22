@@ -912,7 +912,7 @@ file chooser, while `F5` does nothing until the document has been saved once.
 
 | Key | Action |
 | --- | --- |
-| `Up` / `Down` | Previous / next hunk in full diff, or individual change in inspection (no wrap) |
+| `Up` / `Down` | Previous / next hunk in full diff (clearing any pane text selection), or individual change in inspection (no wrap) |
 | `Right` | Accept the selected hunk or inline change in memory, re-diff, advance |
 | `Left` | Undo the last accept in memory |
 | `Enter` | Inspect the focused hunk or return to the full diff |
