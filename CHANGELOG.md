@@ -25,6 +25,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   launches when **Remember session state** is enabled, and Folder Compare
   highlights **Refresh** in blue when either folder changes on disk.
 
+### Changed
+
+- **Copy Selected Text** now selects all and copies the focused pane when no
+  text is selected in Diff Mode, Compare review, or hunk inspection, matching
+  editor behavior (an empty buffer still shows **No selected text to copy!**).
+
+### Fixed
+
+- **Copy Selected Text** now targets the active compare pane during **Compare
+  Files** and **Folder Compare** review instead of the hidden editor buffer.
+
 ## [1.7.1] - 2026-12-21
 
 ### Changed

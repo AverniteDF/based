@@ -188,11 +188,17 @@ impl AppWindow {
 
     fn copy_selected_text(self: &Rc<Self>) {
         let tab = self.active_tab();
-        let diff_active = tab.diff_active();
-        let source = if diff_active {
-            let Some(diff) = tab.diff_page() else {
-                return;
-            };
+        let diff_page = if tab.diff_active() {
+            tab.diff_page()
+        } else if tab.compare_review_active() {
+            tab.compare
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.diff_page.borrow().clone())
+        } else {
+            None
+        };
+        let source = if let Some(diff) = diff_page {
             tab.last_copy_view
                 .upgrade()
                 .filter(|view| view == diff.active_left_view() || view == diff.active_right_view())
@@ -212,12 +218,10 @@ impl AppWindow {
         };
         let buffer = source.buffer();
         let selected = crate::ui::diff_page::selected_text(buffer.upcast_ref()).or_else(|| {
-            // Outside Diff Mode an empty selection copies the whole document.
-            // Selecting it first makes the copied range visible. An empty
-            // buffer selects nothing and keeps the warning below.
-            if diff_active {
-                return None;
-            }
+            // An empty selection copies the whole buffer (the focused pane in
+            // Diff Mode / Compare review). Selecting it first makes the copied
+            // range visible. An empty buffer selects nothing and keeps the
+            // warning below.
             buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
             crate::ui::diff_page::selected_text(buffer.upcast_ref())
         });

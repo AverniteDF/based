@@ -394,11 +394,11 @@ notes for details and workarounds.
   clipboard** for multiple selected lines. Counts use Unicode characters, not
   bytes; a selection ending at the start of a line does not count that line.
   Singular counts read **Copied 1 character to clipboard**. With no selection
-  in the editor outside Diff Mode it selects the whole document first, so the
-  copied range is visible, and then copies it; an empty document says **No
-  selected text to copy!** (the clipboard is left unchanged). A Diff Mode or
-  inspection pane with no selection says the same warning without selecting
-  anything. After content reaches the clipboard the copy icon briefly becomes a
+  in the editor, or in a Diff Mode, Compare, or inspection pane, it selects the
+  whole active buffer or pane first, so the copied range is visible, and then
+  copies it; an empty buffer says **No selected text to copy!** (the clipboard
+  is left unchanged). After content reaches the clipboard the copy icon briefly
+  becomes a
   checkmark for about one second; this covers the button, Ctrl+C, the
   right-click Copy, and the tab context menu's **Copy file name** / **Copy full
   path**. A warning leaves the icon unchanged. Review highlighting alone is not

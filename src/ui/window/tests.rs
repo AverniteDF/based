@@ -2461,11 +2461,16 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
         ToastKind::Success,
         "Copied 6 characters to clipboard",
     );
-    // Do not silently copy from the other pane's stale selection.
+    // With no selection in a Diff Mode pane, select-all and copy that pane
+    // (never silently copy from the other pane's stale selection).
     select(window.diff().active_right_view(), 0, 0);
     copy.emit_clicked();
-    assert_toast(&window, ToastKind::Warning, "No selected text to copy!");
-    assert_eq!(clipboard_text(&window), "editor");
+    assert_eq!(clipboard_text(&window), "editor αβ\nsecond line\n");
+    assert_toast(
+        &window,
+        ToastKind::Success,
+        "Copied 22 characters (2 lines) to clipboard",
+    );
 
     // Native pane copies omit display-only markers and flash the icon too.
     wait_for(|| copy.icon_name().as_deref() == Some("edit-copy-symbolic"));
@@ -2479,12 +2484,18 @@ fn clipboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore)
 
     window.focus_relative(1);
     window.diff().inspect_button.emit_clicked();
-    // Inline review highlighting is not a user text selection, nor should a
-    // selection in a hidden full-document view be copied.
+    // Inline review highlighting is not a user text selection; with no
+    // selection in inspection, select-all and copy the active inspection pane
+    // rather than a hidden full-document view's selection.
     let hidden = window.diff().left_view.buffer();
     hidden.select_range(&hidden.start_iter(), &hidden.iter_at_offset(7));
     copy.emit_clicked();
-    assert_toast(&window, ToastKind::Warning, "No selected text to copy!");
+    assert_eq!(clipboard_text(&window), "changed γδ\n");
+    assert_toast(
+        &window,
+        ToastKind::Success,
+        "Copied 11 characters to clipboard",
+    );
     select(window.diff().active_left_view(), 8, 10);
     copy.emit_clicked();
     assert_eq!(clipboard_text(&window), "γδ");
@@ -15386,6 +15397,16 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     let compare_state = compare_tab.compare.borrow().clone().unwrap();
     let weak_compare = Rc::downgrade(&compare_state);
     assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
+
+    // Header Copy Selected Text targets the compare pane and selects all when
+    // nothing is selected.
+    window.copy_button.emit_clicked();
+    let copied = gtk::glib::MainContext::default()
+        .block_on(window.window.clipboard().read_text_future())
+        .unwrap()
+        .unwrap()
+        .to_string();
+    assert_eq!(copied, "alpha\nbeta\n");
 
     // 2. Accept All -> Esc -> Discard and Close Review -> summary is "Review closed".
     window.compare_accept_all_for(&compare_tab);
