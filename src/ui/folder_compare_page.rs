@@ -472,10 +472,21 @@ impl FolderComparePage {
         self.summary_label.set_text(&text);
     }
 
+    fn selected_rel_path(&self) -> Option<PathBuf> {
+        let idx = self.selection.borrow().as_ref()?.selected() as usize;
+        self.rows.borrow().get(idx).map(|r| r.node.rel_path.clone())
+    }
+
     fn rebuild_rows(&self) {
         let Some(tree) = self.current_tree.borrow().clone() else {
             return;
         };
+        let prev_rel = self.selected_rel_path();
+        let had_focus = self
+            .list_view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
         let filters = self.filters.get();
         let mut flat = Vec::new();
         {
@@ -483,6 +494,9 @@ impl FolderComparePage {
             flatten_nodes(&tree.nodes, 0, filters, &expanded, &mut flat);
         }
 
+        let restore_idx = prev_rel
+            .as_deref()
+            .and_then(|target| flat.iter().position(|r| r.node.rel_path == target));
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         for row in &flat {
             store.append(&glib::BoxedAnyObject::new(row.clone()));
@@ -540,6 +554,13 @@ impl FolderComparePage {
         selection.set_autoselect(false);
         self.list_view.set_model(Some(&selection));
         self.list_view.set_factory(Some(&factory));
+        if let Some(idx) = restore_idx {
+            selection.set_selected(idx as u32);
+            if had_focus {
+                self.list_view
+                    .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
+            }
+        }
         *self.selection.borrow_mut() = Some(selection);
     }
 
