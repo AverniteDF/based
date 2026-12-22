@@ -93,9 +93,7 @@ pub(crate) struct ExplorerPanel {
     pub(crate) item_popover: gtk::Popover,
     pub(crate) search_popover: gtk::Popover,
     pub(crate) trash_popover: gtk::Popover,
-    #[cfg(test)]
     pub(crate) folder_button: gtk::Button,
-    #[cfg(test)]
     pub(crate) up_button: gtk::Button,
     pub(crate) diffs_button: gtk::Button,
     diffs_symbol: gtk::Label,
@@ -424,9 +422,7 @@ impl ExplorerPanel {
             item_popover,
             search_popover,
             trash_popover,
-            #[cfg(test)]
             folder_button: folder_button.clone(),
-            #[cfg(test)]
             up_button,
             diffs_button: diffs_button.clone(),
             diffs_symbol,
@@ -595,6 +591,14 @@ impl ExplorerPanel {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
+                let tab = key == gdk::Key::Tab || key == gdk::Key::ISO_Left_Tab;
+                let shift_tab = mods == gdk::ModifierType::SHIFT_MASK
+                    && (key == gdk::Key::Tab || key == gdk::Key::ISO_Left_Tab);
+                if tab && (mods.is_empty() || shift_tab) {
+                    let forward = mods.is_empty() && key == gdk::Key::Tab;
+                    this.leave_tree_focus(forward);
+                    return glib::Propagation::Stop;
+                }
                 if mods.is_empty() {
                     if matches!(
                         key,
@@ -665,6 +669,22 @@ impl ExplorerPanel {
                         | gdk::ModifierType::SHIFT_MASK
                         | gdk::ModifierType::ALT_MASK
                         | gdk::ModifierType::SUPER_MASK);
+                let shift_tab = mods == gdk::ModifierType::SHIFT_MASK
+                    && (key == gdk::Key::Tab || key == gdk::Key::ISO_Left_Tab);
+                if shift_tab
+                    && let Some(this) = weak.upgrade()
+                    && this
+                        .root
+                        .root()
+                        .and_then(|root| root.downcast::<gtk::Window>().ok())
+                        .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
+                        .is_some_and(|focus| {
+                            this.diffs_button.upcast_ref::<gtk::Widget>() == &focus
+                        })
+                {
+                    this.focus_tree();
+                    return glib::Propagation::Stop;
+                }
                 if mods.is_empty()
                     && key == gdk::Key::Escape
                     && let Some(this) = weak.upgrade()
@@ -2563,6 +2583,16 @@ impl ExplorerPanel {
         self.list_view.grab_focus();
     }
 
+    fn leave_tree_focus(&self, forward: bool) {
+        if forward {
+            self.diffs_button.grab_focus();
+        } else if self.up_button.is_sensitive() {
+            self.up_button.grab_focus();
+        } else {
+            self.folder_button.grab_focus();
+        }
+    }
+
     /// Select and focus the row for `path`, falling back to the first row when
     /// the file is not present in the current listing (for example because it
     /// is hidden or was deleted).
@@ -3754,13 +3784,9 @@ fn apply_shift_click(
     sync_selection_icons_for(list_view, selection, check_mode.get());
 }
 
-fn focus_list_row(list_view: &gtk::ListView, expander: &gtk::TreeExpander, pos: u32) {
+fn focus_list_row(list_view: &gtk::ListView, pos: u32) {
     list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-    if let Some(row_widget) = expander.parent() {
-        row_widget.grab_focus();
-    } else {
-        list_view.grab_focus();
-    }
+    list_view.grab_focus();
 }
 
 fn apply_icon_click(
@@ -3949,7 +3975,7 @@ fn build_row_factory(
                         selection_anchor.set(Some(pos));
                     }
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    focus_list_row(&list_view, &expander, pos);
+                    focus_list_row(&list_view, pos);
                 }
             });
             icon.add_controller(icon_click);
@@ -3996,14 +4022,14 @@ fn build_row_factory(
                             ctrl,
                         );
                         gesture.set_state(gtk::EventSequenceState::Claimed);
-                        focus_list_row(&list_view, &expander, pos);
+                        focus_list_row(&list_view, pos);
                     }
                 } else if ctrl {
                     if let Some(sel) = selection.borrow().as_ref() {
                         apply_ctrl_click(sel, &check_mode, &list_view, pos);
                         selection_anchor.set(Some(pos));
                         gesture.set_state(gtk::EventSequenceState::Claimed);
-                        focus_list_row(&list_view, &expander, pos);
+                        focus_list_row(&list_view, pos);
                     }
                 } else {
                     selection_anchor.set(Some(pos));
@@ -4066,7 +4092,7 @@ fn build_row_factory(
                 }
                 selection_anchor.set(Some(pos));
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                focus_list_row(&list_view, &expander, pos);
+                focus_list_row(&list_view, pos);
             });
             expander.add_controller(chevron_click);
         }

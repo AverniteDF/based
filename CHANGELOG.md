@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Tab and Shift+Tab in the Folder Sidebar now leave the file tree through the
+  normal focus order instead of moving keyboard focus invisibly among rows,
+  and row shading is hidden while focus is outside the tree and restored when
+  focus returns.
+
 ### Changed
 
 - Recent folders now record only explicit folder opens; tree navigation and

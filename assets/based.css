@@ -531,6 +531,10 @@ listview.navigation-sidebar.explorer-tree > row {
     margin-bottom: 0;
 }
 
+listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected {
+    background-color: transparent;
+}
+
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
     outline: 1px solid {{accent}};
     outline-offset: -1px;

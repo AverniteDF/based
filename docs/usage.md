@@ -184,7 +184,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   is in the current listing, and otherwise moves the sidebar root up one level
   while selecting the folder just left, or its first row when that folder is
   not listed. This fallback applies only to a single focused row and does
-  nothing at the filesystem or Trash root. Clicking a
+  nothing at the filesystem or Trash root. The tree is one Tab stop: Tab and
+  Shift+Tab move to the next or previous control without changing the selected
+  row, and row shading is shown only while the tree has focus. Clicking a
   folder's disclosure arrow expands/collapses and focuses it in one click. The
   active tab's file is shown in bold independently of sidebar selection.
   Dragging a file from

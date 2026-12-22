@@ -8216,6 +8216,45 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
     window.set_explorer_folder(&root);
 
+    // Row clicks focus the tree list itself, and the tree is one tab stop:
+    // Tab leaves for the next status-bar button and Shift+Tab returns through
+    // the list to the preceding top-bar button without changing selection.
+    window.explorer.click_row_icon_for_test(&f_top, false);
+    assert!(window.explorer.list_view_for_test().is_focus());
+    window.explorer.select_path_for_test(&sub);
+    window.explorer.list_view_for_test().grab_focus();
+    assert!(press_tree_key(gdk::Key::Tab));
+    let tab_focus = gtk::prelude::GtkWindowExt::focus(&window.window)
+        .map(|focus| focus.type_().name().to_string());
+    assert!(
+        window.explorer.diffs_button.is_focus(),
+        "Tab focused {tab_focus:?}"
+    );
+    assert!(alpha_selected());
+    let panel_keys = named_key_controller(
+        window.explorer.root.upcast_ref(),
+        "based-explorer-panel-keys",
+    );
+    assert!(panel_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gdk::Key::ISO_Left_Tab,
+            &0u32,
+            &gdk::ModifierType::SHIFT_MASK,
+        ],
+    ));
+    assert!(window.explorer.list_view_for_test().is_focus());
+    assert!(tree_keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gdk::Key::ISO_Left_Tab,
+            &0u32,
+            &gdk::ModifierType::SHIFT_MASK,
+        ],
+    ));
+    assert!(window.explorer.up_button.is_focus());
+    window.explorer.list_view_for_test().grab_focus();
+
     // Space expands/collapses the selected directory without changing the
     // sidebar root.
     window.explorer.select_path_for_test(&sub);
