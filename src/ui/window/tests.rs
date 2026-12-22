@@ -327,6 +327,7 @@ fn file_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
 fn sidebar_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     recent_trash_scenario(app, dir, store);
     explorer_panel_scenario(app, dir, store);
+    explorer_keyboard_scenario(app, dir, store);
     explorer_context_actions_scenario(app, dir, store);
     batch_move_destination_owned_by_tab_scenario(app, dir, store);
     create_baselines_scenario(app, dir, store);
@@ -7888,8 +7889,9 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Baseli
     window.window.destroy();
 }
 
-fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
-    let root = dir.join("explorer-root");
+fn explorer_keyboard_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let parent = dir.join("explorer-keyboard");
+    let root = parent.join("explorer-root");
     let sub = root.join("alpha");
     std::fs::create_dir_all(&sub).unwrap();
     let f_top = root.join("top.md");
@@ -7901,180 +7903,13 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
 
     let window = AppWindow::with_store(app, store.clone());
     window.window.present();
-
-    // Explorer starts collapsed and never expands without a folder.
-    assert!(!window.explorer.root.is_visible());
-    window.set_explorer_visible(true);
-    assert!(!window.explorer.root.is_visible());
-    assert!(
-        !window
-            .window
-            .lookup_action("parent-folder")
-            .unwrap()
-            .is_enabled()
-    );
-
-    // Opening a folder expands the panel, shows the folder name button and
-    // status bar eye toggle, and loads direct children lazily.
-    window.set_explorer_folder(&root);
+    gtk::test_widget_wait_for_draw(&window.window);
     let canonical_root = root.canonicalize().unwrap();
-    assert!(window.explorer.root.is_visible());
-    assert_eq!(
-        window.explorer.up_button.action_name().as_deref(),
-        Some("win.parent-folder")
-    );
-    assert!(
-        window
-            .window
-            .lookup_action("parent-folder")
-            .unwrap()
-            .is_enabled()
-    );
-
-    // The editor status bar (with Run script hidden, idle, or spinning) and
-    // Diff Mode pane bars must stay the same height as the sidebar status bar.
-    let sidebar_bar = window.explorer.diffs_button.parent().unwrap();
-    let tab = window.active_tab();
-    let bar_h = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
-    let expected_h = bar_h(&sidebar_bar);
-    for (visible, running) in [(false, false), (true, false), (true, true)] {
-        tab.status.set_pinned_scripts_visible(visible);
-        tab.status.set_pinned_scripts_running(running);
-        assert_eq!(bar_h(tab.status.root.upcast_ref()), expected_h);
-    }
-    tab.status.set_pinned_scripts_running(false);
-    tab.status.set_pinned_scripts_visible(false);
-    assert_eq!(
-        bar_h(crate::ui::status_bar::StatusBar::pane().root.upcast_ref()),
-        expected_h
-    );
-    assert_eq!(window.default_folder(), canonical_root);
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
-    assert_eq!(window.explorer.diffs_text(), "△");
-    assert!(!window.explorer.diffs_is_dirty());
-    assert_eq!(
-        window.explorer.diffs_button.tooltip_text().as_deref(),
-        Some("No baselines")
-    );
-    let search_button = window.explorer.search_popover.parent().unwrap();
-    assert_eq!(search_button.tooltip_text().as_deref(), Some("Search"));
-    assert_eq!(
-        window.explorer.trash_button.tooltip_text().as_deref(),
-        Some("Trash")
-    );
-    for (button, popover) in [
-        (
-            window.explorer.diffs_button.clone().upcast::<gtk::Widget>(),
-            &window.explorer.diffs_popover,
-        ),
-        (search_button, &window.explorer.search_popover),
-        (
-            window.explorer.trash_button.clone().upcast::<gtk::Widget>(),
-            &window.explorer.trash_popover,
-        ),
-    ] {
-        assert!(button.has_tooltip());
-        assert!(popover.has_css_class("based-trim-popover"));
-        popover.popup();
-        assert!(popover.is_visible());
-        assert!(!button.has_tooltip());
-        popover.popdown();
-        assert!(!popover.is_visible());
-        assert!(button.has_tooltip());
-    }
-
-    // F2 (win.rename) with keyboard focus in the sidebar tree renames the
-    // selected sidebar item, not the active tab (here untitled, so the tab
-    // path would open Save As instead), and closing the dialog returns
-    // focus to the tree.
-    window.explorer.select_path_for_test(&f_top);
-    window.explorer.focus_tree();
-    wait_for(|| {
-        gtk::prelude::GtkWindowExt::focus(&window.window)
-            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
-    });
-    window
-        .window
-        .lookup_action("rename")
-        .unwrap()
-        .activate(None);
-    wait_for(|| window.window.visible_dialog().is_some());
-    let rename_dialog = window.window.visible_dialog().unwrap();
-    let rename_entry = widgets(rename_dialog.upcast_ref())
-        .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
-        .expect("rename dialog entry");
-    assert_eq!(rename_entry.text().as_str(), "top.md");
-    rename_dialog.close();
-    wait_for(|| {
-        window.window.visible_dialog().is_none()
-            && gtk::prelude::GtkWindowExt::focus(&window.window)
-                .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
-    });
-    assert_eq!(
-        window.explorer.hidden_toggle_button.icon_name().as_deref(),
-        Some("view-conceal-symbolic")
-    );
-
-    // Clicking the folder name button opens the breadcrumb + footer popover
-    // with no child-subdirectory row; clicking the parent breadcrumb
-    // navigates back up.
-    assert!(
-        window
-            .explorer
-            .folder_popover
-            .has_css_class("based-trim-popover")
-    );
-    window.explorer.folder_popover.set_autohide(false);
-    window.explorer.folder_button.emit_clicked();
-    assert!(window.explorer.folder_popover.is_visible());
-    let popover_child = window.explorer.folder_popover.child().unwrap();
-    assert!(find_widget_with_class(&popover_child, "explorer-other-folder-button").is_some());
-    assert!(find_widget_with_class(&popover_child, "explorer-subdir-button").is_none());
-    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-left").is_none());
-    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-right").is_none());
-    window.explorer.folder_popover.popdown();
-
-    window.set_explorer_folder(&sub);
-    assert_eq!(window.explorer.folder_button_text(), "alpha/");
-    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
-    window.explorer.select_path_for_test(&f_sub);
-    window.explorer.focus_tree();
-
-    window.explorer.folder_button.emit_clicked();
-    assert!(window.explorer.folder_popover.is_visible());
-    let popover_child = window.explorer.folder_popover.child().unwrap();
-    let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
-    parent_btn.emit_clicked();
-    assert!(!window.explorer.folder_popover.is_visible());
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
-    assert_eq!(
-        window.explorer.selected_paths_for_test(),
-        [sub.canonicalize().unwrap()]
-    );
-    assert!(
-        gtk::prelude::GtkWindowExt::focus(&window.window)
-            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
-    );
-
-    // When focus was outside the tree before the popover opened, choosing a
-    // breadcrumb does not select a row in the target folder.
-    window.set_explorer_folder(&sub);
-    let crumb_editor = window.active_tab().editor_view.clone();
-    crumb_editor.grab_focus();
-    wait_for(|| crumb_editor.is_focus());
-    window.explorer.folder_button.emit_clicked();
-    assert!(window.explorer.folder_popover.is_visible());
-    let popover_child = window.explorer.folder_popover.child().unwrap();
-    let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
-    parent_btn.emit_clicked();
-    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
-    assert!(window.explorer.selected_paths_for_test().is_empty());
-    wait_for(|| crumb_editor.is_focus());
+    window.set_explorer_folder(&root);
 
     // The Up button and window-wide Ctrl+Alt+Up move to the parent folder,
     // leaving keyboard focus in the editor.
-    let dir_canon = dir.canonicalize().unwrap();
+    let dir_canon = parent.canonicalize().unwrap();
     window.explorer.up_button.emit_clicked();
     assert_eq!(window.explorer.root_folder(), Some(dir_canon.clone()));
     window.set_explorer_folder(&root);
@@ -8348,6 +8183,193 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
 
     window.set_explorer_folder(&root);
     gtk::test_widget_wait_for_draw(&window.window);
+
+    window.window.destroy();
+}
+
+fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let root = dir.join("explorer-root");
+    let sub = root.join("alpha");
+    std::fs::create_dir_all(&sub).unwrap();
+    let f_top = root.join("top.md");
+    let f_sub = sub.join("nested.md");
+    let f_hidden = root.join(".secret");
+    std::fs::write(&f_top, "top file\n").unwrap();
+    std::fs::write(&f_sub, "nested file\n").unwrap();
+    std::fs::write(&f_hidden, "hidden\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+
+    // Explorer starts collapsed and never expands without a folder.
+    assert!(!window.explorer.root.is_visible());
+    window.set_explorer_visible(true);
+    assert!(!window.explorer.root.is_visible());
+    assert!(
+        !window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // Opening a folder expands the panel, shows the folder name button and
+    // status bar eye toggle, and loads direct children lazily.
+    window.set_explorer_folder(&root);
+    let canonical_root = root.canonicalize().unwrap();
+    assert!(window.explorer.root.is_visible());
+    assert_eq!(
+        window.explorer.up_button.action_name().as_deref(),
+        Some("win.parent-folder")
+    );
+    assert!(
+        window
+            .window
+            .lookup_action("parent-folder")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // The editor status bar (with Run script hidden, idle, or spinning) and
+    // Diff Mode pane bars must stay the same height as the sidebar status bar.
+    let sidebar_bar = window.explorer.diffs_button.parent().unwrap();
+    let tab = window.active_tab();
+    let bar_h = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
+    let expected_h = bar_h(&sidebar_bar);
+    for (visible, running) in [(false, false), (true, false), (true, true)] {
+        tab.status.set_pinned_scripts_visible(visible);
+        tab.status.set_pinned_scripts_running(running);
+        assert_eq!(bar_h(tab.status.root.upcast_ref()), expected_h);
+    }
+    tab.status.set_pinned_scripts_running(false);
+    tab.status.set_pinned_scripts_visible(false);
+    assert_eq!(
+        bar_h(crate::ui::status_bar::StatusBar::pane().root.upcast_ref()),
+        expected_h
+    );
+    assert_eq!(window.default_folder(), canonical_root);
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert_eq!(window.explorer.diffs_text(), "△");
+    assert!(!window.explorer.diffs_is_dirty());
+    assert_eq!(
+        window.explorer.diffs_button.tooltip_text().as_deref(),
+        Some("No baselines")
+    );
+    let search_button = window.explorer.search_popover.parent().unwrap();
+    assert_eq!(search_button.tooltip_text().as_deref(), Some("Search"));
+    assert_eq!(
+        window.explorer.trash_button.tooltip_text().as_deref(),
+        Some("Trash")
+    );
+    for (button, popover) in [
+        (
+            window.explorer.diffs_button.clone().upcast::<gtk::Widget>(),
+            &window.explorer.diffs_popover,
+        ),
+        (search_button, &window.explorer.search_popover),
+        (
+            window.explorer.trash_button.clone().upcast::<gtk::Widget>(),
+            &window.explorer.trash_popover,
+        ),
+    ] {
+        assert!(button.has_tooltip());
+        assert!(popover.has_css_class("based-trim-popover"));
+        popover.popup();
+        assert!(popover.is_visible());
+        assert!(!button.has_tooltip());
+        popover.popdown();
+        assert!(!popover.is_visible());
+        assert!(button.has_tooltip());
+    }
+
+    // F2 (win.rename) with keyboard focus in the sidebar tree renames the
+    // selected sidebar item, not the active tab (here untitled, so the tab
+    // path would open Save As instead), and closing the dialog returns
+    // focus to the tree.
+    window.explorer.select_path_for_test(&f_top);
+    window.explorer.focus_tree();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    });
+    window
+        .window
+        .lookup_action("rename")
+        .unwrap()
+        .activate(None);
+    wait_for(|| window.window.visible_dialog().is_some());
+    let rename_dialog = window.window.visible_dialog().unwrap();
+    let rename_entry = widgets(rename_dialog.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+        .expect("rename dialog entry");
+    assert_eq!(rename_entry.text().as_str(), "top.md");
+    rename_dialog.close();
+    wait_for(|| {
+        window.window.visible_dialog().is_none()
+            && gtk::prelude::GtkWindowExt::focus(&window.window)
+                .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    });
+    assert_eq!(
+        window.explorer.hidden_toggle_button.icon_name().as_deref(),
+        Some("view-conceal-symbolic")
+    );
+
+    // Clicking the folder name button opens the breadcrumb + footer popover
+    // with no child-subdirectory row; clicking the parent breadcrumb
+    // navigates back up.
+    assert!(
+        window
+            .explorer
+            .folder_popover
+            .has_css_class("based-trim-popover")
+    );
+    window.explorer.folder_popover.set_autohide(false);
+    window.explorer.folder_button.emit_clicked();
+    assert!(window.explorer.folder_popover.is_visible());
+    let popover_child = window.explorer.folder_popover.child().unwrap();
+    assert!(find_widget_with_class(&popover_child, "explorer-other-folder-button").is_some());
+    assert!(find_widget_with_class(&popover_child, "explorer-subdir-button").is_none());
+    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-left").is_none());
+    assert!(find_widget_with_class(&popover_child, "folder-subdirs-fade-right").is_none());
+    window.explorer.folder_popover.popdown();
+
+    window.set_explorer_folder(&sub);
+    assert_eq!(window.explorer.folder_button_text(), "alpha/");
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
+    window.explorer.select_path_for_test(&f_sub);
+    window.explorer.focus_tree();
+
+    window.explorer.folder_button.emit_clicked();
+    assert!(window.explorer.folder_popover.is_visible());
+    let popover_child = window.explorer.folder_popover.child().unwrap();
+    let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
+    parent_btn.emit_clicked();
+    assert!(!window.explorer.folder_popover.is_visible());
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        [sub.canonicalize().unwrap()]
+    );
+    assert!(
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    );
+
+    // When focus was outside the tree before the popover opened, choosing a
+    // breadcrumb does not select a row in the target folder.
+    window.set_explorer_folder(&sub);
+    let crumb_editor = window.active_tab().editor_view.clone();
+    crumb_editor.grab_focus();
+    wait_for(|| crumb_editor.is_focus());
+    window.explorer.folder_button.emit_clicked();
+    assert!(window.explorer.folder_popover.is_visible());
+    let popover_child = window.explorer.folder_popover.child().unwrap();
+    let parent_btn = find_response_button(&popover_child, "explorer-root").unwrap();
+    parent_btn.emit_clicked();
+    assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+    assert!(window.explorer.selected_paths_for_test().is_empty());
+    wait_for(|| crumb_editor.is_focus());
 
     // Space expands/collapses the selected directory without changing the
     // sidebar root.
