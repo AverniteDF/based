@@ -2225,14 +2225,22 @@ impl AppWindow {
         }
         if let Some(compare) = tab.compare.borrow().as_ref() {
             let name = compare.display_name();
+            let title = format!("{}{name}", compare.title_prefix());
             self.window.remove_css_class(theme::DIRTY_CLASS);
-            self.title_icon.set_visible(false);
+            let icon_name = tab.tab_icon_name();
+            match icon_name {
+                Some(icon_name) => {
+                    self.title_icon.set_icon_name(Some(icon_name));
+                    self.title_icon.set_visible(true);
+                }
+                None => self.title_icon.set_visible(false),
+            }
             self.title_label
-                .set_markup(&title_markup(&format!("⇄  {name}"), None, false));
+                .set_markup(&title_markup(&title, None, icon_name.is_some()));
             self.subtitle_label.set_text("");
             self.subtitle_label.set_visible(false);
             self.title_box.set_tooltip_text(Some(&compare.tooltip()));
-            self.window.set_title(Some(&format!("⇄  {name} — Based")));
+            self.window.set_title(Some(&format!("{title} — Based")));
             self.explorer.set_active_file(None);
             return;
         }

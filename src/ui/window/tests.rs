@@ -7903,9 +7903,10 @@ fn per_tab_diff_mode_scenario(app: &adw::Application, dir: &Path, store: &Baseli
 
     // Leaving Diff Mode restores Save As, Rename, and Reload.
     window.undo_accept();
-    assert_eq!(tab1.page().title(), "per-tab-diff-1.txt");
+    assert_eq!(tab1.page().title(), "⇄  per-tab-diff-1.txt");
     window.exit_diff();
     assert!(!window.diff_active());
+    assert_eq!(tab1.page().title(), "per-tab-diff-1.txt");
     for name in ["save-as", "rename", "reload"] {
         assert!(window.window.lookup_action(name).unwrap().is_enabled());
     }
@@ -11996,7 +11997,7 @@ fn partial_confirm_scenario(app: &adw::Application, dir: &Path, store: &Baseline
 
     window.diff().exit_button.emit_clicked();
     assert!(window.diff_active());
-    assert_eq!(window.active_tab().page().title(), "partial-confirm.txt");
+    assert_eq!(window.active_tab().page().title(), "⇄  partial-confirm.txt");
     assert_eq!(window.diff().header_texts().1, "Baseline");
     assert_eq!(window.diff().exit_button.label().as_deref(), Some("Close"));
     assert!(!window.diff().exit_button.has_css_class("success"));

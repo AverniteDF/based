@@ -291,6 +291,16 @@ impl CompareTabState {
         format!("{left_name} | {right_name}")
     }
 
+    pub(super) fn title_prefix(&self) -> &'static str {
+        if self.has_accepted_diff() {
+            "▲  "
+        } else if self.review_active() {
+            "⇄  "
+        } else {
+            ""
+        }
+    }
+
     pub(super) fn tooltip(&self) -> String {
         format!(
             "{}\n{}",
@@ -822,14 +832,20 @@ impl DocumentTab {
 
     /// Leading icon for this tab, shared by the tab header and the window
     /// header bar so the two never disagree. Precedence: a running process
-    /// tab shows play, then the log view, then the idle gear; any other
-    /// read-only document shows the padlock. Scratchpads are intercepted
-    /// by `update_tab_page` (their page icon is a colour swatch), so for a
+    /// Icon shown on the tab header and mirrored in the header bar. Compare
+    /// tabs show a folder or file icon depending on kind. A process tab shows
+    /// play, then the log view, then the idle gear; any other read-only
+    /// document shows the padlock. Scratchpads are intercepted by
+    /// `update_tab_page` (their page icon is a colour swatch), so for a
     /// read-only scratchpad this padlock reaches only the header bar.
     /// Writable documents have no icon.
     pub(super) fn tab_icon_name(&self) -> Option<&'static str> {
-        if self.compare_active() {
-            return None;
+        if let Some(compare) = self.compare.borrow().as_ref() {
+            return Some(if compare.folder_page.borrow().is_some() {
+                "folder-symbolic"
+            } else {
+                "text-x-generic-symbolic"
+            });
         }
         if self.process.borrow().is_some() {
             return Some(if self.is_process_running() {
@@ -1038,13 +1054,15 @@ impl DocumentTab {
             return;
         }
         if let Some(compare) = self.compare.borrow().as_ref() {
-            page.set_icon(None::<&gio::Icon>);
-            let prefix = if compare.has_accepted_diff() {
-                "▲ ⇄  "
-            } else {
-                "⇄  "
-            };
-            page.set_title(&format!("{prefix}{}", compare.display_name()));
+            let icon_name = self
+                .tab_icon_name()
+                .expect("a compare tab always has a file or folder icon");
+            page.set_icon(Some(&gio::ThemedIcon::new(icon_name)));
+            page.set_title(&format!(
+                "{}{}",
+                compare.title_prefix(),
+                compare.display_name()
+            ));
             page.set_tooltip(&compare.tooltip());
             return;
         }
@@ -1066,11 +1084,17 @@ impl DocumentTab {
             None => page.set_icon(None::<&gio::Icon>),
         }
         let name = self.display_name();
-        let prefix = match (self.has_accepted_diff(), self.flags.dirty.get()) {
-            (true, true) => "▲ ●  ",
-            (true, false) => "▲  ",
-            (false, true) => "●  ",
-            (false, false) => "",
+        let prefix = match (
+            self.has_accepted_diff(),
+            self.diff_active(),
+            self.flags.dirty.get(),
+        ) {
+            (true, _, true) => "▲ ●  ",
+            (true, _, false) => "▲  ",
+            (false, true, true) => "⇄ ●  ",
+            (false, true, false) => "⇄  ",
+            (false, false, true) => "●  ",
+            (false, false, false) => "",
         };
         page.set_title(&format!("{prefix}{name}"));
         let tooltip = self

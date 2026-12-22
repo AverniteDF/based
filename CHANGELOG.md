@@ -29,6 +29,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Tab headers now show `⇄` on any tab actively reviewing a diff (baseline Diff
+  Mode, file compare, or a Folder Compare tab drilled into a file pair),
+  overridden by `▲` when accepted review changes are awaiting **Confirm**. File
+  and folder compare tabs show symbolic file/folder icons, mirrored in the
+  header bar, and Folder Compare overview tabs omit `⇄`.
 - **Copy Selected Text** now selects all and copies the focused pane when no
   text is selected in Diff Mode, Compare review, or hunk inspection, matching
   editor behavior (an empty buffer still shows **No selected text to copy!**).

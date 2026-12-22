@@ -32,9 +32,14 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   and history navigation is unavailable while the active tab is in Diff Mode.
   The active tab is
   highlighted with the theme's `based:accent` tint. A `●` prefix marks unsaved
-  document text, and `▲` marks accepted review changes awaiting **Confirm**.
-  If both apply, the tab shows `▲ ●` before its name. Saving the document
-  clears the dot but leaves the triangle. Process tabs show `▶` while running
+  document text, `⇄` marks a tab actively reviewing a diff (baseline Diff Mode,
+  file compare, or a Folder Compare tab drilled into a file pair), and `▲`
+  marks accepted review changes awaiting **Confirm** (overriding `⇄`). If both
+  `▲` and `●` apply, the tab shows `▲ ●` before its name; if `⇄` and `●` apply,
+  it shows `⇄ ●`. Saving the document clears the dot but leaves the triangle.
+  Compare tabs also show a file icon (file comparison) or folder icon (folder
+  comparison), mirrored in the header bar; Folder Compare overview tabs show
+  only the folder icon with no `⇄` prefix. Process tabs show `▶` while running
   and `⚙︎` when idle.
   Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button, right-clicking the document title in
@@ -203,9 +208,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
    **Copy full path**, and **Move to Trash**, which
    arms on the first click and moves the live item to Trash on the second.
   **Compare With…** prompts for a second file and opens both files side by side
-  in a compare tab titled `⇄ left | right` (with both full paths as the tooltip
-  and pane headers). Opening the same pair in either order focuses the existing
-  tab. Reviews reuse the Diff Mode keyboard and toolbar controls (`Up`/`Down`,
+  in a compare tab titled `⇄ left | right` with a file icon (and both full paths
+  as the tooltip and pane headers). Opening the same pair in either order focuses
+  the existing tab. Reviews reuse the Diff Mode keyboard and toolbar controls (`Up`/`Down`,
   `Right`/`Left`, `Enter`, `Esc`, **Inspect**, **Accept All**, and **Confirm**);
   **Confirm** writes the right-hand file in place using atomic replacement,
   refuses to write if either file is open in a dirty tab (**Save or discard
@@ -228,7 +233,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (outside Trash) **Compare With…**,
   **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
   **Create Baselines…**. **Compare With…** prompts for a second folder and
-  opens a Folder Compare tab (`⇄ left | right`) with a cancellable background
+  opens a Folder Compare tab (`left | right`) with a folder icon (adding `⇄`
+  or `▲` while reviewing a file pair), a cancellable background
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
   only** / **Right only** / **Hidden** filter toggles, summary counts, and a
   merged tree showing status, size, and modified date for both sides. Pressing
