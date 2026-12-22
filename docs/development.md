@@ -238,6 +238,14 @@ shared helpers in `src/ui/mod.rs`):
   focused control. For dialogs, `AppWindow`'s `visible-dialog` watcher in
   `src/ui/window/focus.rs` enforces this centrally for every `adw::Dialog` and
   `adw::AlertDialog`.
+- **Folder Sidebar row focus:** Keyboard focus is logically on one folder or
+  file row; GTK may implement it through the tree list or row internals. A
+  focused row is indicated only by selection shading, never by a blue focus
+  outline. Keep row shading visible only while the tree has `:focus-within`;
+  Tab and Shift+Tab leave the tree, hide the shading without clearing the
+  remembered row, and returning restores it. Hover shading and checkmark-mode
+  accent outlines are separate indicators. Do not make row internals such as
+  `GtkTreeExpander` or `GtkListItemWidget` user-reachable Tab stops.
 - **Popovers:** Never intercept dialog or window navigation keys while focus is
   inside an open `gtk::Popover`. Install
   `crate::ui::install_popover_menu_key_dismiss` directly on every interactive

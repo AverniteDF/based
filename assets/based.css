@@ -531,6 +531,8 @@ listview.navigation-sidebar.explorer-tree > row {
     margin-bottom: 0;
 }
 
+/* Selection shading is the only keyboard-focus cue for tree rows. Hide it
+   while focus is outside the tree; hover shading is separate. */
 listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected {
     background-color: transparent;
 }

@@ -185,8 +185,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   while selecting the folder just left, or its first row when that folder is
   not listed. This fallback applies only to a single focused row and does
   nothing at the filesystem or Trash root. The tree is one Tab stop: Tab and
-  Shift+Tab move to the next or previous control without changing the selected
-  row, and row shading is shown only while the tree has focus. Clicking a
+  Shift+Tab move to the next or previous control without clearing the selected
+  row. A focused row uses shading only, never a blue focus outline, and the
+  shading is hidden while focus is outside the tree and restored when focus
+  returns. Clicking a
   folder's disclosure arrow expands/collapses and focuses it in one click. The
   active tab's file is shown in bold independently of sidebar selection.
   Dragging a file from

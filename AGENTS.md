@@ -78,6 +78,10 @@ message.
 - Optional File Explorer: hidden by default until toggled (`Ctrl+B`) or a
   folder is opened (`Ctrl+Shift+O` or CLI directory argument); loads
   subdirectories lazily on expansion.
+- Folder Sidebar rows use selection shading as their only keyboard-focus cue:
+  a focused row never gets a blue focus outline, shading appears only while
+  the tree has focus, and Tab or Shift+Tab leaves the tree while remembering
+  the focused row. Hover shading and checkmark-mode outlines are separate.
 - Run Script requires explicit confirmation before unsandboxed execution,
   unless the exact named preset was previously trusted in that confirmation
   (and still matches its saved params and the trusted content hash of the
