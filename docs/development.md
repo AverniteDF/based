@@ -241,7 +241,9 @@ shared helpers in `src/ui/mod.rs`):
 - **Folder Sidebar row focus:** Keyboard focus is logically on one folder or
   file row; GTK may implement it through the tree list or row internals. A
   focused row is indicated only by selection shading, never by a blue focus
-  outline. Keep row shading visible only while the tree has `:focus-within`;
+  outline; `assets/based.css` suppresses row focus outlines, with
+  checkmark-mode selected outlines overriding it separately. Keep row shading
+  visible only while the tree has `:focus-within`;
   Tab and Shift+Tab leave the tree, hide the shading without clearing the
   remembered row, and returning restores it. Hover shading and checkmark-mode
   accent outlines are separate indicators. Do not make row internals such as

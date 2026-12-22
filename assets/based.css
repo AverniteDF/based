@@ -537,6 +537,14 @@ listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected {
     background-color: transparent;
 }
 
+/* Rows never draw a blue focus outline; checkmark mode overrides this below
+   for its selected-row outline, which indicates checked items rather than
+   keyboard focus. */
+listview.navigation-sidebar.explorer-tree > row:focus-visible,
+listview.navigation-sidebar.explorer-tree > row:focus-within {
+    outline: none;
+}
+
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
     outline: 1px solid {{accent}};
     outline-offset: -1px;
