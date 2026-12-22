@@ -255,13 +255,7 @@ impl ProcessTabState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CompareSummaryKind {
-    Identical,
-    ReviewClosed,
-}
-
-/// Per-tab state for a Compare Files (and later Folder Compare) tab.
+/// Per-tab state for a Compare Files or Folder Compare tab.
 pub(super) struct CompareTabState {
     pub(super) left: RefCell<PathBuf>,
     pub(super) right: RefCell<PathBuf>,
@@ -272,9 +266,6 @@ pub(super) struct CompareTabState {
     pub(super) session: RefCell<Option<DiffSession>>,
     pub(super) diff_page: RefCell<Option<Rc<DiffPage>>>,
     pub(super) stack: gtk::Stack,
-    pub(super) summary_title: gtk::Label,
-    pub(super) summary_subtitle: gtk::Label,
-    pub(super) summary_kind: Cell<CompareSummaryKind>,
     pub(super) folder_page: RefCell<Option<Rc<FolderComparePage>>>,
     pub(super) tree: RefCell<Option<CompareTree>>,
     pub(super) active_rel_path: RefCell<Option<PathBuf>>,

@@ -1,6 +1,6 @@
 //! Compare Files tab wiring: opening two files for side-by-side review,
 //! safe `ReviewTarget::FilePair` commits with open-tab conflict checks and
-//! `FileVersion` external-change protection, **Swap Sides**, and summary view.
+//! `FileVersion` external-change protection, and **Swap Sides**.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -43,7 +43,7 @@ use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::diff_actions::AfterDiscardReview;
-use super::tab::{CompareSummaryKind, CompareTabState, DocumentTab};
+use super::tab::{CompareTabState, DocumentTab};
 
 impl AppWindow {
     /// Open the custom file chooser to pick the right-hand file to compare
@@ -142,9 +142,6 @@ impl AppWindow {
         stack.set_hexpand(true);
         stack.set_vexpand(true);
 
-        let summary_title = gtk::Label::new(None);
-        let summary_subtitle = gtk::Label::new(None);
-
         let weak = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(&tab);
         let folder_page = FolderComparePage::new(&left_canonical, &right_canonical, move |event| {
@@ -166,9 +163,6 @@ impl AppWindow {
             session: RefCell::new(None),
             diff_page: RefCell::new(None),
             stack,
-            summary_title,
-            summary_subtitle,
-            summary_kind: Cell::new(CompareSummaryKind::Identical),
             folder_page: RefCell::new(Some(folder_page)),
             tree: RefCell::new(None),
             active_rel_path: RefCell::new(None),
@@ -462,7 +456,9 @@ impl AppWindow {
     }
 
     /// Open a Compare Files tab for `(left, right)`, focusing the existing tab
-    /// if the unordered canonical pair `{left, right}` is already open.
+    /// if the unordered canonical pair `{left, right}` is already open. If the
+    /// files are identical, still open the comparison tab and show a neutral
+    /// **Files are identical** toast.
     pub(super) fn open_file_pair_compare(
         self: &Rc<Self>,
         left: &Path,
@@ -514,6 +510,8 @@ impl AppWindow {
                 }
             };
 
+        let identical = left_text == right_text;
+
         let tab = if let Some(empty) = self
             .tabs
             .borrow()
@@ -530,18 +528,16 @@ impl AppWindow {
         if let Err(owner) = self.workspace.borrow_mut().set_pair(
             tab.id,
             Some((left_canonical.clone(), right_canonical.clone())),
-        ) {
-            if let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner) {
-                self.tab_view.set_selected_page(existing.page());
-                return Some(existing.clone());
-            }
-            return None;
+        ) && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner)
+        {
+            self.tab_view.set_selected_page(existing.page());
+            return Some(existing.clone());
         }
 
         let compare = self.build_compare_tab_state(
             &tab,
-            left_canonical.clone(),
-            right_canonical.clone(),
+            left_canonical,
+            right_canonical,
             Some(left_mtime),
             Some(right_mtime),
             left_text.clone(),
@@ -553,20 +549,19 @@ impl AppWindow {
         tab.stack.set_visible_child_name("compare");
         *tab.compare.borrow_mut() = Some(compare.clone());
 
-        if left_text == right_text {
-            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
-        } else {
-            self.show_compare_review(&tab, &compare, right_text, left_text);
-        }
+        self.show_compare_review(&tab, &compare, right_text, left_text);
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
+        if identical {
+            self.toast(ToastKind::Info, "Files are identical");
+        }
         Some(tab)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn build_compare_tab_state(
         self: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
+        _tab: &Rc<DocumentTab>,
         left: PathBuf,
         right: PathBuf,
         left_mtime: Option<std::time::SystemTime>,
@@ -581,35 +576,6 @@ impl AppWindow {
         stack.set_hexpand(true);
         stack.set_vexpand(true);
 
-        let summary = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        summary.set_halign(gtk::Align::Center);
-        summary.set_valign(gtk::Align::Center);
-        summary.set_margin_start(24);
-        summary.set_margin_end(24);
-        summary.set_margin_top(24);
-        summary.set_margin_bottom(24);
-
-        let summary_title = gtk::Label::new(Some("Files are identical"));
-        summary_title.add_css_class("title-2");
-        let summary_subtitle = gtk::Label::new(None);
-        summary_subtitle.add_css_class("dim-label");
-        summary_subtitle.set_wrap(true);
-        summary_subtitle.set_justify(gtk::Justification::Center);
-
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        buttons.set_halign(gtk::Align::Center);
-        let swap_btn = gtk::Button::with_label("Swap Sides");
-        let recompare_btn = gtk::Button::with_label("Re-compare");
-        let close_btn = gtk::Button::with_label("Close Tab");
-        buttons.append(&swap_btn);
-        buttons.append(&recompare_btn);
-        buttons.append(&close_btn);
-
-        summary.append(&summary_title);
-        summary.append(&summary_subtitle);
-        summary.append(&buttons);
-        stack.add_named(&summary, Some("summary"));
-
         let target = ReviewTarget::FilePair {
             left: left.clone(),
             right: right.clone(),
@@ -618,7 +584,7 @@ impl AppWindow {
             original_right_text: right_text,
         };
 
-        let state = Rc::new(CompareTabState {
+        Rc::new(CompareTabState {
             left: RefCell::new(left),
             right: RefCell::new(right),
             left_mtime: Cell::new(left_mtime),
@@ -628,46 +594,13 @@ impl AppWindow {
             session: RefCell::new(None),
             diff_page: RefCell::new(None),
             stack,
-            summary_title,
-            summary_subtitle,
-            summary_kind: Cell::new(CompareSummaryKind::Identical),
             folder_page: RefCell::new(None),
             tree: RefCell::new(None),
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
-        });
-
-        {
-            let weak = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(tab);
-            swap_btn.connect_clicked(move |_| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                    this.compare_swap_sides_for(&tab);
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(tab);
-            recompare_btn.connect_clicked(move |_| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                    this.compare_refresh_for(&tab);
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(tab);
-            close_btn.connect_clicked(move |_| {
-                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
-                    this.tab_view.close_page(tab.page());
-                }
-            });
-        }
-
-        state
+        })
     }
 
     fn ensure_compare_diff_page(
@@ -719,18 +652,6 @@ impl AppWindow {
         Self::connect_diff_copy_signals(self, tab, &page);
         *compare.diff_page.borrow_mut() = Some(page.clone());
         page
-    }
-
-    fn show_compare_summary(&self, compare: &CompareTabState, kind: CompareSummaryKind) {
-        compare.summary_kind.set(kind);
-        let title = match kind {
-            CompareSummaryKind::Identical => "Files are identical",
-            CompareSummaryKind::ReviewClosed => "Review closed",
-        };
-        compare.summary_title.set_text(title);
-        compare.summary_subtitle.set_text(&compare.tooltip());
-        compare.session.borrow_mut().take();
-        compare.stack.set_visible_child_name("summary");
     }
 
     fn show_compare_review(
@@ -883,21 +804,7 @@ impl AppWindow {
             self.reconcile_tab_chrome(tab);
             return;
         }
-        let identical = compare
-            .session
-            .borrow()
-            .as_ref()
-            .is_some_and(|s| s.diff().is_empty() && !s.baseline_changed());
-        self.show_compare_summary(
-            &compare,
-            if identical {
-                CompareSummaryKind::Identical
-            } else {
-                CompareSummaryKind::ReviewClosed
-            },
-        );
-        tab.update_tab_page();
-        self.reconcile_tab_chrome(tab);
+        self.tab_view.close_page(tab.page());
     }
 
     /// Re-read both files from disk (or rescan folders) and refresh.
@@ -943,11 +850,7 @@ impl AppWindow {
             right_version,
             original_right_text: right_text.clone(),
         });
-        if left_text == right_text {
-            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
-        } else {
-            self.show_compare_review(tab, &compare, right_text, left_text);
-        }
+        self.show_compare_review(tab, &compare, right_text, left_text);
         tab.update_tab_page();
         self.reconcile_tab_chrome(tab);
     }
@@ -1007,11 +910,7 @@ impl AppWindow {
         };
         *compare.original_left_text.borrow_mut() = prev_right_text.clone();
 
-        if prev_right_text == prev_left_text {
-            self.show_compare_summary(&compare, CompareSummaryKind::Identical);
-        } else {
-            self.show_compare_review(tab, &compare, prev_left_text, prev_right_text);
-        }
+        self.show_compare_review(tab, &compare, prev_left_text, prev_right_text);
         tab.update_tab_page();
         self.reconcile_tab_chrome(tab);
     }
@@ -1162,13 +1061,10 @@ impl AppWindow {
             .borrow()
             .as_ref()
             .is_none_or(|s| s.diff().is_empty());
-        if complete {
-            if compare.folder_page.borrow().is_some() {
-                self.compare_close_review_for(tab);
-            } else {
-                self.show_compare_summary(&compare, CompareSummaryKind::Identical);
-                self.reconcile_tab_chrome(tab);
-            }
+        let is_folder_compare = compare.folder_page.borrow().is_some();
+        if complete && is_folder_compare {
+            self.compare_close_review_for(tab);
+            self.toast(ToastKind::Success, "Updated right file");
         } else {
             if let Some(page) = compare.diff_page.borrow().clone() {
                 let mut state = compare.session.borrow_mut();
@@ -1181,8 +1077,13 @@ impl AppWindow {
                 }
             }
             tab.update_tab_page();
+            self.reconcile_tab_chrome(tab);
+            if complete {
+                self.toast(ToastKind::Info, "Files are identical");
+            } else {
+                self.toast(ToastKind::Success, "Updated right file");
+            }
         }
-        self.toast(ToastKind::Success, "Updated right file");
     }
 
     /// Helper to load disk contents into a clean open tab after a compare write.

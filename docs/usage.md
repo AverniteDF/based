@@ -213,9 +213,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   right file changed on disk, and silently reloads a clean open tab of the right
   file. **Swap Sides** reverses the merge direction at the tab level (prompting
   to discard accepted changes if any are uncommitted). **F5** refreshes both
-  files from disk. If the files match or you close the review with **Esc** /
-  **Close**, the tab shows a summary view (**Files are identical** or **Review
-  closed**) with **Swap Sides**, **Re-compare**, and **Close Tab**.
+  files from disk (staying in Diff Mode even if the files are now identical).
+  If the two files already match when you run **Compare With…**, Based opens
+  the comparison tab and shows a neutral **Files are identical** toast.
+  Confirming all changes writes the right-hand file, shows a **Files are
+  identical** toast, and stays in Diff Mode; **Esc** or **Close** closes the
+  Compare Files tab (prompting first if accepted changes are uncommitted).
   Right-clicking inside a multi-selection keeps the selection and shows
    multi-item actions (**Open** when all selected items are files, **Cut**,
    **Copy**, **Create Baselines…** when no selected item is in Trash,

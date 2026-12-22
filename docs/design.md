@@ -415,10 +415,13 @@ update both inspection foreground/background pairs.
 Compare tabs reuse the same `DiffSession` (left → right) and `DiffPage` as
 Diff Mode via `core::review_target::ReviewTarget::{Baseline, FilePair}` and
 parameterized toolbar wording. **Swap Sides** exchanges left and right at the
-tab level (prompting before discarding uncommitted accepts). Closing a review
-without committing shows **Review closed**; confirming all changes writes the
-right-hand file and switches to **Files are identical** (or returns to the
-Folder Compare tree and refreshes the row).
+tab level (prompting before discarding uncommitted accepts). Opening two
+identical files opens the comparison tab in Diff Mode and shows a neutral
+**Files are identical** toast. Closing a standalone Compare Files review
+closes the tab directly (prompting first when uncommitted accepts exist);
+confirming all changes writes the right-hand file, shows **Files are
+identical**, and stays in Diff Mode (or returns to the Folder Compare tree and
+refreshes the row).
 
 - **Pair identity:** `TabWorkspace` tracks each compare tab by its unordered
   canonical pair `{min(A, B), max(A, B)}`. Opening `(B, A)` focuses the

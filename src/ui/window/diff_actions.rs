@@ -25,7 +25,7 @@ use super::{AppWindow, NO_CHANGES_LABEL, add_action, connect_button};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AfterDiscardReview {
     ReturnToEditor,
-    ReturnToCompareSummary,
+    ReturnToFolderCompare,
     SwapSides,
     Close(CloseTarget),
 }
@@ -33,7 +33,7 @@ pub(super) enum AfterDiscardReview {
 fn discard_review_body(target: AfterDiscardReview) -> String {
     let action = match target {
         AfterDiscardReview::ReturnToEditor => "return to editing",
-        AfterDiscardReview::ReturnToCompareSummary => "close this review",
+        AfterDiscardReview::ReturnToFolderCompare => "close this review",
         AfterDiscardReview::SwapSides => "swap sides",
         AfterDiscardReview::Close(CloseTarget::Tab(_)) => "close this tab",
         AfterDiscardReview::Close(CloseTarget::Window) => "continue quitting",
@@ -44,7 +44,7 @@ fn discard_review_body(target: AfterDiscardReview) -> String {
 fn discard_review_button(target: AfterDiscardReview) -> &'static str {
     match target {
         AfterDiscardReview::ReturnToEditor => "Discard and End Review",
-        AfterDiscardReview::ReturnToCompareSummary => "Discard and Close Review",
+        AfterDiscardReview::ReturnToFolderCompare => "Discard and Close Review",
         AfterDiscardReview::SwapSides => "Discard and Swap",
         AfterDiscardReview::Close(CloseTarget::Tab(_)) => "Discard and Close",
         AfterDiscardReview::Close(CloseTarget::Window) => "Discard and Quit",
@@ -111,11 +111,18 @@ impl AppWindow {
                         gdk::Key::Escape => {
                             if tab.is_inspecting() {
                                 this.compare_toggle_inspection_for(&tab);
-                            } else {
+                            } else if tab
+                                .compare
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|c| c.folder_page.borrow().is_some())
+                            {
                                 this.confirm_discard_review_for(
                                     &tab,
-                                    AfterDiscardReview::ReturnToCompareSummary,
+                                    AfterDiscardReview::ReturnToFolderCompare,
                                 );
+                            } else {
+                                this.tab_view.close_page(tab.page());
                             }
                         }
                         _ => return glib::Propagation::Proceed,
@@ -382,7 +389,7 @@ impl AppWindow {
     ) {
         match target {
             AfterDiscardReview::ReturnToEditor => self.close_diff_view_for(tab),
-            AfterDiscardReview::ReturnToCompareSummary => self.compare_close_review_for(tab),
+            AfterDiscardReview::ReturnToFolderCompare => self.compare_close_review_for(tab),
             AfterDiscardReview::SwapSides => self.compare_swap_sides_confirmed_for(tab),
             AfterDiscardReview::Close(target) => self.finish_close_for(tab, target),
         }

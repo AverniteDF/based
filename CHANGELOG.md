@@ -13,8 +13,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Compare With…** to open two UTF-8 files side by side in a compare tab
   (`⇄ left | right`), reusing Diff Mode review controls with **Swap Sides**,
   in-place atomic right-file writes on **Confirm** (with open-tab conflict and
-  external-change checks), **F5** refresh, and a summary view when the files
-  match or the review is closed.
+  external-change checks), and **F5** refresh. Comparing two identical files
+  opens the comparison tab and shows a neutral **Files are identical** toast;
+  confirming all changes shows the same toast and stays in Diff Mode, and
+  **Esc** / **Close** closes the tab.
 - Right-clicking the Folder Sidebar root button or a single folder row (outside
   Trash) now offers **Compare With…** to open a Folder Compare tab with a
   cancellable background scan, merged tree with roll-up statuses, **Identical** /

@@ -15411,46 +15411,18 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         .to_string();
     assert_eq!(copied, "alpha\nbeta\n");
 
-    // 2. Accept All -> Esc -> Discard and Close Review -> summary is "Review closed".
-    window.compare_accept_all_for(&compare_tab);
-    assert!(compare_tab.has_accepted_diff());
-    assert!(press(gtk::gdk::Key::Escape));
-    wait_for(|| {
-        window
-            .window
-            .visible_dialog()
-            .is_some_and(|d| d.is_mapped())
-    });
-    let dialog = window
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    find_response_button(dialog.upcast_ref(), "Discard and Close Review")
-        .unwrap()
-        .emit_clicked();
-    wait_for(|| window.window.visible_dialog().is_none());
-    assert!(!compare_tab.compare_review_active());
-    assert_eq!(compare_state.summary_title.text(), "Review closed");
-    assert_eq!(
-        std::fs::read_to_string(&right_path).unwrap(),
-        "alpha\ngamma\n"
-    );
-
-    // 3. Re-compare -> Accept All -> Confirm -> right file matches left & summary is "Files are identical".
-    window.compare_refresh_for(&compare_tab);
-    assert!(compare_tab.compare_review_active());
+    // 2. Accept All -> Confirm -> right file matches left and stays in Diff Mode.
     window.compare_accept_all_for(&compare_tab);
     window.compare_confirm_for(&compare_tab, None);
     assert_eq!(
         std::fs::read_to_string(&right_path).unwrap(),
         "alpha\nbeta\n"
     );
-    assert!(!compare_tab.compare_review_active());
-    assert_eq!(compare_state.summary_title.text(), "Files are identical");
+    assert!(compare_tab.compare_review_active());
+    assert!(!compare_tab.has_accepted_diff());
+    assert_toast(&window, ToastKind::Info, "Files are identical");
 
-    // 4. Swap Sides and unordered pair deduplication.
+    // 3. Swap Sides and unordered pair deduplication.
     window.compare_swap_sides_for(&compare_tab);
     assert_eq!(compare_tab.display_name(), "right.txt | left.txt");
     let tab_count = window.tabs.borrow().len();
@@ -15462,11 +15434,15 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     window.compare_swap_sides_for(&compare_tab);
     assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
 
-    // 5. Dirty open editor tab for one compared file refuses Confirm without modifying disk.
+    // 4. Refresh after external edit -> Accept All -> Esc -> Cancel keeps review open;
+    //    Discard and Close closes the compare tab without modifying disk.
     std::fs::write(&left_path, "alpha\ndelta\n").unwrap();
     window.compare_refresh_for(&compare_tab);
     assert!(compare_tab.compare_review_active());
     window.compare_accept_all_for(&compare_tab);
+    assert!(compare_tab.has_accepted_diff());
+
+    // Dirty open editor tab for one compared file refuses Confirm without modifying disk.
     window.open_path_in_tab(&right_path, false);
     let right_tab = window.active_tab();
     assert_ne!(right_tab.id, compare_tab.id);
@@ -15499,14 +15475,14 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         "alpha\nbeta\n"
     );
 
-    // 6. Clean close releases compare tab state and removes temp dir.
+    // 5. Esc on standalone Compare Files tab with accepted changes prompts and closes tab.
     right_tab.flags.dirty.set(false);
     window.tab_view.close_page(right_tab.page());
     wait_for(|| window.tabs.borrow().iter().all(|t| t.id != right_tab.id));
     drop(right_tab);
     drop(dedup);
     drop(compare_state);
-    window.tab_view.close_page(compare_tab.page());
+    assert!(press(gtk::gdk::Key::Escape));
     wait_for(|| {
         window
             .window
@@ -15525,6 +15501,31 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     wait_for(|| window.window.visible_dialog().is_none());
     drop(compare_tab);
     wait_for(|| weak_compare.strong_count() == 0);
+    assert_eq!(
+        std::fs::read_to_string(&right_path).unwrap(),
+        "alpha\nbeta\n"
+    );
+
+    // 6. Comparing two identical files opens the comparison tab and shows a
+    //    neutral "Files are identical" toast without a button.
+    std::fs::write(&right_path, "alpha\ndelta\n").unwrap();
+    let shown_tab = window
+        .open_file_pair_compare(&left_path, &right_path)
+        .expect("identical compare tab should open");
+    assert!(shown_tab.compare_review_active());
+    assert_eq!(shown_tab.display_name(), "left.txt | right.txt");
+    assert_toast(&window, ToastKind::Info, "Files are identical");
+    assert!(
+        window
+            .last_toast
+            .borrow()
+            .as_ref()
+            .and_then(|t| t.button_label())
+            .is_none()
+    );
+    window.tab_view.close_page(shown_tab.page());
+    wait_for(|| !shown_tab.compare_review_active());
+    drop(shown_tab);
 
     window.window.destroy();
     std::fs::remove_dir_all(&compare_dir).unwrap();
