@@ -8051,10 +8051,19 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert_eq!(model.n_items(), 2);
 
     // Activating a directory row makes it the sidebar root instead of
-    // expanding it.
+    // expanding it, selects its first child so keyboard focus has a visible
+    // selection shading, and keeps focus in the tree.
     window.explorer.activate_for_test(0);
     assert_eq!(window.explorer.folder_button_text(), "alpha/");
     assert_eq!(window.explorer.tree_model().unwrap().n_items(), 1);
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        [f_sub.canonicalize().unwrap()]
+    );
+    assert!(
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    );
     window.set_explorer_folder(&root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
 

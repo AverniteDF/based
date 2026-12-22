@@ -2567,17 +2567,37 @@ impl ExplorerPanel {
                 continue;
             };
             let entry_canon = entry.path.canonicalize().unwrap_or(entry.path);
-            if entry_canon != target {
-                continue;
+            if entry_canon == target {
+                self.select_and_focus_row(&selection, pos);
+                return;
             }
-            self.check_mode.set(false);
-            selection.select_item(pos, true);
-            sync_selection_icons_for(&self.list_view, &selection, false);
-            self.list_view
-                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+        }
+        self.focus_tree();
+    }
+
+    /// Select and focus the first row of the current listing. An empty listing
+    /// only receives tree focus.
+    pub(crate) fn focus_first_row_or_tree(&self) {
+        let (Some(tree_model), Some(selection)) = (
+            self.tree_model.borrow().clone(),
+            self.selection.borrow().clone(),
+        ) else {
+            self.focus_tree();
+            return;
+        };
+        if tree_model.n_items() == 0 {
             self.focus_tree();
             return;
         }
+        self.select_and_focus_row(&selection, 0);
+    }
+
+    fn select_and_focus_row(&self, selection: &gtk::MultiSelection, pos: u32) {
+        self.check_mode.set(false);
+        selection.select_item(pos, true);
+        sync_selection_icons_for(&self.list_view, selection, false);
+        self.list_view
+            .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.focus_tree();
     }
 

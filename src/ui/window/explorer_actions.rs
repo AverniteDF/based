@@ -37,7 +37,11 @@ impl AppWindow {
                     });
                 }
             }
-            ExplorerAction::OpenAsRoot(dir) => self.set_explorer_folder(&dir),
+            ExplorerAction::OpenAsRoot(dir) => {
+                if self.set_explorer_folder(&dir) {
+                    self.explorer.focus_first_row_or_tree();
+                }
+            }
             ExplorerAction::FindInFolder(dir) => self.open_find_in_folder(dir),
             ExplorerAction::NewFile { parent_dir } => self.show_new_entry_dialog(parent_dir, false),
             ExplorerAction::NewFolder { parent_dir } => {
@@ -202,7 +206,9 @@ impl AppWindow {
 
     fn open_trash_folder(&self) {
         match self.trash_store.ensure_files_dir() {
-            Ok(dir) => self.set_explorer_folder(&dir),
+            Ok(dir) => {
+                self.set_explorer_folder(&dir);
+            }
             Err(err) => self.show_error("Could not open Trash folder", &err.to_string()),
         }
     }

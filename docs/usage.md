@@ -171,8 +171,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   existing tab), and with multiple files selected, **Enter** or **Space** opens
   every one of them in tabs, keeping keyboard focus in the sidebar.
   Double-clicking a folder or pressing **Enter** on it makes that folder the
-  sidebar root, while **Space** expands/collapses it (**Right** / **Left**
-  expand and collapse folders, with **Left** moving to the parent folder from a
+  sidebar root and selects its first item, if any, while **Space**
+  expands/collapses it. **Right** / **Left** expand and collapse folders,
+  with **Left** moving to the parent folder from a
   file or collapsed folder, and clicking a folder's disclosure arrow
   expands/collapses and focuses it in one click). The active tab's
   file is shown in bold independently of sidebar selection. Dragging a file from

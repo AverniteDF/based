@@ -9,6 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Opening a folder as the sidebar root by double-clicking it or pressing
+  **Enter** now selects its first item so the focused position is visible.
 - **Open folder in sidebar** now selects and focuses the tab's file row
   without switching tabs, falling back to the file tree when the row is not
   shown.

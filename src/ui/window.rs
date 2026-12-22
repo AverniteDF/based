@@ -1342,10 +1342,16 @@ impl AppWindow {
         });
     }
 
-    pub(super) fn set_explorer_folder(&self, dir: &Path) {
+    pub(super) fn set_explorer_folder(&self, dir: &Path) -> bool {
         match self.explorer.set_folder(dir) {
-            Ok(()) => self.set_explorer_visible(true),
-            Err(err) => self.show_error("Could not open folder", &err),
+            Ok(()) => {
+                self.set_explorer_visible(true);
+                true
+            }
+            Err(err) => {
+                self.show_error("Could not open folder", &err);
+                false
+            }
         }
     }
 
