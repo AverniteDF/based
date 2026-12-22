@@ -49,41 +49,67 @@ fn untitled_save_prompt_offers_save_as() {
 
 #[test]
 fn window_title_puts_the_dirty_marker_first() {
-    assert_eq!(title_text("notes.md", None, false), "notes.md");
-    assert_eq!(title_text("notes.md", Some('●'), false), "●  notes.md");
-    assert_eq!(title_text("Untitled", None, false), "Untitled");
-    assert_eq!(title_text("notes.txt", None, true), "notes.txt (Read-Only)");
+    assert_eq!(title_text("notes.md", None, None, false), "notes.md");
     assert_eq!(
-        title_text("notes.txt", Some('●'), true),
+        title_text("notes.md", None, Some('●'), false),
+        "●  notes.md"
+    );
+    assert_eq!(
+        title_text("notes.md", Some('⇄'), None, false),
+        "⇄  notes.md"
+    );
+    assert_eq!(
+        title_text("notes.md", Some('▲'), Some('●'), false),
+        "▲ ●  notes.md"
+    );
+    assert_eq!(title_text("Untitled", None, None, false), "Untitled");
+    assert_eq!(
+        title_text("notes.txt", None, None, true),
+        "notes.txt (Read-Only)"
+    );
+    assert_eq!(
+        title_text("notes.txt", None, Some('●'), true),
         "●  notes.txt (Read-Only)"
     );
 }
 
 #[test]
 fn header_title_scales_the_dirty_marker_and_escapes_the_name() {
-    assert_eq!(title_markup("notes.md", None, false), "notes.md");
+    assert_eq!(title_markup("notes.md", None, None, false), "notes.md");
     assert_eq!(
-        title_markup("notes.md", Some('●'), false),
+        title_markup("notes.md", None, Some('●'), false),
         "<span size=\"80%\" rise=\"1.5pt\">●</span>  notes.md"
+    );
+    assert_eq!(
+        title_markup("notes.md", Some('⇄'), None, false),
+        "⇄  notes.md"
+    );
+    assert_eq!(
+        title_markup("notes.md", Some('▲'), Some('●'), false),
+        "▲ <span size=\"80%\" rise=\"1.5pt\">●</span>  notes.md"
     );
     // The header label carries no read-only suffix: read-only/process state
     // is shown by the sibling header icon instead (the OS window title from
     // `title_text` keeps the textual suffix).
     assert_eq!(
-        title_markup("a&b.md", Some('●'), false),
+        title_markup("a&b.md", None, Some('●'), false),
         "<span size=\"80%\" rise=\"1.5pt\">●</span>  a&amp;b.md"
     );
     assert_eq!(
-        title_markup("Red Tab", title_marker(false, true), false),
+        title_markup("Red Tab", None, title_marker(false, true), false),
         "<span size=\"80%\" rise=\"1.5pt\">○</span>  Red Tab"
     );
     // With the leading icon shown it follows the text symbols' spacing
     // rules: one space before a following marker, two before the name.
     assert_eq!(
-        title_markup("notes.txt", Some('●'), true),
+        title_markup("notes.txt", None, Some('●'), true),
         " <span size=\"80%\" rise=\"1.5pt\">●</span>  notes.txt"
     );
-    assert_eq!(title_markup("notes.txt", None, true), "  notes.txt");
+    assert_eq!(title_markup("notes.txt", None, None, true), "  notes.txt");
+    assert_eq!(
+        title_markup("notes.txt", Some('⇄'), None, true),
+        " ⇄  notes.txt"
+    );
 }
 
 #[test]

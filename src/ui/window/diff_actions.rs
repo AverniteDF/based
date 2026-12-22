@@ -439,7 +439,7 @@ impl AppWindow {
         let changed = tab.diff_state.borrow_mut().as_mut().is_some_and(change);
         if changed {
             self.render_diff_for(tab);
-            tab.update_tab_page();
+            self.update_title_for(tab);
         }
         changed
     }
@@ -535,7 +535,7 @@ impl AppWindow {
                 }
             }
             self.update_diff_timestamps_for(tab);
-            tab.update_tab_page();
+            self.update_title_for(tab);
             tab.refresh_baseline_differs(&self.store);
             self.refresh_explorer_diffs();
         }

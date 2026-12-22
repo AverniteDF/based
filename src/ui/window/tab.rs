@@ -1043,6 +1043,18 @@ impl DocumentTab {
         TabSortKey::Untitled(self.id)
     }
 
+    /// Leading diff marker for a document tab (`▲` for uncommitted accepted
+    /// changes, overriding `⇄` for active Diff Mode).
+    pub(super) fn diff_title_marker(&self) -> Option<char> {
+        if self.has_accepted_diff() {
+            Some('▲')
+        } else if self.diff_active() {
+            Some('⇄')
+        } else {
+            None
+        }
+    }
+
     /// Sync the `adw::TabPage` title (including change indicators) and tooltip.
     pub(super) fn update_tab_page(&self) {
         let Some(page) = self.page.get() else {

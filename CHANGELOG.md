@@ -33,7 +33,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Mode, file compare, or a Folder Compare tab drilled into a file pair),
   overridden by `▲` when accepted review changes are awaiting **Confirm**. File
   and folder compare tabs show symbolic file/folder icons, mirrored in the
-  header bar, and Folder Compare overview tabs omit `⇄`.
+  header bar, and Folder Compare overview tabs omit `⇄`. The header bar and
+  window title also mirror `⇄` / `▲` for document tabs.
+- Removed the **Updated right file** toast on partial Compare Files confirms
+  and Folder Compare confirms to match Baseline Diff Mode (**Files are
+  identical** is still shown when files match).
 - **Copy Selected Text** now selects all and copies the focused pane when no
   text is selected in Diff Mode, Compare review, or hunk inspection, matching
   editor behavior (an empty buffer still shows **No selected text to copy!**).

@@ -712,7 +712,7 @@ impl AppWindow {
         let changed = compare.session.borrow_mut().as_mut().is_some_and(change);
         if changed {
             self.render_compare_for(tab, &compare);
-            tab.update_tab_page();
+            self.update_title_for(tab);
         }
         changed
     }
@@ -1065,7 +1065,6 @@ impl AppWindow {
         let is_folder_compare = compare.folder_page.borrow().is_some();
         if complete && is_folder_compare {
             self.compare_close_review_for(tab);
-            self.toast(ToastKind::Success, "Updated right file");
         } else {
             if let Some(page) = compare.diff_page.borrow().clone() {
                 let mut state = compare.session.borrow_mut();
@@ -1081,8 +1080,6 @@ impl AppWindow {
             self.reconcile_tab_chrome(tab);
             if complete {
                 self.toast(ToastKind::Info, "Files are identical");
-            } else {
-                self.toast(ToastKind::Success, "Updated right file");
             }
         }
     }

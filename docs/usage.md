@@ -39,8 +39,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   it shows `⇄ ●`. Saving the document clears the dot but leaves the triangle.
   Compare tabs also show a file icon (file comparison) or folder icon (folder
   comparison), mirrored in the header bar; Folder Compare overview tabs show
-  only the folder icon with no `⇄` prefix. Process tabs show `▶` while running
-  and `⚙︎` when idle.
+  only the folder icon with no `⇄` prefix. The header bar and window title
+  mirror the active tab's `⇄` / `▲` prefix. Process tabs show a symbolic play
+  icon while running, a log icon when viewing the log of a stopped run, and a
+  gear icon when idle.
   Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button, right-clicking the document title in
   the header bar, or **Alt+right-clicking** or pressing

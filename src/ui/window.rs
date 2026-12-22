@@ -85,10 +85,14 @@ fn title_marker(dirty: bool, is_scratchpad: bool) -> Option<char> {
 /// suffix. The window title is plain text (shown by the compositor outside
 /// the app), so it keeps the textual suffix even though the in-app header
 /// shows an icon instead; see `title_markup`.
-fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
+fn title_text(name: &str, diff: Option<char>, marker: Option<char>, read_only: bool) -> String {
+    let diff = diff.map_or_else(String::new, |sym| match marker {
+        Some(_) => format!("{sym} "),
+        None => format!("{sym}  "),
+    });
     let dot = marker.map_or_else(String::new, |dot| format!("{dot}  "));
     let read_only = if read_only { " (Read-Only)" } else { "" };
-    format!("{dot}{name}{read_only}")
+    format!("{diff}{dot}{name}{read_only}")
 }
 
 /// Markup for the header title. The save marker is scaled down, and the name
@@ -99,17 +103,21 @@ fn title_text(name: &str, marker: Option<char>, read_only: bool) -> String {
 /// spaces: one space before a following marker symbol, two spaces before
 /// the name when no marker follows. The icon widget itself carries no
 /// margin; these spaces are its spacing.
-fn title_markup(name: &str, marker: Option<char>, icon_shown: bool) -> String {
-    let lead = match (icon_shown, marker) {
+fn title_markup(name: &str, diff: Option<char>, marker: Option<char>, icon_shown: bool) -> String {
+    let lead = match (icon_shown, diff.or(marker)) {
         (true, Some(_)) => " ",
         (true, None) => "  ",
         (false, _) => "",
     };
+    let diff = diff.map_or_else(String::new, |sym| match marker {
+        Some(_) => format!("{sym} "),
+        None => format!("{sym}  "),
+    });
     let dot = marker.map_or_else(String::new, |dot| {
         format!("<span size=\"80%\" rise=\"1.5pt\">{dot}</span>  ")
     });
     let escaped = glib::markup_escape_text(name);
-    format!("{lead}{dot}{}", escaped.as_str())
+    format!("{lead}{diff}{dot}{}", escaped.as_str())
 }
 
 /// The header button is suggested (blue) only for Save As on an untitled
@@ -2236,7 +2244,7 @@ impl AppWindow {
                 None => self.title_icon.set_visible(false),
             }
             self.title_label
-                .set_markup(&title_markup(&title, None, icon_name.is_some()));
+                .set_markup(&title_markup(&title, None, None, icon_name.is_some()));
             self.subtitle_label.set_text("");
             self.subtitle_label.set_visible(false);
             self.title_box.set_tooltip_text(Some(&compare.tooltip()));
@@ -2254,12 +2262,17 @@ impl AppWindow {
         } else {
             self.window.remove_css_class(theme::DIRTY_CLASS);
         }
+        let diff_marker = tab.diff_title_marker();
         let marker = title_marker(is_dirty, is_scratchpad);
         // Mirror the active tab's icon at the front of the header title;
         // hidden when the tab has none.
         let icon_name = tab.tab_icon_name();
-        self.title_label
-            .set_markup(&title_markup(&name, marker, icon_name.is_some()));
+        self.title_label.set_markup(&title_markup(
+            &name,
+            diff_marker,
+            marker,
+            icon_name.is_some(),
+        ));
         match icon_name {
             Some(icon_name) => {
                 self.title_icon.set_icon_name(Some(icon_name));
@@ -2277,7 +2290,7 @@ impl AppWindow {
         }
         self.update_title_tooltip();
         self.window
-            .set_title(Some(&title_text(&name, marker, is_ro)));
+            .set_title(Some(&title_text(&name, diff_marker, marker, is_ro)));
         self.explorer.set_active_file(path.as_deref());
     }
 
