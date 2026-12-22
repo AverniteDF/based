@@ -673,11 +673,11 @@ fn build_column_header(groups: &ColumnSizeGroups) -> gtk::Box {
     let arrow_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     arrow_spacer.set_width_request(14);
     let name = header_label("Name", true);
-    let status = fixed_header_label("Status", 112, &groups.status);
-    let left_size = fixed_header_label("Left size", 84, &groups.left_size);
-    let left_mod = fixed_header_label("Left modified", 112, &groups.left_mod);
-    let right_size = fixed_header_label("Right size", 84, &groups.right_size);
-    let right_mod = fixed_header_label("Right modified", 112, &groups.right_mod);
+    let status = fixed_header_label("Status", 112, 0.0, &groups.status);
+    let left_size = fixed_header_label("Left size", 84, 1.0, &groups.left_size);
+    let left_mod = fixed_header_label("Left modified", 112, 1.0, &groups.left_mod);
+    let right_size = fixed_header_label("Right size", 84, 1.0, &groups.right_size);
+    let right_mod = fixed_header_label("Right modified", 112, 1.0, &groups.right_mod);
 
     row.append(&arrow_spacer);
     row.append(&name);
@@ -698,8 +698,9 @@ fn header_label(text: &str, hexpand: bool) -> gtk::Label {
     label
 }
 
-fn fixed_header_label(text: &str, width: i32, group: &gtk::SizeGroup) -> gtk::Label {
+fn fixed_header_label(text: &str, width: i32, xalign: f32, group: &gtk::SizeGroup) -> gtk::Label {
     let label = header_label(text, false);
+    label.set_xalign(xalign);
     label.set_width_request(width);
     group.add_widget(&label);
     label
@@ -719,11 +720,11 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     name.set_hexpand(true);
     name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
-    let status = fixed_cell_label(112, &groups.status);
-    let left_size = fixed_cell_label(84, &groups.left_size);
-    let left_mod = fixed_cell_label(112, &groups.left_mod);
-    let right_size = fixed_cell_label(84, &groups.right_size);
-    let right_mod = fixed_cell_label(112, &groups.right_mod);
+    let status = fixed_cell_label(112, 0.0, false, &groups.status);
+    let left_size = fixed_cell_label(84, 1.0, true, &groups.left_size);
+    let left_mod = fixed_cell_label(112, 1.0, true, &groups.left_mod);
+    let right_size = fixed_cell_label(84, 1.0, true, &groups.right_size);
+    let right_mod = fixed_cell_label(112, 1.0, true, &groups.right_mod);
 
     root.append(&arrow);
     root.append(&name);
@@ -735,11 +736,14 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     RowWidgets { root }
 }
 
-fn fixed_cell_label(width: i32, group: &gtk::SizeGroup) -> gtk::Label {
+fn fixed_cell_label(width: i32, xalign: f32, numeric: bool, group: &gtk::SizeGroup) -> gtk::Label {
     let label = gtk::Label::new(None);
-    label.set_xalign(0.0);
+    label.set_xalign(xalign);
     label.set_width_request(width);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    if numeric {
+        label.add_css_class("numeric");
+    }
     group.add_widget(&label);
     label
 }

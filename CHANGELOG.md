@@ -46,6 +46,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - In the Folder Sidebar, **Ctrl+X** and **Ctrl+C** now briefly clear the
   targeted rows' selection shading (100 ms) to visually acknowledge the action
   while keeping Cut rows dimmed.
+- Folder Compare overview tabs now right-align **Left size**, **Left
+  modified**, **Right size**, and **Right modified** (headers and cells) with
+  tabular numerals.
 
 ### Fixed
 
