@@ -179,7 +179,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   every one of them in tabs, keeping keyboard focus in the sidebar.
   Double-clicking a folder or pressing **Enter** on it makes that folder the
   sidebar root and selects its first item, if any, while **Space**
-  expands/collapses it. **Right** expands folders. **Left** or **Backspace**
+  expands/collapses it. **Right** expands a collapsed folder, moves to its first
+  item when already expanded, and from a file moves to the next row only when
+  it belongs to the same parent folder. **Left** or **Backspace**
   collapses an expanded folder, otherwise selects its parent row when that row
   is in the current listing, and otherwise moves the sidebar root up one level
   while selecting the folder just left, or its first row when that folder is

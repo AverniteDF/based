@@ -7,15 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
-### Fixed
-
-- Tab and Shift+Tab in the Folder Sidebar now leave the file tree through the
-  normal focus order instead of moving keyboard focus invisibly among rows,
-  and row shading is hidden while focus is outside the tree and restored when
-  focus returns.
-
 ### Changed
 
+- In the Folder Sidebar, **Right** on an expanded folder now moves to its first
+  item, and on a file moves to the next sibling within the same parent folder
+  when one exists, stopping at the folder boundary.
 - Recent folders now record only explicit folder opens; tree navigation and
   choices from the folder popover no longer add entries.
 - Choosing a folder from the folder popover while a sidebar row had focus
@@ -34,6 +30,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Open folder in sidebar** now selects and focuses the tab's file row
   without switching tabs, falling back to the file tree when the row is not
   shown.
+
+### Fixed
+
+- Tab and Shift+Tab in the Folder Sidebar now leave the file tree through the
+  normal focus order instead of moving keyboard focus invisibly among rows,
+  and row shading is hidden while focus is outside the tree and restored when
+  focus returns.
 
 ## [1.7.0] - 2026-12-21
 

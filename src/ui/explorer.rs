@@ -625,7 +625,7 @@ impl ExplorerPanel {
                             this.activate_selected_with_space();
                             true
                         }
-                        gdk::Key::Right | gdk::Key::KP_Right => this.expand_selected(),
+                        gdk::Key::Right | gdk::Key::KP_Right => this.navigate_right(),
                         gdk::Key::Left | gdk::Key::KP_Left | gdk::Key::BackSpace => {
                             this.navigate_left()
                         }
@@ -2677,7 +2677,7 @@ impl ExplorerPanel {
         false
     }
 
-    fn expand_selected(&self) -> bool {
+    fn navigate_right(&self) -> bool {
         let Some((pos, _)) = self.single_selected_entry() else {
             return false;
         };
@@ -2687,11 +2687,31 @@ impl ExplorerPanel {
         let Some(row) = tree_model.row(pos) else {
             return false;
         };
-        if row.is_expandable() && !row.is_expanded() {
-            row.set_expanded(true);
-            self.list_view
-                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
-            self.focus_tree();
+        let Some(selection) = self.selection.borrow().clone() else {
+            return false;
+        };
+        let next_pos = pos + 1;
+        if row.is_expandable() {
+            if !row.is_expanded() {
+                row.set_expanded(true);
+                self.list_view
+                    .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                self.focus_tree();
+                return true;
+            }
+            if tree_model
+                .row(next_pos)
+                .is_some_and(|child| child.parent().is_some_and(|parent| parent == row))
+            {
+                self.select_and_focus_row(&selection, next_pos);
+            }
+            return true;
+        }
+        if tree_model
+            .row(next_pos)
+            .is_some_and(|sibling| sibling.parent() == row.parent())
+        {
+            self.select_and_focus_row(&selection, next_pos);
         }
         true
     }

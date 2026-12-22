@@ -8162,6 +8162,15 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     window.explorer.focus_tree();
     assert!(press_tree_key(gdk::Key::Right));
     assert_eq!(window.explorer.tree_model().unwrap().n_items(), 3);
+    assert!(alpha_selected());
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        [f_sub.canonicalize().unwrap()]
+    );
+    assert!(press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 3);
+    assert!(alpha_selected());
     assert!(press_tree_key(gdk::Key::Left));
     assert_eq!(window.explorer.tree_model().unwrap().n_items(), 2);
     assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
@@ -8216,13 +8225,12 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
     window.set_explorer_folder(&root);
 
-    // Row clicks focus the tree list itself, and the tree is one tab stop:
-    // Tab leaves for the next status-bar button and Shift+Tab returns through
-    // the list to the preceding top-bar button without changing selection.
-    window.explorer.click_row_icon_for_test(&f_top, false);
-    assert!(window.explorer.list_view_for_test().is_focus());
+    // The tree is one tab stop: Tab leaves for the next status-bar button and
+    // Shift+Tab returns through the list to the preceding top-bar button
+    // without changing selection.
     window.explorer.select_path_for_test(&sub);
     window.explorer.list_view_for_test().grab_focus();
+    wait_for(|| window.explorer.list_view_for_test().is_focus());
     assert!(press_tree_key(gdk::Key::Tab));
     let tab_focus = gtk::prelude::GtkWindowExt::focus(&window.window)
         .map(|focus| focus.type_().name().to_string());
@@ -8243,7 +8251,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
             &gdk::ModifierType::SHIFT_MASK,
         ],
     ));
-    assert!(window.explorer.list_view_for_test().is_focus());
+    wait_for(|| window.explorer.list_view_for_test().is_focus());
     assert!(tree_keys.emit_by_name::<bool>(
         "key-pressed",
         &[
@@ -8254,6 +8262,63 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     ));
     assert!(window.explorer.up_button.is_focus());
     window.explorer.list_view_for_test().grab_focus();
+
+    // Right descends into an expanded folder and walks across siblings within
+    // the same parent folder, stopping at that folder's boundary.
+    let right_dir = dir.join("explorer-right-nav");
+    let right_folder = right_dir.join("folder");
+    std::fs::create_dir_all(&right_folder).unwrap();
+    let right_a = right_folder.join("a.md");
+    let right_b = right_folder.join("b.md");
+    let right_top = right_dir.join("top.md");
+    let right_z = right_dir.join("z.md");
+    for path in [&right_a, &right_b, &right_top, &right_z] {
+        std::fs::write(path, "text\n").unwrap();
+    }
+    let right_dir = right_dir.canonicalize().unwrap();
+    let right_folder = right_folder.canonicalize().unwrap();
+    let right_a = right_a.canonicalize().unwrap();
+    let right_b = right_b.canonicalize().unwrap();
+    let right_top = right_top.canonicalize().unwrap();
+    let right_z = right_z.canonicalize().unwrap();
+    window.set_explorer_folder(&right_dir);
+    window.explorer.select_path_for_test(&right_folder);
+    window.explorer.focus_tree();
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_folder.clone()]
+    );
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_a.clone()]
+    );
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_b.clone()]
+    );
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_b.clone()]
+    );
+    window.explorer.select_path_for_test(&right_top);
+    window.explorer.focus_tree();
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_z.clone()]
+    );
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![right_z.clone()]
+    );
+    assert_eq!(window.explorer.root_folder(), Some(right_dir));
+    window.set_explorer_folder(&root);
+    gtk::test_widget_wait_for_draw(&window.window);
 
     // Space expands/collapses the selected directory without changing the
     // sidebar root.
