@@ -103,14 +103,13 @@ impl AppWindow {
             self.toast(ToastKind::Warning, "Cannot compare a folder with itself");
             return None;
         }
-        if let Some(existing_id) = self
+        let existing_id = self
             .workspace
             .borrow()
-            .tab_for_pair(&left_canonical, &right_canonical)
-            && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == existing_id)
-        {
+            .tab_for_pair(&left_canonical, &right_canonical);
+        if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
             self.tab_view.set_selected_page(existing.page());
-            return Some(existing.clone());
+            return Some(existing);
         }
 
         let tab = if let Some(empty) = self
@@ -126,13 +125,14 @@ impl AppWindow {
             self.new_tab_and_select()
         };
 
-        if let Err(owner) = self.workspace.borrow_mut().set_pair(
+        let pair_result = self.workspace.borrow_mut().set_pair(
             tab.id,
             Some((left_canonical.clone(), right_canonical.clone())),
-        ) {
-            if let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner) {
+        );
+        if let Err(owner) = pair_result {
+            if let Some(existing) = self.tab_by_id(owner) {
                 self.tab_view.set_selected_page(existing.page());
-                return Some(existing.clone());
+                return Some(existing);
             }
             return None;
         }
@@ -483,14 +483,13 @@ impl AppWindow {
             return None;
         }
 
-        if let Some(existing_id) = self
+        let existing_id = self
             .workspace
             .borrow()
-            .tab_for_pair(&left_canonical, &right_canonical)
-            && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == existing_id)
-        {
+            .tab_for_pair(&left_canonical, &right_canonical);
+        if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
             self.tab_view.set_selected_page(existing.page());
-            return Some(existing.clone());
+            return Some(existing);
         }
 
         let (left_text, left_mtime, left_version) =
@@ -525,13 +524,15 @@ impl AppWindow {
             self.new_tab_and_select()
         };
 
-        if let Err(owner) = self.workspace.borrow_mut().set_pair(
+        let pair_result = self.workspace.borrow_mut().set_pair(
             tab.id,
             Some((left_canonical.clone(), right_canonical.clone())),
-        ) && let Some(existing) = self.tabs.borrow().iter().find(|t| t.id == owner)
+        );
+        if let Err(owner) = pair_result
+            && let Some(existing) = self.tab_by_id(owner)
         {
             self.tab_view.set_selected_page(existing.page());
-            return Some(existing.clone());
+            return Some(existing);
         }
 
         let compare = self.build_compare_tab_state(

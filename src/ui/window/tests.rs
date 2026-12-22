@@ -15422,15 +15422,20 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     assert!(!compare_tab.has_accepted_diff());
     assert_toast(&window, ToastKind::Info, "Files are identical");
 
-    // 3. Swap Sides and unordered pair deduplication.
+    // 3. Swap Sides and unordered pair deduplication (including from an inactive tab).
     window.compare_swap_sides_for(&compare_tab);
     assert_eq!(compare_tab.display_name(), "right.txt | left.txt");
+    let other_tab = window.new_tab_and_select();
+    assert_ne!(window.active_tab().id, compare_tab.id);
     let tab_count = window.tabs.borrow().len();
     let dedup = window
         .open_file_pair_compare(&left_path, &right_path)
         .expect("deduplicated compare tab");
     assert_eq!(dedup.id, compare_tab.id);
+    assert_eq!(window.active_tab().id, compare_tab.id);
     assert_eq!(window.tabs.borrow().len(), tab_count);
+    window.tab_view.close_page(other_tab.page());
+    drop(other_tab);
     window.compare_swap_sides_for(&compare_tab);
     assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
 
@@ -15570,13 +15575,18 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         assert_eq!(tree.counts.right_only, 1);
     }
 
-    // 2. Unordered pair deduplication focuses the existing tab.
+    // 2. Unordered pair deduplication focuses the existing tab even when another tab is active.
+    let other_tab = window.new_tab_and_select();
+    assert_ne!(window.active_tab().id, compare_tab.id);
     let tab_count = window.tabs.borrow().len();
     let dedup = window
         .open_folder_pair_compare(&right_dir, &left_dir)
         .expect("deduplicated folder compare tab");
     assert_eq!(dedup.id, compare_tab.id);
+    assert_eq!(window.active_tab().id, compare_tab.id);
     assert_eq!(window.tabs.borrow().len(), tab_count);
+    window.tab_view.close_page(other_tab.page());
+    drop(other_tab);
     drop(dedup);
 
     // 3. Drill into differing file, Accept All, and Confirm -> refreshes tree row.

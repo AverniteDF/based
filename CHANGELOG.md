@@ -40,6 +40,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Fixed a crash when running **Compare With…** on a file or folder pair that
+  is already open in an inactive tab.
 - **Copy Selected Text** now targets the active compare pane during **Compare
   Files** and **Folder Compare** review instead of the hidden editor buffer.
 
