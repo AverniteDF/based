@@ -42,6 +42,7 @@ impl AppWindow {
                     self.explorer.focus_first_row_or_tree();
                 }
             }
+            ExplorerAction::OpenParentFolder => self.move_explorer_to_parent(),
             ExplorerAction::FindInFolder(dir) => self.open_find_in_folder(dir),
             ExplorerAction::NewFile { parent_dir } => self.show_new_entry_dialog(parent_dir, false),
             ExplorerAction::NewFolder { parent_dir } => {

@@ -162,6 +162,7 @@ runner.
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
 | `Ctrl+Alt+Up` | Move Folder Sidebar to parent folder (when sidebar is open) |
+| `Left` / `Backspace` | In the Folder Sidebar: collapse, select parent row, or move the sidebar root up |
 | `Ctrl+Alt+B` | Open Folder dialog (path entry, Browse…, and recent folders) |
 | `Alt+P` / `Ctrl+Shift+M` | Toggle Markdown Preview |
 | `Alt+Z` / `Alt+W` | Toggle Word Wrap |

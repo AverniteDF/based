@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- In the Folder Sidebar, **Left** and **Backspace** on a focused row now
+  collapse an expanded folder, select its parent row, or move the sidebar root
+  up one level and select the folder just left when already at the top of the
+  listing.
 - Moving the sidebar to its parent with the Up button or **Ctrl+Alt+Up** now
   selects and focuses the folder just left when a sidebar row had focus,
   while leaving focus unchanged from the editor or Up button.

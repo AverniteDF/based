@@ -49,6 +49,7 @@ struct ExplorerClipboard {
 pub(crate) enum ExplorerAction {
     OpenFiles(Vec<PathBuf>),
     OpenAsRoot(PathBuf),
+    OpenParentFolder,
     FindInFolder(PathBuf),
     NewFile {
         parent_dir: PathBuf,
@@ -619,8 +620,8 @@ impl ExplorerPanel {
                         gdk::Key::Right | gdk::Key::KP_Right => {
                             this.expand_or_collapse_selected(true)
                         }
-                        gdk::Key::Left | gdk::Key::KP_Left => {
-                            this.expand_or_collapse_selected(false)
+                        gdk::Key::Left | gdk::Key::KP_Left | gdk::Key::BackSpace => {
+                            this.navigate_left()
                         }
                         gdk::Key::Menu => this.open_context_popover_for_selected(),
                         gdk::Key::Delete => this.open_armed_delete_for_selected(),
@@ -2599,6 +2600,36 @@ impl ExplorerPanel {
         self.list_view
             .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
         self.focus_tree();
+    }
+
+    fn navigate_left(&self) -> bool {
+        let Some((pos, _)) = self.single_selected_entry() else {
+            return false;
+        };
+        let Some(tree_model) = self.tree_model.borrow().clone() else {
+            return false;
+        };
+        let Some(row) = tree_model.row(pos) else {
+            return false;
+        };
+        if row.is_expandable() && row.is_expanded() {
+            row.set_expanded(false);
+            self.list_view
+                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+            self.focus_tree();
+            return true;
+        }
+        if let Some(parent) = row.parent()
+            && let Some(selection) = self.selection.borrow().as_ref()
+        {
+            self.select_and_focus_row(selection, parent.position());
+            return true;
+        }
+        if self.parent_folder().is_some() {
+            (self.on_action)(ExplorerAction::OpenParentFolder);
+            return true;
+        }
+        false
     }
 
     fn expand_or_collapse_selected(&self, expand: bool) -> bool {

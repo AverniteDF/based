@@ -8031,7 +8031,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     // leaving keyboard focus in the editor.
     let dir_canon = dir.canonicalize().unwrap();
     window.explorer.up_button.emit_clicked();
-    assert_eq!(window.explorer.root_folder(), Some(dir_canon));
+    assert_eq!(window.explorer.root_folder(), Some(dir_canon.clone()));
     window.set_explorer_folder(&root);
     let editor = window.active_tab().editor_view.clone();
     editor.grab_focus();
@@ -8102,6 +8102,74 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
 
     window.set_explorer_folder(&root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
+
+    // Left collapses an expanded folder, then selects its parent row within
+    // the listing, and finally moves the root up while selecting the folder
+    // just left. Backspace is an alias at every stage.
+    let tree_keys = named_key_controller(
+        window.explorer.list_view_for_test().upcast_ref(),
+        "based-explorer-tree-keys",
+    );
+    let press_tree_key = |key: gdk::Key| {
+        tree_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    window.explorer.select_path_for_test(&sub);
+    window.explorer.focus_tree();
+    assert!(press_tree_key(gdk::Key::Right));
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 3);
+    assert!(press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 2);
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert!(alpha_selected());
+
+    window.explorer.select_path_for_test(&sub);
+    assert!(press_tree_key(gdk::Key::Right));
+    window.explorer.select_path_for_test(&f_sub);
+    assert!(press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 3);
+    assert!(alpha_selected());
+
+    assert!(press_tree_key(gdk::Key::BackSpace));
+    assert_eq!(window.explorer.tree_model().unwrap().n_items(), 2);
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert!(alpha_selected());
+
+    assert!(press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.root_folder(), Some(dir_canon.clone()));
+    assert!(tree_focused());
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![canonical_root.clone()]
+    );
+
+    window.set_explorer_folder(&root);
+    window.explorer.select_path_for_test(&f_top);
+    window.explorer.focus_tree();
+    assert!(press_tree_key(gdk::Key::BackSpace));
+    assert_eq!(window.explorer.root_folder(), Some(dir_canon.clone()));
+    assert!(tree_focused());
+    assert_eq!(
+        window.explorer.selected_paths_for_test(),
+        vec![canonical_root.clone()]
+    );
+
+    // At the filesystem root there is no parent to move to, and a
+    // multi-selection does not trigger the single-row fallback.
+    window.set_explorer_folder(Path::new("/"));
+    window.explorer.select_path_for_test(Path::new("/etc"));
+    window.explorer.focus_tree();
+    assert!(!press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.root_folder(), Some(PathBuf::from("/")));
+
+    window.set_explorer_folder(&root);
+    window.explorer.select_path_for_test(&sub);
+    window.explorer.add_path_to_selection_for_test(&f_top);
+    window.explorer.focus_tree();
+    assert!(!press_tree_key(gdk::Key::Left));
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert_eq!(window.explorer.selected_positions_for_test().len(), 2);
+    window.set_explorer_folder(&root);
 
     // Space expands/collapses the selected directory without changing the
     // sidebar root.

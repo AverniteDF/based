@@ -174,11 +174,14 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   every one of them in tabs, keeping keyboard focus in the sidebar.
   Double-clicking a folder or pressing **Enter** on it makes that folder the
   sidebar root and selects its first item, if any, while **Space**
-  expands/collapses it. **Right** / **Left** expand and collapse folders,
-  with **Left** moving to the parent folder from a
-  file or collapsed folder, and clicking a folder's disclosure arrow
-  expands/collapses and focuses it in one click). The active tab's
-  file is shown in bold independently of sidebar selection. Dragging a file from
+  expands/collapses it. **Right** expands folders. **Left** or **Backspace**
+  collapses an expanded folder, otherwise selects its parent row when that row
+  is in the current listing, and otherwise moves the sidebar root up one level
+  while selecting the folder just left. This fallback applies only to a single
+  focused row and does nothing at the filesystem or Trash root. Clicking a
+  folder's disclosure arrow expands/collapses and focuses it in one click. The
+  active tab's file is shown in bold independently of sidebar selection.
+  Dragging a file from
   an external file manager onto the tab bar or editor area opens it in a tab (or
   focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
    **Paste** (when

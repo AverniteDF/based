@@ -1216,22 +1216,7 @@ impl AppWindow {
             this.set_explorer_visible(false);
         });
         add_action(&this.window, this, "parent-folder", |this| {
-            if this.window.visible_dialog().is_some() {
-                return;
-            }
-            let Some(parent) = this.explorer.parent_folder() else {
-                return;
-            };
-            let Some(previous) = this.explorer.root_folder() else {
-                return;
-            };
-            let row_focused = gtk::prelude::GtkWindowExt::focus(&this.window)
-                .is_some_and(|focus| this.explorer.is_tree_widget(&focus))
-                && this.explorer.has_selection();
-            this.explorer.folder_popover.popdown();
-            if this.set_explorer_folder(&parent) && row_focused {
-                this.explorer.focus_path_or_tree(&previous);
-            }
+            this.move_explorer_to_parent();
         });
         this.set_action_enabled("parent-folder", false);
         {
@@ -1348,6 +1333,25 @@ impl AppWindow {
                 this.restore_content_focus();
             }
         });
+    }
+
+    pub(super) fn move_explorer_to_parent(&self) {
+        if self.window.visible_dialog().is_some() {
+            return;
+        }
+        let Some(parent) = self.explorer.parent_folder() else {
+            return;
+        };
+        let Some(previous) = self.explorer.root_folder() else {
+            return;
+        };
+        let row_focused = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .is_some_and(|focus| self.explorer.is_tree_widget(&focus))
+            && self.explorer.has_selection();
+        self.explorer.folder_popover.popdown();
+        if self.set_explorer_folder(&parent) && row_focused {
+            self.explorer.focus_path_or_tree(&previous);
+        }
     }
 
     pub(super) fn set_explorer_folder(&self, dir: &Path) -> bool {
