@@ -119,6 +119,7 @@ pub(crate) struct ExplorerPanel {
     diff_refresh: DiffRefresh,
     auto_refresh_timer: RefCell<Option<glib::SourceId>>,
     clipboard: Rc<RefCell<Option<ExplorerClipboard>>>,
+    clipboard_flash_gen: Rc<Cell<u64>>,
     trash_store: TrashStore,
     recent_folders: RefCell<RecentDocuments>,
     recent_folders_enabled: Cell<bool>,
@@ -453,6 +454,7 @@ impl ExplorerPanel {
             },
             auto_refresh_timer: RefCell::new(None),
             clipboard,
+            clipboard_flash_gen: Rc::new(Cell::new(0)),
             trash_store,
             recent_folders: RefCell::new(recent_folders),
             recent_folders_enabled: Cell::new(true),
@@ -2834,8 +2836,65 @@ impl ExplorerPanel {
     }
 
     fn set_clipboard(&self, op: ClipboardOp, entries: Vec<ExplorerEntry>) {
+        self.flash_clipboard_rows(&entries);
         *self.clipboard.borrow_mut() = Some(ExplorerClipboard { op, entries });
         self.sync_cut_row_styles();
+    }
+
+    fn flash_clipboard_rows(&self, entries: &[ExplorerEntry]) {
+        const CLIPBOARD_FLASH_MS: u64 = 100;
+        let generation = self.clipboard_flash_gen.get().wrapping_add(1);
+        self.clipboard_flash_gen.set(generation);
+
+        let paths: HashSet<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
+        let mut stack = vec![self.list_view.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = stack.pop() {
+            if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+                && let Some(row) = expander.parent()
+            {
+                let matches = expander
+                    .list_row()
+                    .and_then(|list_row| entry_from_tree_row(&list_row))
+                    .is_some_and(|entry| paths.contains(&entry.path));
+                if matches {
+                    row.add_css_class("explorer-clipboard-flash");
+                } else {
+                    row.remove_css_class("explorer-clipboard-flash");
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+
+        let list_view_weak = self.list_view.downgrade();
+        let gen_cell = self.clipboard_flash_gen.clone();
+        glib::timeout_add_local_once(
+            std::time::Duration::from_millis(CLIPBOARD_FLASH_MS),
+            move || {
+                if gen_cell.get() != generation {
+                    return;
+                }
+                let Some(list_view) = list_view_weak.upgrade() else {
+                    return;
+                };
+                let mut stack = vec![list_view.upcast::<gtk::Widget>()];
+                while let Some(widget) = stack.pop() {
+                    if let Some(expander) = widget.downcast_ref::<gtk::TreeExpander>()
+                        && let Some(row) = expander.parent()
+                    {
+                        row.remove_css_class("explorer-clipboard-flash");
+                    }
+                    let mut child = widget.first_child();
+                    while let Some(next) = child {
+                        child = next.next_sibling();
+                        stack.push(next);
+                    }
+                }
+            },
+        );
     }
 
     pub(crate) fn has_selection(&self) -> bool {

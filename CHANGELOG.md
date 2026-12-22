@@ -32,6 +32,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   editor behavior (an empty buffer still shows **No selected text to copy!**).
 - In full Diff Mode and Compare review, changing the focused hunk now clears
   any existing text selection in both panes to avoid stale copies.
+- In the Folder Sidebar, **Ctrl+X** and **Ctrl+C** now briefly clear the
+  targeted rows' selection shading (100 ms) to visually acknowledge the action
+  while keeping Cut rows dimmed.
 
 ### Fixed
 

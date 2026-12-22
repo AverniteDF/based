@@ -261,8 +261,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   uses the clicked folder. Right-clicking empty space in the list opens a
   **New File…** / **New Folder…** popover (plus **Paste** and **Collapse All**
   when applicable) for the root folder. When the sidebar list has focus,
-  **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (auto-suffixing
-  `(copy)` on name collisions without cloning baselines), **Esc** cancels a
+  **Ctrl+X** / **Ctrl+C** / **Ctrl+V** cut, copy and paste (briefly flashing
+  the targeted rows' selection shading off to acknowledge Cut/Copy, keeping Cut
+  rows dimmed until pasted or cancelled, and auto-suffixing `(copy)` on name
+  collisions without cloning baselines), **Esc** cancels a
   pending Cut, then exits checkmark mode or collapses a multi-selection to the
   focused row, and then clears the selection and returns keyboard focus to the
   active editor (or Find bar, Markdown Preview, or Diff Mode pane) without
