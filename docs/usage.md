@@ -115,8 +115,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   menu returns keyboard focus to the previously focused work area. To the
   right of the folder button is an Up button that moves the sidebar to the
   parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
-  open, without moving keyboard focus away from the editor. Both are disabled
-  at the filesystem root and at the Trash root.
+  open. When a file or folder row has keyboard focus, moving up selects and
+  focuses the folder just left; otherwise focus stays where it was, such as
+  in the editor or on the Up button. Both are disabled at the filesystem root
+  and at the Trash root.
   The lazy-loading file tree is
   in the middle
   (automatically checking for folder changes every few seconds while open), and

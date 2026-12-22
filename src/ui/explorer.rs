@@ -2754,6 +2754,13 @@ impl ExplorerPanel {
         self.sync_cut_row_styles();
     }
 
+    pub(crate) fn has_selection(&self) -> bool {
+        self.selection
+            .borrow()
+            .as_ref()
+            .is_some_and(|selection| selection.selection().size() > 0)
+    }
+
     pub(crate) fn clear_selection(&self) {
         let had_check_mode = self.check_mode.replace(false);
         let had_anchor = self.selection_anchor.replace(None).is_some();

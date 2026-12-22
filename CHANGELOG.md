@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Moving the sidebar to its parent with the Up button or **Ctrl+Alt+Up** now
+  selects and focuses the folder just left when a sidebar row had focus,
+  while leaving focus unchanged from the editor or Up button.
 - Opening a folder as the sidebar root by double-clicking it or pressing
   **Enter** now selects its first item so the focused position is visible.
 - **Open folder in sidebar** now selects and focuses the tab's file row

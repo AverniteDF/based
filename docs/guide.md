@@ -44,7 +44,8 @@ runner.
 - Press `Ctrl+B` to show or hide the Folder Sidebar, or `Ctrl+Shift+O` to open
   a folder.
 - Use the Up button or `Ctrl+Alt+Up` (whenever the sidebar is open) to move the
-  sidebar to the parent folder without changing keyboard focus.
+  sidebar to the parent folder. If a file or folder row had focus, the folder
+  just left becomes selected and focused; otherwise focus stays put.
 - Use the sidebar status bar to search files in the open folder, toggle hidden
   files, or view/restore items in Trash.
 - Right-click files and folders in the sidebar to create, rename, copy, delete,

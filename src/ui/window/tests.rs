@@ -8045,6 +8045,7 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
     assert!(editor.is_focus());
+    assert!(window.explorer.selected_paths_for_test().is_empty());
 
     let model = window.explorer.tree_model().unwrap();
     // Directory `alpha` first, then `top.md` (`.secret` hidden).
@@ -8064,6 +8065,41 @@ fn explorer_panel_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         gtk::prelude::GtkWindowExt::focus(&window.window)
             .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
     );
+
+    // Moving up while a row has focus returns focus to the folder just left,
+    // selecting it in the parent listing. This applies to both Ctrl+Alt+Up and
+    // a pointer click on the Up button, which does not take focus on click.
+    let tree_focused = || {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|focus| window.explorer.is_tree_widget(&focus))
+    };
+    let alpha_selected =
+        || window.explorer.selected_paths_for_test() == [sub.canonicalize().unwrap()];
+    window
+        .window
+        .lookup_action("parent-folder")
+        .unwrap()
+        .activate(None);
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert!(tree_focused());
+    assert!(alpha_selected());
+
+    window.explorer.activate_for_test(0);
+    window.explorer.up_button.emit_clicked();
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert!(tree_focused());
+    assert!(alpha_selected());
+
+    // If the Up button itself has keyboard focus, it keeps it and no row is
+    // selected in the newly loaded parent listing.
+    window.explorer.activate_for_test(0);
+    window.explorer.up_button.grab_focus();
+    wait_for(|| window.explorer.up_button.is_focus());
+    window.explorer.up_button.emit_clicked();
+    assert_eq!(window.explorer.root_folder(), Some(canonical_root.clone()));
+    assert!(window.explorer.up_button.is_focus());
+    assert!(window.explorer.selected_paths_for_test().is_empty());
+
     window.set_explorer_folder(&root);
     assert_eq!(window.explorer.folder_button_text(), "explorer-root/");
 

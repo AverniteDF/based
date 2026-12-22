@@ -1222,8 +1222,16 @@ impl AppWindow {
             let Some(parent) = this.explorer.parent_folder() else {
                 return;
             };
+            let Some(previous) = this.explorer.root_folder() else {
+                return;
+            };
+            let row_focused = gtk::prelude::GtkWindowExt::focus(&this.window)
+                .is_some_and(|focus| this.explorer.is_tree_widget(&focus))
+                && this.explorer.has_selection();
             this.explorer.folder_popover.popdown();
-            this.set_explorer_folder(&parent);
+            if this.set_explorer_folder(&parent) && row_focused {
+                this.explorer.focus_path_or_tree(&previous);
+            }
         });
         this.set_action_enabled("parent-folder", false);
         {
