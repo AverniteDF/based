@@ -15,6 +15,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   in-place atomic right-file writes on **Confirm** (with open-tab conflict and
   external-change checks), **F5** refresh, and a summary view when the files
   match or the review is closed.
+- Right-clicking the Folder Sidebar root button or a single folder row (outside
+  Trash) now offers **Compare With…** to open a Folder Compare tab with a
+  cancellable background scan, merged tree with roll-up statuses, **Identical** /
+  **Left only** / **Right only** / **Hidden** filters, **Swap Sides**, **Open
+  Left** / **Open Right**, **F5** refresh, and drill-in pair review that
+  refreshes the row and advances to the next difference on return.
 
 ## [1.7.1] - 2026-12-21
 

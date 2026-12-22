@@ -7,6 +7,7 @@ mod diff_toolbar;
 pub mod explorer;
 pub mod file_chooser_dialog;
 pub mod find_in_files_dialog;
+pub mod folder_compare_page;
 pub(crate) mod gutter_selection;
 mod insert_symbol_dialog;
 pub(crate) mod line_numbers;
@@ -167,7 +168,7 @@ pub(crate) fn build_copy_path_popover(
     path: &std::path::Path,
     is_dir: bool,
     on_copied: impl Fn(CopyPathKind) + 'static,
-    trailing_action: Option<(&str, gtk::gio::SimpleAction)>,
+    trailing_actions: Vec<(&str, gtk::gio::SimpleAction)>,
 ) -> gtk::PopoverMenu {
     use gtk::prelude::*;
     use gtk::{gio, glib};
@@ -221,11 +222,13 @@ pub(crate) fn build_copy_path_popover(
         });
         actions.add_action(&copy_full);
     }
-    if let Some((label, action)) = trailing_action {
+    if !trailing_actions.is_empty() {
         let section = gio::Menu::new();
-        section.append(Some(label), Some(&format!("path.{}", action.name())));
+        for (label, action) in trailing_actions {
+            section.append(Some(label), Some(&format!("path.{}", action.name())));
+            actions.add_action(&action);
+        }
         menu.append_section(None, &section);
-        actions.add_action(&action);
     }
 
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
@@ -273,8 +276,15 @@ pub(crate) fn attach_copy_path_menu(
         let on_copied = Rc::new(on_copied);
         Rc::new(move |target: &gtk::Widget, x: f64, y: f64| {
             let cb = on_copied.clone();
-            let popover =
-                build_copy_path_popover(target, x, y, &path, is_dir, move |kind| cb(kind), None);
+            let popover = build_copy_path_popover(
+                target,
+                x,
+                y,
+                &path,
+                is_dir,
+                move |kind| cb(kind),
+                Vec::new(),
+            );
             popup_menu_popover(&popover, None);
         })
     };

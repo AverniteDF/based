@@ -75,6 +75,7 @@ pub(crate) enum ExplorerAction {
     DeleteEntries(Vec<ExplorerEntry>),
     CreateBaselines(Vec<PathBuf>),
     CompareFileWith(PathBuf),
+    CompareFolderWith(PathBuf),
     TrashOpenFile(PathBuf),
     TrashRestoreEntries(Vec<TrashEntry>),
     TrashDeleteEntries(Vec<TrashEntry>),
@@ -502,6 +503,12 @@ impl ExplorerPanel {
                 terminal.connect_activate(move |_, _| {
                     on_terminal(ExplorerAction::OpenTerminal(terminal_path.clone()));
                 });
+                let compare = gio::SimpleAction::new("compare-folder", None);
+                let compare_path = root.clone();
+                let on_compare = this.on_action.clone();
+                compare.connect_activate(move |_, _| {
+                    on_compare(ExplorerAction::CompareFolderWith(compare_path.clone()));
+                });
                 let on_action = this.on_action.clone();
                 let copy_path = root.clone();
                 let popover = crate::ui::build_copy_path_popover(
@@ -518,7 +525,7 @@ impl ExplorerPanel {
                             on_action(ExplorerAction::CopyName(copy_path.clone()));
                         }
                     },
-                    Some(("Open in Terminal", terminal)),
+                    vec![("Open in Terminal", terminal), ("Compare With…", compare)],
                 );
                 on_folder_context_menu(popover.upcast_ref());
                 crate::ui::popup_menu_popover(&popover, None);
@@ -3031,6 +3038,12 @@ impl ExplorerPanel {
                 "Open in Terminal",
                 ExplorerAction::OpenTerminal(entry.path.clone()),
             );
+            if !in_trash {
+                add_button(
+                    "Compare With…",
+                    ExplorerAction::CompareFolderWith(entry.path.clone()),
+                );
+            }
             add_button(
                 "Find in Folder…",
                 ExplorerAction::FindInFolder(entry.path.clone()),

@@ -19,6 +19,7 @@ use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
 use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
+use crate::core::folder_compare::CompareTree;
 use crate::core::indent::IndentStyle;
 use crate::core::process_stream;
 use crate::core::review_target::ReviewTarget;
@@ -27,6 +28,7 @@ use crate::core::scripts::CancelHandle;
 use crate::core::session::DiffSession;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
+use crate::ui::folder_compare_page::FolderComparePage;
 use crate::ui::gutter_selection;
 use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
@@ -273,6 +275,11 @@ pub(super) struct CompareTabState {
     pub(super) summary_title: gtk::Label,
     pub(super) summary_subtitle: gtk::Label,
     pub(super) summary_kind: Cell<CompareSummaryKind>,
+    pub(super) folder_page: RefCell<Option<Rc<FolderComparePage>>>,
+    pub(super) tree: RefCell<Option<CompareTree>>,
+    pub(super) active_rel_path: RefCell<Option<PathBuf>>,
+    pub(super) show_hidden: Cell<bool>,
+    pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 impl CompareTabState {
@@ -720,9 +727,14 @@ impl DocumentTab {
 
     pub(super) fn clear_compare_state(&self) {
         if let Some(compare) = self.compare.borrow_mut().take() {
+            if let Some(cancel) = compare.scan_cancel.borrow_mut().take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
             compare.session.borrow_mut().take();
             compare.review_target.borrow_mut().take();
             compare.diff_page.borrow_mut().take();
+            compare.folder_page.borrow_mut().take();
+            compare.tree.borrow_mut().take();
             self.stack.set_visible_child_name("editor");
             self.stack.remove(&compare.stack);
         }

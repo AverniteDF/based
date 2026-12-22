@@ -4,8 +4,6 @@
 //! Scans compare pairs cheaply (size first, then streamed byte comparison)
 //! without building text diffs or loading whole files into memory.
 
-#![allow(dead_code)]
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -108,16 +106,6 @@ impl CompareCounts {
 
     pub fn swap_sides(&mut self) {
         std::mem::swap(&mut self.left_only, &mut self.right_only);
-    }
-
-    pub fn total_diffs(&self) -> usize {
-        self.different
-            + self.left_only
-            + self.right_only
-            + self.type_differs
-            + self.binary_differs
-            + self.too_large
-            + self.unreadable
     }
 }
 

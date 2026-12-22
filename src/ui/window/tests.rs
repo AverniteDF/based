@@ -1126,12 +1126,19 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let folder_menu = window.explorer.item_popover.child().unwrap();
     assert!(find_response_button(&folder_menu, "Open as Root").is_none());
     let open_in_terminal = find_response_button(&folder_menu, "Open in Terminal").unwrap();
+    let compare_with = find_response_button(&folder_menu, "Compare With…").unwrap();
     let find_in_folder = find_response_button(&folder_menu, "Find in Folder…").unwrap();
     assert!(open_in_terminal.is_focus());
     assert!(press_menu_key(gdk::Key::Down));
-    assert!(find_in_folder.is_focus());
+    assert!(compare_with.is_focus());
     assert_eq!(
         open_in_terminal.next_sibling(),
+        Some(compare_with.clone().upcast::<gtk::Widget>())
+    );
+    assert!(press_menu_key(gdk::Key::Down));
+    assert!(find_in_folder.is_focus());
+    assert_eq!(
+        compare_with.next_sibling(),
         Some(find_in_folder.upcast::<gtk::Widget>())
     );
     window.explorer.item_popover.popdown();
@@ -3455,8 +3462,12 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
         context_menu_model_button(folder_menu.upcast_ref(), "Copy folder name").unwrap();
     let open_terminal =
         context_menu_model_button(folder_menu.upcast_ref(), "Open in Terminal").unwrap();
+    let compare_with =
+        context_menu_model_button(folder_menu.upcast_ref(), "Compare With…").unwrap();
     assert!(copy_folder_name.is_focus());
     assert!(window.window.gets_focus_visible());
+    assert!(press_folder_key(gdk::Key::Up));
+    assert!(compare_with.is_focus());
     assert!(press_folder_key(gdk::Key::Up));
     assert!(open_terminal.is_focus());
     assert!(press_folder_key(gdk::Key::Home));

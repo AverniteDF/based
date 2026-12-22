@@ -1,0 +1,843 @@
+//! Folder Compare tree page: path bar, filter toggles, background-scan
+//! progress/cancel strip, stale/error banner, and a lazy `TreeListModel` +
+//! `ListView` displaying merged left/right entries with roll-up statuses.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+
+use crate::core::explorer::format_file_size;
+use crate::core::folder_compare::{CompareCounts, CompareNode, CompareStatus, CompareTree};
+
+/// Events emitted by [`FolderComparePage`] to `AppWindow`.
+pub(crate) enum FolderCompareEvent {
+    OpenPair(PathBuf),
+    OpenLeft(PathBuf),
+    OpenRight(PathBuf),
+    Refresh,
+    SwapSides,
+    CancelScan,
+    ToggleHidden(bool),
+}
+
+#[derive(Clone)]
+struct RowData {
+    node: CompareNode,
+    depth: u32,
+}
+
+/// Filter visibility settings for the Folder Compare tree.
+#[derive(Clone, Copy, Debug)]
+struct Filters {
+    show_identical: bool,
+    show_left_only: bool,
+    show_right_only: bool,
+}
+
+impl Default for Filters {
+    fn default() -> Self {
+        Self {
+            show_identical: true,
+            show_left_only: true,
+            show_right_only: true,
+        }
+    }
+}
+
+impl Filters {
+    fn includes(self, status: CompareStatus) -> bool {
+        match status {
+            CompareStatus::Identical => self.show_identical,
+            CompareStatus::LeftOnly => self.show_left_only,
+            CompareStatus::RightOnly => self.show_right_only,
+            _ => true,
+        }
+    }
+}
+
+/// Widgets and client-side state for the Folder Compare tree view.
+pub(crate) struct FolderComparePage {
+    pub(crate) root: gtk::Box,
+    left_entry: gtk::Entry,
+    right_entry: gtk::Entry,
+    summary_label: gtk::Label,
+    progress_box: gtk::Box,
+    progress_label: gtk::Label,
+    error_banner: gtk::Box,
+    error_label: gtk::Label,
+    scroller: gtk::ScrolledWindow,
+    list_view: gtk::ListView,
+    selection: RefCell<Option<gtk::SingleSelection>>,
+    rows: RefCell<Vec<RowData>>,
+    expanded: RefCell<Vec<PathBuf>>,
+    filters: Cell<Filters>,
+    current_tree: RefCell<Option<CompareTree>>,
+    col_groups: ColumnSizeGroups,
+    on_event: Rc<dyn Fn(FolderCompareEvent)>,
+}
+
+impl FolderComparePage {
+    pub(crate) fn new(
+        left_root: &Path,
+        right_root: &Path,
+        on_event: impl Fn(FolderCompareEvent) + 'static,
+    ) -> Rc<Self> {
+        let on_event: Rc<dyn Fn(FolderCompareEvent)> = Rc::new(on_event);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+
+        // Path bar
+        let path_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        path_bar.set_margin_start(8);
+        path_bar.set_margin_end(8);
+        path_bar.set_margin_top(6);
+        path_bar.set_margin_bottom(4);
+
+        let left_entry = gtk::Entry::new();
+        left_entry.set_editable(false);
+        left_entry.set_hexpand(true);
+        left_entry.set_text(&left_root.display().to_string());
+        left_entry.set_tooltip_text(Some(&left_root.display().to_string()));
+
+        let swap_button = gtk::Button::with_label("⇄");
+        let right_entry = gtk::Entry::new();
+        right_entry.set_editable(false);
+        right_entry.set_hexpand(true);
+        right_entry.set_text(&right_root.display().to_string());
+        right_entry.set_tooltip_text(Some(&right_root.display().to_string()));
+
+        let refresh_button = gtk::Button::with_label("Refresh");
+
+        path_bar.append(&left_entry);
+        path_bar.append(&swap_button);
+        path_bar.append(&right_entry);
+        path_bar.append(&refresh_button);
+
+        // Filter bar + summary
+        let filter_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        filter_bar.set_margin_start(8);
+        filter_bar.set_margin_end(8);
+        filter_bar.set_margin_top(2);
+        filter_bar.set_margin_bottom(6);
+
+        let identical_check = gtk::ToggleButton::with_label("Identical");
+        identical_check.set_active(true);
+        identical_check.add_css_class("flat");
+        let left_only_check = gtk::ToggleButton::with_label("Left only");
+        left_only_check.set_active(true);
+        left_only_check.add_css_class("flat");
+        let right_only_check = gtk::ToggleButton::with_label("Right only");
+        right_only_check.set_active(true);
+        right_only_check.add_css_class("flat");
+        let hidden_check = gtk::ToggleButton::with_label("Hidden");
+        hidden_check.set_active(false);
+        hidden_check.add_css_class("flat");
+
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+
+        let summary_label = gtk::Label::new(Some("Scanning…"));
+        summary_label.add_css_class("dim-label");
+
+        filter_bar.append(&identical_check);
+        filter_bar.append(&left_only_check);
+        filter_bar.append(&right_only_check);
+        filter_bar.append(&hidden_check);
+        filter_bar.append(&spacer);
+        filter_bar.append(&summary_label);
+
+        // Background scan progress strip
+        let progress_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        progress_box.set_margin_start(10);
+        progress_box.set_margin_end(10);
+        progress_box.set_margin_bottom(4);
+        let progress_label = gtk::Label::new(Some("Scanning…"));
+        progress_label.add_css_class("dim-label");
+        progress_label.set_halign(gtk::Align::Start);
+        progress_label.set_hexpand(true);
+        let cancel_btn = gtk::Button::with_label("Cancel");
+        cancel_btn.add_css_class("flat");
+        progress_box.append(&progress_label);
+        progress_box.append(&cancel_btn);
+        progress_box.set_visible(false);
+
+        // Stale / error banner
+        let error_banner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        error_banner.set_margin_start(10);
+        error_banner.set_margin_end(10);
+        error_banner.set_margin_bottom(4);
+        let error_label = gtk::Label::new(None);
+        error_label.add_css_class("error");
+        error_label.set_halign(gtk::Align::Start);
+        error_label.set_wrap(true);
+        error_banner.append(&error_label);
+        error_banner.set_visible(false);
+
+        // Column header row (with matching SizeGroups and row insets so
+        // headers stay aligned with ListView rows in Adwaita).
+        let col_groups = ColumnSizeGroups::new();
+        let header = build_column_header(&col_groups);
+
+        // Scrolled ListView
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_hexpand(true);
+        scroller.set_vexpand(true);
+        scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+
+        let list_view =
+            gtk::ListView::new(None::<gtk::SelectionModel>, None::<gtk::ListItemFactory>);
+        list_view.add_css_class("navigation-sidebar");
+        list_view.set_single_click_activate(false);
+        scroller.set_child(Some(&list_view));
+
+        root.append(&path_bar);
+        root.append(&filter_bar);
+        root.append(&progress_box);
+        root.append(&error_banner);
+        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        root.append(&header);
+        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        root.append(&scroller);
+
+        let this = Rc::new(Self {
+            root,
+            left_entry,
+            right_entry,
+            summary_label,
+            progress_box,
+            progress_label,
+            error_banner,
+            error_label,
+            scroller,
+            list_view,
+            selection: RefCell::new(None),
+            rows: RefCell::new(Vec::new()),
+            expanded: RefCell::new(Vec::new()),
+            filters: Cell::new(Filters::default()),
+            current_tree: RefCell::new(None),
+            col_groups,
+            on_event: on_event.clone(),
+        });
+
+        // Wire path bar buttons
+        {
+            let on_event = on_event.clone();
+            swap_button.connect_clicked(move |_| on_event(FolderCompareEvent::SwapSides));
+        }
+        {
+            let on_event = on_event.clone();
+            refresh_button.connect_clicked(move |_| on_event(FolderCompareEvent::Refresh));
+        }
+        {
+            let on_event = on_event.clone();
+            cancel_btn.connect_clicked(move |_| on_event(FolderCompareEvent::CancelScan));
+        }
+
+        // Wire filter toggles
+        {
+            let weak = Rc::downgrade(&this);
+            identical_check.connect_toggled(move |btn| {
+                if let Some(this) = weak.upgrade() {
+                    let mut f = this.filters.get();
+                    f.show_identical = btn.is_active();
+                    this.filters.set(f);
+                    this.rebuild_rows();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            left_only_check.connect_toggled(move |btn| {
+                if let Some(this) = weak.upgrade() {
+                    let mut f = this.filters.get();
+                    f.show_left_only = btn.is_active();
+                    this.filters.set(f);
+                    this.rebuild_rows();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            right_only_check.connect_toggled(move |btn| {
+                if let Some(this) = weak.upgrade() {
+                    let mut f = this.filters.get();
+                    f.show_right_only = btn.is_active();
+                    this.filters.set(f);
+                    this.rebuild_rows();
+                }
+            });
+        }
+        {
+            let on_event = on_event.clone();
+            hidden_check.connect_toggled(move |btn| {
+                on_event(FolderCompareEvent::ToggleHidden(btn.is_active()));
+            });
+        }
+
+        // Wire row activation (double-click / Enter)
+        {
+            let weak = Rc::downgrade(&this);
+            this.list_view.connect_activate(move |_, pos| {
+                if let Some(this) = weak.upgrade() {
+                    this.activate_row(pos as usize);
+                }
+            });
+        }
+
+        // Keyboard navigation: Left/Right collapse/expand, Ctrl+Up/Down scroll
+        let keys = gtk::EventControllerKey::new();
+        {
+            let weak = Rc::downgrade(&this);
+            keys.connect_key_pressed(move |_, keyval, _, modifiers| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                    let vadj = this.scroller.vadjustment();
+                    let step = vadj.step_increment().max(32.0);
+                    match keyval {
+                        gdk::Key::Up => {
+                            vadj.set_value((vadj.value() - step).max(vadj.lower()));
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::Down => {
+                            let max = (vadj.upper() - vadj.page_size()).max(vadj.lower());
+                            vadj.set_value((vadj.value() + step).min(max));
+                            return glib::Propagation::Stop;
+                        }
+                        _ => return glib::Propagation::Proceed,
+                    }
+                }
+                match keyval {
+                    gdk::Key::Left => {
+                        this.collapse_selected();
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Right => {
+                        this.expand_selected();
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::F5 => {
+                        (this.on_event)(FolderCompareEvent::Refresh);
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+        }
+        this.list_view.add_controller(keys);
+
+        this
+    }
+
+    pub(crate) fn set_roots(&self, left: &Path, right: &Path) {
+        let lt = left.display().to_string();
+        let rt = right.display().to_string();
+        self.left_entry.set_text(&lt);
+        self.left_entry.set_tooltip_text(Some(&lt));
+        self.right_entry.set_text(&rt);
+        self.right_entry.set_tooltip_text(Some(&rt));
+    }
+
+    pub(crate) fn set_scanning(&self, count: Option<usize>) {
+        match count {
+            Some(n) => {
+                self.progress_label
+                    .set_text(&format!("Scanning… {n} entries"));
+                self.progress_box.set_visible(true);
+                self.summary_label.set_text("Scanning…");
+            }
+            None => {
+                self.progress_box.set_visible(false);
+            }
+        }
+    }
+
+    pub(crate) fn set_error(&self, message: Option<&str>) {
+        match message {
+            Some(msg) => {
+                self.error_label.set_text(msg);
+                self.error_banner.set_visible(true);
+            }
+            None => {
+                self.error_banner.set_visible(false);
+            }
+        }
+    }
+
+    pub(crate) fn set_tree(&self, tree: &CompareTree) {
+        self.set_roots(&tree.left_root, &tree.right_root);
+        self.set_error(None);
+        self.set_scanning(None);
+        // Auto-expand top-level folders that contain differences on initial load.
+        if self.current_tree.borrow().is_none() {
+            let mut expanded = self.expanded.borrow_mut();
+            for node in &tree.nodes {
+                if node.is_dir() && node.status.is_diff() {
+                    expanded.push(node.rel_path.clone());
+                }
+            }
+        }
+        *self.current_tree.borrow_mut() = Some(tree.clone());
+        self.update_summary(&tree.counts, tree.truncated);
+        self.rebuild_rows();
+    }
+
+    pub(crate) fn focus_tree(&self) {
+        self.list_view.grab_focus();
+    }
+
+    /// Select the next `Different` file row after `after_rel_path` (wrapping
+    /// to the first if none follows).
+    pub(crate) fn select_next_diff(&self, after_rel_path: Option<&Path>) {
+        let rows = self.rows.borrow();
+        let Some(selection) = self.selection.borrow().clone() else {
+            return;
+        };
+        let start = after_rel_path
+            .and_then(|target| rows.iter().position(|r| r.node.rel_path == target))
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let is_diff_file =
+            |r: &RowData| !r.node.is_dir() && r.node.status == CompareStatus::Different;
+        let found = rows[start..]
+            .iter()
+            .position(is_diff_file)
+            .map(|off| start + off)
+            .or_else(|| rows[..start].iter().position(is_diff_file));
+        if let Some(idx) = found {
+            selection.set_selected(idx as u32);
+            self.list_view
+                .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
+        }
+    }
+
+    fn update_summary(&self, counts: &CompareCounts, truncated: bool) {
+        let mut parts = Vec::new();
+        if counts.different > 0 {
+            parts.push(format!("{} different", counts.different));
+        }
+        if counts.left_only > 0 {
+            parts.push(format!("{} left", counts.left_only));
+        }
+        if counts.right_only > 0 {
+            parts.push(format!("{} right", counts.right_only));
+        }
+        if counts.type_differs > 0 {
+            parts.push(format!("{} type", counts.type_differs));
+        }
+        if counts.binary_differs > 0 {
+            parts.push(format!("{} binary", counts.binary_differs));
+        }
+        if counts.too_large > 0 {
+            parts.push(format!("{} too large", counts.too_large));
+        }
+        if counts.unreadable > 0 {
+            parts.push(format!("{} unreadable", counts.unreadable));
+        }
+        let mut text = if parts.is_empty() {
+            "Folders are identical".to_string()
+        } else {
+            parts.join(" · ")
+        };
+        if truncated {
+            text.push_str(" · truncated");
+        }
+        self.summary_label.set_text(&text);
+    }
+
+    fn rebuild_rows(&self) {
+        let Some(tree) = self.current_tree.borrow().clone() else {
+            return;
+        };
+        let filters = self.filters.get();
+        let expanded = self.expanded.borrow();
+        let mut flat = Vec::new();
+        flatten_nodes(&tree.nodes, 0, filters, &expanded, &mut flat);
+
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        for row in &flat {
+            store.append(&glib::BoxedAnyObject::new(row.clone()));
+        }
+        *self.rows.borrow_mut() = flat;
+
+        let factory = gtk::SignalListItemFactory::new();
+        let on_event = self.on_event.clone();
+        let col_groups = self.col_groups.clone();
+        factory.connect_setup(move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+            let row = build_row_widget(&col_groups);
+            item.set_child(Some(&row.root));
+            // Attach secondary-click context menu lazily via widget data.
+            let click = gtk::GestureClick::new();
+            click.set_button(gdk::BUTTON_SECONDARY);
+            let on_event = on_event.clone();
+            let item_weak = item.downgrade();
+            click.connect_pressed(move |gesture, _, x, y| {
+                let Some(item) = item_weak.upgrade() else {
+                    return;
+                };
+                let Some(boxed) = item
+                    .item()
+                    .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+                else {
+                    return;
+                };
+                let data = boxed.borrow::<RowData>().clone();
+                let Some(child) = item.child() else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                show_row_popover(&child, x, y, &data.node, &on_event);
+            });
+            row.root.add_controller(click);
+        });
+        let expanded_ref = self.expanded.clone();
+        factory.connect_bind(move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(boxed) = item
+                .item()
+                .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+            else {
+                return;
+            };
+            let data = boxed.borrow::<RowData>();
+            let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
+                return;
+            };
+            bind_row_widget(&child, &data, &expanded_ref.borrow());
+        });
+
+        let selection = gtk::SingleSelection::new(Some(store));
+        selection.set_autoselect(false);
+        self.list_view.set_model(Some(&selection));
+        self.list_view.set_factory(Some(&factory));
+        *self.selection.borrow_mut() = Some(selection);
+    }
+
+    fn activate_row(&self, index: usize) {
+        let Some(row) = self.rows.borrow().get(index).cloned() else {
+            return;
+        };
+        let node = row.node;
+        if node.is_dir() {
+            self.toggle_expand(&node.rel_path);
+            return;
+        }
+        match node.status {
+            CompareStatus::Different => {
+                (self.on_event)(FolderCompareEvent::OpenPair(node.rel_path))
+            }
+            CompareStatus::LeftOnly => (self.on_event)(FolderCompareEvent::OpenLeft(node.rel_path)),
+            CompareStatus::RightOnly => {
+                (self.on_event)(FolderCompareEvent::OpenRight(node.rel_path))
+            }
+            _ => {}
+        }
+    }
+
+    fn toggle_expand(&self, rel_path: &Path) {
+        {
+            let mut expanded = self.expanded.borrow_mut();
+            if let Some(pos) = expanded.iter().position(|p| p == rel_path) {
+                expanded.remove(pos);
+            } else {
+                expanded.push(rel_path.to_path_buf());
+            }
+        }
+        self.rebuild_rows();
+    }
+
+    fn expand_selected(&self) {
+        let Some(selection) = self.selection.borrow().clone() else {
+            return;
+        };
+        let idx = selection.selected() as usize;
+        let rel = self
+            .rows
+            .borrow()
+            .get(idx)
+            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
+        if let Some(path) = rel
+            && !self.expanded.borrow().contains(&path)
+        {
+            self.expanded.borrow_mut().push(path);
+            self.rebuild_rows();
+        }
+    }
+
+    fn collapse_selected(&self) {
+        let Some(selection) = self.selection.borrow().clone() else {
+            return;
+        };
+        let idx = selection.selected() as usize;
+        let rel = self
+            .rows
+            .borrow()
+            .get(idx)
+            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
+        if let Some(path) = rel
+            && let Some(pos) = self.expanded.borrow().iter().position(|p| p == &path)
+        {
+            self.expanded.borrow_mut().remove(pos);
+            self.rebuild_rows();
+        }
+    }
+}
+
+fn flatten_nodes(
+    nodes: &[CompareNode],
+    depth: u32,
+    filters: Filters,
+    expanded: &[PathBuf],
+    out: &mut Vec<RowData>,
+) {
+    for node in nodes {
+        if !filters.includes(node.status) {
+            continue;
+        }
+        out.push(RowData {
+            node: node.clone(),
+            depth,
+        });
+        if node.is_dir() && expanded.iter().any(|p| p == &node.rel_path) {
+            flatten_nodes(&node.children, depth + 1, filters, expanded, out);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ColumnSizeGroups {
+    status: gtk::SizeGroup,
+    left_size: gtk::SizeGroup,
+    left_mod: gtk::SizeGroup,
+    right_size: gtk::SizeGroup,
+    right_mod: gtk::SizeGroup,
+}
+
+impl ColumnSizeGroups {
+    fn new() -> Self {
+        Self {
+            status: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+            left_size: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+            left_mod: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+            right_size: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+            right_mod: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+        }
+    }
+}
+
+struct RowWidgets {
+    root: gtk::Box,
+}
+
+/// Horizontal inset added around each row by Adwaita's `navigation-sidebar`
+/// `ListView` (6px outer margin + 6px inner padding = 12px per side).
+const SIDEBAR_ROW_INSET: i32 = 12;
+
+fn build_column_header(groups: &ColumnSizeGroups) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_margin_start(SIDEBAR_ROW_INSET + 8);
+    row.set_margin_end(SIDEBAR_ROW_INSET + 12);
+    row.set_margin_top(4);
+    row.set_margin_bottom(4);
+
+    // Spacer matching the row's disclosure arrow column so "Name" lines up
+    // with the filename text below.
+    let arrow_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    arrow_spacer.set_width_request(14);
+    let name = header_label("Name", true);
+    let status = fixed_header_label("Status", 112, &groups.status);
+    let left_size = fixed_header_label("Left size", 84, &groups.left_size);
+    let left_mod = fixed_header_label("Left modified", 112, &groups.left_mod);
+    let right_size = fixed_header_label("Right size", 84, &groups.right_size);
+    let right_mod = fixed_header_label("Right modified", 112, &groups.right_mod);
+
+    row.append(&arrow_spacer);
+    row.append(&name);
+    row.append(&status);
+    row.append(&left_size);
+    row.append(&left_mod);
+    row.append(&right_size);
+    row.append(&right_mod);
+    row
+}
+
+fn header_label(text: &str, hexpand: bool) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.set_hexpand(hexpand);
+    label.add_css_class("caption-heading");
+    label.add_css_class("dim-label");
+    label
+}
+
+fn fixed_header_label(text: &str, width: i32, group: &gtk::SizeGroup) -> gtk::Label {
+    let label = header_label(text, false);
+    label.set_width_request(width);
+    group.add_widget(&label);
+    label
+}
+
+fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    root.set_margin_start(8);
+    root.set_margin_end(12);
+    root.set_margin_top(2);
+    root.set_margin_bottom(2);
+
+    let arrow = gtk::Label::new(None);
+    arrow.set_width_request(14);
+    let name = gtk::Label::new(None);
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+
+    let status = fixed_cell_label(112, &groups.status);
+    let left_size = fixed_cell_label(84, &groups.left_size);
+    let left_mod = fixed_cell_label(112, &groups.left_mod);
+    let right_size = fixed_cell_label(84, &groups.right_size);
+    let right_mod = fixed_cell_label(112, &groups.right_mod);
+
+    root.append(&arrow);
+    root.append(&name);
+    root.append(&status);
+    root.append(&left_size);
+    root.append(&left_mod);
+    root.append(&right_size);
+    root.append(&right_mod);
+    RowWidgets { root }
+}
+
+fn fixed_cell_label(width: i32, group: &gtk::SizeGroup) -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.set_xalign(0.0);
+    label.set_width_request(width);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    group.add_widget(&label);
+    label
+}
+
+fn bind_row_widget(root: &gtk::Box, data: &RowData, expanded: &[PathBuf]) {
+    let arrow = root.first_child().and_downcast::<gtk::Label>().unwrap();
+    let name = arrow.next_sibling().and_downcast::<gtk::Label>().unwrap();
+    let status = name.next_sibling().and_downcast::<gtk::Label>().unwrap();
+    let left_size = status.next_sibling().and_downcast::<gtk::Label>().unwrap();
+    let left_mod = left_size
+        .next_sibling()
+        .and_downcast::<gtk::Label>()
+        .unwrap();
+    let right_size = left_mod
+        .next_sibling()
+        .and_downcast::<gtk::Label>()
+        .unwrap();
+    let right_mod = right_size
+        .next_sibling()
+        .and_downcast::<gtk::Label>()
+        .unwrap();
+
+    arrow.set_margin_start((data.depth * 16) as i32);
+    if data.node.is_dir() {
+        let is_open = expanded.iter().any(|p| p == &data.node.rel_path);
+        arrow.set_text(if is_open { "▾" } else { "▸" });
+        name.set_text(&format!("{}/", data.node.name));
+    } else {
+        arrow.set_text("");
+        name.set_text(&data.node.name);
+    }
+
+    let status_text = match (data.node.is_dir(), data.node.status) {
+        (true, CompareStatus::Different) => "contains diffs",
+        (_, CompareStatus::Identical) => "Identical",
+        (_, CompareStatus::Different) => "Different",
+        (_, CompareStatus::LeftOnly) => "Left only",
+        (_, CompareStatus::RightOnly) => "Right only",
+        (_, CompareStatus::TypeDiffers) => "Type differs",
+        (_, CompareStatus::BinaryDiffers) => "Binary differs",
+        (_, CompareStatus::TooLarge) => "Too large",
+        (_, CompareStatus::Unreadable) => "Unreadable",
+    };
+    status.set_text(status_text);
+    if data.node.status == CompareStatus::Different {
+        status.remove_css_class("dim-label");
+        status.add_css_class("warning");
+    } else {
+        status.remove_css_class("warning");
+        status.add_css_class("dim-label");
+    }
+
+    left_size.set_text(&format_opt_size(data.node.size_left));
+    right_size.set_text(&format_opt_size(data.node.size_right));
+    left_mod.set_text(&format_opt_date(data.node.mtime_left));
+    right_mod.set_text(&format_opt_date(data.node.mtime_right));
+}
+
+fn format_opt_size(size: Option<u64>) -> String {
+    size.map(format_file_size)
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn format_opt_date(time: Option<SystemTime>) -> String {
+    let Some(time) = time else {
+        return "—".to_string();
+    };
+    let Ok(secs) = time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64) else {
+        return "—".to_string();
+    };
+    let Ok(dt) = glib::DateTime::from_unix_local(secs) else {
+        return "—".to_string();
+    };
+    dt.format("%Y-%m-%d")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|_| "—".to_string())
+}
+
+fn show_row_popover(
+    target: &gtk::Widget,
+    x: f64,
+    y: f64,
+    node: &CompareNode,
+    on_event: &Rc<dyn Fn(FolderCompareEvent)>,
+) {
+    if node.is_dir() {
+        return;
+    }
+    let menu = gio::Menu::new();
+    let actions = gio::SimpleActionGroup::new();
+    let rel = node.rel_path.clone();
+
+    if node.kind_left.is_some() {
+        let act = gio::SimpleAction::new("open-left", None);
+        let on_event = on_event.clone();
+        let rel = rel.clone();
+        act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenLeft(rel.clone())));
+        actions.add_action(&act);
+        menu.append(Some("Open Left"), Some("row.open-left"));
+    }
+    if node.kind_right.is_some() {
+        let act = gio::SimpleAction::new("open-right", None);
+        let on_event = on_event.clone();
+        let rel = rel.clone();
+        act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenRight(rel.clone())));
+        actions.add_action(&act);
+        menu.append(Some("Open Right"), Some("row.open-right"));
+    }
+    let refresh = gio::SimpleAction::new("refresh", None);
+    let on_event = on_event.clone();
+    refresh.connect_activate(move |_, _| on_event(FolderCompareEvent::Refresh));
+    actions.add_action(&refresh);
+    menu.append(Some("Refresh"), Some("row.refresh"));
+
+    let (parent, px, py) = crate::ui::popover_parent_and_point(target, x, y);
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.set_parent(&parent);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
+    popover.insert_action_group("row", Some(&actions));
+    crate::ui::install_popover_menu_navigation(&popover, Some("folder-compare-row-menu"));
+    crate::ui::popup_menu_popover(&popover, None);
+}

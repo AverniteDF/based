@@ -115,7 +115,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (moving to the first/last row), and
   **Delete** on a focused recent folder row to hide it. Right-clicking
   the current-folder button opens a context menu with **Copy folder name**,
-  **Copy full path**, and **Open in Terminal** for that folder. Closing this
+  **Copy full path**, **Open in Terminal**, and **Compare With…** for that folder. Closing this
   menu returns keyboard focus to the previously focused work area. To the
   right of the folder button is an Up button that moves the sidebar to the
   parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
@@ -222,8 +222,18 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
    **Restore** in Trash, and armed **Move to Trash (N)** /
     **Delete Permanently (N)**).
   Right-clicking a folder adds **Open in Terminal**,
+  (outside Trash) **Compare With…**,
   **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
-  **Create Baselines…**. **Create Baselines…** opens the modal **Create
+  **Create Baselines…**. **Compare With…** prompts for a second folder and
+  opens a Folder Compare tab (`⇄ left | right`) with a cancellable background
+  scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
+  only** / **Right only** / **Hidden** filter toggles, summary counts, and a
+  merged tree showing status, size, and modified date for both sides. Pressing
+  **Enter** or double-clicking a `Different` file pair opens it in the review
+  view inside the same tab; **Esc** or **Close** returns to the tree,
+  refreshes that row, and selects the next `Different` file. Right-clicking a
+  row offers **Open Left**, **Open Right**, and **Refresh**. **F5** rescans
+  the folders (or refreshes the active pair). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
   background (**Scanning files…**, updating once per second with the count of
   scanned files on longer scans) and presents a checkbox tree of every
