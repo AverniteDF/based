@@ -368,6 +368,7 @@ fn review_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     trailing_blank_marker_scenario(app, dir, store);
     long_diff_scroll_scenario(app, dir, store);
     compare_files_scenario(app, dir, store);
+    folder_compare_scenario(app, dir, store);
 }
 
 fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
@@ -15473,4 +15474,108 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
 
     window.window.destroy();
     std::fs::remove_dir_all(&compare_dir).unwrap();
+}
+
+fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    use crate::core::folder_compare::CompareStatus;
+
+    let root = dir.join("folder-compare");
+    let left_dir = root.join("left");
+    let right_dir = root.join("right");
+    std::fs::create_dir_all(&left_dir).unwrap();
+    std::fs::create_dir_all(&right_dir).unwrap();
+
+    std::fs::write(left_dir.join("diff.txt"), "old\nnew\n").unwrap();
+    std::fs::write(right_dir.join("diff.txt"), "old\nold\n").unwrap();
+    std::fs::write(left_dir.join("same.txt"), "same\n").unwrap();
+    std::fs::write(right_dir.join("same.txt"), "same\n").unwrap();
+    std::fs::write(left_dir.join("only-left-a.txt"), "la\n").unwrap();
+    std::fs::write(left_dir.join("only-left-b.txt"), "lb\n").unwrap();
+    std::fs::write(right_dir.join("only-right.txt"), "r\n").unwrap();
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    // 1. Open Folder Compare and wait for the background scan.
+    let compare_tab = window
+        .open_folder_pair_compare(&left_dir, &right_dir)
+        .expect("folder compare tab should open");
+    let compare_state = compare_tab.compare.borrow().clone().unwrap();
+    let weak_compare = Rc::downgrade(&compare_state);
+    assert_eq!(compare_tab.display_name(), "left | right");
+
+    wait_for(|| compare_state.tree.borrow().is_some());
+    {
+        let tree = compare_state.tree.borrow();
+        let tree = tree.as_ref().unwrap();
+        assert_eq!(tree.counts.different, 1);
+        assert_eq!(tree.counts.identical, 1);
+        assert_eq!(tree.counts.left_only, 2);
+        assert_eq!(tree.counts.right_only, 1);
+    }
+
+    // 2. Unordered pair deduplication focuses the existing tab.
+    let tab_count = window.tabs.borrow().len();
+    let dedup = window
+        .open_folder_pair_compare(&right_dir, &left_dir)
+        .expect("deduplicated folder compare tab");
+    assert_eq!(dedup.id, compare_tab.id);
+    assert_eq!(window.tabs.borrow().len(), tab_count);
+    drop(dedup);
+
+    // 3. Drill into differing file, Accept All, and Confirm -> refreshes tree row.
+    window.open_folder_pair_file(&compare_tab, &compare_state, Path::new("diff.txt"));
+    assert!(compare_tab.compare_review_active());
+    window.compare_accept_all_for(&compare_tab);
+    window.compare_confirm_for(&compare_tab, None);
+    assert_eq!(
+        std::fs::read_to_string(right_dir.join("diff.txt")).unwrap(),
+        "old\nnew\n"
+    );
+    assert!(!compare_tab.compare_review_active());
+    {
+        let tree = compare_state.tree.borrow();
+        let tree = tree.as_ref().unwrap();
+        assert_eq!(tree.counts.different, 0);
+        assert_eq!(tree.counts.identical, 2);
+        let diff_node = tree
+            .nodes
+            .iter()
+            .find(|n| n.rel_path == Path::new("diff.txt"))
+            .unwrap();
+        assert_eq!(diff_node.status, CompareStatus::Identical);
+    }
+
+    // 4. Swap Sides flips display name and one-sided counts.
+    window.compare_swap_sides_for(&compare_tab);
+    assert_eq!(compare_tab.display_name(), "right | left");
+    {
+        let tree = compare_state.tree.borrow();
+        let tree = tree.as_ref().unwrap();
+        assert_eq!(tree.counts.left_only, 1);
+        assert_eq!(tree.counts.right_only, 2);
+    }
+
+    // 5. External change triggers staleness watcher (when window is active) and Refresh clears it.
+    let page = compare_state.folder_page.borrow().clone().unwrap();
+    if window.window.is_active() {
+        std::fs::write(left_dir.join("added-later.txt"), "new\n").unwrap();
+        wait_for(|| page.is_stale());
+        window.compare_refresh_for(&compare_tab);
+        wait_for(|| compare_state.scan_cancel.borrow().is_none() && !page.is_stale());
+        let tree = compare_state.tree.borrow();
+        let tree = tree.as_ref().unwrap();
+        assert_eq!(tree.counts.right_only, 3);
+    }
+    drop(page);
+
+    // 6. Close releases compare tab state cleanly.
+    drop(compare_state);
+    window.tab_view.close_page(compare_tab.page());
+    drop(compare_tab);
+    wait_for(|| weak_compare.strong_count() == 0);
+
+    window.window.destroy();
+    std::fs::remove_dir_all(&root).unwrap();
 }

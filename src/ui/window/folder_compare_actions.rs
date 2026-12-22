@@ -403,7 +403,7 @@ impl AppWindow {
         });
     }
 
-    fn open_folder_pair_file(
+    pub(super) fn open_folder_pair_file(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
         compare: &Rc<CompareTabState>,
