@@ -477,9 +477,11 @@ impl FolderComparePage {
             return;
         };
         let filters = self.filters.get();
-        let expanded = self.expanded.borrow();
         let mut flat = Vec::new();
-        flatten_nodes(&tree.nodes, 0, filters, &expanded, &mut flat);
+        {
+            let expanded = self.expanded.borrow();
+            flatten_nodes(&tree.nodes, 0, filters, &expanded, &mut flat);
+        }
 
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         for row in &flat {
@@ -584,10 +586,19 @@ impl FolderComparePage {
             .borrow()
             .get(idx)
             .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
-        if let Some(path) = rel
-            && !self.expanded.borrow().contains(&path)
-        {
-            self.expanded.borrow_mut().push(path);
+        let Some(path) = rel else {
+            return;
+        };
+        let changed = {
+            let mut expanded = self.expanded.borrow_mut();
+            if expanded.contains(&path) {
+                false
+            } else {
+                expanded.push(path);
+                true
+            }
+        };
+        if changed {
             self.rebuild_rows();
         }
     }
@@ -602,10 +613,19 @@ impl FolderComparePage {
             .borrow()
             .get(idx)
             .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
-        if let Some(path) = rel
-            && let Some(pos) = self.expanded.borrow().iter().position(|p| p == &path)
-        {
-            self.expanded.borrow_mut().remove(pos);
+        let Some(path) = rel else {
+            return;
+        };
+        let changed = {
+            let mut expanded = self.expanded.borrow_mut();
+            if let Some(pos) = expanded.iter().position(|p| p == &path) {
+                expanded.remove(pos);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
             self.rebuild_rows();
         }
     }

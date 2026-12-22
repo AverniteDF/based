@@ -58,6 +58,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   is already open in an inactive tab.
 - **Copy Selected Text** now targets the active compare pane during **Compare
   Files** and **Folder Compare** review instead of the hidden editor buffer.
+- Fixed a crash (`RefCell` borrow conflict) when pressing **Left** to
+  collapse an expanded folder row in the Folder Compare overview.
 
 ## [1.7.1] - 2026-12-21
 
