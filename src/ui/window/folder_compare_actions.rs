@@ -165,6 +165,80 @@ impl AppWindow {
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);
+        self.start_folder_stale_watcher(&tab, &compare);
+    }
+
+    fn start_folder_stale_watcher(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+    ) {
+        let weak_this = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        let weak_compare = Rc::downgrade(compare);
+        let checking = Rc::new(Cell::new(false));
+        glib::timeout_add_local(Duration::from_secs(1), move || {
+            let (Some(this), Some(tab), Some(compare)) = (
+                weak_this.upgrade(),
+                weak_tab.upgrade(),
+                weak_compare.upgrade(),
+            ) else {
+                return glib::ControlFlow::Break;
+            };
+            // Stop polling if the tab was reset or detached.
+            if !this.tabs.borrow().iter().any(|t| t.id == tab.id) {
+                return glib::ControlFlow::Break;
+            }
+            if !this.window.is_active()
+                || !this.is_active_tab(&tab)
+                || compare.scan_cancel.borrow().is_some()
+                || checking.get()
+            {
+                return glib::ControlFlow::Continue;
+            }
+            let already_stale = compare
+                .folder_page
+                .borrow()
+                .as_ref()
+                .is_some_and(|p| p.is_stale());
+            if already_stale {
+                return glib::ControlFlow::Continue;
+            }
+            let Some(tree) = compare.tree.borrow().clone() else {
+                return glib::ControlFlow::Continue;
+            };
+            let options = ScanOptions {
+                show_hidden: compare.show_hidden.get(),
+                ..ScanOptions::default()
+            };
+            checking.set(true);
+            let (tx, rx) = mpsc::channel::<bool>();
+            thread::spawn(move || {
+                let matches = folder_compare::folder_snapshot_matches(&tree, options);
+                let _ = tx.send(matches);
+            });
+            let weak_compare_res = Rc::downgrade(&compare);
+            let checking_res = checking.clone();
+            glib::timeout_add_local(Duration::from_millis(50), move || match rx.try_recv() {
+                Ok(matches) => {
+                    checking_res.set(false);
+                    if !matches
+                        && let Some(compare) = weak_compare_res.upgrade()
+                        && compare.scan_cancel.borrow().is_none()
+                        && let Some(page) = compare.folder_page.borrow().as_ref()
+                    {
+                        page.set_stale(true);
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => {
+                    checking_res.set(false);
+                    glib::ControlFlow::Break
+                }
+            });
+            glib::ControlFlow::Continue
+        });
     }
 
     fn handle_folder_compare_event(

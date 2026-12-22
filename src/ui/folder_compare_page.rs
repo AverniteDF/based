@@ -64,6 +64,8 @@ pub(crate) struct FolderComparePage {
     pub(crate) root: gtk::Box,
     left_entry: gtk::Entry,
     right_entry: gtk::Entry,
+    refresh_button: gtk::Button,
+    stale: Cell<bool>,
     summary_label: gtk::Label,
     progress_box: gtk::Box,
     progress_label: gtk::Label,
@@ -208,6 +210,8 @@ impl FolderComparePage {
             root,
             left_entry,
             right_entry,
+            refresh_button: refresh_button.clone(),
+            stale: Cell::new(false),
             summary_label,
             progress_box,
             progress_label,
@@ -347,6 +351,7 @@ impl FolderComparePage {
     pub(crate) fn set_scanning(&self, count: Option<usize>) {
         match count {
             Some(n) => {
+                self.set_stale(false);
                 self.progress_label
                     .set_text(&format!("Scanning… {n} entries"));
                 self.progress_box.set_visible(true);
@@ -355,6 +360,21 @@ impl FolderComparePage {
             None => {
                 self.progress_box.set_visible(false);
             }
+        }
+    }
+
+    pub(crate) fn is_stale(&self) -> bool {
+        self.stale.get()
+    }
+
+    pub(crate) fn set_stale(&self, stale: bool) {
+        if self.stale.replace(stale) == stale {
+            return;
+        }
+        if stale {
+            self.refresh_button.add_css_class("suggested-action");
+        } else {
+            self.refresh_button.remove_css_class("suggested-action");
         }
     }
 
@@ -374,6 +394,7 @@ impl FolderComparePage {
         self.set_roots(&tree.left_root, &tree.right_root);
         self.set_error(None);
         self.set_scanning(None);
+        self.set_stale(false);
         // Auto-expand top-level folders that contain differences on initial load.
         if self.current_tree.borrow().is_none() {
             let mut expanded = self.expanded.borrow_mut();

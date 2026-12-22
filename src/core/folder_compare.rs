@@ -632,7 +632,6 @@ fn compare_files_streamed(left_path: &Path, right_path: &Path) -> CompareStatus 
 /// On-demand classification when opening a file pair as UTF-8 text. Returns a
 /// refined status if either side is oversized, binary (NUL / invalid UTF-8), or
 /// unreadable.
-#[allow(dead_code)]
 pub fn classify_opened_pair(left_path: &Path, right_path: &Path) -> Result<(), CompareStatus> {
     for path in [left_path, right_path] {
         match fsutil::read_utf8_limited(path, MAX_OPEN_BYTES) {
@@ -645,6 +644,107 @@ pub fn classify_opened_pair(left_path: &Path, right_path: &Path) -> Result<(), C
         }
     }
     Ok(())
+}
+
+/// Lightweight metadata-only check returning `false` as soon as either tree
+/// has an added, removed, re-typed, resized, or mtime-changed entry compared
+/// against `tree`. Reads no file contents.
+pub fn folder_snapshot_matches(tree: &CompareTree, options: ScanOptions) -> bool {
+    if !tree.left_root.is_dir() || !tree.right_root.is_dir() {
+        return false;
+    }
+    let exclude_from_left = tree
+        .right_root
+        .starts_with(&tree.left_root)
+        .then_some(tree.right_root.as_path());
+    let exclude_from_right = tree
+        .left_root
+        .starts_with(&tree.right_root)
+        .then_some(tree.left_root.as_path());
+    let mut visited = 0usize;
+    snapshot_dir_matches(
+        &tree.left_root,
+        &tree.right_root,
+        &tree.nodes,
+        exclude_from_left,
+        exclude_from_right,
+        options,
+        &mut visited,
+    )
+}
+
+fn snapshot_dir_matches(
+    left_dir: &Path,
+    right_dir: &Path,
+    expected: &[CompareNode],
+    exclude_from_left: Option<&Path>,
+    exclude_from_right: Option<&Path>,
+    options: ScanOptions,
+    visited: &mut usize,
+) -> bool {
+    let left_entries = if left_dir.is_dir() {
+        read_dir_entries(left_dir, options.show_hidden, exclude_from_left)
+    } else {
+        BTreeMap::new()
+    };
+    let right_entries = if right_dir.is_dir() {
+        read_dir_entries(right_dir, options.show_hidden, exclude_from_right)
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut names: Vec<String> = left_entries
+        .keys()
+        .chain(right_entries.keys())
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+
+    if names.len() != expected.len() {
+        return *visited >= options.max_entries;
+    }
+
+    let mut by_name = BTreeMap::<&str, &CompareNode>::new();
+    for node in expected {
+        by_name.insert(node.name.as_str(), node);
+    }
+
+    for name in names {
+        if *visited >= options.max_entries {
+            return true;
+        }
+        *visited += 1;
+        let Some(node) = by_name.get(name.as_str()).copied() else {
+            return false;
+        };
+        let lm = left_entries.get(&name);
+        let rm = right_entries.get(&name);
+        if lm.map(|m| m.kind) != node.kind_left
+            || rm.map(|m| m.kind) != node.kind_right
+            || lm.and_then(|m| m.size) != node.size_left
+            || rm.and_then(|m| m.size) != node.size_right
+            || lm.and_then(|m| m.mtime) != node.mtime_left
+            || rm.and_then(|m| m.mtime) != node.mtime_right
+        {
+            return false;
+        }
+        if node.kind_left == Some(EntryKind::Dir)
+            && node.kind_right == Some(EntryKind::Dir)
+            && !snapshot_dir_matches(
+                &left_dir.join(&name),
+                &right_dir.join(&name),
+                &node.children,
+                exclude_from_left,
+                exclude_from_right,
+                options,
+                visited,
+            )
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -961,6 +1061,45 @@ mod tests {
             classify_opened_pair(&text, &huge),
             Err(CompareStatus::TooLarge)
         );
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn folder_snapshot_matches_detects_add_remove_and_content_change() {
+        let base = temp_dir("snapshot");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(left.join("sub")).unwrap();
+        fs::create_dir_all(right.join("sub")).unwrap();
+        fs::write(left.join("a.txt"), "hello").unwrap();
+        fs::write(right.join("a.txt"), "hello").unwrap();
+        fs::write(left.join("sub/b.txt"), "nested").unwrap();
+        fs::write(right.join("sub/b.txt"), "nested").unwrap();
+
+        let opts = ScanOptions::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(&left, &right, opts, &cancel, |_| {}).unwrap();
+        assert!(folder_snapshot_matches(&tree, opts));
+
+        // Adding a file invalidates the snapshot.
+        let extra = right.join("extra.txt");
+        fs::write(&extra, "new").unwrap();
+        assert!(!folder_snapshot_matches(&tree, opts));
+        fs::remove_file(&extra).unwrap();
+        assert!(folder_snapshot_matches(&tree, opts));
+
+        // Resizing a nested file invalidates the snapshot.
+        fs::write(left.join("sub/b.txt"), "nested and longer").unwrap();
+        assert!(!folder_snapshot_matches(&tree, opts));
+
+        // Refreshing via fresh scan matches again.
+        let tree2 = scan_folders(&left, &right, opts, &cancel, |_| {}).unwrap();
+        assert!(folder_snapshot_matches(&tree2, opts));
+
+        // Removing a file invalidates the snapshot.
+        fs::remove_file(right.join("a.txt")).unwrap();
+        assert!(!folder_snapshot_matches(&tree2, opts));
 
         let _ = fs::remove_dir_all(base);
     }
