@@ -516,6 +516,10 @@ impl FolderComparePage {
         if selected != gtk::INVALID_LIST_POSITION {
             self.list_view
                 .scroll_to(selected, gtk::ListScrollFlags::FOCUS, None);
+        } else if self.store.n_items() > 0 {
+            self.selection.set_selected(0);
+            self.list_view
+                .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
         }
     }
 
