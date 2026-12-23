@@ -198,6 +198,7 @@ impl FolderComparePage {
         selection.set_autoselect(false);
         let list_view = gtk::ListView::new(Some(selection.clone()), None::<gtk::ListItemFactory>);
         list_view.add_css_class("navigation-sidebar");
+        list_view.add_css_class("compare-tree");
         list_view.set_single_click_activate(false);
         scroller.set_child(Some(&list_view));
 

@@ -534,7 +534,8 @@ listview.navigation-sidebar.explorer-tree > row {
 /* Selection shading is the only keyboard-focus cue for tree rows. Hide it
    while focus is outside the tree; hover shading is separate. */
 listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected,
-listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selected {
+listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selected,
+listview.navigation-sidebar.compare-tree:not(:focus-within) > row:selected {
     background-color: transparent;
 }
 
@@ -542,7 +543,9 @@ listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selecte
    for its selected-row outline, which indicates checked items rather than
    keyboard focus. */
 listview.navigation-sidebar.explorer-tree > row:focus-visible,
-listview.navigation-sidebar.explorer-tree > row:focus-within {
+listview.navigation-sidebar.explorer-tree > row:focus-within,
+listview.navigation-sidebar.compare-tree > row:focus-visible,
+listview.navigation-sidebar.compare-tree > row:focus-within {
     outline: none;
 }
 

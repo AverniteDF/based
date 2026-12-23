@@ -34,6 +34,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Switching back to a Folder Compare or Compare Files tab now restores keyboard
   focus to its tree (on the previously selected row) or review pane instead of
   the hidden editor view.
+- Folder Compare overview rows now hide selection shading while keyboard focus
+  is outside the tree (matching the Folder Sidebar) and keep hover shading
+  separate.
 
 ### Added
 
