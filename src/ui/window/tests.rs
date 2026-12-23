@@ -15783,8 +15783,35 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         assert_eq!(tree.counts.right_only, 2);
     }
 
-    // 5. External change triggers staleness watcher (when window is active) and Refresh clears it.
+    // 5. Returning to the Folder Compare tab restores focus to the tree on the selected row.
     let page = compare_state.folder_page.borrow().clone().unwrap();
+    let target_rel = compare_state
+        .tree
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.is_dir() && n.status == CompareStatus::RightOnly)
+        .unwrap()
+        .rel_path
+        .clone();
+    assert!(page.select_rel_path(&target_rel));
+    page.focus_tree();
+    window.open_path_in_tab(&left_dir.join(&target_rel), false);
+    let opened_tab = window.active_tab();
+    assert_ne!(opened_tab.id, compare_tab.id);
+    window.tab_view.set_selected_page(compare_tab.page());
+    wait_for(|| page.is_tree_focused());
+    assert_eq!(
+        page.selected_rel_path().as_deref(),
+        Some(target_rel.as_path())
+    );
+    window.tab_view.close_page(opened_tab.page());
+    drop(opened_tab);
+    window.tab_view.set_selected_page(compare_tab.page());
+
+    // 6. External change triggers staleness watcher (when window is active) and Refresh clears it.
     if window.window.is_active() {
         std::fs::write(left_dir.join("added-later.txt"), "new\n").unwrap();
         wait_for(|| page.is_stale());
@@ -15796,7 +15823,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     }
     drop(page);
 
-    // 6. Close releases compare tab state cleanly.
+    // 7. Close releases compare tab state cleanly.
     drop(compare_state);
     window.tab_view.close_page(compare_tab.page());
     drop(compare_tab);

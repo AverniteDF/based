@@ -516,6 +516,29 @@ impl FolderComparePage {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn select_rel_path(&self, rel_path: &Path) -> bool {
+        let idx = self
+            .rows
+            .borrow()
+            .iter()
+            .position(|r| r.node.rel_path == rel_path);
+        let Some(idx) = idx else {
+            return false;
+        };
+        self.selection.set_selected(idx as u32);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_tree_focused(&self) -> bool {
+        self.list_view
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view))
+    }
+
     /// Select the next `Different` file row after `after_rel_path` (wrapping
     /// to the first if none follows).
     pub(crate) fn select_next_diff(&self, after_rel_path: Option<&Path>) {
@@ -572,7 +595,7 @@ impl FolderComparePage {
         self.summary_label.set_text(&text);
     }
 
-    fn selected_rel_path(&self) -> Option<PathBuf> {
+    pub(crate) fn selected_rel_path(&self) -> Option<PathBuf> {
         let idx = self.selection.selected() as usize;
         self.rows.borrow().get(idx).map(|r| r.node.rel_path.clone())
     }

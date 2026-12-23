@@ -246,7 +246,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   or `▲` while reviewing a file pair), a cancellable background
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
   only** / **Right only** / **Hidden** filter toggles, summary counts, and a
-  merged tree showing status, size, and modified date for both sides. Pressing
+  merged tree showing status, size, and modified date for both sides. **Left
+  only** and **Right only** folders can be expanded to inspect their contents
+  (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different` file pair opens it in the review
   view inside the same tab; **Esc** or **Close** returns to the tree,
   refreshes that row, and selects the next `Different` file. Right-clicking a
