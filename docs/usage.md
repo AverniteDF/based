@@ -221,6 +221,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   file. **Swap Sides** reverses the merge direction at the tab level (prompting
   to discard accepted changes if any are uncommitted). **F5** refreshes both
   files from disk (staying in Diff Mode even if the files are now identical).
+  On window focus or when switching to an active file-comparison tab (including
+  a Folder Compare tab drilled into a file pair), Based checks both files for
+  external changes and prompts **Reload from Disk** / **Keep Current Text**
+  (**Left file changed on disk**, **Right file changed on disk**, or **Both
+  files changed on disk**; warning if reloading discards unconfirmed review
+  changes). If a compared file is unavailable, a warning toast is shown.
   If the two files already match when you run **Compare With…**, Based opens
   the comparison tab and shows a neutral **Files are identical** toast.
   Confirming all changes writes the right-hand file, shows a success

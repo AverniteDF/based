@@ -1255,6 +1255,12 @@ impl AppWindow {
         if tab.flags.external_dialog_open.get() {
             return;
         }
+        if let Some(compare) = tab.compare.borrow().clone() {
+            if compare.review_active() {
+                self.check_compare_external_for(tab, &compare);
+            }
+            return;
+        }
 
         let change = tab.doc.borrow_mut().disk_change();
         match change {

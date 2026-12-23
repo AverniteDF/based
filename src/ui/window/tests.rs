@@ -15598,6 +15598,101 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     wait_for(|| !shown_tab.compare_review_active());
     drop(shown_tab);
 
+    // 7. External change detection on active file comparison tabs:
+    //    unchanged bytes with changed mtime are adopted silently; left, right,
+    //    and both-side changes prompt with Keep / Reload; Keep re-prompts;
+    //    Reload refreshes panes and discards accepted changes.
+    std::fs::write(&left_path, "left-v1\n").unwrap();
+    std::fs::write(&right_path, "right-v1\n").unwrap();
+    let ext_tab = window
+        .open_file_pair_compare(&left_path, &right_path)
+        .expect("external-change compare tab should open");
+    let ext_compare = ext_tab.compare.borrow().clone().unwrap();
+
+    // Unchanged bytes with stale mtime: adopted silently, no dialog.
+    ext_compare
+        .left_mtime
+        .set(Some(std::time::SystemTime::UNIX_EPOCH));
+    window.check_external_for(&ext_tab, crate::core::pending::ExternalCheck::Focus);
+    assert!(!ext_tab.flags.external_dialog_open.get());
+    assert!(window.window.visible_dialog().is_none());
+    assert_ne!(
+        ext_compare.left_mtime.get(),
+        Some(std::time::SystemTime::UNIX_EPOCH)
+    );
+
+    // Left file changed on disk: dialog prompts, Keep preserves text and re-prompts.
+    std::fs::write(&left_path, "left-v2\n").unwrap();
+    ext_compare
+        .left_mtime
+        .set(Some(std::time::SystemTime::UNIX_EPOCH));
+    window.check_external_for(&ext_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Left file changed on disk")
+    );
+    assert!(dialog.body().contains("left.txt"));
+    assert!(!dialog.can_close());
+    find_response_button(dialog.upcast_ref(), "Keep Current Text")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| !ext_tab.flags.external_dialog_open.get());
+    assert_eq!(
+        ext_compare.original_left_text.borrow().as_str(),
+        "left-v1\n"
+    );
+
+    // Both files changed on disk + accepted diff warning.
+    window.compare_accept_all_for(&ext_tab);
+    assert!(ext_compare.has_accepted_diff());
+    std::fs::write(&right_path, "right-v2\n").unwrap();
+    ext_compare
+        .right_mtime
+        .set(Some(std::time::SystemTime::UNIX_EPOCH));
+    window.check_external_for(&ext_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Both files changed on disk")
+    );
+    assert!(dialog.body().contains("unconfirmed review changes"));
+    find_response_button(dialog.upcast_ref(), "Reload from Disk")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| !ext_tab.flags.external_dialog_open.get());
+    assert!(!ext_compare.has_accepted_diff());
+    assert_eq!(
+        ext_compare.original_left_text.borrow().as_str(),
+        "left-v2\n"
+    );
+    window.tab_view.close_page(ext_tab.page());
+    wait_for(|| !ext_tab.compare_review_active());
+    drop(ext_compare);
+    drop(ext_tab);
+
     window.window.destroy();
     std::fs::remove_dir_all(&compare_dir).unwrap();
 }

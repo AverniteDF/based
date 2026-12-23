@@ -28,6 +28,7 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::core::MAX_OPEN_BYTES;
+use crate::core::document::{DiskChange, check_disk_change};
 use crate::core::folder_compare::{
     self, CompareStatus, CompareTree, ScanError, ScanOptions, classify_opened_pair,
 };
@@ -44,6 +45,12 @@ use crate::ui::toast::ToastKind;
 use super::AppWindow;
 use super::diff_actions::AfterDiscardReview;
 use super::tab::{CompareTabState, DocumentTab};
+
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
 
 impl AppWindow {
     /// Open the custom file chooser to pick the right-hand file to compare
@@ -1032,10 +1039,7 @@ impl AppWindow {
         {
             let this = self.clone();
             let tab = tab.clone();
-            let right_name = right
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| right.display().to_string());
+            let right_name = file_label(&right);
             let body = format!("{right_name} changed on disk since this comparison opened.");
             dialogs::ask(
                 &self.window,
@@ -1127,6 +1131,151 @@ impl AppWindow {
                 self.toast(ToastKind::Success, "Files are identical");
             }
         }
+    }
+
+    /// Check both files in an active Compare Files / Folder Compare review for
+    /// external modifications, matching `Document::disk_change` semantics.
+    pub(super) fn check_compare_external_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+    ) {
+        if tab.flags.external_dialog_open.get() || !compare.review_active() {
+            return;
+        }
+        let (left, right, left_version, right_version, original_right_text) = {
+            let target = compare.review_target.borrow();
+            let Some(ReviewTarget::FilePair {
+                left,
+                right,
+                left_version,
+                right_version,
+                original_right_text,
+            }) = target.as_ref()
+            else {
+                return;
+            };
+            (
+                left.clone(),
+                right.clone(),
+                *left_version,
+                *right_version,
+                original_right_text.clone(),
+            )
+        };
+        let original_left_text = compare.original_left_text.borrow().clone();
+
+        let (left_change, left_adopt) = check_disk_change(
+            &left,
+            compare.left_mtime.get(),
+            Some(left_version),
+            &original_left_text,
+        );
+        let (right_change, right_adopt) = check_disk_change(
+            &right,
+            compare.right_mtime.get(),
+            Some(right_version),
+            &original_right_text,
+        );
+
+        if let Some((time, version)) = left_adopt {
+            compare.left_mtime.set(Some(time));
+            if let Some(ReviewTarget::FilePair { left_version, .. }) =
+                compare.review_target.borrow_mut().as_mut()
+            {
+                *left_version = version;
+            }
+        }
+        if let Some((time, version)) = right_adopt {
+            compare.right_mtime.set(Some(time));
+            if let Some(ReviewTarget::FilePair { right_version, .. }) =
+                compare.review_target.borrow_mut().as_mut()
+            {
+                *right_version = version;
+            }
+        }
+
+        let left_modified = matches!(left_change, DiskChange::Modified(_));
+        let right_modified = matches!(right_change, DiskChange::Modified(_));
+        let left_unavailable = matches!(left_change, DiskChange::Unavailable(_));
+        let right_unavailable = matches!(right_change, DiskChange::Unavailable(_));
+
+        match (left_unavailable, right_unavailable) {
+            (true, true) => {
+                self.toast(ToastKind::Warning, "Both compared files are unavailable");
+            }
+            (true, false) => self.toast(ToastKind::Warning, "The left file is unavailable"),
+            (false, true) => self.toast(ToastKind::Warning, "The right file is unavailable"),
+            (false, false) => {}
+        }
+
+        if !left_modified && !right_modified {
+            return;
+        }
+
+        let has_accepted = compare.has_accepted_diff();
+        let (heading, mut body) = match (left_modified, right_modified) {
+            (true, true) => (
+                "Both files changed on disk",
+                format!(
+                    "{} and {} changed on disk since this comparison opened. \
+                     Reload them now, or keep the versions in memory.",
+                    file_label(&left),
+                    file_label(&right)
+                ),
+            ),
+            (true, false) => (
+                "Left file changed on disk",
+                format!(
+                    "{} changed on disk since this comparison opened. \
+                     Reload it now, or keep the version in memory.",
+                    file_label(&left)
+                ),
+            ),
+            (false, true) => (
+                "Right file changed on disk",
+                format!(
+                    "{} changed on disk since this comparison opened. \
+                     Reload it now, or keep the version in memory.",
+                    file_label(&right)
+                ),
+            ),
+            (false, false) => unreachable!(),
+        };
+        if has_accepted {
+            body.push_str(" Reloading discards any unconfirmed review changes.");
+        }
+
+        tab.flags.external_dialog_open.set(true);
+        let dialog = dialogs::build(
+            heading,
+            &body,
+            &[
+                Response::new("keep", "Keep Current Text"),
+                Response::destructive("reload", "Reload from Disk"),
+            ],
+            if has_accepted { "keep" } else { "reload" },
+            "close",
+        );
+        dialog.set_can_close(false);
+        let weak_dialog = dialog.downgrade();
+        let this = self.clone();
+        let tab = tab.clone();
+        dialogs::choose(&dialog, &self.window, move |response| {
+            if matches!(response, "keep" | "reload")
+                && let Some(dialog) = weak_dialog.upgrade()
+            {
+                dialog.force_close();
+            }
+            tab.flags.external_dialog_open.set(false);
+            if response == "reload"
+                && tab.compare.borrow().as_ref().is_some_and(|c| {
+                    c.review_active() && *c.left.borrow() == left && *c.right.borrow() == right
+                })
+            {
+                this.compare_refresh_for(&tab);
+            }
+        });
     }
 
     /// Helper to load disk contents into a clean open tab after a compare write.

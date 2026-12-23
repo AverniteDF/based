@@ -28,6 +28,51 @@ pub enum DiskChange {
     Unavailable(io::Error),
 }
 
+/// Check `path` against its last known `(last_mtime, last_version, saved_text)`.
+///
+/// Uses the full file version (device, inode, size, mtime, ctime) as a fast
+/// path. When it changes, verifies whether the bytes still match `saved_text`;
+/// if identical and stable across a re-stat, returns the observed timestamp and
+/// version so the caller can adopt them silently.
+pub fn check_disk_change(
+    path: &Path,
+    last_mtime: Option<SystemTime>,
+    last_version: Option<FileVersion>,
+    saved_text: &str,
+) -> (DiskChange, Option<(SystemTime, FileVersion)>) {
+    let (_time, version) = match file_mtime_and_version(path) {
+        Ok((time, version)) if Some(time) == last_mtime && Some(version) == last_version => {
+            return (DiskChange::Unchanged, None);
+        }
+        Ok(meta) => meta,
+        Err(err) => return (DiskChange::Unavailable(err), None),
+    };
+    // A file larger than the saved text cannot be identical.
+    match read_utf8_limited_with_meta(path, saved_text.len() as u64) {
+        Ok((text, observed_time, observed_version)) if text == saved_text => {
+            match file_mtime_and_version(path) {
+                Ok((current_time, current_version))
+                    if current_time == observed_time && current_version == observed_version =>
+                {
+                    (
+                        DiskChange::Unchanged,
+                        Some((observed_time, observed_version)),
+                    )
+                }
+                Ok((_, current_version)) => (DiskChange::Modified(current_version), None),
+                Err(err) => (DiskChange::Unavailable(err), None),
+            }
+        }
+        Ok((_, _, observed_version)) => (DiskChange::Modified(observed_version), None),
+        Err(ReadError::Io(err)) => (DiskChange::Unavailable(err), None),
+        Err(ReadError::NotRegularFile) => (
+            DiskChange::Unavailable(io::Error::other("not a regular file")),
+            None,
+        ),
+        Err(_) => (DiskChange::Modified(version), None),
+    }
+}
+
 impl Document {
     pub fn new() -> Self {
         Self::default()
@@ -184,36 +229,12 @@ impl Document {
         let Some(path) = &self.path else {
             return DiskChange::Unchanged;
         };
-        let (_time, version) = match file_mtime_and_version(path) {
-            Ok((time, version))
-                if Some(time) == self.last_mtime && Some(version) == self.last_version =>
-            {
-                return DiskChange::Unchanged;
-            }
-            Ok(meta) => meta,
-            Err(err) => return DiskChange::Unavailable(err),
-        };
-        // A file larger than the saved text cannot be identical.
-        match read_utf8_limited_with_meta(path, self.text.len() as u64) {
-            Ok((text, observed_time, observed_version)) if text == self.text => {
-                match file_mtime_and_version(path) {
-                    Ok((current_time, current_version))
-                        if current_time == observed_time && current_version == observed_version =>
-                    {
-                        self.adopt_disk_version(observed_time, observed_version);
-                        DiskChange::Unchanged
-                    }
-                    Ok((_, current_version)) => DiskChange::Modified(current_version),
-                    Err(err) => DiskChange::Unavailable(err),
-                }
-            }
-            Ok((_, _, observed_version)) => DiskChange::Modified(observed_version),
-            Err(ReadError::Io(err)) => DiskChange::Unavailable(err),
-            Err(ReadError::NotRegularFile) => {
-                DiskChange::Unavailable(io::Error::other("not a regular file"))
-            }
-            Err(_) => DiskChange::Modified(version),
+        let (change, adopt) =
+            check_disk_change(path, self.last_mtime, self.last_version, &self.text);
+        if let Some((observed_time, observed_version)) = adopt {
+            self.adopt_disk_version(observed_time, observed_version);
         }
+        change
     }
 
     pub fn disk_mtime(&self) -> Option<SystemTime> {

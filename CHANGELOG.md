@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- File comparison tabs (Compare Files and Folder Compare file-pair reviews) now
+  check both compared files for external changes on window focus and tab
+  selection, prompting **Reload from Disk** / **Keep Current Text** (or warning
+  when a file is unavailable) instead of staying silently stale.
+
 ### Added
 
 - Right-clicking a single file in the Folder Sidebar (outside Trash) now offers

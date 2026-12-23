@@ -915,7 +915,12 @@ impl AppWindow {
                 .close_state
                 .get()
                 .should_skip_external_check_on_select()
-                && tab.doc.borrow().path().is_some()
+                && (tab.doc.borrow().path().is_some()
+                    || tab
+                        .compare
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|c| c.review_active()))
                 && !tab.flags.external_dialog_open.get()
             {
                 self.check_external_for(&tab, ExternalCheck::Focus);
