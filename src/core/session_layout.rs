@@ -27,11 +27,42 @@ impl Default for TabViewState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderCompareViewState {
+    pub show_identical: bool,
+    pub show_left_only: bool,
+    pub show_right_only: bool,
+    pub show_hidden: bool,
+    pub tree_mode: bool,
+}
+
+impl Default for FolderCompareViewState {
+    fn default() -> Self {
+        Self {
+            show_identical: true,
+            show_left_only: true,
+            show_right_only: true,
+            show_hidden: false,
+            tree_mode: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionTab {
-    File { path: PathBuf, view: TabViewState },
-    Scratchpad { pad: Scratchpad, view: TabViewState },
-    Compare { left: PathBuf, right: PathBuf },
+    File {
+        path: PathBuf,
+        view: TabViewState,
+    },
+    Scratchpad {
+        pad: Scratchpad,
+        view: TabViewState,
+    },
+    Compare {
+        left: PathBuf,
+        right: PathBuf,
+        folder_view: Option<FolderCompareViewState>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +123,28 @@ impl SessionLayout {
                         view.word_wrap
                     );
                 }
-                SessionTab::Compare { left, right } => {
+                SessionTab::Compare {
+                    left,
+                    right,
+                    folder_view: Some(view),
+                } => {
+                    let _ = writeln!(
+                        text,
+                        "compare\t{active}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        encode_path(left),
+                        encode_path(right),
+                        view.show_identical,
+                        view.show_left_only,
+                        view.show_right_only,
+                        view.show_hidden,
+                        view.tree_mode
+                    );
+                }
+                SessionTab::Compare {
+                    left,
+                    right,
+                    folder_view: None,
+                } => {
                     let _ = writeln!(
                         text,
                         "compare\t{active}\t{}\t{}",
@@ -163,12 +215,60 @@ impl SessionLayout {
                         layout.tabs.push(tab);
                     }
                 }
+                [
+                    "compare",
+                    active,
+                    left,
+                    right,
+                    show_identical,
+                    show_left_only,
+                    show_right_only,
+                    show_hidden,
+                    tree_mode,
+                ] => {
+                    if let (
+                        Some(left),
+                        Some(right),
+                        Ok(show_identical),
+                        Ok(show_left_only),
+                        Ok(show_right_only),
+                        Ok(show_hidden),
+                        Ok(tree_mode),
+                    ) = (
+                        decode_path(left),
+                        decode_path(right),
+                        show_identical.parse(),
+                        show_left_only.parse(),
+                        show_right_only.parse(),
+                        show_hidden.parse(),
+                        tree_mode.parse(),
+                    ) {
+                        if *active == "true" {
+                            layout.active = Some(layout.tabs.len());
+                        }
+                        layout.tabs.push(SessionTab::Compare {
+                            left,
+                            right,
+                            folder_view: Some(FolderCompareViewState {
+                                show_identical,
+                                show_left_only,
+                                show_right_only,
+                                show_hidden,
+                                tree_mode,
+                            }),
+                        });
+                    }
+                }
                 ["compare", active, left, right] => {
                     if let (Some(left), Some(right)) = (decode_path(left), decode_path(right)) {
                         if *active == "true" {
                             layout.active = Some(layout.tabs.len());
                         }
-                        layout.tabs.push(SessionTab::Compare { left, right });
+                        layout.tabs.push(SessionTab::Compare {
+                            left,
+                            right,
+                            folder_view: None,
+                        });
                     }
                 }
                 ["sidebar", visible, width, folder] => {
@@ -245,6 +345,18 @@ mod tests {
                 SessionTab::Compare {
                     left: unusual_path.clone(),
                     right: PathBuf::from("/notes/other"),
+                    folder_view: None,
+                },
+                SessionTab::Compare {
+                    left: PathBuf::from("/notes/left"),
+                    right: PathBuf::from("/notes/right"),
+                    folder_view: Some(FolderCompareViewState {
+                        show_identical: false,
+                        show_left_only: true,
+                        show_right_only: false,
+                        show_hidden: true,
+                        tree_mode: false,
+                    }),
                 },
             ],
             active: Some(1),

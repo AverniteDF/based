@@ -13,7 +13,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to switch between the default tree view and a flat, sortable table that adds a
   **Location** column (showing `.` for direct children), omits shared folders,
   and flattens one-sided folders to their files (keeping empty one-sided
-  folders).
+  folders). Hovering an ellipsized cell shows its untruncated text in a tooltip,
+  and all five filter/view toggle states are saved and restored per tab when
+  **Remember session state** is enabled.
 - The **Compare** dialog's path entry context menus now include **Set to
   Current Folder** (in **Folders** mode) or **Set to Current File** (in
   **Files** mode) when an Explorer folder or active file is available.

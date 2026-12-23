@@ -255,7 +255,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   flattens one-sided folders to their files (keeping empty one-sided folders),
   adds a **Location** column (showing `.` for direct children), and lets you
   click any column header to sort (**Status** sorts differences before
-  **Identical**, and missing sizes or dates sort last). **Left
+  **Identical**, and missing sizes or dates sort last). Hovering any ellipsized
+  cell shows its full untruncated text as a tooltip. **Left
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file
@@ -274,7 +275,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   the folders (or refreshes the active pair). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
-  Compare Files and Folder Compare tabs are restored on relaunch (skipping any
+  Compare Files and Folder Compare tabs (including each Folder Compare tab's
+  **Identical** / **Left only** / **Right only** / **Hidden** / **Tree** toggle
+  states) are restored on relaunch (skipping any
   pair whose paths are no longer available). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
   background (**Scanning files…**, updating once per second with the count of

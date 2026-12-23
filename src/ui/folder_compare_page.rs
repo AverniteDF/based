@@ -15,6 +15,7 @@ use crate::core::folder_compare::{
     CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree,
     flatten_compare_nodes, node_location, sort_flat_nodes,
 };
+use crate::core::session_layout::FolderCompareViewState;
 use crate::core::trash::SortDirection;
 
 /// Events emitted by [`FolderComparePage`] to `AppWindow`.
@@ -84,6 +85,7 @@ pub(crate) struct FolderComparePage {
     rows: RefCell<Vec<RowData>>,
     expanded: Rc<RefCell<Vec<PathBuf>>>,
     filters: Cell<Filters>,
+    show_hidden: Cell<bool>,
     tree_mode: Cell<bool>,
     sort: Cell<(CompareSortColumn, SortDirection)>,
     arrow_spacer: gtk::Box,
@@ -97,6 +99,7 @@ impl FolderComparePage {
     pub(crate) fn new(
         left_root: &Path,
         right_root: &Path,
+        initial_view: FolderCompareViewState,
         on_event: impl Fn(FolderCompareEvent) + 'static,
     ) -> Rc<Self> {
         let on_event: Rc<dyn Fn(FolderCompareEvent)> = Rc::new(on_event);
@@ -139,19 +142,19 @@ impl FolderComparePage {
         filter_bar.set_margin_bottom(6);
 
         let identical_check = gtk::ToggleButton::with_label("Identical");
-        identical_check.set_active(true);
+        identical_check.set_active(initial_view.show_identical);
         identical_check.add_css_class("flat");
         let left_only_check = gtk::ToggleButton::with_label("Left only");
-        left_only_check.set_active(true);
+        left_only_check.set_active(initial_view.show_left_only);
         left_only_check.add_css_class("flat");
         let right_only_check = gtk::ToggleButton::with_label("Right only");
-        right_only_check.set_active(true);
+        right_only_check.set_active(initial_view.show_right_only);
         right_only_check.add_css_class("flat");
         let hidden_check = gtk::ToggleButton::with_label("Hidden");
-        hidden_check.set_active(false);
+        hidden_check.set_active(initial_view.show_hidden);
         hidden_check.add_css_class("flat");
         let tree_check = gtk::ToggleButton::with_label("Tree");
-        tree_check.set_active(true);
+        tree_check.set_active(initial_view.tree_mode);
         tree_check.add_css_class("flat");
 
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -246,8 +249,13 @@ impl FolderComparePage {
             selection,
             rows: RefCell::new(Vec::new()),
             expanded: expanded.clone(),
-            filters: Cell::new(Filters::default()),
-            tree_mode: Cell::new(true),
+            filters: Cell::new(Filters {
+                show_identical: initial_view.show_identical,
+                show_left_only: initial_view.show_left_only,
+                show_right_only: initial_view.show_right_only,
+            }),
+            show_hidden: Cell::new(initial_view.show_hidden),
+            tree_mode: Cell::new(initial_view.tree_mode),
             sort: Cell::new((CompareSortColumn::Status, SortDirection::Ascending)),
             arrow_spacer,
             location_header,
@@ -386,9 +394,14 @@ impl FolderComparePage {
             });
         }
         {
+            let weak = Rc::downgrade(&this);
             let on_event = on_event.clone();
             hidden_check.connect_toggled(move |btn| {
-                on_event(FolderCompareEvent::ToggleHidden(btn.is_active()));
+                let show = btn.is_active();
+                if let Some(this) = weak.upgrade() {
+                    this.show_hidden.set(show);
+                }
+                on_event(FolderCompareEvent::ToggleHidden(show));
             });
         }
         {
@@ -471,6 +484,17 @@ impl FolderComparePage {
         this.list_view.add_controller(keys);
 
         this
+    }
+
+    pub(crate) fn view_state(&self) -> FolderCompareViewState {
+        let filters = self.filters.get();
+        FolderCompareViewState {
+            show_identical: filters.show_identical,
+            show_left_only: filters.show_left_only,
+            show_right_only: filters.show_right_only,
+            show_hidden: self.show_hidden.get(),
+            tree_mode: self.tree_mode.get(),
+        }
     }
 
     pub(crate) fn set_roots(&self, left: &Path, right: &Path) {
@@ -1052,6 +1076,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     name.set_xalign(0.0);
     name.set_hexpand(true);
     name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    attach_ellipsized_tooltip(&name);
 
     let location = gtk::Label::new(None);
     location.set_xalign(0.0);
@@ -1059,6 +1084,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     location.add_css_class("dim-label");
     location.set_visible(false);
+    attach_ellipsized_tooltip(&location);
 
     let status = fixed_cell_label(112, 0.0, false, &groups.status);
     let left_size = fixed_cell_label(84, 1.0, true, &groups.left_size);
@@ -1090,8 +1116,20 @@ fn fixed_cell_label(width: i32, xalign: f32, numeric: bool, group: &gtk::SizeGro
     if numeric {
         label.add_css_class("numeric");
     }
+    attach_ellipsized_tooltip(&label);
     group.add_widget(&label);
     label
+}
+
+fn attach_ellipsized_tooltip(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        let Some(text) = crate::ui::ellipsized_tooltip_text(label) else {
+            return false;
+        };
+        tooltip.set_text(Some(text.as_str()));
+        true
+    });
 }
 
 fn bind_row_widget(root: &gtk::Box, data: &RowData, expanded: &[PathBuf], tree_mode: bool) {

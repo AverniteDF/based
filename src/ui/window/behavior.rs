@@ -26,9 +26,15 @@ fn tab_identity(tab: &DocumentTab) -> Option<SessionTab> {
         markdown_preview: tab.markdown_active(),
     };
     if let Some(compare) = tab.compare.borrow().as_ref() {
+        let folder_view = compare
+            .folder_page
+            .borrow()
+            .as_ref()
+            .map(|p| p.view_state());
         Some(SessionTab::Compare {
             left: compare.left.borrow().clone(),
             right: compare.right.borrow().clone(),
+            folder_view,
         })
     } else if let Some(pad) = tab.scratchpad.get() {
         Some(SessionTab::Scratchpad {
@@ -156,9 +162,11 @@ impl AppWindow {
                 SessionTab::Scratchpad { pad, view } => {
                     (self.load_scratchpad(pad).ok(), Some(view))
                 }
-                SessionTab::Compare { left, right } => {
-                    (self.restore_compare_tab(&left, &right), None)
-                }
+                SessionTab::Compare {
+                    left,
+                    right,
+                    folder_view,
+                } => (self.restore_compare_tab(&left, &right, folder_view), None),
             };
             if let Some(tab) = tab {
                 if let Some(view) = view {

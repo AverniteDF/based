@@ -36,6 +36,7 @@ use crate::core::fsutil::{self, FileVersion};
 use crate::core::recent_comparisons::CompareKind;
 use crate::core::review_target::{ReviewTarget, ReviewToolbarWording};
 use crate::core::session::DiffSession;
+use crate::core::session_layout::FolderCompareViewState;
 use crate::ui::compare_dialog::{self, CompareDialogOptions};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
@@ -141,6 +142,15 @@ impl AppWindow {
         left: &Path,
         right: &Path,
     ) -> Option<Rc<DocumentTab>> {
+        self.open_folder_pair_compare_with_view(left, right, FolderCompareViewState::default())
+    }
+
+    fn open_folder_pair_compare_with_view(
+        self: &Rc<Self>,
+        left: &Path,
+        right: &Path,
+        initial_view: FolderCompareViewState,
+    ) -> Option<Rc<DocumentTab>> {
         let left_canonical = match fs::canonicalize(left) {
             Ok(path) => path,
             Err(err) => {
@@ -203,12 +213,17 @@ impl AppWindow {
 
         let weak = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(&tab);
-        let folder_page = FolderComparePage::new(&left_canonical, &right_canonical, move |event| {
-            let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
-                return;
-            };
-            this.handle_folder_compare_event(&tab, event);
-        });
+        let folder_page = FolderComparePage::new(
+            &left_canonical,
+            &right_canonical,
+            initial_view,
+            move |event| {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return;
+                };
+                this.handle_folder_compare_event(&tab, event);
+            },
+        );
         stack.add_named(&folder_page.root, Some("tree"));
         stack.set_visible_child_name("tree");
 
@@ -225,7 +240,7 @@ impl AppWindow {
             folder_page: RefCell::new(Some(folder_page)),
             tree: RefCell::new(None),
             active_rel_path: RefCell::new(None),
-            show_hidden: Cell::new(false),
+            show_hidden: Cell::new(initial_view.show_hidden),
             scan_cancel: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
             delete_staged: Cell::new(false),
@@ -1179,11 +1194,12 @@ impl AppWindow {
         self: &Rc<Self>,
         left: &Path,
         right: &Path,
+        folder_view: Option<FolderCompareViewState>,
     ) -> Option<Rc<DocumentTab>> {
         let left_meta = fs::metadata(left).ok()?;
         let right_meta = fs::metadata(right).ok()?;
         if left_meta.is_dir() && right_meta.is_dir() {
-            self.open_folder_pair_compare(left, right)
+            self.open_folder_pair_compare_with_view(left, right, folder_view.unwrap_or_default())
         } else if left_meta.is_file() && right_meta.is_file() {
             self.open_file_pair_compare(left, right)
         } else {
