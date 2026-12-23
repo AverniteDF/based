@@ -1217,28 +1217,15 @@ impl AppWindow {
         let (heading, mut body) = match (left_modified, right_modified) {
             (true, true) => (
                 "Both files changed on disk",
-                format!(
-                    "{} and {} changed on disk since this comparison opened. \
-                     Reload them now, or keep the versions in memory.",
-                    file_label(&left),
-                    file_label(&right)
-                ),
+                "Reload them or keep versions in memory?".to_string(),
             ),
             (true, false) => (
                 "Left file changed on disk",
-                format!(
-                    "{} changed on disk since this comparison opened. \
-                     Reload it now, or keep the version in memory.",
-                    file_label(&left)
-                ),
+                "Reload it or keep version in memory?".to_string(),
             ),
             (false, true) => (
                 "Right file changed on disk",
-                format!(
-                    "{} changed on disk since this comparison opened. \
-                     Reload it now, or keep the version in memory.",
-                    file_label(&right)
-                ),
+                "Reload it or keep version in memory?".to_string(),
             ),
             (false, false) => unreachable!(),
         };

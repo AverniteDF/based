@@ -15643,7 +15643,7 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         dialog.heading().as_deref(),
         Some("Left file changed on disk")
     );
-    assert!(dialog.body().contains("left.txt"));
+    assert_eq!(dialog.body(), "Reload it or keep version in memory?");
     assert!(!dialog.can_close());
     find_response_button(dialog.upcast_ref(), "Keep Current Text")
         .unwrap()
