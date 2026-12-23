@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::core::recent_comparisons::{
     CompareKind, MAX_RECENT_COMPARISONS_PER_KIND, RecentComparison, RecentComparisons,
@@ -40,6 +40,8 @@ struct State {
     folders_toggle: gtk::ToggleButton,
     left_entry: gtk::Entry,
     right_entry: gtk::Entry,
+    left_set_current_action: gio::SimpleAction,
+    right_set_current_action: gio::SimpleAction,
     left_browse: gtk::Button,
     right_browse: gtk::Button,
     swap_button: gtk::Button,
@@ -139,6 +141,15 @@ pub fn present(
     toolbar_view.set_content(Some(&content));
     dialog.set_child(Some(&toolbar_view));
 
+    let left_set_current_action = gio::SimpleAction::new("set-current", None);
+    let right_set_current_action = gio::SimpleAction::new("set-current", None);
+    let left_group = gio::SimpleActionGroup::new();
+    left_group.add_action(&left_set_current_action);
+    left_entry.insert_action_group("cmp", Some(&left_group));
+    let right_group = gio::SimpleActionGroup::new();
+    right_group.add_action(&right_set_current_action);
+    right_entry.insert_action_group("cmp", Some(&right_group));
+
     let state = Rc::new(State {
         dialog: dialog.clone(),
         kind: Cell::new(options.initial_kind),
@@ -146,6 +157,8 @@ pub fn present(
         folders_toggle: folders_toggle.clone(),
         left_entry: left_entry.clone(),
         right_entry: right_entry.clone(),
+        left_set_current_action: left_set_current_action.clone(),
+        right_set_current_action: right_set_current_action.clone(),
         left_browse: left_browse.clone(),
         right_browse: right_browse.clone(),
         swap_button: swap_button.clone(),
@@ -168,6 +181,24 @@ pub fn present(
     state.maybe_prefill_left();
     state.revalidate();
     state.rebuild_recent_list();
+
+    // Entry context menu actions (Set to Current File / Folder).
+    {
+        let st = Rc::downgrade(&state);
+        left_set_current_action.connect_activate(move |_, _| {
+            if let Some(st) = st.upgrade() {
+                st.set_entry_to_current(true);
+            }
+        });
+    }
+    {
+        let st = Rc::downgrade(&state);
+        right_set_current_action.connect_activate(move |_, _| {
+            if let Some(st) = st.upgrade() {
+                st.set_entry_to_current(false);
+            }
+        });
+    }
 
     // Mode toggles.
     {
@@ -412,6 +443,61 @@ impl State {
         self.right_entry.set_placeholder_text(Some(right_ph));
         self.left_browse.set_icon_name(icon_name);
         self.right_browse.set_icon_name(icon_name);
+        self.sync_entry_extra_menus();
+    }
+
+    fn current_path_for_kind(&self) -> Option<&Path> {
+        match self.kind.get() {
+            CompareKind::File => self.current_file.as_deref(),
+            CompareKind::Folder => self.current_folder.as_deref(),
+        }
+    }
+
+    fn sync_entry_extra_menus(&self) {
+        let label = match self.kind.get() {
+            CompareKind::File => "Set to Current File",
+            CompareKind::Folder => "Set to Current Folder",
+        };
+        if self.current_path_for_kind().is_some() {
+            let menu = gio::Menu::new();
+            menu.append(Some(label), Some("cmp.set-current"));
+            self.left_entry.set_extra_menu(Some(&menu));
+            self.right_entry.set_extra_menu(Some(&menu));
+        } else {
+            self.left_entry.set_extra_menu(None::<&gio::MenuModel>);
+            self.right_entry.set_extra_menu(None::<&gio::MenuModel>);
+        }
+        self.sync_set_current_enabled();
+    }
+
+    fn sync_set_current_enabled(&self) {
+        let current = self
+            .current_path_for_kind()
+            .map(|p| p.to_string_lossy().into_owned());
+        for (entry, action) in [
+            (&self.left_entry, &self.left_set_current_action),
+            (&self.right_entry, &self.right_set_current_action),
+        ] {
+            let enabled = current
+                .as_deref()
+                .is_some_and(|path| entry.text().trim() != path);
+            action.set_enabled(enabled);
+        }
+    }
+
+    fn set_entry_to_current(&self, is_left: bool) {
+        let Some(path) = self.current_path_for_kind() else {
+            return;
+        };
+        let text = path.to_string_lossy();
+        let entry = if is_left {
+            &self.left_entry
+        } else {
+            &self.right_entry
+        };
+        entry.set_text(&text);
+        entry.set_position(-1);
+        self.revalidate();
     }
 
     fn maybe_prefill_left(&self) {
@@ -514,6 +600,7 @@ impl State {
         let right_raw = self.right_entry.text();
         let has_any = !left_raw.trim().is_empty() || !right_raw.trim().is_empty();
         self.swap_button.set_sensitive(has_any);
+        self.sync_set_current_enabled();
 
         let result = validate_pair(self.kind.get(), left_raw.as_str(), right_raw.as_str());
         match &result {

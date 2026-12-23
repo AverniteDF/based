@@ -1558,13 +1558,17 @@ On ChromeOS, Based passes the folder to the host Terminal explicitly.
 
 **Compare…** (`Ctrl+Alt+C`) sits below **Open Terminal** in the main menu and
 opens the **Compare** dialog for picking two files or two folders to compare.
-Switch explicitly between **Folders** and **Files** in the header bar, enter
+Switch explicitly between **Folders** and **Files** in the header bar
+(defaulting to **Folders** when the window starts), enter
 absolute paths or click the linked browse button (folder icon in **Folders**
 mode, document icon in **Files** mode), click **⇄** to swap the two fields,
 and click **Compare** on the same row. Invalid or matching fields are outlined
 in red while unfocused (the blue focus outline takes precedence while editing).
 When appropriate, the left field is pre-populated with the active file (in
-**Files** mode) or the open Explorer folder (in **Folders** mode). Below the
+**Files** mode) or the open Explorer folder (in **Folders** mode). Each path
+field's context menu also offers **Set to Current Folder** (in **Folders**
+mode) or **Set to Current File** (in **Files** mode) when an Explorer folder
+or active file is available, disabled if the field already matches it. Below the
 picker row, recent comparisons are shown in two columns — **Folders** on the
 left and **Files** on the right (up to five rows each) — when **Remember recent
 files and folders** is enabled in **Manage App → Behavior** (missing or

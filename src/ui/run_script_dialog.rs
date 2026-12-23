@@ -3214,7 +3214,7 @@ impl DialogState {
 
     fn prompt_install_name(self: &Rc<Self>, path: &Path, name: &OsStr) {
         let dialog = dialogs::build(
-            "Choose a different file name",
+            "Choose a Different File Name",
             "A file with this name already exists in the Based scripts folder.",
             &[
                 Response::new("cancel", "Cancel"),

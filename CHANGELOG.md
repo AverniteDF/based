@@ -7,8 +7,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- The **Compare** dialog's path entry context menus now include **Set to
+  Current Folder** (in **Folders** mode) or **Set to Current File** (in
+  **Files** mode) when an Explorer folder or active file is available.
+
 ### Changed
 
+- The **Compare** dialog now defaults to **Folders** mode when the window
+  first starts (instead of **Files**).
+- The duplicate-name prompt when installing a script in **Run Script** is now
+  titled **Choose a Different File Name** to match other input-prompt dialogs.
 - Standardized confirmation dialog question headings to sentence case
   (**Reload from disk?**, **Replace existing file?**, **Overwrite preset?**,
   **Delete baseline?** / **Delete baselines?**) and capitalized the

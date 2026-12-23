@@ -590,7 +590,7 @@ impl AppWindow {
             trash_store,
             recent,
             recent_comparisons,
-            compare_dialog_kind: Cell::new(CompareKind::File),
+            compare_dialog_kind: Cell::new(CompareKind::Folder),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             open_pinned_popover: RefCell::new(None),
             running_bg_scripts: RefCell::new(Vec::new()),
