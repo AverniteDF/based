@@ -480,7 +480,8 @@ impl FolderComparePage {
         self.set_scanning(None);
         self.set_stale(false);
         // Auto-expand top-level folders that contain differences on initial load.
-        if self.current_tree.borrow().is_none() {
+        let is_initial = self.current_tree.borrow().is_none();
+        if is_initial {
             let mut expanded = self.expanded.borrow_mut();
             for node in &tree.nodes {
                 if node.is_dir() && node.status.is_diff() {
@@ -491,6 +492,19 @@ impl FolderComparePage {
         *self.current_tree.borrow_mut() = Some(tree.clone());
         self.update_summary(&tree.counts, tree.truncated);
         self.rebuild_rows();
+        if is_initial
+            && self.selection.selected() == gtk::INVALID_LIST_POSITION
+            && self.store.n_items() > 0
+            && self
+                .list_view
+                .root()
+                .and_then(|r| r.focus())
+                .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view))
+        {
+            self.selection.set_selected(0);
+            self.list_view
+                .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+        }
     }
 
     pub(crate) fn focus_tree(&self) {

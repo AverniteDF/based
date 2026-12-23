@@ -55,9 +55,17 @@ impl AppWindow {
             .initial_folder(initial_folder)
             .show_recent_folders(self.behavior.borrow().remember_recent);
         let this = self.clone();
-        file_chooser_dialog::choose_file(&self.window, request, move |picked| {
+        let tab_to_focus: Rc<RefCell<Option<Rc<DocumentTab>>>> = Rc::new(RefCell::new(None));
+        let tab_ref = tab_to_focus.clone();
+        let dialog = file_chooser_dialog::choose_file(&self.window, request, move |picked| {
             if let Some(right) = picked {
-                this.open_file_pair_compare(&left, &right);
+                *tab_ref.borrow_mut() = this.open_file_pair_compare(&left, &right);
+            }
+        });
+        let this = self.clone();
+        dialog.connect_closed(move |_| {
+            if let Some(tab) = tab_to_focus.borrow_mut().take() {
+                this.schedule_focus_compare_tab(&tab);
             }
         });
     }
@@ -71,9 +79,17 @@ impl AppWindow {
             .initial_folder(initial_folder)
             .show_recent_folders(self.behavior.borrow().remember_recent);
         let this = self.clone();
-        file_chooser_dialog::choose_folder(&self.window, request, move |picked| {
+        let tab_to_focus: Rc<RefCell<Option<Rc<DocumentTab>>>> = Rc::new(RefCell::new(None));
+        let tab_ref = tab_to_focus.clone();
+        let dialog = file_chooser_dialog::choose_folder(&self.window, request, move |picked| {
             if let Some(right) = picked {
-                this.open_folder_pair_compare(&left, &right);
+                *tab_ref.borrow_mut() = this.open_folder_pair_compare(&left, &right);
+            }
+        });
+        let this = self.clone();
+        dialog.connect_closed(move |_| {
+            if let Some(tab) = tab_to_focus.borrow_mut().take() {
+                this.schedule_focus_compare_tab(&tab);
             }
         });
     }
@@ -109,6 +125,7 @@ impl AppWindow {
             .tab_for_pair(&left_canonical, &right_canonical);
         if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
             self.tab_view.set_selected_page(existing.page());
+            self.schedule_focus_compare_tab(&existing);
             return Some(existing);
         }
 
@@ -132,6 +149,7 @@ impl AppWindow {
         if let Err(owner) = pair_result {
             if let Some(existing) = self.tab_by_id(owner) {
                 self.tab_view.set_selected_page(existing.page());
+                self.schedule_focus_compare_tab(&existing);
                 return Some(existing);
             }
             return None;
@@ -178,7 +196,31 @@ impl AppWindow {
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);
         self.start_folder_stale_watcher(&tab, &compare);
+        self.schedule_focus_compare_tab(&tab);
         Some(tab)
+    }
+
+    fn schedule_focus_compare_tab(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let weak_this = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        glib::idle_add_local_once(move || {
+            let (Some(this), Some(tab)) = (weak_this.upgrade(), weak_tab.upgrade()) else {
+                return;
+            };
+            if !this.is_active_tab(&tab) {
+                return;
+            }
+            let Some(compare) = tab.compare.borrow().clone() else {
+                return;
+            };
+            if compare.stack.visible_child_name().as_deref() == Some("tree") {
+                if let Some(page) = compare.folder_page.borrow().clone() {
+                    page.focus_tree();
+                }
+            } else if let Some(page) = compare.diff_page.borrow().clone() {
+                page.active_left_view().grab_focus();
+            }
+        });
     }
 
     fn start_folder_stale_watcher(
@@ -489,6 +531,7 @@ impl AppWindow {
             .tab_for_pair(&left_canonical, &right_canonical);
         if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
             self.tab_view.set_selected_page(existing.page());
+            self.schedule_focus_compare_tab(&existing);
             return Some(existing);
         }
 
@@ -532,6 +575,7 @@ impl AppWindow {
             && let Some(existing) = self.tab_by_id(owner)
         {
             self.tab_view.set_selected_page(existing.page());
+            self.schedule_focus_compare_tab(&existing);
             return Some(existing);
         }
 
@@ -553,6 +597,7 @@ impl AppWindow {
         self.show_compare_review(&tab, &compare, right_text, left_text);
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
+        self.schedule_focus_compare_tab(&tab);
         if identical {
             self.toast(ToastKind::Info, "Files are identical");
         }
