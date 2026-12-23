@@ -3108,6 +3108,7 @@ impl ExplorerPanel {
                 ExplorerAction::FindInFolder(entry.path.clone()),
             );
             if !in_trash {
+                content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
                 add_button(
                     "New File…",
                     ExplorerAction::NewFile {
