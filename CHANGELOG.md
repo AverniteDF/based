@@ -16,6 +16,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Expanding a **Left only** or **Right only** folder in a Folder Compare tab
   now shows its contained files and subfolders (and detects changes inside them
   for the **Refresh** indicator).
+- Switching back to a Folder Compare or Compare Files tab now restores keyboard
+  focus to its tree (on the previously selected row) or review pane instead of
+  the hidden editor view.
 
 ### Added
 

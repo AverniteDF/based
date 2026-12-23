@@ -657,7 +657,19 @@ impl AppWindow {
                 .as_ref()
                 .is_some_and(|focus| focus == widget || focus.is_ancestor(widget))
         };
-        if tab.diff_active() {
+        if let Some(compare) = tab.compare.borrow().clone() {
+            if compare.review_active() {
+                if let Some(diff) = compare.diff_page.borrow().clone()
+                    && !within(diff.root.upcast_ref())
+                {
+                    diff.active_left_view().grab_focus();
+                }
+            } else if let Some(page) = compare.folder_page.borrow().clone()
+                && !within(page.root.upcast_ref())
+            {
+                page.focus_tree();
+            }
+        } else if tab.diff_active() {
             if let Some(diff) = tab.diff_page()
                 && !within(diff.root.upcast_ref())
             {
@@ -710,6 +722,18 @@ impl AppWindow {
                 || tab
                     .diff_page()
                     .is_some_and(|diff| within(diff.root.upcast_ref()))
+                || tab.compare.borrow().as_ref().is_some_and(|compare| {
+                    compare
+                        .diff_page
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|diff| within(diff.root.upcast_ref()))
+                        || compare
+                            .folder_page
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|page| within(page.root.upcast_ref()))
+                })
                 || tab
                     .markdown_page()
                     .is_some_and(|md| within(md.root.upcast_ref()))

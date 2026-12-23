@@ -509,6 +509,11 @@ impl FolderComparePage {
 
     pub(crate) fn focus_tree(&self) {
         self.list_view.grab_focus();
+        let selected = self.selection.selected();
+        if selected != gtk::INVALID_LIST_POSITION {
+            self.list_view
+                .scroll_to(selected, gtk::ListScrollFlags::FOCUS, None);
+        }
     }
 
     /// Select the next `Different` file row after `after_rel_path` (wrapping
