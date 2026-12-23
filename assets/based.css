@@ -541,11 +541,10 @@ listview.navigation-sidebar.compare-tree:not(:focus-within) > row:selected {
 
 /* Rows never draw a blue focus outline; checkmark mode overrides this below
    for its selected-row outline, which indicates checked items rather than
-   keyboard focus. */
+   keyboard focus. Folder Compare rows keep the default focus outline because
+   they don't support multi-select; revisit if multi-select is added later. */
 listview.navigation-sidebar.explorer-tree > row:focus-visible,
-listview.navigation-sidebar.explorer-tree > row:focus-within,
-listview.navigation-sidebar.compare-tree > row:focus-visible,
-listview.navigation-sidebar.compare-tree > row:focus-within {
+listview.navigation-sidebar.explorer-tree > row:focus-within {
     outline: none;
 }
 
