@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
@@ -80,6 +80,7 @@ pub(crate) struct FolderComparePage {
     current_tree: RefCell<Option<CompareTree>>,
     col_groups: ColumnSizeGroups,
     on_event: Rc<dyn Fn(FolderCompareEvent)>,
+    self_weak: RefCell<Weak<Self>>,
 }
 
 impl FolderComparePage {
@@ -226,7 +227,9 @@ impl FolderComparePage {
             current_tree: RefCell::new(None),
             col_groups,
             on_event: on_event.clone(),
+            self_weak: RefCell::new(Weak::new()),
         });
+        *this.self_weak.borrow_mut() = Rc::downgrade(&this);
 
         // Wire path bar buttons
         {
@@ -293,8 +296,9 @@ impl FolderComparePage {
             });
         }
 
-        // Keyboard navigation: Left/Right collapse/expand, Ctrl+Up/Down scroll
+        // Keyboard navigation: Left/Right/Space collapse/expand, Ctrl+Up/Down scroll
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
             let weak = Rc::downgrade(&this);
             keys.connect_key_pressed(move |_, keyval, _, modifiers| {
@@ -324,6 +328,10 @@ impl FolderComparePage {
                     }
                     gdk::Key::Right => {
                         this.expand_selected();
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::space if !modifiers.contains(gdk::ModifierType::ALT_MASK) => {
+                        this.toggle_selected();
                         glib::Propagation::Stop
                     }
                     gdk::Key::F5 => {
@@ -478,15 +486,20 @@ impl FolderComparePage {
     }
 
     fn rebuild_rows(&self) {
+        self.rebuild_rows_with_target(None, false);
+    }
+
+    fn rebuild_rows_with_target(&self, target_rel: Option<PathBuf>, force_focus: bool) {
         let Some(tree) = self.current_tree.borrow().clone() else {
             return;
         };
-        let prev_rel = self.selected_rel_path();
-        let had_focus = self
-            .list_view
-            .root()
-            .and_then(|r| r.focus())
-            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
+        let prev_rel = target_rel.or_else(|| self.selected_rel_path());
+        let had_focus = force_focus
+            || self
+                .list_view
+                .root()
+                .and_then(|r| r.focus())
+                .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
         let filters = self.filters.get();
         let mut flat = Vec::new();
         {
@@ -505,11 +518,38 @@ impl FolderComparePage {
 
         let factory = gtk::SignalListItemFactory::new();
         let on_event = self.on_event.clone();
+        let page_weak = self.self_weak.borrow().clone();
         let col_groups = self.col_groups.clone();
         factory.connect_setup(move |_, obj| {
             let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
             let row = build_row_widget(&col_groups);
             item.set_child(Some(&row.root));
+            // Single-click on the disclosure arrow toggles expand/collapse.
+            let arrow_click = gtk::GestureClick::new();
+            arrow_click.set_button(gdk::BUTTON_PRIMARY);
+            let page_weak = page_weak.clone();
+            let item_weak = item.downgrade();
+            arrow_click.connect_pressed(move |gesture, _, _, _| {
+                let Some(page) = page_weak.upgrade() else {
+                    return;
+                };
+                let Some(item) = item_weak.upgrade() else {
+                    return;
+                };
+                let Some(boxed) = item
+                    .item()
+                    .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+                else {
+                    return;
+                };
+                let node = boxed.borrow::<RowData>().node.clone();
+                if !node.is_dir() {
+                    return;
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                page.toggle_expand_and_select(&node.rel_path);
+            });
+            row.arrow.add_controller(arrow_click);
             // Attach secondary-click context menu lazily via widget data.
             let click = gtk::GestureClick::new();
             click.set_button(gdk::BUTTON_SECONDARY);
@@ -586,15 +626,37 @@ impl FolderComparePage {
     }
 
     fn toggle_expand(&self, rel_path: &Path) {
-        {
-            let mut expanded = self.expanded.borrow_mut();
-            if let Some(pos) = expanded.iter().position(|p| p == rel_path) {
-                expanded.remove(pos);
-            } else {
-                expanded.push(rel_path.to_path_buf());
-            }
-        }
+        self.toggle_expand_inner(rel_path);
         self.rebuild_rows();
+    }
+
+    fn toggle_expand_and_select(&self, rel_path: &Path) {
+        self.toggle_expand_inner(rel_path);
+        self.rebuild_rows_with_target(Some(rel_path.to_path_buf()), true);
+    }
+
+    fn toggle_expand_inner(&self, rel_path: &Path) {
+        let mut expanded = self.expanded.borrow_mut();
+        if let Some(pos) = expanded.iter().position(|p| p == rel_path) {
+            expanded.remove(pos);
+        } else {
+            expanded.push(rel_path.to_path_buf());
+        }
+    }
+
+    fn toggle_selected(&self) {
+        let Some(selection) = self.selection.borrow().clone() else {
+            return;
+        };
+        let idx = selection.selected() as usize;
+        let rel = self
+            .rows
+            .borrow()
+            .get(idx)
+            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
+        if let Some(path) = rel {
+            self.toggle_expand(&path);
+        }
     }
 
     fn expand_selected(&self) {
@@ -696,7 +758,11 @@ impl ColumnSizeGroups {
 
 struct RowWidgets {
     root: gtk::Box,
+    arrow: gtk::Label,
 }
+
+/// Width of the disclosure arrow column (and matching header spacer).
+const DISCLOSURE_ARROW_WIDTH: i32 = 18;
 
 /// Horizontal inset added around each row by Adwaita's `navigation-sidebar`
 /// `ListView` (6px outer margin + 6px inner padding = 12px per side).
@@ -712,7 +778,7 @@ fn build_column_header(groups: &ColumnSizeGroups) -> gtk::Box {
     // Spacer matching the row's disclosure arrow column so "Name" lines up
     // with the filename text below.
     let arrow_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    arrow_spacer.set_width_request(14);
+    arrow_spacer.set_width_request(DISCLOSURE_ARROW_WIDTH);
     let name = header_label("Name", true);
     let status = fixed_header_label("Status", 112, 0.0, &groups.status);
     let left_size = fixed_header_label("Left size", 84, 1.0, &groups.left_size);
@@ -755,7 +821,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     root.set_margin_bottom(2);
 
     let arrow = gtk::Label::new(None);
-    arrow.set_width_request(14);
+    arrow.set_width_request(DISCLOSURE_ARROW_WIDTH);
     let name = gtk::Label::new(None);
     name.set_xalign(0.0);
     name.set_hexpand(true);
@@ -774,7 +840,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     root.append(&left_mod);
     root.append(&right_size);
     root.append(&right_mod);
-    RowWidgets { root }
+    RowWidgets { root, arrow }
 }
 
 fn fixed_cell_label(width: i32, xalign: f32, numeric: bool, group: &gtk::SizeGroup) -> gtk::Label {

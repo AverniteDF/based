@@ -49,6 +49,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Folder Compare overview tabs now right-align **Left size**, **Left
   modified**, **Right size**, and **Right modified** (headers and cells) with
   tabular numerals.
+- In Folder Compare overview tabs, pressing **Space** or single-clicking a
+  folder's `▸`/`▾` disclosure indicator now expands or collapses that folder
+  (with a slightly wider 18 px hit target and selection kept on the folder).
 
 ### Fixed
 
