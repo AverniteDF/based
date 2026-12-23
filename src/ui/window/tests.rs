@@ -406,6 +406,7 @@ fn dialog_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     script_output_tab_scenario(app, dir, store);
     find_in_files_jump_scenario(app, dir, store);
     spelling_language_picker_scenario(app, store);
+    compare_dialog_scenario(app, dir, store);
 }
 
 fn spelling_language_picker_scenario(app: &adw::Application, store: &BaselineStore) {
@@ -15976,6 +15977,175 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     window.tab_view.close_page(compare_tab.page());
     drop(compare_tab);
     wait_for(|| weak_compare.strong_count() == 0);
+
+    window.window.destroy();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn compare_dialog_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let root = dir.join("compare-dialog-smoke");
+    let sub = root.join("sub");
+    let file_a = root.join("a.txt");
+    let file_b = root.join("b.txt");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(&file_a, "alpha\n").unwrap();
+    std::fs::write(&file_b, "beta\n").unwrap();
+    let canon_root = root.canonicalize().unwrap();
+    let canon_sub = sub.canonicalize().unwrap();
+    let canon_a = file_a.canonicalize().unwrap();
+    let canon_b = file_b.canonicalize().unwrap();
+
+    let open_compare = |window: &AppWindow| -> adw::Dialog {
+        window
+            .window
+            .lookup_action("compare")
+            .unwrap()
+            .activate(None);
+        let dialog = window.window.visible_dialog().expect("Compare dialog open");
+        wait_for(|| dialog.is_mapped());
+        dialog
+    };
+    let close_compare = |window: &AppWindow, dialog: &adw::Dialog| {
+        dialog.close();
+        wait_for(|| window.window.visible_dialog().is_none());
+    };
+    let dialog_controls = |dialog: &adw::Dialog| {
+        let all = widgets(dialog.upcast_ref());
+        let folders = all
+            .iter()
+            .find_map(|w| {
+                let b = w.downcast_ref::<gtk::ToggleButton>()?;
+                (b.label().as_deref() == Some("Folders")).then(|| b.clone())
+            })
+            .expect("Folders toggle");
+        let files = all
+            .iter()
+            .find_map(|w| {
+                let b = w.downcast_ref::<gtk::ToggleButton>()?;
+                (b.label().as_deref() == Some("Files")).then(|| b.clone())
+            })
+            .expect("Files toggle");
+        let entries: Vec<gtk::Entry> = all
+            .iter()
+            .filter_map(|w| w.downcast_ref::<gtk::Entry>().cloned())
+            .collect();
+        assert_eq!(entries.len(), 2, "Compare dialog should have 2 entries");
+        let compare_btn = all
+            .iter()
+            .find_map(|w| {
+                let b = w.downcast_ref::<gtk::Button>()?;
+                (b.label().as_deref() == Some("Compare")).then(|| b.clone())
+            })
+            .expect("Compare button");
+        (
+            folders,
+            files,
+            entries[0].clone(),
+            entries[1].clone(),
+            compare_btn,
+        )
+    };
+
+    let has_widget_focus = |window: &AppWindow, target: &gtk::Widget| -> bool {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|w| &w == target || w.is_ancestor(target))
+    };
+    let window = AppWindow::with_store(app, store.clone());
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    // 1. Default state with no folder open: Folders active, empty fields, Left focused.
+    let dialog = open_compare(&window);
+    let (folders, files, left, right, compare_btn) = dialog_controls(&dialog);
+    assert!(folders.is_active());
+    assert!(!files.is_active());
+    assert_eq!(left.text().as_str(), "");
+    assert_eq!(right.text().as_str(), "");
+    assert!(!compare_btn.is_sensitive());
+    wait_for(|| has_widget_focus(&window, left.upcast_ref()));
+    assert!(left.extra_menu().is_none());
+    close_compare(&window, &dialog);
+
+    // 2. Open a folder in the sidebar; focused file row switches to Files and prefills Left.
+    window.set_explorer_folder(&root);
+    gtk::test_widget_wait_for_draw(&window.window);
+    let sel = window.explorer.selection_model().unwrap();
+    window.explorer.focus_tree();
+    sel.select_item(1, true); // a.txt (sub is 0, a.txt is 1, b.txt is 2)
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|w| window.explorer.is_tree_widget(&w))
+    });
+    let dialog = open_compare(&window);
+    let (folders, files, left, right, compare_btn) = dialog_controls(&dialog);
+    assert!(files.is_active());
+    assert!(!folders.is_active());
+    assert_eq!(left.text().as_str(), canon_a.to_string_lossy().as_ref());
+    assert_eq!(right.text().as_str(), "");
+    assert!(!compare_btn.is_sensitive());
+    wait_for(|| has_widget_focus(&window, right.upcast_ref()));
+    assert!(
+        right.extra_menu().is_none(),
+        "Set to Current File should be hidden when no file tab is active"
+    );
+    close_compare(&window, &dialog);
+
+    // 3. Focused folder row uses Folders and prefills Left, focusing Right.
+    window.explorer.focus_tree();
+    sel.select_item(0, true); // sub
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|w| window.explorer.is_tree_widget(&w))
+    });
+    let dialog = open_compare(&window);
+    let (folders, files, left, right, compare_btn) = dialog_controls(&dialog);
+    assert!(folders.is_active());
+    assert!(!files.is_active());
+    assert_eq!(left.text().as_str(), canon_sub.to_string_lossy().as_ref());
+    assert_eq!(right.text().as_str(), "");
+    assert!(!compare_btn.is_sensitive());
+    wait_for(|| has_widget_focus(&window, right.upcast_ref()));
+    assert!(
+        right.extra_menu().is_some(),
+        "Set to Current Folder should be present when an Explorer folder is open"
+    );
+    close_compare(&window, &dialog);
+
+    // 4. Two checked files in checkmark mode prefill both sides and focus Compare.
+    window.explorer.focus_tree();
+    sel.unselect_all();
+    sel.select_item(1, false); // a.txt
+    sel.select_item(2, false); // b.txt
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            .is_some_and(|w| window.explorer.is_tree_widget(&w))
+    });
+    let dialog = open_compare(&window);
+    let (folders, files, left, right, compare_btn) = dialog_controls(&dialog);
+    assert!(files.is_active());
+    assert!(!folders.is_active());
+    assert_eq!(left.text().as_str(), canon_a.to_string_lossy().as_ref());
+    assert_eq!(right.text().as_str(), canon_b.to_string_lossy().as_ref());
+    assert!(compare_btn.is_sensitive());
+    wait_for(|| has_widget_focus(&window, compare_btn.upcast_ref()));
+    close_compare(&window, &dialog);
+
+    // Session default must not have been overwritten by context-aware opens.
+    assert_eq!(
+        window.compare_dialog_kind.get(),
+        crate::core::recent_comparisons::CompareKind::Folder
+    );
+
+    // 5. Focused root folder button prefills the root folder in Folders mode.
+    window.explorer.folder_button.grab_focus();
+    wait_for(|| window.explorer.folder_button.is_focus());
+    let dialog = open_compare(&window);
+    let (folders, _files, left, right, _compare_btn) = dialog_controls(&dialog);
+    assert!(folders.is_active());
+    assert_eq!(left.text().as_str(), canon_root.to_string_lossy().as_ref());
+    assert_eq!(right.text().as_str(), "");
+    wait_for(|| has_widget_focus(&window, right.upcast_ref()));
+    close_compare(&window, &dialog);
 
     window.window.destroy();
     std::fs::remove_dir_all(&root).unwrap();
