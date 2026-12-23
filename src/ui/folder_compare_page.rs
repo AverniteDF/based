@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
@@ -73,14 +73,13 @@ pub(crate) struct FolderComparePage {
     error_label: gtk::Label,
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
-    selection: RefCell<Option<gtk::SingleSelection>>,
+    store: gio::ListStore,
+    selection: gtk::SingleSelection,
     rows: RefCell<Vec<RowData>>,
-    expanded: RefCell<Vec<PathBuf>>,
+    expanded: Rc<RefCell<Vec<PathBuf>>>,
     filters: Cell<Filters>,
     current_tree: RefCell<Option<CompareTree>>,
-    col_groups: ColumnSizeGroups,
     on_event: Rc<dyn Fn(FolderCompareEvent)>,
-    self_weak: RefCell<Weak<Self>>,
 }
 
 impl FolderComparePage {
@@ -192,8 +191,10 @@ impl FolderComparePage {
         scroller.set_vexpand(true);
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
-        let list_view =
-            gtk::ListView::new(None::<gtk::SelectionModel>, None::<gtk::ListItemFactory>);
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let selection = gtk::SingleSelection::new(Some(store.clone()));
+        selection.set_autoselect(false);
+        let list_view = gtk::ListView::new(Some(selection.clone()), None::<gtk::ListItemFactory>);
         list_view.add_css_class("navigation-sidebar");
         list_view.set_single_click_activate(false);
         scroller.set_child(Some(&list_view));
@@ -207,6 +208,7 @@ impl FolderComparePage {
         root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.append(&scroller);
 
+        let expanded = Rc::new(RefCell::new(Vec::new()));
         let this = Rc::new(Self {
             root,
             left_entry,
@@ -220,16 +222,90 @@ impl FolderComparePage {
             error_label,
             scroller,
             list_view,
-            selection: RefCell::new(None),
+            store,
+            selection,
             rows: RefCell::new(Vec::new()),
-            expanded: RefCell::new(Vec::new()),
+            expanded: expanded.clone(),
             filters: Cell::new(Filters::default()),
             current_tree: RefCell::new(None),
-            col_groups,
             on_event: on_event.clone(),
-            self_weak: RefCell::new(Weak::new()),
         });
-        *this.self_weak.borrow_mut() = Rc::downgrade(&this);
+
+        // Build and attach the reusable row factory once.
+        let factory = gtk::SignalListItemFactory::new();
+        {
+            let on_event = on_event.clone();
+            let page_weak = Rc::downgrade(&this);
+            factory.connect_setup(move |_, obj| {
+                let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+                let row = build_row_widget(&col_groups);
+                item.set_child(Some(&row.root));
+                // Single-click on the disclosure arrow toggles expand/collapse.
+                let arrow_click = gtk::GestureClick::new();
+                arrow_click.set_button(gdk::BUTTON_PRIMARY);
+                let page_weak = page_weak.clone();
+                let item_weak = item.downgrade();
+                arrow_click.connect_pressed(move |gesture, _, _, _| {
+                    let Some(page) = page_weak.upgrade() else {
+                        return;
+                    };
+                    let Some(item) = item_weak.upgrade() else {
+                        return;
+                    };
+                    let Some(boxed) = item
+                        .item()
+                        .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+                    else {
+                        return;
+                    };
+                    let node = boxed.borrow::<RowData>().node.clone();
+                    if !node.is_dir() {
+                        return;
+                    }
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    page.toggle_expand_and_select(&node.rel_path);
+                });
+                row.arrow.add_controller(arrow_click);
+                // Attach secondary-click context menu.
+                let click = gtk::GestureClick::new();
+                click.set_button(gdk::BUTTON_SECONDARY);
+                let on_event = on_event.clone();
+                let item_weak = item.downgrade();
+                click.connect_pressed(move |gesture, _, x, y| {
+                    let Some(item) = item_weak.upgrade() else {
+                        return;
+                    };
+                    let Some(boxed) = item
+                        .item()
+                        .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+                    else {
+                        return;
+                    };
+                    let data = boxed.borrow::<RowData>().clone();
+                    let Some(child) = item.child() else {
+                        return;
+                    };
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    show_row_popover(&child, x, y, &data.node, &on_event);
+                });
+                row.root.add_controller(click);
+            });
+        }
+        factory.connect_bind(move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(boxed) = item
+                .item()
+                .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+            else {
+                return;
+            };
+            let data = boxed.borrow::<RowData>();
+            let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
+                return;
+            };
+            bind_row_widget(&child, &data, &expanded.borrow());
+        });
+        this.list_view.set_factory(Some(&factory));
 
         // Wire path bar buttons
         {
@@ -425,9 +501,6 @@ impl FolderComparePage {
     /// to the first if none follows).
     pub(crate) fn select_next_diff(&self, after_rel_path: Option<&Path>) {
         let rows = self.rows.borrow();
-        let Some(selection) = self.selection.borrow().clone() else {
-            return;
-        };
         let start = after_rel_path
             .and_then(|target| rows.iter().position(|r| r.node.rel_path == target))
             .map(|idx| idx + 1)
@@ -440,7 +513,7 @@ impl FolderComparePage {
             .map(|off| start + off)
             .or_else(|| rows[..start].iter().position(is_diff_file));
         if let Some(idx) = found {
-            selection.set_selected(idx as u32);
+            self.selection.set_selected(idx as u32);
             self.list_view
                 .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
         }
@@ -481,7 +554,7 @@ impl FolderComparePage {
     }
 
     fn selected_rel_path(&self) -> Option<PathBuf> {
-        let idx = self.selection.borrow().as_ref()?.selected() as usize;
+        let idx = self.selection.selected() as usize;
         self.rows.borrow().get(idx).map(|r| r.node.rel_path.clone())
     }
 
@@ -510,98 +583,22 @@ impl FolderComparePage {
         let restore_idx = prev_rel
             .as_deref()
             .and_then(|target| flat.iter().position(|r| r.node.rel_path == target));
-        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        for row in &flat {
-            store.append(&glib::BoxedAnyObject::new(row.clone()));
-        }
+        let items: Vec<glib::BoxedAnyObject> = flat
+            .iter()
+            .cloned()
+            .map(glib::BoxedAnyObject::new)
+            .collect();
         *self.rows.borrow_mut() = flat;
 
-        let factory = gtk::SignalListItemFactory::new();
-        let on_event = self.on_event.clone();
-        let page_weak = self.self_weak.borrow().clone();
-        let col_groups = self.col_groups.clone();
-        factory.connect_setup(move |_, obj| {
-            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
-            let row = build_row_widget(&col_groups);
-            item.set_child(Some(&row.root));
-            // Single-click on the disclosure arrow toggles expand/collapse.
-            let arrow_click = gtk::GestureClick::new();
-            arrow_click.set_button(gdk::BUTTON_PRIMARY);
-            let page_weak = page_weak.clone();
-            let item_weak = item.downgrade();
-            arrow_click.connect_pressed(move |gesture, _, _, _| {
-                let Some(page) = page_weak.upgrade() else {
-                    return;
-                };
-                let Some(item) = item_weak.upgrade() else {
-                    return;
-                };
-                let Some(boxed) = item
-                    .item()
-                    .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
-                else {
-                    return;
-                };
-                let node = boxed.borrow::<RowData>().node.clone();
-                if !node.is_dir() {
-                    return;
-                }
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                page.toggle_expand_and_select(&node.rel_path);
-            });
-            row.arrow.add_controller(arrow_click);
-            // Attach secondary-click context menu lazily via widget data.
-            let click = gtk::GestureClick::new();
-            click.set_button(gdk::BUTTON_SECONDARY);
-            let on_event = on_event.clone();
-            let item_weak = item.downgrade();
-            click.connect_pressed(move |gesture, _, x, y| {
-                let Some(item) = item_weak.upgrade() else {
-                    return;
-                };
-                let Some(boxed) = item
-                    .item()
-                    .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
-                else {
-                    return;
-                };
-                let data = boxed.borrow::<RowData>().clone();
-                let Some(child) = item.child() else {
-                    return;
-                };
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                show_row_popover(&child, x, y, &data.node, &on_event);
-            });
-            row.root.add_controller(click);
-        });
-        let expanded_ref = self.expanded.clone();
-        factory.connect_bind(move |_, obj| {
-            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
-            let Some(boxed) = item
-                .item()
-                .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
-            else {
-                return;
-            };
-            let data = boxed.borrow::<RowData>();
-            let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
-                return;
-            };
-            bind_row_widget(&child, &data, &expanded_ref.borrow());
-        });
-
-        let selection = gtk::SingleSelection::new(Some(store));
-        selection.set_autoselect(false);
-        self.list_view.set_model(Some(&selection));
-        self.list_view.set_factory(Some(&factory));
+        let prev_len = self.store.n_items();
+        self.store.splice(0, prev_len, &items);
         if let Some(idx) = restore_idx {
-            selection.set_selected(idx as u32);
+            self.selection.set_selected(idx as u32);
             if had_focus {
                 self.list_view
                     .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
             }
         }
-        *self.selection.borrow_mut() = Some(selection);
     }
 
     fn activate_row(&self, index: usize) {
@@ -645,10 +642,7 @@ impl FolderComparePage {
     }
 
     fn toggle_selected(&self) {
-        let Some(selection) = self.selection.borrow().clone() else {
-            return;
-        };
-        let idx = selection.selected() as usize;
+        let idx = self.selection.selected() as usize;
         let rel = self
             .rows
             .borrow()
@@ -660,10 +654,7 @@ impl FolderComparePage {
     }
 
     fn expand_selected(&self) {
-        let Some(selection) = self.selection.borrow().clone() else {
-            return;
-        };
-        let idx = selection.selected() as usize;
+        let idx = self.selection.selected() as usize;
         let rel = self
             .rows
             .borrow()
@@ -687,10 +678,7 @@ impl FolderComparePage {
     }
 
     fn collapse_selected(&self) {
-        let Some(selection) = self.selection.borrow().clone() else {
-            return;
-        };
-        let idx = selection.selected() as usize;
+        let idx = self.selection.selected() as usize;
         let (is_dir, rel_path, parent_idx) = {
             let rows = self.rows.borrow();
             let Some(row) = rows.get(idx) else {
@@ -718,7 +706,7 @@ impl FolderComparePage {
             }
         }
         if let Some(parent_idx) = parent_idx {
-            selection.set_selected(parent_idx as u32);
+            self.selection.set_selected(parent_idx as u32);
             self.list_view
                 .scroll_to(parent_idx as u32, gtk::ListScrollFlags::FOCUS, None);
         }
