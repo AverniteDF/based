@@ -395,7 +395,7 @@ notes for details and workarounds.
   Opening the file already loaded in the active editor tab — or choosing
   **Reload** (**Ctrl+R**, main menu) on a file-backed tab (disabled for
   untitled tabs, scratchpads, and Diff Mode) — reloads it from disk.
-  A dirty document first asks **Reload from Disk?** with the body
+  A dirty document first asks **Reload from disk?** with the body
   **The document has unsaved changes.** and offers **Cancel** or
   **Reload from Disk**. A clean document reloads when the disk
   text differs. When the disk text is identical, nothing is replaced and a
@@ -419,7 +419,7 @@ notes for details and workarounds.
   folders, ChromeOS shared mounts under `/mnt/chromeos` when present, and
   recent folders), and sortable **Name**, **Size**, and **Modified** columns.
   Sort column, sort direction, and **Show Hidden Files** are persisted in
-  `$XDG_DATA_HOME/based/file-chooser`. Save As asks **Replace Existing File?**
+  `$XDG_DATA_HOME/based/file-chooser`. Save As asks **Replace existing file?**
    before overwriting an existing file. Based rechecks the destination before
    writing and asks you to choose it again if it detects a change. Saving to a
    new path requires a filesystem that supports publishing without replacement.

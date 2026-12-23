@@ -390,7 +390,7 @@ impl AppWindow {
             let tab = tab.clone();
             dialogs::ask(
                 &self.window,
-                "Reload from Disk?",
+                "Reload from disk?",
                 "The document has unsaved changes.",
                 &[
                     Response::new("cancel", "Cancel"),

@@ -11074,7 +11074,7 @@ fn duplicate_open_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    assert_eq!(dialog.heading().as_deref(), Some("Reload from Disk?"));
+    assert_eq!(dialog.heading().as_deref(), Some("Reload from disk?"));
     dialog.close();
     wait_for(|| window.window.visible_dialog().is_none());
     assert_eq!(window.current_text(), "changed on disk\ndirty");
@@ -14783,7 +14783,7 @@ fn file_chooser_dialog_scenario(app: &adw::Application, dir: &Path, store: &Base
     let confirmation = replace_dialog();
     assert_eq!(
         confirmation.heading().as_deref(),
-        Some("Replace Existing File?")
+        Some("Replace existing file?")
     );
     std::fs::write(&file_path, "written elsewhere\n").unwrap();
     find_response_button(confirmation.upcast_ref(), "Replace")

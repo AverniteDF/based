@@ -3039,7 +3039,7 @@ impl DialogState {
             glib::markup_escape_text(&preset.name),
         );
         let dialog = dialogs::build(
-            "Overwrite Preset?",
+            "Overwrite preset?",
             &body,
             &[
                 Response::new("skip", "Skip"),
@@ -3113,7 +3113,7 @@ impl DialogState {
             &body,
             &[
                 Response::new("cancel", "Cancel"),
-                Response::destructive("reinstall", "Reinstall script"),
+                Response::destructive("reinstall", "Reinstall Script"),
             ],
             "cancel",
             "cancel",

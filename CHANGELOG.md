@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Standardized confirmation dialog question headings to sentence case
+  (**Reload from disk?**, **Replace existing file?**, **Overwrite preset?**,
+  **Delete baseline?** / **Delete baselines?**) and capitalized the
+  **Reinstall Script** confirmation button to match other dialog buttons.
+
 ### Fixed
 
 - File comparison tabs (Compare Files and Folder Compare file-pair reviews) now

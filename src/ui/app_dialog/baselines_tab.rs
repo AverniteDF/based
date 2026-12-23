@@ -926,7 +926,7 @@ impl State {
         self.page.confirm_removal(
             &dialog,
             "Delete",
-            "Baseline",
+            "baseline",
             "Live documents remain untouched.",
             "Delete",
             move |selected| {

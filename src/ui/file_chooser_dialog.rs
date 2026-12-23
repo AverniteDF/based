@@ -1512,7 +1512,7 @@ impl ChooserState {
             let weak = Rc::downgrade(self);
             dialogs::ask(
                 &self.dialog,
-                "Replace Existing File?",
+                "Replace existing file?",
                 &body,
                 &[
                     dialogs::Response::new("cancel", "Cancel"),

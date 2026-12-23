@@ -195,7 +195,7 @@ commits only on completed quit.
   focuses its existing tab; reopening it from the active editor tab — or
   choosing **Reload** (`win.reload`, `Ctrl+R`, main menu; enabled for
   non-scratchpad file-backed tabs outside Diff Mode) — requests
-  a reload. With unsaved edits it asks **Reload from Disk?** first; identical
+  a reload. With unsaved edits it asks **Reload from disk?** first; identical
   disk text for a clean document only updates the timestamp and keeps the
   cursor, scroll and undo history. Opening or reloading different text loads
   it verbatim and starts at the top of the document.
