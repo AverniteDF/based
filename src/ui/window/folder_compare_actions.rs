@@ -40,7 +40,6 @@ use crate::ui::compare_dialog::{self, CompareDialogOptions};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
 use crate::ui::diff_toolbar::DiffToolbarState;
-use crate::ui::file_chooser_dialog::{self, ChooserRequest};
 use crate::ui::folder_compare_page::{FolderCompareEvent, FolderComparePage};
 use crate::ui::toast::ToastKind;
 
@@ -86,13 +85,22 @@ impl AppWindow {
         let current_file = self.try_active_tab().and_then(|tab| tab.canonical_path());
         let current_folder = self.explorer.root_folder();
         let remember_recent = self.behavior.borrow().remember_recent;
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let (initial_kind, prefill_left, prefill_right) =
+            if let Some((kind, left, right)) = self.explorer.compare_context(focus.as_ref()) {
+                (kind, Some(left), right)
+            } else {
+                (self.compare_dialog_kind.get(), None, None)
+            };
         let options = CompareDialogOptions {
             current_file,
             current_folder,
             initial_folder: self.default_folder(),
             remember_recent,
             recent: self.recent_comparisons.clone(),
-            initial_kind: self.compare_dialog_kind.get(),
+            initial_kind,
+            prefill_left,
+            prefill_right,
         };
         let weak_kind = Rc::downgrade(self);
         let weak_open = Rc::downgrade(self);
@@ -124,54 +132,6 @@ impl AppWindow {
         if self.behavior.borrow().remember_recent {
             self.recent_comparisons.record(kind, left, right);
         }
-    }
-
-    /// Open the custom file chooser to pick the right-hand file to compare
-    /// against `left`.
-    pub(super) fn prompt_compare_file_with(self: &Rc<Self>, left: PathBuf) {
-        let initial_folder = left.parent().map(Path::to_path_buf);
-        let request = ChooserRequest::open_file("Compare With…")
-            .accept_label("Compare")
-            .initial_folder(initial_folder)
-            .show_recent_folders(self.behavior.borrow().remember_recent);
-        let this = self.clone();
-        let tab_to_focus: Rc<RefCell<Option<Rc<DocumentTab>>>> = Rc::new(RefCell::new(None));
-        let tab_ref = tab_to_focus.clone();
-        let dialog = file_chooser_dialog::choose_file(&self.window, request, move |picked| {
-            if let Some(right) = picked {
-                *tab_ref.borrow_mut() = this.open_file_pair_compare(&left, &right);
-            }
-        });
-        let this = self.clone();
-        dialog.connect_closed(move |_| {
-            if let Some(tab) = tab_to_focus.borrow_mut().take() {
-                this.schedule_focus_compare_tab(&tab);
-            }
-        });
-    }
-
-    /// Open the custom folder chooser to pick the right-hand folder to compare
-    /// against `left`.
-    pub(super) fn prompt_compare_folder_with(self: &Rc<Self>, left: PathBuf) {
-        let initial_folder = left.parent().map(Path::to_path_buf);
-        let request = ChooserRequest::select_folder("Compare With…")
-            .accept_label("Compare")
-            .initial_folder(initial_folder)
-            .show_recent_folders(self.behavior.borrow().remember_recent);
-        let this = self.clone();
-        let tab_to_focus: Rc<RefCell<Option<Rc<DocumentTab>>>> = Rc::new(RefCell::new(None));
-        let tab_ref = tab_to_focus.clone();
-        let dialog = file_chooser_dialog::choose_folder(&self.window, request, move |picked| {
-            if let Some(right) = picked {
-                *tab_ref.borrow_mut() = this.open_folder_pair_compare(&left, &right);
-            }
-        });
-        let this = self.clone();
-        dialog.connect_closed(move |_| {
-            if let Some(tab) = tab_to_focus.borrow_mut().take() {
-                this.schedule_focus_compare_tab(&tab);
-            }
-        });
     }
 
     /// Open a Folder Compare tab for `(left, right)`, focusing the existing tab

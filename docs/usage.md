@@ -122,7 +122,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (moving to the first/last row), and
   **Delete** on a focused recent folder row to hide it. Right-clicking
   the current-folder button opens a context menu with **Copy folder name**,
-  **Copy full path**, **Open in Terminal**, and **Compare With…** for that folder. Closing this
+  **Copy full path**, and **Open in Terminal** for that folder. Closing this
   menu returns keyboard focus to the previously focused work area. To the
   right of the folder button is an Up button that moves the sidebar to the
   parent folder. **Ctrl+Alt+Up** does the same whenever the Folder Sidebar is
@@ -203,13 +203,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   active tab's file is shown in bold independently of sidebar selection.
   Dragging a file from
   an external file manager onto the tab bar or editor area opens it in a tab (or
-  focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Compare With…** (for
-  files outside Trash), **Cut**, **Copy**,
+  focuses its existing tab). Right-clicking a file opens a popover with **Open**, **Cut**, **Copy**,
    **Paste** (when
    an item is on the sidebar clipboard), **Rename or Move…**, **Copy file name**,
    **Copy full path**, and **Move to Trash**, which
    arms on the first click and moves the live item to Trash on the second.
-  **Compare With…** prompts for a second file and opens both files side by side
+  Comparing two files (via **Compare…** / **Ctrl+Alt+C**) opens both files side by side
   in a compare tab titled `⇄ left | right` with a file icon (and both full paths
   as the tooltip and pane headers). Opening the same pair in either order focuses
   the existing tab. Reviews reuse the Diff Mode keyboard and toolbar controls (`Up`/`Down`,
@@ -233,7 +232,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   in-memory text; if both files are removed, it offers **Close Review** (in
   Folder Compare) or **Close Tab** (in standalone Compare Files) instead.
   Other read errors show an unavailable warning toast.
-  If the two files already match when you run **Compare With…**, Based opens
+  If the two files already match when you compare them, Based opens
   the comparison tab and shows a neutral **Files are identical** toast.
   Confirming all changes writes the right-hand file, shows a success
   **Files are identical** toast, and stays in Diff Mode; **Esc** or **Close**
@@ -245,9 +244,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
    **Restore** in Trash, and armed **Move to Trash (N)** /
     **Delete Permanently (N)**).
   Right-clicking a folder adds **Open in Terminal**,
-  (outside Trash) **Compare With…**,
   **Find in Folder…**, **New File…**, **New Folder…**, and (outside Trash)
-  **Create Baselines…**. **Compare With…** prompts for a second folder and
+  **Create Baselines…**. Comparing two folders (via **Compare…** / **Ctrl+Alt+C**)
   opens a Folder Compare tab (`left | right`) with a folder icon (adding `⇄`
   or `▲` while reviewing a file pair), a cancellable background
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
@@ -1564,11 +1562,20 @@ absolute paths or click the linked browse button (folder icon in **Folders**
 mode, document icon in **Files** mode), click **⇄** to swap the two fields,
 and click **Compare** on the same row. Invalid or matching fields are outlined
 in red while unfocused (the blue focus outline takes precedence while editing).
-When appropriate, the left field is pre-populated with the active file (in
-**Files** mode) or the open Explorer folder (in **Folders** mode). Each path
-field's context menu also offers **Set to Current Folder** (in **Folders**
-mode) or **Set to Current File** (in **Files** mode) when an Explorer folder
-or active file is available, disabled if the field already matches it. Below the
+When appropriate, the **Compare** dialog pre-populates from the current
+context: pressing **Ctrl+Alt+C** while keyboard focus is on a non-Trash file
+or folder row in the Folder Sidebar switches to **Files** or **Folders** mode
+and populates the left field (or both fields when two items of the same kind
+are checked in checkmark mode); pressing it on the sidebar's root folder
+button uses **Folders** mode with that folder. Outside the sidebar, it keeps
+the active session mode and pre-populates the left field with the active file
+(in **Files** mode) or the open Explorer folder (in **Folders** mode). Initial
+keyboard focus lands on **Right** when **Left** is pre-populated, on
+**Compare** when both sides are pre-populated and valid, or on **Left**
+otherwise. Each path field's context menu also offers **Set to Current
+Folder** (in **Folders** mode) or **Set to Current File** (in **Files** mode)
+when an Explorer folder or active file is available, disabled if the field
+already matches it. Below the
 picker row, recent comparisons are shown in two columns — **Folders** on the
 left and **Files** on the right (up to five rows each) — when **Remember recent
 files and folders** is enabled in **Manage App → Behavior** (missing or

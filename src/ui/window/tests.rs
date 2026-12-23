@@ -1048,7 +1048,6 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     wait_for(|| window.explorer.item_popover.is_visible());
     let file_menu = popover.child().unwrap();
     let open = find_response_button(&file_menu, "Open").unwrap();
-    let compare_with = find_response_button(&file_menu, "Compare With…").unwrap();
     let cut = find_response_button(&file_menu, "Cut").unwrap();
     let copy = find_response_button(&file_menu, "Copy").unwrap();
     let copy_path = find_response_button(&file_menu, "Copy full path").unwrap();
@@ -1063,14 +1062,7 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
 
     cut.set_sensitive(false);
     assert!(press_menu_key(gdk::Key::Down));
-    assert!(
-        compare_with.is_focus(),
-        "Down from Open should move to Compare With…"
-    );
-    assert!(press_menu_key(gdk::Key::Down));
     assert!(copy.is_focus(), "Down should skip the disabled Cut action");
-    assert!(press_menu_key(gdk::Key::KP_Up));
-    assert!(compare_with.is_focus());
     assert!(press_menu_key(gdk::Key::KP_Up));
     assert!(open.is_focus());
     assert!(press_menu_key(gdk::Key::Up));
@@ -1136,12 +1128,6 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     assert!(window.window.gets_focus_visible());
     assert!(press_menu_key(gdk::Key::Down));
     assert!(
-        find_response_button(&keyboard_menu, "Compare With…")
-            .unwrap()
-            .is_focus()
-    );
-    assert!(press_menu_key(gdk::Key::Down));
-    assert!(
         find_response_button(&keyboard_menu, "Cut")
             .unwrap()
             .is_focus()
@@ -1181,19 +1167,12 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     let folder_menu = window.explorer.item_popover.child().unwrap();
     assert!(find_response_button(&folder_menu, "Open as Root").is_none());
     let open_in_terminal = find_response_button(&folder_menu, "Open in Terminal").unwrap();
-    let compare_with = find_response_button(&folder_menu, "Compare With…").unwrap();
     let find_in_folder = find_response_button(&folder_menu, "Find in Folder…").unwrap();
     assert!(open_in_terminal.is_focus());
     assert!(press_menu_key(gdk::Key::Down));
-    assert!(compare_with.is_focus());
-    assert_eq!(
-        open_in_terminal.next_sibling(),
-        Some(compare_with.clone().upcast::<gtk::Widget>())
-    );
-    assert!(press_menu_key(gdk::Key::Down));
     assert!(find_in_folder.is_focus());
     assert_eq!(
-        compare_with.next_sibling(),
+        open_in_terminal.next_sibling(),
         Some(find_in_folder.upcast::<gtk::Widget>())
     );
     window.explorer.item_popover.popdown();
@@ -3561,12 +3540,8 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
         context_menu_model_button(folder_menu.upcast_ref(), "Copy folder name").unwrap();
     let open_terminal =
         context_menu_model_button(folder_menu.upcast_ref(), "Open in Terminal").unwrap();
-    let compare_with =
-        context_menu_model_button(folder_menu.upcast_ref(), "Compare With…").unwrap();
     assert!(copy_folder_name.is_focus());
     assert!(window.window.gets_focus_visible());
-    assert!(press_folder_key(gdk::Key::Up));
-    assert!(compare_with.is_focus());
     assert!(press_folder_key(gdk::Key::Up));
     assert!(open_terminal.is_focus());
     assert!(press_folder_key(gdk::Key::Home));

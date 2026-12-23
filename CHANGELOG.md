@@ -15,6 +15,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Removed **Compare With…** from Folder Sidebar context menus in favor of the
+  dedicated **Compare…** dialog (`Ctrl+Alt+C`), which now pre-populates from
+  the focused non-Trash sidebar item (or root folder button), fills both sides
+  when two items of the same kind are checked in checkmark mode, and focuses
+  the right field when the left is pre-populated (or **Compare** when both are
+  valid).
 - The **Compare** dialog now defaults to **Folders** mode when the window
   first starts (instead of **Files**).
 - The duplicate-name prompt when installing a script in **Run Script** is now

@@ -74,8 +74,6 @@ pub(crate) enum ExplorerAction {
     CopyFullPathWithToast(PathBuf),
     DeleteEntries(Vec<ExplorerEntry>),
     CreateBaselines(Vec<PathBuf>),
-    CompareFileWith(PathBuf),
-    CompareFolderWith(PathBuf),
     TrashOpenFile(PathBuf),
     TrashRestoreEntries(Vec<TrashEntry>),
     TrashDeleteEntries(Vec<TrashEntry>),
@@ -521,12 +519,6 @@ impl ExplorerPanel {
                 terminal.connect_activate(move |_, _| {
                     on_terminal(ExplorerAction::OpenTerminal(terminal_path.clone()));
                 });
-                let compare = gio::SimpleAction::new("compare-folder", None);
-                let compare_path = root.clone();
-                let on_compare = this.on_action.clone();
-                compare.connect_activate(move |_, _| {
-                    on_compare(ExplorerAction::CompareFolderWith(compare_path.clone()));
-                });
                 let on_action = this.on_action.clone();
                 let copy_path = root.clone();
                 let popover = crate::ui::build_copy_path_popover(
@@ -543,7 +535,7 @@ impl ExplorerPanel {
                             on_action(ExplorerAction::CopyName(copy_path.clone()));
                         }
                     },
-                    vec![("Open in Terminal", terminal), ("Compare With…", compare)],
+                    vec![("Open in Terminal", terminal)],
                 );
                 on_folder_context_menu(popover.upcast_ref());
                 crate::ui::popup_menu_popover(&popover, None);
@@ -764,6 +756,59 @@ impl ExplorerPanel {
     /// tree, top-bar buttons, or status-bar buttons).
     pub(crate) fn is_sidebar_widget(&self, widget: &gtk::Widget) -> bool {
         widget == self.root.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&self.root)
+    }
+
+    /// Derive Compare dialog pre-population from the focused Folder Sidebar
+    /// widget when keyboard focus is inside the sidebar tree or root folder
+    /// button. Returns `(kind, left, optional_right)` for non-Trash entries.
+    pub(crate) fn compare_context(
+        &self,
+        focus: Option<&gtk::Widget>,
+    ) -> Option<(
+        crate::core::recent_comparisons::CompareKind,
+        PathBuf,
+        Option<PathBuf>,
+    )> {
+        use crate::core::recent_comparisons::CompareKind;
+        let widget = focus?;
+        if self.is_tree_widget(widget) {
+            let entries: Vec<ExplorerEntry> = self
+                .selected_entries()
+                .into_iter()
+                .map(|(_, entry)| entry)
+                .filter(|entry| !self.trash_store.is_inside_trash(&entry.path))
+                .collect();
+            match entries.as_slice() {
+                [only] => {
+                    let kind = if only.is_dir {
+                        CompareKind::Folder
+                    } else {
+                        CompareKind::File
+                    };
+                    Some((kind, only.path.clone(), None))
+                }
+                [first, second] if first.is_dir == second.is_dir => {
+                    let kind = if first.is_dir {
+                        CompareKind::Folder
+                    } else {
+                        CompareKind::File
+                    };
+                    Some((kind, first.path.clone(), Some(second.path.clone())))
+                }
+                _ => None,
+            }
+        } else if widget == self.folder_button.upcast_ref::<gtk::Widget>()
+            || widget.is_ancestor(&self.folder_button)
+        {
+            let root = self.root_folder.borrow().clone()?;
+            if self.trash_store.is_inside_trash(&root) {
+                None
+            } else {
+                Some((CompareKind::Folder, root, None))
+            }
+        } else {
+            None
+        }
     }
 
     fn focus_is_on_selected_row(&self) -> bool {
@@ -3119,12 +3164,6 @@ impl ExplorerPanel {
                 "Open in Terminal",
                 ExplorerAction::OpenTerminal(entry.path.clone()),
             );
-            if !in_trash {
-                add_button(
-                    "Compare With…",
-                    ExplorerAction::CompareFolderWith(entry.path.clone()),
-                );
-            }
             add_button(
                 "Find in Folder…",
                 ExplorerAction::FindInFolder(entry.path.clone()),
@@ -3147,12 +3186,6 @@ impl ExplorerPanel {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         } else {
             add_button("Open", ExplorerAction::OpenFiles(vec![entry.path.clone()]));
-            if !in_trash {
-                add_button(
-                    "Compare With…",
-                    ExplorerAction::CompareFileWith(entry.path.clone()),
-                );
-            }
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
 

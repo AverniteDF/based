@@ -23,6 +23,8 @@ pub struct CompareDialogOptions {
     pub remember_recent: bool,
     pub recent: RecentComparisons,
     pub initial_kind: CompareKind,
+    pub prefill_left: Option<PathBuf>,
+    pub prefill_right: Option<PathBuf>,
 }
 
 const INVALID_PATH_CLASS: &str = "based-invalid-path";
@@ -178,7 +180,16 @@ pub fn present(
     });
 
     state.sync_mode_ui();
-    state.maybe_prefill_left();
+    if let Some(left) = &options.prefill_left {
+        let text = left.to_string_lossy().into_owned();
+        state.left_entry.set_text(&text);
+        *state.left_auto_prefilled.borrow_mut() = Some(text);
+    } else {
+        state.maybe_prefill_left();
+    }
+    if let Some(right) = &options.prefill_right {
+        state.right_entry.set_text(&right.to_string_lossy());
+    }
     state.revalidate();
     state.rebuild_recent_list();
 
@@ -279,12 +290,28 @@ pub fn present(
         });
     }
 
-    // Initial focus on Left entry.
+    // Initial focus: Compare button when both sides are prefilled and valid,
+    // Right entry when Left is prefilled, otherwise Left entry.
     {
         let left_weak = left_entry.downgrade();
+        let right_weak = right_entry.downgrade();
+        let compare_weak = compare_button.downgrade();
         dialog.connect_map(move |_| {
-            if let Some(entry) = left_weak.upgrade() {
-                focus_visible(&entry);
+            let Some(left) = left_weak.upgrade() else {
+                return;
+            };
+            let left_filled = !left.text().trim().is_empty();
+            if let (Some(right), Some(compare)) = (right_weak.upgrade(), compare_weak.upgrade()) {
+                let right_filled = !right.text().trim().is_empty();
+                if left_filled && right_filled && compare.is_sensitive() {
+                    focus_visible(&compare);
+                } else if left_filled {
+                    focus_visible(&right);
+                } else {
+                    focus_visible(&left);
+                }
+            } else {
+                focus_visible(&left);
             }
         });
     }
