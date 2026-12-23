@@ -536,6 +536,36 @@ fn walk_pair(
                     CompareStatus::Identical
                 }
             }
+            (Some(EntryKind::Dir), None) => {
+                children = walk_pair(
+                    &left_path,
+                    &right_path,
+                    &rel_path,
+                    exclude_from_left,
+                    exclude_from_right,
+                    options,
+                    cancel,
+                    visited,
+                    truncated,
+                    on_progress,
+                )?;
+                CompareStatus::LeftOnly
+            }
+            (None, Some(EntryKind::Dir)) => {
+                children = walk_pair(
+                    &left_path,
+                    &right_path,
+                    &rel_path,
+                    exclude_from_left,
+                    exclude_from_right,
+                    options,
+                    cancel,
+                    visited,
+                    truncated,
+                    on_progress,
+                )?;
+                CompareStatus::RightOnly
+            }
             _ => classify_pair(
                 left_meta.map(|m| (m.kind, m.size)),
                 right_meta.map(|m| (m.kind, m.size)),
@@ -729,18 +759,20 @@ fn snapshot_dir_matches(
         {
             return false;
         }
-        if node.kind_left == Some(EntryKind::Dir)
-            && node.kind_right == Some(EntryKind::Dir)
-            && !snapshot_dir_matches(
-                &left_dir.join(&name),
-                &right_dir.join(&name),
-                &node.children,
-                exclude_from_left,
-                exclude_from_right,
-                options,
-                visited,
-            )
-        {
+        if matches!(
+            (node.kind_left, node.kind_right),
+            (Some(EntryKind::Dir), Some(EntryKind::Dir))
+                | (Some(EntryKind::Dir), None)
+                | (None, Some(EntryKind::Dir))
+        ) && !snapshot_dir_matches(
+            &left_dir.join(&name),
+            &right_dir.join(&name),
+            &node.children,
+            exclude_from_left,
+            exclude_from_right,
+            options,
+            visited,
+        ) {
             return false;
         }
     }
@@ -1063,6 +1095,53 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn one_sided_folders_include_children_and_detect_snapshot_changes() {
+        let root = temp_dir("one-sided-dir");
+        let left = root.join("a");
+        let right = root.join("b");
+        fs::create_dir_all(left.join("extra_folder")).unwrap();
+        fs::create_dir_all(right.join("other_folder")).unwrap();
+        fs::write(left.join("extra_folder/another_file.txt"), "hello\n").unwrap();
+        fs::write(right.join("other_folder/right_file.txt"), "world\n").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut tree =
+            scan_folders(&left, &right, ScanOptions::default(), &cancel, |_| {}).unwrap();
+
+        let extra = find_node(&tree.nodes, "extra_folder").unwrap();
+        assert_eq!(extra.status, CompareStatus::LeftOnly);
+        assert_eq!(extra.children.len(), 1);
+        assert_eq!(extra.children[0].name, "another_file.txt");
+        assert_eq!(extra.children[0].status, CompareStatus::LeftOnly);
+
+        let other = find_node(&tree.nodes, "other_folder").unwrap();
+        assert_eq!(other.status, CompareStatus::RightOnly);
+        assert_eq!(other.children.len(), 1);
+        assert_eq!(other.children[0].name, "right_file.txt");
+        assert_eq!(other.children[0].status, CompareStatus::RightOnly);
+
+        assert!(folder_snapshot_matches(&tree, ScanOptions::default()));
+        fs::write(left.join("extra_folder/second.txt"), "new\n").unwrap();
+        assert!(!folder_snapshot_matches(&tree, ScanOptions::default()));
+
+        tree.swap_sides();
+        assert_eq!(
+            find_node(&tree.nodes, "extra_folder/another_file.txt")
+                .unwrap()
+                .status,
+            CompareStatus::RightOnly
+        );
+        assert_eq!(
+            find_node(&tree.nodes, "other_folder/right_file.txt")
+                .unwrap()
+                .status,
+            CompareStatus::LeftOnly
+        );
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

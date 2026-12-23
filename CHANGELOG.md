@@ -13,6 +13,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   check both compared files for external changes on window focus and tab
   selection, prompting **Reload from Disk** / **Keep Current Text** (or warning
   when a file is unavailable) instead of staying silently stale.
+- Expanding a **Left only** or **Right only** folder in a Folder Compare tab
+  now shows its contained files and subfolders (and detects changes inside them
+  for the **Refresh** indicator).
 
 ### Added
 
