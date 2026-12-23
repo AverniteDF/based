@@ -146,6 +146,9 @@ impl AppWindow {
         add_action(window, this, "open-terminal", |this| {
             this.open_terminal_in(&this.default_folder());
         });
+        add_action(window, this, "compare", |this| {
+            this.open_compare_dialog();
+        });
         add_action(window, this, "user-guide", |this| {
             this.open_reference_tab("User Guide.md", include_str!("../../../docs/guide.md"));
         });
@@ -259,6 +262,7 @@ fn build_main_menu(file: &gio::Menu) -> gio::Menu {
     let scripts = gio::Menu::new();
     scripts.append(Some("Run Script…"), Some("win.run-script"));
     scripts.append(Some("Open Terminal"), Some("win.open-terminal"));
+    scripts.append(Some("Compare…"), Some("win.compare"));
     menu.append_section(None, &scripts);
 
     let app = gio::Menu::new();
@@ -1041,6 +1045,7 @@ pub(super) fn install_accels(app: &adw::Application) {
     app.set_accels_for_action("win.manage-app", &["<Ctrl>comma"]);
     app.set_accels_for_action("win.run-script", &["F9"]);
     app.set_accels_for_action("win.open-terminal", &["<Ctrl>t"]);
+    app.set_accels_for_action("win.compare", &["<Ctrl><Alt>c"]);
     app.set_accels_for_action("win.find", &["<Ctrl>f"]);
     app.set_accels_for_action("win.find-in-files", &["<Ctrl><Shift>f"]);
     app.set_accels_for_action("win.find-next", &["F3"]);
@@ -1555,9 +1560,10 @@ mod tests {
         );
 
         let scripts = menu.item_link(3, gio::MENU_LINK_SECTION).unwrap();
-        assert_eq!(scripts.n_items(), 2);
+        assert_eq!(scripts.n_items(), 3);
         assert_eq!(action(&scripts, 0).as_deref(), Some("win.run-script"));
         assert_eq!(action(&scripts, 1).as_deref(), Some("win.open-terminal"));
+        assert_eq!(action(&scripts, 2).as_deref(), Some("win.compare"));
 
         let app = menu.item_link(4, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(app.n_items(), 2);

@@ -1,5 +1,6 @@
 pub mod about_dialog;
 pub mod app_dialog;
+pub mod compare_dialog;
 pub mod create_baselines_dialog;
 pub mod dialogs;
 pub mod diff_page;

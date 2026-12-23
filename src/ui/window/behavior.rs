@@ -81,6 +81,9 @@ impl AppWindow {
                 if let Err(err) = self.explorer.clear_recent_folders() {
                     clear_error.get_or_insert(err);
                 }
+                if let Err(err) = self.recent_comparisons.clear() {
+                    clear_error.get_or_insert(err);
+                }
             }
             self.explorer
                 .set_recent_folders_enabled(settings.remember_recent);

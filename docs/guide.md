@@ -131,6 +131,8 @@ runner.
   guide.
 - **Open Terminal** (`Ctrl+T`): Opens a terminal in the active document's or
   sidebar's folder.
+- **Compare…** (`Ctrl+Alt+C`): Opens the **Compare** dialog to pick two files
+  or two folders, with a **Recent Comparisons** list.
 
 ---
 
@@ -212,4 +214,5 @@ runner.
 | `Ctrl+,` | Manage App (Appearance, Behavior, Baselines) |
 | `F9` | Run Script |
 | `Ctrl+T` | Open Terminal |
+| `Ctrl+Alt+C` | Compare files or folders |
 | `F1` | Open this User Guide |

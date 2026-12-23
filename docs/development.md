@@ -80,6 +80,8 @@ src/
     process_stream.rs   streaming process runner, ANSI/UTF-8 sanitizer and 16 MiB head-trimming
     recent.rs           bounded recent-document paths, line state and lazy
                         existence pruning
+    recent_comparisons.rs bounded recent file/folder comparison pairs and lazy
+                        existence/kind pruning
     relink.rs           ranking of baselines that could be linked
     rename.rs           shared no-replace move planning and execution, including
                          baseline outcomes and cross-filesystem copy timestamps
@@ -170,6 +172,8 @@ src/
     about_dialog.rs     About dialog
     create_baselines_dialog.rs Create Baselines modal dialog for batch creation
                         from the Folder Sidebar
+    compare_dialog.rs   Compare modal dialog (Ctrl+Alt+C) for choosing file or
+                        folder pairs and revisiting recent comparisons
     find_in_files_dialog.rs Find in Files dialog (Ctrl+Shift+F)
     run_script_dialog.rs Run Script dialog (F9) and dynamic parameter form
     run_script_dialog/launch.rs shared launch, cancellation and completion

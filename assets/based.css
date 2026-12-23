@@ -16,9 +16,10 @@ entry.based-open-location-error:focus-within {
     outline-color: #e01b24;
 }
 
-/* A Run Script dir/file field marked invalid on focus-out: unlike the
-   transient error flash above, this ring also shows while unfocused. */
-entry.based-invalid-path {
+/* A Run Script or Compare path field marked invalid: unlike the transient
+   error flash above, this ring shows while unfocused; the blue focus outline
+   takes precedence while editing. */
+entry.based-invalid-path:not(:focus-within) {
     outline: 2px solid #e01b24;
     outline-offset: -2px;
 }

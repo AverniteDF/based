@@ -1556,6 +1556,24 @@ sidebar folder is set, in the active file's folder or your home folder.
 Based uses `$TERMINAL`, `x-terminal-emulator`, or another installed Linux terminal.
 On ChromeOS, Based passes the folder to the host Terminal explicitly.
 
+**Compare…** (`Ctrl+Alt+C`) sits below **Open Terminal** in the main menu and
+opens the **Compare** dialog for picking two files or two folders to compare.
+Switch explicitly between **Folders** and **Files** in the header bar, enter
+absolute paths or click the linked browse button (folder icon in **Folders**
+mode, document icon in **Files** mode), click **⇄** to swap the two fields,
+and click **Compare** on the same row. Invalid or matching fields are outlined
+in red while unfocused (the blue focus outline takes precedence while editing).
+When appropriate, the left field is pre-populated with the active file (in
+**Files** mode) or the open Explorer folder (in **Folders** mode). Below the
+picker row, recent comparisons are shown in two columns — **Folders** on the
+left and **Files** on the right (up to five rows each) — when **Remember recent
+files and folders** is enabled in **Manage App → Behavior** (missing or
+wrong-kind entries are pruned lazily when the dialog opens, and turning the
+setting off clears the list). Left-click, **Enter**, or **Space** on a recent
+row opens that comparison immediately; right-click, **Alt+Enter**, **Alt+Space**,
+or **Menu** / **Shift+F10** switches the mode and populates both fields without
+closing the dialog. Use the row's remove button to forget an entry.
+
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see
 [Writing Scripts](scripts.md) or click the document icon (**Open the script

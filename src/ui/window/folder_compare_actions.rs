@@ -33,8 +33,10 @@ use crate::core::folder_compare::{
     self, CompareStatus, CompareTree, ScanError, ScanOptions, classify_opened_pair,
 };
 use crate::core::fsutil::{self, FileVersion};
+use crate::core::recent_comparisons::CompareKind;
 use crate::core::review_target::{ReviewTarget, ReviewToolbarWording};
 use crate::core::session::DiffSession;
+use crate::ui::compare_dialog::{self, CompareDialogOptions};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
 use crate::ui::diff_toolbar::DiffToolbarState;
@@ -79,6 +81,51 @@ fn read_optional_compare_side(
 }
 
 impl AppWindow {
+    /// Present the dedicated `Compare…` dialog (`Ctrl+Alt+C`).
+    pub(super) fn open_compare_dialog(self: &Rc<Self>) -> adw::Dialog {
+        let current_file = self.try_active_tab().and_then(|tab| tab.canonical_path());
+        let current_folder = self.explorer.root_folder();
+        let remember_recent = self.behavior.borrow().remember_recent;
+        let options = CompareDialogOptions {
+            current_file,
+            current_folder,
+            initial_folder: self.default_folder(),
+            remember_recent,
+            recent: self.recent_comparisons.clone(),
+            initial_kind: self.compare_dialog_kind.get(),
+        };
+        let weak_kind = Rc::downgrade(self);
+        let weak_open = Rc::downgrade(self);
+        compare_dialog::present(
+            &self.window,
+            options,
+            move |kind| {
+                if let Some(this) = weak_kind.upgrade() {
+                    this.compare_dialog_kind.set(kind);
+                }
+            },
+            move |kind, left, right| {
+                if let Some(this) = weak_open.upgrade() {
+                    match kind {
+                        CompareKind::File => {
+                            this.open_file_pair_compare(&left, &right);
+                        }
+                        CompareKind::Folder => {
+                            this.open_folder_pair_compare(&left, &right);
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    /// Record a comparison pair if recent history is enabled.
+    fn record_recent_comparison(&self, kind: CompareKind, left: &Path, right: &Path) {
+        if self.behavior.borrow().remember_recent {
+            self.recent_comparisons.record(kind, left, right);
+        }
+    }
+
     /// Open the custom file chooser to pick the right-hand file to compare
     /// against `left`.
     pub(super) fn prompt_compare_file_with(self: &Rc<Self>, left: PathBuf) {
@@ -157,6 +204,7 @@ impl AppWindow {
             .borrow()
             .tab_for_pair(&left_canonical, &right_canonical);
         if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
+            self.record_recent_comparison(CompareKind::Folder, &left_canonical, &right_canonical);
             self.tab_view.set_selected_page(existing.page());
             self.schedule_focus_compare_tab(&existing);
             return Some(existing);
@@ -205,8 +253,8 @@ impl AppWindow {
         stack.set_visible_child_name("tree");
 
         let compare = Rc::new(CompareTabState {
-            left: RefCell::new(left_canonical),
-            right: RefCell::new(right_canonical),
+            left: RefCell::new(left_canonical.clone()),
+            right: RefCell::new(right_canonical.clone()),
             left_mtime: Cell::new(None),
             right_mtime: Cell::new(None),
             original_left_text: RefCell::new(String::new()),
@@ -222,6 +270,8 @@ impl AppWindow {
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
             delete_staged: Cell::new(false),
         });
+
+        self.record_recent_comparison(CompareKind::Folder, &left_canonical, &right_canonical);
 
         tab.stack.add_named(&compare.stack, Some("compare"));
         tab.stack.set_visible_child_name("compare");
@@ -638,6 +688,7 @@ impl AppWindow {
             .borrow()
             .tab_for_pair(&left_canonical, &right_canonical);
         if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
+            self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
             self.tab_view.set_selected_page(existing.page());
             self.schedule_focus_compare_tab(&existing);
             return Some(existing);
@@ -687,6 +738,7 @@ impl AppWindow {
             return Some(existing);
         }
 
+        self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
         let compare = self.build_compare_tab_state(
             &tab,
             left_canonical,

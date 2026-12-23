@@ -56,6 +56,7 @@ use crate::core::behavior::Behavior;
 use crate::core::find_in_files::MatchQuery;
 use crate::core::pending::{CloseState, CloseStep, CloseTarget, ExternalCheck};
 use crate::core::recent::RecentDocuments;
+use crate::core::recent_comparisons::{CompareKind, RecentComparisons};
 use crate::core::textstats::detect_line_ending;
 use crate::core::trash::TrashStore;
 use crate::core::workspace::TabWorkspace;
@@ -204,6 +205,8 @@ pub struct AppWindow {
     scratchpad_root: PathBuf,
     trash_store: TrashStore,
     recent: RecentDocuments,
+    recent_comparisons: RecentComparisons,
+    compare_dialog_kind: Cell<CompareKind>,
     pinned_popover_rows: RefCell<std::collections::HashMap<(PathBuf, String), PinnedRowWidgets>>,
     open_pinned_popover: RefCell<Option<OpenPinnedPopover>>,
     running_bg_scripts: RefCell<Vec<script_actions::BackgroundScriptRun>>,
@@ -411,6 +414,11 @@ impl AppWindow {
         } else {
             RecentDocuments::disabled()
         };
+        let recent_comparisons = if persist_settings {
+            RecentComparisons::default()
+        } else {
+            RecentComparisons::disabled()
+        };
         let explorer = {
             let open_owner = explorer_owner.clone();
             let folder_owner = explorer_owner.clone();
@@ -522,6 +530,9 @@ impl AppWindow {
             if let Err(err) = explorer.clear_recent_folders() {
                 clear_error.get_or_insert(err);
             }
+            if let Err(err) = recent_comparisons.clear() {
+                clear_error.get_or_insert(err);
+            }
         }
         explorer.set_recent_folders_enabled(behavior.remember_recent);
         let spelling = Rc::new(RefCell::new(crate::ui::spelling::Speller::new(
@@ -578,6 +589,8 @@ impl AppWindow {
             store,
             trash_store,
             recent,
+            recent_comparisons,
+            compare_dialog_kind: Cell::new(CompareKind::File),
             pinned_popover_rows: RefCell::new(std::collections::HashMap::new()),
             open_pinned_popover: RefCell::new(None),
             running_bg_scripts: RefCell::new(Vec::new()),

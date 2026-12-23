@@ -47,6 +47,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added **Compare…** (`Ctrl+Alt+C`) below **Open Terminal** in the main menu,
+  opening a dedicated **Compare** dialog with an explicit **Folders** /
+  **Files** switch in the header bar, side-by-side linked path/browse pickers
+  (switching between folder and document icons with the mode, outlining invalid
+  or duplicate fields in red while unfocused, and pre-filling the left field
+  with the open folder or active file when appropriate), a bold **⇄** swap
+  button between them, a **Compare** button on the same row, and two recent
+  columns (**Folders** on the left, **Files** on the right, up to five rows
+  each) with overlaid dismiss buttons (respecting **Remember recent files and
+  folders**). Left-clicking a recent row or pressing **Enter** / **Space** opens
+  it immediately, while right-clicking or pressing **Alt+Enter** / **Alt+Space**
+  fills the fields.
 - Right-clicking a single file in the Folder Sidebar (outside Trash) now offers
   **Compare With…** to open two UTF-8 files side by side in a compare tab
   (`⇄ left | right`), reusing Diff Mode review controls with **Swap Sides**,

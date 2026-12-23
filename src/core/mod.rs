@@ -27,6 +27,7 @@ pub mod pending;
 pub mod process;
 pub mod process_stream;
 pub mod recent;
+pub mod recent_comparisons;
 pub mod relink;
 pub mod rename;
 pub mod review_target;
