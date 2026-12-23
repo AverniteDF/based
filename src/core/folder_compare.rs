@@ -243,6 +243,7 @@ pub struct CompareTree {
     pub nodes: Vec<CompareNode>,
     pub counts: CompareCounts,
     pub truncated: bool,
+    pub show_hidden: bool,
 }
 
 impl CompareTree {
@@ -279,8 +280,13 @@ impl CompareTree {
     /// Re-stat and re-compare a single relative path against disk, updating
     /// the node and its ancestor roll-ups and summary counts.
     pub fn refresh_pair(&mut self, rel_path: &Path) -> bool {
-        let updated =
-            refresh_in_slice(&mut self.nodes, &self.left_root, &self.right_root, rel_path);
+        let updated = refresh_in_slice(
+            &mut self.nodes,
+            &self.left_root,
+            &self.right_root,
+            rel_path,
+            self.show_hidden,
+        );
         if updated {
             self.recompute_counts();
         }
@@ -309,6 +315,7 @@ fn refresh_in_slice(
     left_root: &Path,
     right_root: &Path,
     rel_path: &Path,
+    show_hidden: bool,
 ) -> bool {
     for node in nodes {
         if node.rel_path == rel_path {
@@ -328,10 +335,44 @@ fn refresh_in_slice(
                 &left_path,
                 &right_path,
             );
+            if matches!(
+                node.status,
+                CompareStatus::LeftOnly | CompareStatus::RightOnly
+            ) && (node.kind_left == Some(EntryKind::Dir)
+                || node.kind_right == Some(EntryKind::Dir))
+            {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let mut visited = 0;
+                let mut truncated = false;
+                let options = ScanOptions {
+                    show_hidden,
+                    ..ScanOptions::default()
+                };
+                if let Ok(children) = walk_pair(
+                    &left_path,
+                    &right_path,
+                    rel_path,
+                    None,
+                    None,
+                    options,
+                    &cancel,
+                    &mut visited,
+                    &mut truncated,
+                    &mut |_| {},
+                ) {
+                    node.children = children;
+                }
+            }
             return true;
         }
         if rel_path.starts_with(&node.rel_path)
-            && refresh_in_slice(&mut node.children, left_root, right_root, rel_path)
+            && refresh_in_slice(
+                &mut node.children,
+                left_root,
+                right_root,
+                rel_path,
+                show_hidden,
+            )
         {
             let left_path = left_root.join(&node.rel_path);
             let right_path = right_root.join(&node.rel_path);
@@ -431,6 +472,7 @@ pub fn scan_folders(
         nodes,
         counts: CompareCounts::default(),
         truncated,
+        show_hidden: options.show_hidden,
     };
     tree.recompute_counts();
     Ok(tree)
@@ -1144,6 +1186,37 @@ mod tests {
         );
         assert_eq!(tree.counts.left_only, 0);
         assert_eq!(tree.counts.right_only, 1);
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn refresh_pair_rewalks_one_sided_folder_children() {
+        let base = temp_dir("refresh-one-sided-dir");
+        let left = base.join("left");
+        let right = base.join("right");
+        let only_dir = left.join("only_dir");
+        fs::create_dir_all(&only_dir).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        fs::write(only_dir.join("a.txt"), "a").unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut tree =
+            scan_folders(&left, &right, ScanOptions::default(), &cancel, |_| {}).unwrap();
+        let node = find_node(&tree.nodes, "only_dir").unwrap();
+        assert_eq!(node.status, CompareStatus::LeftOnly);
+        assert_eq!(node.children.len(), 1);
+
+        // Add a new child and remove the old one, then refresh just the folder node.
+        fs::remove_file(only_dir.join("a.txt")).unwrap();
+        fs::write(only_dir.join("b.txt"), "b").unwrap();
+        fs::write(only_dir.join(".hidden"), "h").unwrap();
+        assert!(tree.refresh_pair(Path::new("only_dir")));
+
+        let node = find_node(&tree.nodes, "only_dir").unwrap();
+        assert_eq!(node.status, CompareStatus::LeftOnly);
+        let names: Vec<_> = node.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["b.txt"]);
 
         let _ = fs::remove_dir_all(base);
     }
