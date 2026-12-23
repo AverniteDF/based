@@ -691,25 +691,36 @@ impl FolderComparePage {
             return;
         };
         let idx = selection.selected() as usize;
-        let rel = self
-            .rows
-            .borrow()
-            .get(idx)
-            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
-        let Some(path) = rel else {
-            return;
+        let (is_dir, rel_path, parent_idx) = {
+            let rows = self.rows.borrow();
+            let Some(row) = rows.get(idx) else {
+                return;
+            };
+            let parent_idx = row
+                .depth
+                .checked_sub(1)
+                .and_then(|parent_depth| rows[..idx].iter().rposition(|r| r.depth == parent_depth));
+            (row.node.is_dir(), row.node.rel_path.clone(), parent_idx)
         };
-        let changed = {
-            let mut expanded = self.expanded.borrow_mut();
-            if let Some(pos) = expanded.iter().position(|p| p == &path) {
-                expanded.remove(pos);
-                true
-            } else {
-                false
+        if is_dir {
+            let collapsed = {
+                let mut expanded = self.expanded.borrow_mut();
+                if let Some(pos) = expanded.iter().position(|p| p == &rel_path) {
+                    expanded.remove(pos);
+                    true
+                } else {
+                    false
+                }
+            };
+            if collapsed {
+                self.rebuild_rows();
+                return;
             }
-        };
-        if changed {
-            self.rebuild_rows();
+        }
+        if let Some(parent_idx) = parent_idx {
+            selection.set_selected(parent_idx as u32);
+            self.list_view
+                .scroll_to(parent_idx as u32, gtk::ListScrollFlags::FOCUS, None);
         }
     }
 }

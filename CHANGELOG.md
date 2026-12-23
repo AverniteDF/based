@@ -52,6 +52,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - In Folder Compare overview tabs, pressing **Space** or single-clicking a
   folder's `▸`/`▾` disclosure indicator now expands or collapses that folder
   (with a slightly wider 18 px hit target and selection kept on the folder).
+- In Folder Compare overview tabs, pressing **Left** on a file row or an
+  already-collapsed subfolder now moves selection and focus to its parent
+  folder.
 - In the Folder Sidebar, folder row context menus now place **New File…** and
   **New Folder…** in their own section with a separator above **New File…**.
 
