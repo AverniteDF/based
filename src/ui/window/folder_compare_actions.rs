@@ -52,6 +52,32 @@ fn file_label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
+fn review_target_matches(compare: &CompareTabState, left: &Path, right: &Path) -> bool {
+    matches!(
+        compare.review_target.borrow().as_ref(),
+        Some(ReviewTarget::FilePair {
+            left: cur_left,
+            right: cur_right,
+            ..
+        }) if cur_left == left && cur_right == right
+    )
+}
+
+fn read_optional_compare_side(
+    path: &Path,
+) -> Result<Option<(String, std::time::SystemTime, FileVersion)>, fsutil::ReadError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(fsutil::ReadError::Io(err)),
+    }
+    match fsutil::read_utf8_limited_with_meta(path, MAX_OPEN_BYTES) {
+        Ok(data) => Ok(Some(data)),
+        Err(fsutil::ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 impl AppWindow {
     /// Open the custom file chooser to pick the right-hand file to compare
     /// against `left`.
@@ -1025,38 +1051,49 @@ impl AppWindow {
             self.start_folder_scan(tab, &compare);
             return;
         }
-        if compare.folder_page.borrow().is_some()
-            && let Some(rel) = compare.active_rel_path.borrow().clone()
-        {
-            self.open_folder_pair_file(tab, &compare, &rel);
-            return;
+        if compare.folder_page.borrow().is_some() {
+            let active_rel = compare.active_rel_path.borrow().clone();
+            if let Some(rel) = active_rel {
+                self.open_folder_pair_file(tab, &compare, &rel);
+                return;
+            }
         }
         let left = compare.left.borrow().clone();
         let right = compare.right.borrow().clone();
-        let (left_text, left_mtime, left_version) =
-            match fsutil::read_utf8_limited_with_meta(&left, MAX_OPEN_BYTES) {
-                Ok(data) => data,
-                Err(err) => {
-                    self.show_error("Could not read left file", &err.to_string());
-                    return;
-                }
-            };
-        let (right_text, right_mtime, right_version) =
-            match fsutil::read_utf8_limited_with_meta(&right, MAX_OPEN_BYTES) {
-                Ok(data) => data,
-                Err(err) => {
-                    self.show_error("Could not read right file", &err.to_string());
-                    return;
-                }
-            };
-        compare.left_mtime.set(Some(left_mtime));
-        compare.right_mtime.set(Some(right_mtime));
+        let left_data = match read_optional_compare_side(&left) {
+            Ok(data) => data,
+            Err(err) => {
+                self.show_error("Could not read left file", &err.to_string());
+                return;
+            }
+        };
+        let right_data = match read_optional_compare_side(&right) {
+            Ok(data) => data,
+            Err(err) => {
+                self.show_error("Could not read right file", &err.to_string());
+                return;
+            }
+        };
+        if left_data.is_none() && right_data.is_none() {
+            self.toast(ToastKind::Warning, "Both compared files are unavailable");
+            return;
+        }
+        let (left_text, left_mtime, left_version) = match left_data {
+            Some((text, mtime, version)) => (text, Some(mtime), Some(version)),
+            None => (String::new(), None, None),
+        };
+        let (right_text, right_mtime, right_version) = match right_data {
+            Some((text, mtime, version)) => (text, Some(mtime), Some(version)),
+            None => (String::new(), None, None),
+        };
+        compare.left_mtime.set(left_mtime);
+        compare.right_mtime.set(right_mtime);
         *compare.original_left_text.borrow_mut() = left_text.clone();
         *compare.review_target.borrow_mut() = Some(ReviewTarget::FilePair {
             left,
             right,
-            left_version: Some(left_version),
-            right_version: Some(right_version),
+            left_version,
+            right_version,
             original_right_text: right_text.clone(),
         });
         self.show_compare_review(tab, &compare, right_text, left_text);
@@ -1211,13 +1248,18 @@ impl AppWindow {
             let tab = tab.clone();
             let right_name = file_label(&right);
             let body = format!("{right_name} changed on disk since this comparison opened.");
+            let confirm_label = if delete_staged {
+                "Move to Trash"
+            } else {
+                "Overwrite"
+            };
             dialogs::ask(
                 &self.window,
                 "Right file changed on disk",
                 &body,
                 &[
                     Response::new("cancel", "Cancel"),
-                    Response::destructive("overwrite", "Overwrite"),
+                    Response::destructive("overwrite", confirm_label),
                 ],
                 "cancel",
                 "cancel",
@@ -1228,7 +1270,7 @@ impl AppWindow {
                             .compare
                             .borrow()
                             .as_ref()
-                            .is_some_and(|c| *c.left.borrow() == left && *c.right.borrow() == right)
+                            .is_some_and(|c| review_target_matches(c, &left, &right))
                         {
                             this.compare_confirm_for(&tab, Some(None));
                         }
@@ -1240,6 +1282,7 @@ impl AppWindow {
 
         if delete_staged {
             if let Err(err) = gtk::gio::File::for_path(&right).trash(None::<&gtk::gio::Cancellable>)
+                && !err.matches(gtk::gio::IOErrorEnum::NotFound)
             {
                 self.show_error("Could not move file to Trash", &err.to_string());
                 return;
@@ -1401,8 +1444,17 @@ impl AppWindow {
 
         let left_modified = matches!(left_change, DiskChange::Modified(_));
         let right_modified = matches!(right_change, DiskChange::Modified(_));
-        let left_unavailable = matches!(left_change, DiskChange::Unavailable(_));
-        let right_unavailable = matches!(right_change, DiskChange::Unavailable(_));
+        let left_missing = matches!(
+            &left_change,
+            DiskChange::Unavailable(err) if err.kind() == std::io::ErrorKind::NotFound
+        );
+        let right_missing = matches!(
+            &right_change,
+            DiskChange::Unavailable(err) if err.kind() == std::io::ErrorKind::NotFound
+        );
+        let left_unavailable = matches!(left_change, DiskChange::Unavailable(_)) && !left_missing;
+        let right_unavailable =
+            matches!(right_change, DiskChange::Unavailable(_)) && !right_missing;
 
         match (left_unavailable, right_unavailable) {
             (true, true) => {
@@ -1413,28 +1465,81 @@ impl AppWindow {
             (false, false) => {}
         }
 
-        if !left_modified && !right_modified {
+        let left_changed = left_modified || left_missing;
+        let right_changed = right_modified || right_missing;
+        if !left_changed && !right_changed {
             return;
         }
 
         let has_accepted = compare.has_accepted_diff();
-        let (heading, mut body) = match (left_modified, right_modified) {
-            (true, true) => (
-                "Both files changed on disk",
-                "Reload them or keep versions in memory?".to_string(),
-            ),
-            (true, false) => (
-                "Left file changed on disk",
-                "Reload it or keep version in memory?".to_string(),
-            ),
-            (false, true) => (
-                "Right file changed on disk",
-                "Reload it or keep version in memory?".to_string(),
-            ),
-            (false, false) => unreachable!(),
+        let left_absent_after = (left_version.is_none() && !left_modified) || left_missing;
+        let right_absent_after = (right_version.is_none() && !right_modified) || right_missing;
+        let both_missing =
+            (left_missing || right_missing) && left_absent_after && right_absent_after;
+
+        let (heading, mut body, confirm_id, confirm_label, discard_prefix) = if both_missing {
+            let is_folder_compare = compare.folder_page.borrow().is_some();
+            let (heading, body_noun) = match (left_missing, right_missing) {
+                (true, true) => ("Both files removed from disk", "versions"),
+                (true, false) => ("Left file removed from disk", "version"),
+                (false, true) => ("Right file removed from disk", "version"),
+                (false, false) => unreachable!(),
+            };
+            let (action_label, prompt_verb) = if is_folder_compare {
+                ("Close Review", "Close this review")
+            } else {
+                ("Close Tab", "Close this tab")
+            };
+            (
+                heading,
+                format!("{prompt_verb} or keep {body_noun} in memory?"),
+                "close_review",
+                action_label,
+                "Closing",
+            )
+        } else {
+            let (heading, body, confirm_label, discard_prefix) =
+                match (left_modified, left_missing, right_modified, right_missing) {
+                    (true, false, true, false)
+                    | (true, false, false, true)
+                    | (false, true, true, false) => (
+                        "Both files changed on disk",
+                        "Reload them or keep versions in memory?".to_string(),
+                        "Reload from Disk",
+                        "Reloading",
+                    ),
+                    (false, true, false, false) => (
+                        "Left file removed from disk",
+                        "Discard it or keep version in memory?".to_string(),
+                        "Discard",
+                        "Discarding",
+                    ),
+                    (false, false, false, true) => (
+                        "Right file removed from disk",
+                        "Discard it or keep version in memory?".to_string(),
+                        "Discard",
+                        "Discarding",
+                    ),
+                    (true, false, false, false) => (
+                        "Left file changed on disk",
+                        "Reload it or keep version in memory?".to_string(),
+                        "Reload from Disk",
+                        "Reloading",
+                    ),
+                    (false, false, true, false) => (
+                        "Right file changed on disk",
+                        "Reload it or keep version in memory?".to_string(),
+                        "Reload from Disk",
+                        "Reloading",
+                    ),
+                    _ => unreachable!(),
+                };
+            (heading, body, "reload", confirm_label, discard_prefix)
         };
         if has_accepted {
-            body.push_str(" Reloading discards any unconfirmed review changes.");
+            body.push_str(&format!(
+                " {discard_prefix} discards any unconfirmed review changes."
+            ));
         }
 
         tab.flags.external_dialog_open.set(true);
@@ -1443,9 +1548,9 @@ impl AppWindow {
             &body,
             &[
                 Response::new("keep", "Keep Current Text"),
-                Response::destructive("reload", "Reload from Disk"),
+                Response::destructive(confirm_id, confirm_label),
             ],
-            if has_accepted { "keep" } else { "reload" },
+            if has_accepted { "keep" } else { confirm_id },
             "close",
         );
         dialog.set_can_close(false);
@@ -1453,18 +1558,24 @@ impl AppWindow {
         let this = self.clone();
         let tab = tab.clone();
         dialogs::choose(&dialog, &self.window, move |response| {
-            if matches!(response, "keep" | "reload")
+            if matches!(response, "keep" | "reload" | "close_review")
                 && let Some(dialog) = weak_dialog.upgrade()
             {
                 dialog.force_close();
             }
             tab.flags.external_dialog_open.set(false);
-            if response == "reload"
-                && tab.compare.borrow().as_ref().is_some_and(|c| {
-                    c.review_active() && *c.left.borrow() == left && *c.right.borrow() == right
-                })
-            {
+            let still_matches = tab
+                .compare
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.review_active() && review_target_matches(c, &left, &right));
+            if !still_matches {
+                return;
+            }
+            if response == "reload" {
                 this.compare_refresh_for(&tab);
+            } else if response == "close_review" {
+                this.compare_close_review_for(&tab);
             }
         });
     }

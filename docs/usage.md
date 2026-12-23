@@ -226,7 +226,13 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   external changes and prompts **Reload from Disk** / **Keep Current Text**
   (**Left file changed on disk**, **Right file changed on disk**, or **Both
   files changed on disk**; warning if reloading discards unconfirmed review
-  changes). If a compared file is unavailable, a warning toast is shown.
+  changes). If a compared file is removed from disk (deleted or moved), Based
+  prompts **Left file removed from disk** or **Right file removed from disk**
+  (**Discard it or keep version in memory?**) with **Discard** / **Keep
+  Current Text** so you can switch that pane to **No file** or keep the
+  in-memory text; if both files are removed, it offers **Close Review** (in
+  Folder Compare) or **Close Tab** (in standalone Compare Files) instead.
+  Other read errors show an unavailable warning toast.
   If the two files already match when you run **Compare With…**, Based opens
   the comparison tab and shows a neutral **Files are identical** toast.
   Confirming all changes writes the right-hand file, shows a success

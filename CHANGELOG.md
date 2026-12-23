@@ -11,8 +11,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - File comparison tabs (Compare Files and Folder Compare file-pair reviews) now
   check both compared files for external changes on window focus and tab
-  selection, prompting **Reload from Disk** / **Keep Current Text** (or warning
-  when a file is unavailable) instead of staying silently stale.
+  selection, prompting **Reload from Disk** / **Keep Current Text** for
+  modifications, **Discard** / **Keep Current Text** (**Discard it or keep
+  version in memory?**) when one side is removed (switching it to **No file**),
+  and **Close Review** / **Close Tab** when both are gone, while keeping a
+  warning toast for other read errors.
+- Confirming a staged **Delete File** after the right file changed on disk now
+  labels the destructive prompt button **Move to Trash** instead of
+  **Overwrite**, and both Folder Compare confirm and external-change callbacks
+  now match the active file pair rather than the root folders.
 - Expanding a **Left only** or **Right only** folder in a Folder Compare tab
   now shows its contained files and subfolders (and detects changes inside them
   for the **Refresh** indicator).

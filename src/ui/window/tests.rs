@@ -15688,7 +15688,63 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
         ext_compare.original_left_text.borrow().as_str(),
         "left-v2\n"
     );
-    window.tab_view.close_page(ext_tab.page());
+
+    // Deleting the left file prompts to discard into the one-sided No file state.
+    std::fs::remove_file(&left_path).unwrap();
+    window.check_external_for(&ext_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Left file removed from disk")
+    );
+    assert_eq!(dialog.body(), "Discard it or keep version in memory?");
+    find_response_button(dialog.upcast_ref(), "Discard")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| !ext_tab.flags.external_dialog_open.get());
+    assert!(matches!(
+        ext_compare.review_target.borrow().as_ref(),
+        Some(crate::core::review_target::ReviewTarget::FilePair {
+            left_version: None,
+            right_version: Some(_),
+            ..
+        })
+    ));
+
+    // Deleting the remaining right file prompts to close the standalone compare tab.
+    std::fs::remove_file(&right_path).unwrap();
+    window.check_external_for(&ext_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Right file removed from disk")
+    );
+    assert!(find_response_button(dialog.upcast_ref(), "Close Tab").is_some());
+    find_response_button(dialog.upcast_ref(), "Close Tab")
+        .unwrap()
+        .emit_clicked();
     wait_for(|| !ext_tab.compare_review_active());
     drop(ext_compare);
     drop(ext_tab);
@@ -15838,12 +15894,39 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .clone();
     window.open_folder_pair_file(&compare_tab, &compare_state, &one_sided_rel);
     assert!(compare_tab.compare_review_active());
-    // Staging Delete File replaces the right pane with the No file state
-    // and marks the tab as having uncommitted changes; Undo clears it.
-    window.compare_one_sided_action_for(&compare_tab);
+    // Staging Delete File via the Right key replaces the right pane with the No file
+    // state and marks the tab as having uncommitted changes; Left undoes it.
+    let diff_keys = named_key_controller(window.window.upcast_ref(), "based-diff-keys");
+    let press_diff_key = |key: gdk::Key| {
+        diff_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    assert!(press_diff_key(gdk::Key::Right));
     assert!(compare_state.delete_staged.get());
     assert!(compare_tab.has_accepted_diff());
-    window.compare_undo_accept_for(&compare_tab);
+    // External modification during staged Delete labels the destructive button "Move to Trash".
+    let orig_one_sided = std::fs::read_to_string(left_dir.join(&one_sided_rel)).unwrap();
+    std::fs::write(left_dir.join(&one_sided_rel), "modified-before-trash\n").unwrap();
+    window.compare_confirm_for(&compare_tab, None);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let trash_dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert!(find_response_button(trash_dialog.upcast_ref(), "Move to Trash").is_some());
+    find_response_button(trash_dialog.upcast_ref(), "Cancel")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| window.window.visible_dialog().is_none());
+    std::fs::write(left_dir.join(&one_sided_rel), orig_one_sided).unwrap();
+
+    assert!(press_diff_key(gdk::Key::Left));
     assert!(!compare_state.delete_staged.get());
     assert!(!compare_tab.has_accepted_diff());
     // Swapping turns it into a LeftOnly file so Copy to Right creates it.
@@ -15854,6 +15937,65 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert!(!compare_tab.compare_review_active());
     assert!(right_dir.join(&one_sided_rel).is_file());
     assert!(left_dir.join(&one_sided_rel).is_file());
+
+    // 8. In Folder Compare review, deleting one side and choosing Discard switches to No file,
+    // and deleting the remaining side offers Close Review to return to the tree.
+    let fc_rel = Path::new("removed-in-review.txt");
+    std::fs::write(left_dir.join(fc_rel), "l\n").unwrap();
+    std::fs::write(right_dir.join(fc_rel), "r\n").unwrap();
+    window.open_folder_pair_file(&compare_tab, &compare_state, fc_rel);
+    assert!(compare_tab.compare_review_active());
+    std::fs::remove_file(right_dir.join(fc_rel)).unwrap();
+    window.check_external_for(&compare_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let fc_removed = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        fc_removed.heading().as_deref(),
+        Some("Right file removed from disk")
+    );
+    assert_eq!(fc_removed.body(), "Discard it or keep version in memory?");
+    find_response_button(fc_removed.upcast_ref(), "Discard")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| !compare_tab.flags.external_dialog_open.get());
+    assert!(matches!(
+        compare_state.review_target.borrow().as_ref(),
+        Some(crate::core::review_target::ReviewTarget::FilePair {
+            left_version: Some(_),
+            right_version: None,
+            ..
+        })
+    ));
+    std::fs::remove_file(left_dir.join(fc_rel)).unwrap();
+    window.check_external_for(&compare_tab, crate::core::pending::ExternalCheck::Focus);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let fc_close = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert!(find_response_button(fc_close.upcast_ref(), "Close Review").is_some());
+    find_response_button(fc_close.upcast_ref(), "Close Review")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| !compare_tab.flags.external_dialog_open.get());
+    assert!(!compare_tab.compare_review_active());
 
     drop(compare_state);
     window.tab_view.close_page(compare_tab.page());
