@@ -127,6 +127,7 @@ pub(crate) struct ExplorerPanel {
     search_recursive: Cell<bool>,
     trash_sort: Cell<(TrashSortColumn, SortDirection)>,
     item_popover_action_chosen: Rc<Cell<bool>>,
+    item_popover_focus_pos: Rc<Cell<Option<u32>>>,
     folder_popover_row_focused: Cell<bool>,
     on_open_file: Rc<dyn Fn(&Path)>,
     on_select_folder: OnSelectFolder,
@@ -263,17 +264,21 @@ impl ExplorerPanel {
         item_popover.add_css_class("based-trim-popover");
         item_popover.set_parent(&root);
         let item_popover_action_chosen = Rc::new(Cell::new(false));
+        let item_popover_focus_pos = Rc::new(Cell::new(None));
         {
             let root_weak = root.downgrade();
             let list_view_weak = list_view.downgrade();
             let action_chosen = item_popover_action_chosen.clone();
+            let focus_pos = item_popover_focus_pos.clone();
             item_popover.connect_closed(move |popover| {
                 if action_chosen.replace(false) {
+                    focus_pos.set(None);
                     return;
                 }
                 let popover_weak = popover.downgrade();
                 let root_weak = root_weak.clone();
                 let list_view_weak = list_view_weak.clone();
+                let focus_pos = focus_pos.clone();
                 glib::idle_add_local_once(move || {
                     let (Some(root), Some(list_view)) =
                         (root_weak.upgrade(), list_view_weak.upgrade())
@@ -291,11 +296,21 @@ impl ExplorerPanel {
                         .root()
                         .and_then(|r| r.downcast::<gtk::Window>().ok())
                         .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+                    // Treat an ancestor of the sidebar (e.g. GtkPaned, where
+                    // GTK falls back when the popover unmaps) as not being an
+                    // intentional focus move to another widget.
                     let focus_elsewhere = focus.as_ref().is_some_and(|w| {
-                        !w.is_ancestor(&root) && w != root.upcast_ref::<gtk::Widget>()
+                        !w.is_ancestor(&root)
+                            && w != root.upcast_ref::<gtk::Widget>()
+                            && !root.is_ancestor(w)
                     });
+                    let target_pos = focus_pos.take();
                     if !focus_elsewhere {
-                        list_view.grab_focus();
+                        if let Some(pos) = target_pos {
+                            focus_list_row(&list_view, pos);
+                        } else {
+                            list_view.grab_focus();
+                        }
                     }
                 });
             });
@@ -462,6 +477,7 @@ impl ExplorerPanel {
             search_recursive: Cell::new(false),
             trash_sort: Cell::new((TrashSortColumn::Deleted, SortDirection::Descending)),
             item_popover_action_chosen,
+            item_popover_focus_pos,
             folder_popover_row_focused: Cell::new(false),
             on_open_file: Rc::new(on_open_file),
             on_select_folder: Rc::new(on_select_folder),
@@ -2488,6 +2504,7 @@ impl ExplorerPanel {
                     sync_selection_icons_for(&self.list_view, selection, false);
                 }
                 self.selection_anchor.set(Some(pos));
+                self.item_popover_focus_pos.set(Some(pos));
                 self.list_view
                     .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
                 let selected = self.selected_entries();
@@ -2503,7 +2520,10 @@ impl ExplorerPanel {
                 self.popup_item_popover(&entry, &rect, false);
                 true
             }
-            RowHit::Empty => self.popup_empty_popover(&root, &rect),
+            RowHit::Empty => {
+                self.item_popover_focus_pos.set(None);
+                self.popup_empty_popover(&root, &rect)
+            }
         }
     }
 
@@ -2538,9 +2558,11 @@ impl ExplorerPanel {
         };
         let selected = self.selected_entries();
         if selected.is_empty() {
+            self.item_popover_focus_pos.set(None);
             return self.popup_empty_popover(&root, &gdk::Rectangle::new(12, 12, 1, 1));
         }
         let first_pos = selected[0].0;
+        self.item_popover_focus_pos.set(Some(first_pos));
         let rect = row_bounds_in_scroller(&self.list_view, &self.scroller, first_pos)
             .unwrap_or_else(|| gdk::Rectangle::new(12, 12, 1, 1));
         if selected.len() == 1 {
