@@ -249,8 +249,13 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   opens a Folder Compare tab (`left | right`) with a folder icon (adding `⇄`
   or `▲` while reviewing a file pair), a cancellable background
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
-  only** / **Right only** / **Hidden** filter toggles, summary counts, and a
-  merged tree showing status, size, and modified date for both sides. **Left
+  only** / **Right only** / **Hidden** / **Tree** filter toggles, summary counts, and a
+  merged tree showing status, size, and modified date for both sides. Toggling
+  **Tree** off switches to a flat, sortable list that omits shared folders,
+  flattens one-sided folders to their files (keeping empty one-sided folders),
+  adds a **Location** column (showing `.` for direct children), and lets you
+  click any column header to sort (**Status** sorts differences before
+  **Identical**, and missing sizes or dates sort last). **Left
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file

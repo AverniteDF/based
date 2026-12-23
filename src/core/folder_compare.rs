@@ -15,6 +15,7 @@ use std::time::SystemTime;
 
 use crate::core::MAX_OPEN_BYTES;
 use crate::core::fsutil;
+use crate::core::trash::SortDirection;
 
 /// Explicit entry limit for folder comparison scans (distinct from
 /// `core::explorer::MAX_ENTRIES_PER_DIR`).
@@ -75,6 +76,124 @@ impl CompareStatus {
             other => other,
         }
     }
+
+    /// Semantic sort rank for Flat view (differences first, identical last).
+    pub fn sort_rank(self) -> u8 {
+        match self {
+            Self::Different => 0,
+            Self::LeftOnly => 1,
+            Self::RightOnly => 2,
+            Self::TypeDiffers => 3,
+            Self::BinaryDiffers => 4,
+            Self::TooLarge => 5,
+            Self::Unreadable => 6,
+            Self::Identical => 7,
+        }
+    }
+}
+
+/// Sortable columns in Folder Compare's Flat view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareSortColumn {
+    Name,
+    Location,
+    Status,
+    LeftSize,
+    LeftModified,
+    RightSize,
+    RightModified,
+}
+
+/// Display label for an entry's parent folder relative to the comparison root.
+/// Direct children show `"."`, matching the Search popover.
+pub fn node_location(rel_path: &Path) -> String {
+    match rel_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_string_lossy().into_owned(),
+        _ => ".".to_string(),
+    }
+}
+
+/// Collect leaf entries across the tree for Flat view. Shared folders are
+/// omitted; one-sided folders are flattened to their contained entries (empty
+/// one-sided folders are kept so they remain visible).
+pub fn flatten_compare_nodes(nodes: &[CompareNode], out: &mut Vec<CompareNode>) {
+    for node in nodes {
+        if node.is_dir() {
+            if !node.children.is_empty() {
+                flatten_compare_nodes(&node.children, out);
+            } else if matches!(
+                node.status,
+                CompareStatus::LeftOnly | CompareStatus::RightOnly
+            ) {
+                out.push(node.clone());
+            }
+        } else {
+            out.push(node.clone());
+        }
+    }
+}
+
+/// Sort flattened comparison entries by `column` and `direction`. Missing
+/// sizes and timestamps always sort last regardless of sort direction.
+pub fn sort_flat_nodes(
+    nodes: &mut [CompareNode],
+    column: CompareSortColumn,
+    direction: SortDirection,
+) {
+    fn cmp_opt<T: Ord>(a: Option<T>, b: Option<T>, dir: SortDirection) -> Ordering {
+        match (a, b) {
+            (None, None) => Ordering::Equal,
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(x), Some(y)) => match dir {
+                SortDirection::Ascending => x.cmp(&y),
+                SortDirection::Descending => y.cmp(&x),
+            },
+        }
+    }
+
+    nodes.sort_by(|a, b| {
+        let primary = match column {
+            CompareSortColumn::Name => {
+                let ord = a
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.name.to_lowercase())
+                    .then_with(|| a.name.cmp(&b.name));
+                if direction == SortDirection::Descending {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            }
+            CompareSortColumn::Location => {
+                let loc_a = node_location(&a.rel_path);
+                let loc_b = node_location(&b.rel_path);
+                let ord = loc_a
+                    .to_lowercase()
+                    .cmp(&loc_b.to_lowercase())
+                    .then_with(|| loc_a.cmp(&loc_b));
+                if direction == SortDirection::Descending {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            }
+            CompareSortColumn::Status => {
+                let ord = a.status.sort_rank().cmp(&b.status.sort_rank());
+                if direction == SortDirection::Descending {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            }
+            CompareSortColumn::LeftSize => cmp_opt(a.size_left, b.size_left, direction),
+            CompareSortColumn::LeftModified => cmp_opt(a.mtime_left, b.mtime_left, direction),
+            CompareSortColumn::RightSize => cmp_opt(a.size_right, b.size_right, direction),
+            CompareSortColumn::RightModified => cmp_opt(a.mtime_right, b.mtime_right, direction),
+        };
+        primary.then_with(|| a.rel_path.cmp(&b.rel_path))
+    });
 }
 
 /// Aggregate entry counts across file leaves in a [`CompareTree`].
@@ -1358,6 +1477,87 @@ mod tests {
         // Removing a file invalidates the snapshot.
         fs::remove_file(right.join("a.txt")).unwrap();
         assert!(!folder_snapshot_matches(&tree2, opts));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn flatten_and_sort_flat_nodes_handles_one_sided_dirs_and_missing_values() {
+        let base = temp_dir("flatten-sort");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(left.join("shared/sub")).unwrap();
+        fs::create_dir_all(right.join("shared/sub")).unwrap();
+        fs::create_dir_all(left.join("only_left/nested")).unwrap();
+        fs::create_dir_all(right.join("empty_right")).unwrap();
+
+        fs::write(left.join("root.txt"), "aa").unwrap();
+        fs::write(right.join("root.txt"), "aa").unwrap();
+        fs::write(left.join("shared/sub/diff.txt"), "longer text").unwrap();
+        fs::write(right.join("shared/sub/diff.txt"), "short").unwrap();
+        fs::write(left.join("only_left/nested/item.txt"), "x").unwrap();
+
+        let opts = ScanOptions::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tree = scan_folders(&left, &right, opts, &cancel, |_| {}).unwrap();
+
+        let mut flat = Vec::new();
+        flatten_compare_nodes(&tree.nodes, &mut flat);
+
+        let rels: Vec<String> = flat
+            .iter()
+            .map(|n| n.rel_path.to_string_lossy().into_owned())
+            .collect();
+        // Shared folders omitted; one-sided non-empty folder flattened; empty one-sided folder kept.
+        assert_eq!(rels.len(), 4);
+        assert!(rels.contains(&"root.txt".to_string()));
+        assert!(rels.contains(&"shared/sub/diff.txt".to_string()));
+        assert!(rels.contains(&"only_left/nested/item.txt".to_string()));
+        assert!(rels.contains(&"empty_right".to_string()));
+
+        assert_eq!(node_location(Path::new("root.txt")), ".");
+        assert_eq!(
+            node_location(Path::new("shared/sub/diff.txt")),
+            "shared/sub"
+        );
+
+        // Status ascending puts Different, LeftOnly, RightOnly, Identical.
+        sort_flat_nodes(
+            &mut flat,
+            CompareSortColumn::Status,
+            SortDirection::Ascending,
+        );
+        let statuses: Vec<CompareStatus> = flat.iter().map(|n| n.status).collect();
+        assert_eq!(
+            statuses,
+            vec![
+                CompareStatus::Different,
+                CompareStatus::LeftOnly,
+                CompareStatus::RightOnly,
+                CompareStatus::Identical,
+            ]
+        );
+
+        // RightSize sorts present values before missing (None) in both directions.
+        sort_flat_nodes(
+            &mut flat,
+            CompareSortColumn::RightSize,
+            SortDirection::Descending,
+        );
+        assert_eq!(flat[0].rel_path, Path::new("shared/sub/diff.txt"));
+        assert_eq!(flat[1].rel_path, Path::new("root.txt"));
+        assert!(flat[2].size_right.is_none());
+        assert!(flat[3].size_right.is_none());
+
+        sort_flat_nodes(
+            &mut flat,
+            CompareSortColumn::RightSize,
+            SortDirection::Ascending,
+        );
+        assert_eq!(flat[0].rel_path, Path::new("root.txt"));
+        assert_eq!(flat[1].rel_path, Path::new("shared/sub/diff.txt"));
+        assert!(flat[2].size_right.is_none());
+        assert!(flat[3].size_right.is_none());
 
         let _ = fs::remove_dir_all(base);
     }

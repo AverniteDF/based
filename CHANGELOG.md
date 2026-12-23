@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Folder Compare overview tabs now include a **Tree** toggle beside **Hidden**
+  to switch between the default tree view and a flat, sortable table that adds a
+  **Location** column (showing `.` for direct children), omits shared folders,
+  and flattens one-sided folders to their files (keeping empty one-sided
+  folders).
 - The **Compare** dialog's path entry context menus now include **Set to
   Current Folder** (in **Folders** mode) or **Set to Current File** (in
   **Files** mode) when an Explorer folder or active file is available.

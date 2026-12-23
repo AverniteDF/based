@@ -578,6 +578,12 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
     padding: 2px 6px;
 }
 
+.compare-sort-header {
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+}
+
 .explorer-trash-date {
     font-variant-numeric: tabular-nums;
 }
