@@ -18,6 +18,8 @@ pub(crate) enum FolderCompareEvent {
     OpenPair(PathBuf),
     OpenLeft(PathBuf),
     OpenRight(PathBuf),
+    CopyToRight(PathBuf),
+    CopyToLeft(PathBuf),
     Refresh,
     SwapSides,
     CancelScan,
@@ -653,12 +655,8 @@ impl FolderComparePage {
             return;
         }
         match node.status {
-            CompareStatus::Different => {
+            CompareStatus::Different | CompareStatus::LeftOnly | CompareStatus::RightOnly => {
                 (self.on_event)(FolderCompareEvent::OpenPair(node.rel_path))
-            }
-            CompareStatus::LeftOnly => (self.on_event)(FolderCompareEvent::OpenLeft(node.rel_path)),
-            CompareStatus::RightOnly => {
-                (self.on_event)(FolderCompareEvent::OpenRight(node.rel_path))
             }
             _ => {}
         }
@@ -977,14 +975,18 @@ fn show_row_popover(
     node: &CompareNode,
     on_event: &Rc<dyn Fn(FolderCompareEvent)>,
 ) {
-    if node.is_dir() {
+    let is_one_sided = matches!(
+        node.status,
+        CompareStatus::LeftOnly | CompareStatus::RightOnly
+    );
+    if node.is_dir() && !is_one_sided {
         return;
     }
     let menu = gio::Menu::new();
     let actions = gio::SimpleActionGroup::new();
     let rel = node.rel_path.clone();
 
-    if node.kind_left.is_some() {
+    if !node.is_dir() && node.kind_left.is_some() {
         let act = gio::SimpleAction::new("open-left", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
@@ -992,13 +994,28 @@ fn show_row_popover(
         actions.add_action(&act);
         menu.append(Some("Open Left"), Some("row.open-left"));
     }
-    if node.kind_right.is_some() {
+    if !node.is_dir() && node.kind_right.is_some() {
         let act = gio::SimpleAction::new("open-right", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
         act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenRight(rel.clone())));
         actions.add_action(&act);
         menu.append(Some("Open Right"), Some("row.open-right"));
+    }
+    if node.status == CompareStatus::LeftOnly {
+        let act = gio::SimpleAction::new("copy-to-right", None);
+        let on_event = on_event.clone();
+        let rel = rel.clone();
+        act.connect_activate(move |_, _| on_event(FolderCompareEvent::CopyToRight(rel.clone())));
+        actions.add_action(&act);
+        menu.append(Some("Copy to Right"), Some("row.copy-to-right"));
+    } else if node.status == CompareStatus::RightOnly {
+        let act = gio::SimpleAction::new("copy-to-left", None);
+        let on_event = on_event.clone();
+        let rel = rel.clone();
+        act.connect_activate(move |_, _| on_event(FolderCompareEvent::CopyToLeft(rel.clone())));
+        actions.add_action(&act);
+        menu.append(Some("Copy to Left"), Some("row.copy-to-left"));
     }
     let refresh = gio::SimpleAction::new("refresh", None);
     let on_event = on_event.clone();

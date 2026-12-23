@@ -329,6 +329,22 @@ impl AppWindow {
                 let path = compare.right.borrow().join(&rel_path);
                 self.open_path_in_tab(&path, false);
             }
+            FolderCompareEvent::CopyToRight(rel_path) => {
+                let left = compare.left.borrow().clone();
+                let right = compare.right.borrow().clone();
+                match folder_compare::copy_side_entry(&left, &right, &rel_path) {
+                    Ok(()) => self.start_folder_scan(tab, &compare),
+                    Err(err) => self.show_error("Could not copy to right", &err.to_string()),
+                }
+            }
+            FolderCompareEvent::CopyToLeft(rel_path) => {
+                let left = compare.left.borrow().clone();
+                let right = compare.right.borrow().clone();
+                match folder_compare::copy_side_entry(&right, &left, &rel_path) {
+                    Ok(()) => self.start_folder_scan(tab, &compare),
+                    Err(err) => self.show_error("Could not copy to left", &err.to_string()),
+                }
+            }
             FolderCompareEvent::Refresh => self.start_folder_scan(tab, &compare),
             FolderCompareEvent::SwapSides => self.compare_swap_sides_for(tab),
             FolderCompareEvent::CancelScan => {
@@ -454,41 +470,99 @@ impl AppWindow {
     ) {
         let left_path = compare.left.borrow().join(rel_path);
         let right_path = compare.right.borrow().join(rel_path);
-        if let Err(refined) = classify_opened_pair(&left_path, &right_path) {
-            if let Some(tree) = compare.tree.borrow_mut().as_mut() {
-                tree.set_node_status(rel_path, refined);
-                if let Some(page) = compare.folder_page.borrow().as_ref() {
-                    page.set_tree(tree);
-                }
-            }
-            let message = match refined {
-                CompareStatus::TooLarge => "One of the files exceeds the 16 MiB limit.",
-                CompareStatus::BinaryDiffers => "Binary or non-UTF-8 files cannot be reviewed.",
-                _ => "One of the files could not be read.",
-            };
-            self.toast(ToastKind::Info, message);
-            return;
-        }
+        let left_exists = fs::symlink_metadata(&left_path).is_ok();
+        let right_exists = fs::symlink_metadata(&right_path).is_ok();
 
-        let (left_text, left_mtime, left_version) =
-            match fsutil::read_utf8_limited_with_meta(&left_path, MAX_OPEN_BYTES) {
-                Ok(data) => data,
-                Err(err) => {
-                    self.show_error("Could not read left file", &err.to_string());
+        let (left_text, left_mtime, left_version, right_text, right_mtime, right_version) =
+            match (left_exists, right_exists) {
+                (true, true) => {
+                    if let Err(refined) = classify_opened_pair(&left_path, &right_path) {
+                        if let Some(tree) = compare.tree.borrow_mut().as_mut() {
+                            tree.set_node_status(rel_path, refined);
+                            if let Some(page) = compare.folder_page.borrow().as_ref() {
+                                page.set_tree(tree);
+                            }
+                        }
+                        let message = match refined {
+                            CompareStatus::TooLarge => "One of the files exceeds the 16 MiB limit.",
+                            CompareStatus::BinaryDiffers => {
+                                "Binary or non-UTF-8 files cannot be reviewed."
+                            }
+                            _ => "One of the files could not be read.",
+                        };
+                        self.toast(ToastKind::Info, message);
+                        return;
+                    }
+                    let (lt, lm, lv) =
+                        match fsutil::read_utf8_limited_with_meta(&left_path, MAX_OPEN_BYTES) {
+                            Ok(data) => data,
+                            Err(err) => {
+                                self.show_error("Could not read left file", &err.to_string());
+                                return;
+                            }
+                        };
+                    let (rt, rm, rv) =
+                        match fsutil::read_utf8_limited_with_meta(&right_path, MAX_OPEN_BYTES) {
+                            Ok(data) => data,
+                            Err(err) => {
+                                self.show_error("Could not read right file", &err.to_string());
+                                return;
+                            }
+                        };
+                    (lt, Some(lm), Some(lv), rt, Some(rm), Some(rv))
+                }
+                (true, false) => {
+                    let (lt, lm, lv) =
+                        match fsutil::read_utf8_limited_with_meta(&left_path, MAX_OPEN_BYTES) {
+                            Ok(data) => data,
+                            Err(fsutil::ReadError::TooLarge { .. }) => {
+                                self.toast(ToastKind::Info, "The file exceeds the 16 MiB limit.");
+                                return;
+                            }
+                            Err(fsutil::ReadError::NotUtf8 | fsutil::ReadError::NulByte) => {
+                                self.toast(
+                                    ToastKind::Info,
+                                    "Binary or non-UTF-8 files cannot be reviewed.",
+                                );
+                                return;
+                            }
+                            Err(err) => {
+                                self.show_error("Could not read left file", &err.to_string());
+                                return;
+                            }
+                        };
+                    (lt, Some(lm), Some(lv), String::new(), None, None)
+                }
+                (false, true) => {
+                    let (rt, rm, rv) =
+                        match fsutil::read_utf8_limited_with_meta(&right_path, MAX_OPEN_BYTES) {
+                            Ok(data) => data,
+                            Err(fsutil::ReadError::TooLarge { .. }) => {
+                                self.toast(ToastKind::Info, "The file exceeds the 16 MiB limit.");
+                                return;
+                            }
+                            Err(fsutil::ReadError::NotUtf8 | fsutil::ReadError::NulByte) => {
+                                self.toast(
+                                    ToastKind::Info,
+                                    "Binary or non-UTF-8 files cannot be reviewed.",
+                                );
+                                return;
+                            }
+                            Err(err) => {
+                                self.show_error("Could not read right file", &err.to_string());
+                                return;
+                            }
+                        };
+                    (String::new(), None, None, rt, Some(rm), Some(rv))
+                }
+                (false, false) => {
+                    self.toast(ToastKind::Info, "One of the files could not be read.");
                     return;
                 }
             };
-        let (right_text, right_mtime, right_version) =
-            match fsutil::read_utf8_limited_with_meta(&right_path, MAX_OPEN_BYTES) {
-                Ok(data) => data,
-                Err(err) => {
-                    self.show_error("Could not read right file", &err.to_string());
-                    return;
-                }
-            };
 
-        compare.left_mtime.set(Some(left_mtime));
-        compare.right_mtime.set(Some(right_mtime));
+        compare.left_mtime.set(left_mtime);
+        compare.right_mtime.set(right_mtime);
         *compare.original_left_text.borrow_mut() = left_text.clone();
         *compare.active_rel_path.borrow_mut() = Some(rel_path.to_path_buf());
         *compare.review_target.borrow_mut() = Some(ReviewTarget::FilePair {
@@ -632,8 +706,8 @@ impl AppWindow {
         let target = ReviewTarget::FilePair {
             left: left.clone(),
             right: right.clone(),
-            left_version,
-            right_version,
+            left_version: Some(left_version),
+            right_version: Some(right_version),
             original_right_text: right_text,
         };
 
@@ -724,17 +798,39 @@ impl AppWindow {
     }
 
     fn update_compare_headers(&self, compare: &CompareTabState, page: &DiffPage) {
-        let (left, right) = match compare.review_target.borrow().as_ref() {
-            Some(ReviewTarget::FilePair { left, right, .. }) => (left.clone(), right.clone()),
+        let (left, right, left_absent, right_absent) = match compare.review_target.borrow().as_ref()
+        {
+            Some(ReviewTarget::FilePair {
+                left,
+                right,
+                left_version,
+                right_version,
+                ..
+            }) => (
+                left.clone(),
+                right.clone(),
+                left_version.is_none(),
+                right_version.is_none(),
+            ),
             _ => (
                 compare.left.borrow().clone(),
                 compare.right.borrow().clone(),
+                false,
+                false,
             ),
         };
         page.set_document_path(Some(&left));
         page.set_right_path(Some(&right));
-        page.set_left_time(compare.left_mtime.get(), "Last saved");
-        page.set_right_time(compare.right_mtime.get(), "Last saved");
+        if left_absent {
+            page.set_left_absent();
+        } else {
+            page.set_left_time(compare.left_mtime.get(), "Last saved");
+        }
+        if right_absent {
+            page.set_right_absent();
+        } else {
+            page.set_right_time(compare.right_mtime.get(), "Last saved");
+        }
         page.set_toolbar_wording(ReviewToolbarWording::FILE_PAIR);
     }
 
@@ -899,8 +995,8 @@ impl AppWindow {
         *compare.review_target.borrow_mut() = Some(ReviewTarget::FilePair {
             left,
             right,
-            left_version,
-            right_version,
+            left_version: Some(left_version),
+            right_version: Some(right_version),
             original_right_text: right_text.clone(),
         });
         self.show_compare_review(tab, &compare, right_text, left_text);
@@ -995,14 +1091,14 @@ impl AppWindow {
         let Some(compare) = tab.compare.borrow().clone() else {
             return;
         };
-        let (left, right, right_version, original_right_text) = {
+        let (left, right, left_version, right_version, original_right_text) = {
             let target = compare.review_target.borrow();
             let Some(ReviewTarget::FilePair {
                 left,
                 right,
+                left_version,
                 right_version,
                 original_right_text,
-                ..
             }) = target.as_ref()
             else {
                 return;
@@ -1010,10 +1106,19 @@ impl AppWindow {
             (
                 left.clone(),
                 right.clone(),
+                *left_version,
                 *right_version,
                 original_right_text.clone(),
             )
         };
+
+        if left_version.is_none() {
+            self.show_error(
+                "Left file does not exist",
+                "Swap sides first to copy this file to the other folder.",
+            );
+            return;
+        }
 
         // Refuse Confirm if either side is open in a dirty editor tab.
         for side_path in [&left, &right] {
@@ -1031,12 +1136,16 @@ impl AppWindow {
 
         // External-change check matching Document::disk_change semantics:
         // compare FileVersion first, and only prompt if bytes actually differ.
-        if expected_override.is_none()
-            && let Ok((disk_text, _, disk_version)) =
-                fsutil::read_utf8_limited_with_meta(&right, MAX_OPEN_BYTES)
-            && disk_version != right_version
-            && disk_text != original_right_text
-        {
+        // If the destination was absent when opened, prompt if a file appeared.
+        let right_changed = match right_version {
+            Some(rv) => fsutil::read_utf8_limited_with_meta(&right, MAX_OPEN_BYTES).is_ok_and(
+                |(disk_text, _, disk_version)| {
+                    disk_version != rv && disk_text != original_right_text
+                },
+            ),
+            None => fs::symlink_metadata(&right).is_ok(),
+        };
+        if expected_override.is_none() && right_changed {
             let this = self.clone();
             let tab = tab.clone();
             let right_name = file_label(&right);
@@ -1165,25 +1274,43 @@ impl AppWindow {
         };
         let original_left_text = compare.original_left_text.borrow().clone();
 
-        let (left_change, left_adopt) = check_disk_change(
-            &left,
-            compare.left_mtime.get(),
-            Some(left_version),
-            &original_left_text,
-        );
-        let (right_change, right_adopt) = check_disk_change(
-            &right,
-            compare.right_mtime.get(),
-            Some(right_version),
-            &original_right_text,
-        );
+        let (left_change, left_adopt) = match left_version {
+            Some(lv) => check_disk_change(
+                &left,
+                compare.left_mtime.get(),
+                Some(lv),
+                &original_left_text,
+            ),
+            None => {
+                if let Ok((_, version)) = fsutil::file_mtime_and_version(&left) {
+                    (DiskChange::Modified(version), None)
+                } else {
+                    (DiskChange::Unchanged, None)
+                }
+            }
+        };
+        let (right_change, right_adopt) = match right_version {
+            Some(rv) => check_disk_change(
+                &right,
+                compare.right_mtime.get(),
+                Some(rv),
+                &original_right_text,
+            ),
+            None => {
+                if let Ok((_, version)) = fsutil::file_mtime_and_version(&right) {
+                    (DiskChange::Modified(version), None)
+                } else {
+                    (DiskChange::Unchanged, None)
+                }
+            }
+        };
 
         if let Some((time, version)) = left_adopt {
             compare.left_mtime.set(Some(time));
             if let Some(ReviewTarget::FilePair { left_version, .. }) =
                 compare.review_target.borrow_mut().as_mut()
             {
-                *left_version = version;
+                *left_version = Some(version);
             }
         }
         if let Some((time, version)) = right_adopt {
@@ -1191,7 +1318,7 @@ impl AppWindow {
             if let Some(ReviewTarget::FilePair { right_version, .. }) =
                 compare.review_target.borrow_mut().as_mut()
             {
-                *right_version = version;
+                *right_version = Some(version);
             }
         }
 

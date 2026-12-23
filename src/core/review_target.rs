@@ -6,6 +6,7 @@
 //! Confirm writes, what wording the toolbar shows, and the metadata needed for
 //! safe live-file replacement and **Swap Sides**.
 
+use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -48,8 +49,8 @@ pub enum ReviewTarget {
     FilePair {
         left: PathBuf,
         right: PathBuf,
-        left_version: FileVersion,
-        right_version: FileVersion,
+        left_version: Option<FileVersion>,
+        right_version: Option<FileVersion>,
         original_right_text: String,
     },
 }
@@ -101,7 +102,20 @@ impl ReviewTarget {
                 right_version,
                 ..
             } => {
-                let expected = expected_override.unwrap_or(Some(*right_version));
+                if right_version.is_none() {
+                    if expected_override.is_none() && fs::symlink_metadata(right).is_ok() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "The destination file already exists.",
+                        ));
+                    }
+                    if let Some(parent) = right.parent()
+                        && !parent.as_os_str().is_empty()
+                    {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                let expected = expected_override.unwrap_or(*right_version);
                 let written = fsutil::atomic_write_expected(right, text, expected)?;
                 Ok(Some(written))
             }
@@ -119,7 +133,7 @@ impl ReviewTarget {
         } = self
         {
             if let Some(version) = written.version {
-                *right_version = version;
+                *right_version = Some(version);
             }
             *original_right_text = written_text;
         }
@@ -184,8 +198,8 @@ mod tests {
         let pair = ReviewTarget::FilePair {
             left,
             right,
-            left_version: lv,
-            right_version: rv,
+            left_version: Some(lv),
+            right_version: Some(rv),
             original_right_text: rtext,
         };
         assert_eq!(pair.wording(), ReviewToolbarWording::FILE_PAIR);
@@ -238,8 +252,8 @@ mod tests {
         let mut target = ReviewTarget::FilePair {
             left: left.clone(),
             right: right.clone(),
-            left_version: lv,
-            right_version: rv,
+            left_version: Some(lv),
+            right_version: Some(rv),
             original_right_text: rt.clone(),
         };
 
@@ -286,6 +300,53 @@ mod tests {
             }
             _ => panic!("expected FilePair"),
         }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn file_pair_absent_right_creates_parent_dirs_and_refuses_existing() {
+        let dir = temp_dir("pair-absent-right");
+        let store = BaselineStore::at(dir.join("baselines"));
+        let left = dir.join("left.txt");
+        let right = dir.join("nested").join("right.txt");
+        fs::write(&left, "new content\n").unwrap();
+        let (_, _, lv) = fsutil::read_utf8_limited_with_meta(&left, MAX_OPEN_BYTES).unwrap();
+
+        let mut target = ReviewTarget::FilePair {
+            left,
+            right: right.clone(),
+            left_version: Some(lv),
+            right_version: None,
+            original_right_text: String::new(),
+        };
+
+        // Creating a missing file creates its parent directory.
+        let written = target
+            .commit(&store, "new content\n", None)
+            .unwrap()
+            .expect("file pair commit returns WrittenFile");
+        assert_eq!(fs::read_to_string(&right).unwrap(), "new content\n");
+        target.adopt_written(written, "new content\n".to_string());
+
+        // A second absent-target commit refuses if a file already exists.
+        let another_right = dir.join("exists.txt");
+        fs::write(&another_right, "keep me\n").unwrap();
+        let absent_conflict = ReviewTarget::FilePair {
+            left: dir.join("src.txt"),
+            right: another_right.clone(),
+            left_version: Some(lv),
+            right_version: None,
+            original_right_text: String::new(),
+        };
+        assert_eq!(
+            absent_conflict
+                .commit(&store, "overwrite\n", None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read_to_string(&another_right).unwrap(), "keep me\n");
 
         let _ = fs::remove_dir_all(dir);
     }

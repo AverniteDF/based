@@ -92,6 +92,8 @@ pub struct DiffPage {
     scroll_pending: Cell<bool>,
     scroll_generation: Cell<u64>,
     inspection_layout: Cell<bool>,
+    left_absent: Cell<bool>,
+    right_absent: Cell<bool>,
     full_focus: Cell<Option<Hunk>>,
     full_focus_lines: RefCell<[Range<usize>; 2]>,
     inspection_generation: Cell<u64>,
@@ -415,6 +417,8 @@ impl DiffPage {
             scroll_pending: Cell::new(false),
             scroll_generation: Cell::new(0),
             inspection_layout: Cell::new(false),
+            left_absent: Cell::new(false),
+            right_absent: Cell::new(false),
             full_focus: Cell::new(None),
             full_focus_lines: RefCell::default(),
             inspection_generation: Cell::new(0),
@@ -1236,6 +1240,7 @@ impl DiffPage {
             self.right_status.set_stats(&stats[1]);
         }
         self.set_inspection_layout(inspecting);
+        self.sync_absent_panes(session, inspecting);
         self.update_toolbar(toolbar);
     }
 
@@ -1243,14 +1248,21 @@ impl DiffPage {
         if self.inspection_layout.replace(inspecting) == inspecting {
             return;
         }
-        let child = if inspecting { "inspection" } else { "full" };
-        self.left_stack.set_visible_child_name(child);
-        self.right_stack.set_visible_child_name(child);
         if !inspecting {
             self.inspection_generation
                 .set(self.inspection_generation.get().wrapping_add(1));
             self.inspection_pending.set(false);
         }
+    }
+
+    fn sync_absent_panes(&self, session: &DiffSession, inspecting: bool) {
+        let child = if inspecting { "inspection" } else { "full" };
+        let show_left_absent = self.left_absent.get() && session.live().is_empty();
+        let show_right_absent = self.right_absent.get() && session.baseline().is_empty();
+        self.left_stack
+            .set_visible_child_name(if show_left_absent { "absent" } else { child });
+        self.right_stack
+            .set_visible_child_name(if show_right_absent { "absent" } else { child });
     }
 
     /// Refresh controls without touching buffers, highlights or scroll position.
@@ -1642,6 +1654,7 @@ impl DiffPage {
     }
 
     pub(super) fn set_left_time(&self, at: Option<SystemTime>, tooltip: &str) {
+        self.left_absent.set(false);
         set_time_label(&self.left_time, at, tooltip);
     }
 
@@ -1650,7 +1663,18 @@ impl DiffPage {
     }
 
     pub(super) fn set_right_time(&self, at: Option<SystemTime>, tooltip: &str) {
+        self.right_absent.set(false);
         set_time_label(&self.right_time, at, tooltip);
+    }
+
+    pub(super) fn set_left_absent(&self) {
+        self.left_absent.set(true);
+        set_time_label(&self.left_time, None, "");
+    }
+
+    pub(super) fn set_right_absent(&self) {
+        self.right_absent.set(true);
+        set_time_label(&self.right_time, None, "");
     }
 
     /// Pane headers stay the same in full diff and inspection, even on empty
@@ -1685,6 +1709,13 @@ fn pane_stack(full: &gtk::ScrolledWindow, inspection: &gtk::ScrolledWindow) -> g
     stack.set_vexpand(true);
     stack.add_named(full, Some("full"));
     stack.add_named(inspection, Some("inspection"));
+    let absent = adw::StatusPage::builder()
+        .icon_name("text-x-generic-symbolic")
+        .title("No file")
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    stack.add_named(&absent, Some("absent"));
     stack.set_visible_child_name("full");
     stack
 }

@@ -16,6 +16,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Expanding a **Left only** or **Right only** folder in a Folder Compare tab
   now shows its contained files and subfolders (and detects changes inside them
   for the **Refresh** indicator).
+- In Folder Compare tabs, activating a **Left only** or **Right only** file
+  now opens it in Diff Mode with the absent pane labeled **No file** (confirming
+  a **Left only** file creates it on the right; **Swap Sides** lets you do the
+  same for **Right only** files). Right-clicking a **Left only** or
+  **Right only** file or folder now offers **Copy to Right** or **Copy to
+  Left** (including for binary, oversized, or non-UTF-8 files).
 - Switching back to a Folder Compare or Compare Files tab now restores keyboard
   focus to its tree (on the previously selected row) or review pane instead of
   the hidden editor view.

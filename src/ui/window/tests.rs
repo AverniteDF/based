@@ -15824,6 +15824,27 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     drop(page);
 
     // 7. Close releases compare tab state cleanly.
+    // First exercise opening a one-sided file in review mode and confirming to create it.
+    let one_sided_rel = compare_state
+        .tree
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.is_dir() && n.status == CompareStatus::RightOnly)
+        .unwrap()
+        .rel_path
+        .clone();
+    window.open_folder_pair_file(&compare_tab, &compare_state, &one_sided_rel);
+    assert!(compare_tab.compare_review_active());
+    window.compare_swap_sides_for(&compare_tab);
+    window.compare_accept_all_for(&compare_tab);
+    window.compare_confirm_for(&compare_tab, None);
+    assert!(!compare_tab.compare_review_active());
+    assert!(right_dir.join(&one_sided_rel).is_file());
+    assert!(left_dir.join(&one_sided_rel).is_file());
+
     drop(compare_state);
     window.tab_view.close_page(compare_tab.page());
     drop(compare_tab);

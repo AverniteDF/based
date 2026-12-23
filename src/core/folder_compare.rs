@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::SystemTime;
@@ -170,6 +170,71 @@ impl CompareNode {
     }
 }
 
+/// Copy a one-sided file or folder from `src_root/rel_path` to
+/// `dst_root/rel_path` without overwriting any existing destination.
+///
+/// Missing parent directories under `dst_root` are created. Symlinked
+/// directories are skipped to avoid cycles, matching [`scan_folders`].
+pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
+    if rel_path.as_os_str().is_empty()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid relative path for copy.",
+        ));
+    }
+    let src = src_root.join(rel_path);
+    let dst = dst_root.join(rel_path);
+    if fs::symlink_metadata(&dst).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "The destination already exists.",
+        ));
+    }
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    copy_entry_recursive(&src, &dst)
+}
+
+fn copy_entry_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        if let Ok(target_meta) = fs::metadata(src)
+            && target_meta.is_dir()
+        {
+            // Skip symlinked directories to avoid cycles.
+            return Ok(());
+        }
+        let target = fs::read_link(src)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, dst)?;
+        return Ok(());
+    }
+    if ft.is_dir() {
+        fs::create_dir(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_entry_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    if ft.is_file() {
+        fs::copy(src, dst)?;
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Only regular files, folders, and file symlinks can be copied.",
+    ))
+}
+
 /// Complete merged tree produced by [`scan_folders`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompareTree {
@@ -268,6 +333,16 @@ fn refresh_in_slice(
         if rel_path.starts_with(&node.rel_path)
             && refresh_in_slice(&mut node.children, left_root, right_root, rel_path)
         {
+            let left_path = left_root.join(&node.rel_path);
+            let right_path = right_root.join(&node.rel_path);
+            let left_meta = probe_entry(&left_path);
+            let right_meta = probe_entry(&right_path);
+            node.kind_left = left_meta.as_ref().map(|m| m.kind);
+            node.size_left = left_meta.as_ref().and_then(|m| m.size);
+            node.mtime_left = left_meta.as_ref().and_then(|m| m.mtime);
+            node.kind_right = right_meta.as_ref().map(|m| m.kind);
+            node.size_right = right_meta.as_ref().and_then(|m| m.size);
+            node.mtime_right = right_meta.as_ref().and_then(|m| m.mtime);
             node.recompute_rollup();
             return true;
         }
@@ -1139,6 +1214,37 @@ mod tests {
                 .unwrap()
                 .status,
             CompareStatus::LeftOnly
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn copy_side_entry_copies_files_and_folders_without_overwriting() {
+        let root = temp_dir("copy-side");
+        let left = root.join("left");
+        let right = root.join("right");
+        fs::create_dir_all(left.join("extra_dir/sub")).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        fs::write(left.join("bin.dat"), [0u8, 159, 146, 150, 0]).unwrap();
+        fs::write(left.join("extra_dir/sub/note.txt"), "hello\n").unwrap();
+
+        copy_side_entry(&left, &right, Path::new("bin.dat")).unwrap();
+        assert_eq!(
+            fs::read(right.join("bin.dat")).unwrap(),
+            vec![0u8, 159, 146, 150, 0]
+        );
+        assert_eq!(
+            copy_side_entry(&left, &right, Path::new("bin.dat"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+
+        copy_side_entry(&left, &right, Path::new("extra_dir")).unwrap();
+        assert_eq!(
+            fs::read_to_string(right.join("extra_dir/sub/note.txt")).unwrap(),
+            "hello\n"
         );
 
         let _ = fs::remove_dir_all(root);

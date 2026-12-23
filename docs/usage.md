@@ -249,10 +249,15 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   merged tree showing status, size, and modified date for both sides. **Left
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
-  **Enter** or double-clicking a `Different` file pair opens it in the review
-  view inside the same tab; **Esc** or **Close** returns to the tree,
-  refreshes that row, and selects the next `Different` file. Right-clicking a
-  row offers **Open Left**, **Open Right**, and **Refresh**. **F5** rescans
+  **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file
+  opens it in the review view inside the same tab (an absent side displays **No
+  file**; accepting a `Left only` file and clicking **Confirm** creates it on
+  the right, and using **Swap Sides** on a `Right only` file lets you copy it
+  to the left). **Esc** or **Close** returns to the tree, refreshes that row,
+  and selects the next `Different` file. Right-clicking a row offers **Open
+  Left**, **Open Right**, **Copy to Right** (for **Left only** files and
+  folders), **Copy to Left** (for **Right only** files and folders), and
+  **Refresh**. **F5** rescans
   the folders (or refreshes the active pair). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
