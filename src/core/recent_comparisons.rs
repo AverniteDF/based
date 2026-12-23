@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use super::baseline_store::{LivePathState, live_path_state};
 use super::fsutil::{atomic_write_if_changed, data_home, read_utf8_limited};
 
-/// More entries are never remembered or shown.
-pub const MAX_RECENT_COMPARISONS: usize = 10;
+/// More entries per [`CompareKind`] are never remembered or shown (10 total max).
+pub const MAX_RECENT_COMPARISONS_PER_KIND: usize = 5;
 
 /// The state file is a short list; refuse to read an unexpectedly large file.
 const MAX_STATE_BYTES: u64 = 256 * 1024;
@@ -83,9 +83,9 @@ impl RecentComparisons {
 
     /// Put `(kind, left, right)` at the front of the list, removing any earlier
     /// occurrence of the same unordered pair and dropping entries beyond
-    /// [`MAX_RECENT_COMPARISONS`]. Paths that cannot be stored as single UTF-8
-    /// tab-separated fields are ignored. Write failures are silent: the recent
-    /// list is disposable state.
+    /// [`MAX_RECENT_COMPARISONS_PER_KIND`] for each [`CompareKind`]. Paths that
+    /// cannot be stored as single UTF-8 tab-separated fields are ignored. Write
+    /// failures are silent: the recent list is disposable state.
     pub fn record(&self, kind: CompareKind, left: &Path, right: &Path) {
         let Some(state) = &self.path else {
             return;
@@ -103,7 +103,7 @@ impl RecentComparisons {
                 right: right.to_path_buf(),
             },
         );
-        entries.truncate(MAX_RECENT_COMPARISONS);
+        cap_per_kind(&mut entries);
         let _ = atomic_write_if_changed(state, &render(&entries), true);
     }
 
@@ -135,7 +135,16 @@ impl RecentComparisons {
         let text = self.read_text();
         let remembered = parse(&text);
         let mut pruned: Vec<RecentComparison> = Vec::new();
+        let mut file_count = 0usize;
+        let mut folder_count = 0usize;
         for entry in remembered {
+            let count = match entry.kind {
+                CompareKind::File => &mut file_count,
+                CompareKind::Folder => &mut folder_count,
+            };
+            if *count >= MAX_RECENT_COMPARISONS_PER_KIND {
+                continue;
+            }
             if !rememberable(&entry.left)
                 || !rememberable(&entry.right)
                 || entry.left == entry.right
@@ -151,8 +160,11 @@ impl RecentComparisons {
             if !side_present(entry.kind, &entry.left) || !side_present(entry.kind, &entry.right) {
                 continue;
             }
+            *count += 1;
             pruned.push(entry);
-            if pruned.len() >= MAX_RECENT_COMPARISONS {
+            if file_count >= MAX_RECENT_COMPARISONS_PER_KIND
+                && folder_count >= MAX_RECENT_COMPARISONS_PER_KIND
+            {
                 break;
             }
         }
@@ -191,6 +203,22 @@ impl RecentComparisons {
         };
         read_utf8_limited(state, MAX_STATE_BYTES).unwrap_or_default()
     }
+}
+
+fn cap_per_kind(entries: &mut Vec<RecentComparison>) {
+    let mut file_count = 0usize;
+    let mut folder_count = 0usize;
+    entries.retain(|entry| {
+        let count = match entry.kind {
+            CompareKind::File => &mut file_count,
+            CompareKind::Folder => &mut folder_count,
+        };
+        if *count >= MAX_RECENT_COMPARISONS_PER_KIND {
+            return false;
+        }
+        *count += 1;
+        true
+    });
 }
 
 fn rememberable(path: &Path) -> bool {
@@ -287,15 +315,57 @@ mod tests {
         assert_eq!(entries[1].left, a);
         assert_eq!(entries[1].right, c);
 
-        // Cap at MAX_RECENT_COMPARISONS.
-        for i in 0..12 {
+        // Cap per kind: recording many files must not evict remembered folders.
+        let d1 = dir.join("d1");
+        let d2 = dir.join("d2");
+        fs::create_dir(&d1).unwrap();
+        fs::create_dir(&d2).unwrap();
+        store.record(CompareKind::Folder, &d1, &d2);
+
+        for i in 0..8 {
             let p1 = dir.join(format!("f{i}_1.txt"));
             let p2 = dir.join(format!("f{i}_2.txt"));
             fs::write(&p1, "x").unwrap();
             fs::write(&p2, "x").unwrap();
             store.record(CompareKind::File, &p1, &p2);
         }
-        assert_eq!(store.pruned_entries().len(), MAX_RECENT_COMPARISONS);
+        let entries = store.pruned_entries();
+        let file_entries: Vec<_> = entries
+            .iter()
+            .filter(|e| e.kind == CompareKind::File)
+            .collect();
+        let folder_entries: Vec<_> = entries
+            .iter()
+            .filter(|e| e.kind == CompareKind::Folder)
+            .collect();
+        assert_eq!(file_entries.len(), MAX_RECENT_COMPARISONS_PER_KIND);
+        assert_eq!(folder_entries.len(), 1);
+        assert_eq!(folder_entries[0].left, d1);
+        assert_eq!(folder_entries[0].right, d2);
+
+        // Recording more than the cap of folders leaves file entries intact.
+        for i in 0..7 {
+            let da = dir.join(format!("dir{i}_a"));
+            let db = dir.join(format!("dir{i}_b"));
+            fs::create_dir(&da).unwrap();
+            fs::create_dir(&db).unwrap();
+            store.record(CompareKind::Folder, &da, &db);
+        }
+        let entries = store.pruned_entries();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| e.kind == CompareKind::File)
+                .count(),
+            MAX_RECENT_COMPARISONS_PER_KIND
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| e.kind == CompareKind::Folder)
+                .count(),
+            MAX_RECENT_COMPARISONS_PER_KIND
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

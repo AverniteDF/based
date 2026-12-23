@@ -9,7 +9,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::core::recent_comparisons::{CompareKind, RecentComparison, RecentComparisons};
+use crate::core::recent_comparisons::{
+    CompareKind, MAX_RECENT_COMPARISONS_PER_KIND, RecentComparison, RecentComparisons,
+};
 use crate::ui::display_path;
 use crate::ui::file_chooser_dialog::{self, ChooserRequest};
 
@@ -52,8 +54,8 @@ struct State {
     syncing_toggle: Cell<bool>,
     on_open: Rc<dyn Fn(CompareKind, PathBuf, PathBuf)>,
     on_kind_changed: Rc<dyn Fn(CompareKind)>,
-    recent_folder_buttons: RefCell<Vec<gtk::Button>>,
-    recent_file_buttons: RefCell<Vec<gtk::Button>>,
+    recent_folder_buttons: RefCell<Vec<(gtk::Button, gtk::Button)>>,
+    recent_file_buttons: RefCell<Vec<(gtk::Button, gtk::Button)>>,
 }
 
 /// Present the dedicated Compare dialog over `parent`.
@@ -254,6 +256,109 @@ pub fn present(
                 focus_visible(&entry);
             }
         });
+    }
+
+    // Header bar mode toggle keyboard navigation: Left/Right switch between
+    // toggles, Down steps into the picker row.
+    for (toggle, other_toggle) in [
+        (&folders_toggle, &files_toggle),
+        (&files_toggle, &folders_toggle),
+    ] {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let other_weak = other_toggle.downgrade();
+        let left_weak = left_entry.downgrade();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let masked = unmodified_check(mods);
+            if !masked.is_empty() {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                gdk::Key::Left | gdk::Key::Right => {
+                    if let Some(other) = other_weak.upgrade() {
+                        focus_visible(&other);
+                        return glib::Propagation::Stop;
+                    }
+                }
+                gdk::Key::Down => {
+                    if let Some(entry) = left_weak.upgrade() {
+                        focus_visible(&entry);
+                        return glib::Propagation::Stop;
+                    }
+                }
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        });
+        toggle.add_controller(keys);
+    }
+
+    // Picker row keyboard navigation: Up to header mode toggle, Down to
+    // recent comparisons, Left/Right across sensitive controls (entries only
+    // step out at caret start/end with no selection).
+    let picker_widgets: Vec<gtk::Widget> = vec![
+        left_entry.clone().upcast(),
+        left_browse.clone().upcast(),
+        swap_button.clone().upcast(),
+        right_entry.clone().upcast(),
+        right_browse.clone().upcast(),
+        compare_button.clone().upcast(),
+    ];
+    for (idx, widget) in picker_widgets.iter().enumerate() {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let st = Rc::downgrade(&state);
+        let widgets = picker_widgets.clone();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let Some(st) = st.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if !unmodified_check(mods).is_empty() {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                gdk::Key::Up => {
+                    let target = if st.kind.get() == CompareKind::Folder {
+                        &st.folders_toggle
+                    } else {
+                        &st.files_toggle
+                    };
+                    focus_visible(target);
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Down => {
+                    let prefer_folders = idx < 3;
+                    if let Some(target) = st.first_recent_button(prefer_folders) {
+                        focus_visible(&target);
+                        return glib::Propagation::Stop;
+                    }
+                }
+                gdk::Key::Left | gdk::Key::Right => {
+                    let going_left = key == gdk::Key::Left;
+                    if let Some(entry) = widgets[idx].downcast_ref::<gtk::Entry>() {
+                        if entry.selection_bounds().is_some() {
+                            return glib::Propagation::Proceed;
+                        }
+                        let pos = entry.position();
+                        let at_edge = if going_left {
+                            pos == 0
+                        } else {
+                            pos >= entry.text_length() as i32
+                        };
+                        if !at_edge {
+                            return glib::Propagation::Proceed;
+                        }
+                    }
+                    if let Some(target) = adjacent_sensitive(&widgets, idx, going_left) {
+                        focus_visible(target);
+                        return glib::Propagation::Stop;
+                    }
+                }
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        });
+        widget.add_controller(keys);
     }
 
     // Keep `state` alive for as long as the dialog is open, releasing it on close.
@@ -462,6 +567,57 @@ impl State {
         (self.on_open)(kind, left, right);
     }
 
+    fn first_recent_button(&self, prefer_folders: bool) -> Option<gtk::Button> {
+        let (primary, secondary) = if prefer_folders {
+            (&self.recent_folder_buttons, &self.recent_file_buttons)
+        } else {
+            (&self.recent_file_buttons, &self.recent_folder_buttons)
+        };
+        primary
+            .borrow()
+            .first()
+            .map(|(main, _)| main.clone())
+            .or_else(|| secondary.borrow().first().map(|(main, _)| main.clone()))
+    }
+
+    fn remove_recent_entry(
+        self: &Rc<Self>,
+        kind: CompareKind,
+        left: &Path,
+        right: &Path,
+        index: usize,
+        restore_focus: bool,
+    ) {
+        self.recent.remove(kind, left, right);
+        self.rebuild_recent_list();
+        if !restore_focus {
+            return;
+        }
+        let target: gtk::Widget = {
+            let (same, other) = match kind {
+                CompareKind::Folder => (&self.recent_folder_buttons, &self.recent_file_buttons),
+                CompareKind::File => (&self.recent_file_buttons, &self.recent_folder_buttons),
+            };
+            let same_ref = same.borrow();
+            if !same_ref.is_empty() {
+                same_ref[index.min(same_ref.len() - 1)].0.clone().upcast()
+            } else {
+                let other_ref = other.borrow();
+                if !other_ref.is_empty() {
+                    other_ref[index.min(other_ref.len() - 1)].0.clone().upcast()
+                } else {
+                    self.left_entry.clone().upcast()
+                }
+            }
+        };
+        let target_weak = target.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(widget) = target_weak.upgrade() {
+                focus_visible(&widget);
+            }
+        });
+    }
+
     fn rebuild_recent_list(self: &Rc<Self>) {
         while let Some(child) = self.recent_container.first_child() {
             self.recent_container.remove(&child);
@@ -492,13 +648,13 @@ impl State {
         let folders: Vec<RecentComparison> = entries
             .iter()
             .filter(|e| e.kind == CompareKind::Folder)
-            .take(5)
+            .take(MAX_RECENT_COMPARISONS_PER_KIND)
             .cloned()
             .collect();
         let files: Vec<RecentComparison> = entries
             .iter()
             .filter(|e| e.kind == CompareKind::File)
-            .take(5)
+            .take(MAX_RECENT_COMPARISONS_PER_KIND)
             .cloned()
             .collect();
 
@@ -531,7 +687,7 @@ impl State {
         kind: CompareKind,
         entries: Vec<RecentComparison>,
         home: &Path,
-    ) -> (gtk::Box, Vec<gtk::Button>) {
+    ) -> (gtk::Box, Vec<(gtk::Button, gtk::Button)>) {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
         col.set_hexpand(true);
 
@@ -555,6 +711,7 @@ impl State {
 
         for (index, entry) in entries.into_iter().enumerate() {
             let row = gtk::Overlay::new();
+            row.add_css_class("based-overlay-row");
             let main_btn = gtk::Button::new();
             main_btn.add_css_class("flat");
             main_btn.set_hexpand(true);
@@ -607,7 +764,9 @@ impl State {
                 });
             }
 
-            // Alt+Enter / Alt+Space / Menu / Shift+F10: populate; Up/Down: traverse column.
+            // Alt+Enter / Alt+Space / Menu / Shift+F10: populate; Delete:
+            // remove; Up/Down: traverse column (Up from top returns to picker);
+            // Left/Right: jump between Folders and Files columns.
             {
                 let keys = gtk::EventControllerKey::new();
                 keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -617,11 +776,7 @@ impl State {
                     let Some(st) = st.upgrade() else {
                         return glib::Propagation::Proceed;
                     };
-                    let masked = mods
-                        & (gdk::ModifierType::CONTROL_MASK
-                            | gdk::ModifierType::SHIFT_MASK
-                            | gdk::ModifierType::ALT_MASK
-                            | gdk::ModifierType::SUPER_MASK);
+                    let masked = unmodified_check(mods);
                     let is_activate =
                         matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space);
                     if (masked == gdk::ModifierType::ALT_MASK && is_activate)
@@ -630,17 +785,50 @@ impl State {
                         st.populate_from(&entry_key);
                         return glib::Propagation::Stop;
                     }
+                    if masked.is_empty() && key == gdk::Key::Delete {
+                        st.remove_recent_entry(
+                            entry_key.kind,
+                            &entry_key.left,
+                            &entry_key.right,
+                            index,
+                            true,
+                        );
+                        return glib::Propagation::Stop;
+                    }
                     if masked.is_empty() && matches!(key, gdk::Key::Up | gdk::Key::Down) {
                         let buttons = match kind {
                             CompareKind::Folder => st.recent_folder_buttons.borrow(),
                             CompareKind::File => st.recent_file_buttons.borrow(),
                         };
-                        let next_index = if key == gdk::Key::Up {
-                            index.checked_sub(1)
-                        } else {
-                            (index + 1 < buttons.len()).then_some(index + 1)
+                        if key == gdk::Key::Up {
+                            if let Some(prev) = index.checked_sub(1).and_then(|i| buttons.get(i)) {
+                                focus_visible(&prev.0);
+                            } else {
+                                let picker = match kind {
+                                    CompareKind::Folder => &st.left_entry,
+                                    CompareKind::File => &st.right_entry,
+                                };
+                                focus_visible(picker);
+                            }
+                            return glib::Propagation::Stop;
+                        }
+                        if let Some(next) = buttons.get(index + 1) {
+                            focus_visible(&next.0);
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    if masked.is_empty()
+                        && ((kind == CompareKind::Folder && key == gdk::Key::Right)
+                            || (kind == CompareKind::File && key == gdk::Key::Left))
+                    {
+                        let other = match kind {
+                            CompareKind::Folder => st.recent_file_buttons.borrow(),
+                            CompareKind::File => st.recent_folder_buttons.borrow(),
                         };
-                        if let Some(target) = next_index.and_then(|i| buttons.get(i)) {
+                        if let Some(target) = other
+                            .get(index.min(other.len().saturating_sub(1)))
+                            .map(|(main, _)| main)
+                        {
                             focus_visible(target);
                             return glib::Propagation::Stop;
                         }
@@ -674,13 +862,82 @@ impl State {
             remove_btn.set_margin_end(4);
             remove_btn.set_focus_on_click(false);
             {
+                let keys = gtk::EventControllerKey::new();
+                keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+                let st = Rc::downgrade(self);
+                let main_weak = main_btn.downgrade();
+                keys.connect_key_pressed(move |_, key, _, mods| {
+                    let Some(st) = st.upgrade() else {
+                        return glib::Propagation::Proceed;
+                    };
+                    if !unmodified_check(mods).is_empty() {
+                        return glib::Propagation::Proceed;
+                    }
+                    match key {
+                        gdk::Key::Left => {
+                            if let Some(main) = main_weak.upgrade() {
+                                focus_visible(&main);
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                        gdk::Key::Right if kind == CompareKind::Folder => {
+                            let other = st.recent_file_buttons.borrow();
+                            if let Some(target) = other
+                                .get(index.min(other.len().saturating_sub(1)))
+                                .map(|(main, _)| main)
+                            {
+                                focus_visible(target);
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                        gdk::Key::Up => {
+                            let buttons = match kind {
+                                CompareKind::Folder => st.recent_folder_buttons.borrow(),
+                                CompareKind::File => st.recent_file_buttons.borrow(),
+                            };
+                            if let Some(prev) = index.checked_sub(1).and_then(|i| buttons.get(i)) {
+                                focus_visible(&prev.1);
+                            } else {
+                                let picker = match kind {
+                                    CompareKind::Folder => &st.left_entry,
+                                    CompareKind::File => &st.right_entry,
+                                };
+                                focus_visible(picker);
+                            }
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::Down => {
+                            let buttons = match kind {
+                                CompareKind::Folder => st.recent_folder_buttons.borrow(),
+                                CompareKind::File => st.recent_file_buttons.borrow(),
+                            };
+                            if let Some(next) = buttons.get(index + 1) {
+                                focus_visible(&next.1);
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                        _ => {}
+                    }
+                    glib::Propagation::Proceed
+                });
+                remove_btn.add_controller(keys);
+            }
+            {
                 let st = Rc::downgrade(self);
                 let entry_rm = entry.clone();
+                let remove_weak = remove_btn.downgrade();
+                let main_weak = main_btn.downgrade();
                 remove_btn.connect_clicked(move |_| {
                     if let Some(st) = st.upgrade() {
-                        st.recent
-                            .remove(entry_rm.kind, &entry_rm.left, &entry_rm.right);
-                        st.rebuild_recent_list();
+                        let had_focus = remove_weak.upgrade().is_some_and(|w| w.is_focus())
+                            || main_weak.upgrade().is_some_and(|w| w.is_focus());
+                        st.remove_recent_entry(
+                            entry_rm.kind,
+                            &entry_rm.left,
+                            &entry_rm.right,
+                            index,
+                            had_focus,
+                        );
                     }
                 });
             }
@@ -688,11 +945,36 @@ impl State {
             row.set_child(Some(&main_btn));
             row.add_overlay(&remove_btn);
             list.append(&row);
-            buttons.push(main_btn);
+            buttons.push((main_btn, remove_btn));
         }
 
         col.append(&list);
         (col, buttons)
+    }
+}
+
+fn unmodified_check(mods: gdk::ModifierType) -> gdk::ModifierType {
+    mods & (gdk::ModifierType::CONTROL_MASK
+        | gdk::ModifierType::SHIFT_MASK
+        | gdk::ModifierType::ALT_MASK
+        | gdk::ModifierType::SUPER_MASK)
+}
+
+fn adjacent_sensitive(
+    widgets: &[gtk::Widget],
+    index: usize,
+    going_left: bool,
+) -> Option<&gtk::Widget> {
+    if going_left {
+        (0..index).rev().find_map(|i| {
+            let w = &widgets[i];
+            w.is_sensitive().then_some(w)
+        })
+    } else {
+        (index + 1..widgets.len()).find_map(|i| {
+            let w = &widgets[i];
+            w.is_sensitive().then_some(w)
+        })
     }
 }
 

@@ -1572,7 +1572,15 @@ wrong-kind entries are pruned lazily when the dialog opens, and turning the
 setting off clears the list). Left-click, **Enter**, or **Space** on a recent
 row opens that comparison immediately; right-click, **Alt+Enter**, **Alt+Space**,
 or **Menu** / **Shift+F10** switches the mode and populates both fields without
-closing the dialog. Use the row's remove button to forget an entry.
+closing the dialog. Use the row's remove button or press **Delete** on a focused
+row to forget an entry (focus moves to the next remaining row, or back to the
+left field if both columns are empty). Arrow keys navigate across the header
+mode toggle (**Left**/**Right**, **Down** to the picker row), the picker row
+(**Up** to the mode toggle, **Down** to the recent lists, **Left**/**Right**
+between sensitive controls and out of entries at start/end of text with no
+selection), and the two recent columns (**Up**/**Down** within a column,
+**Up** from the top row back to the picker row, and **Left**/**Right** between
+**Folders** and **Files**).
 
 For the complete authoring specification (all field types, CLI/environment
 parameter passing, sandboxing details and language examples), see

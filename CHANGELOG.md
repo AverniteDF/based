@@ -16,6 +16,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Recent comparison rows in the **Compare** dialog now keep hover highlighting
+  when hovering over the overlaid dismiss button, matching other recent entry
+  lists in the app.
+- The **Compare** dialog now caps recent comparisons at five per kind
+  (**Folders** and **Files**) instead of ten combined, so comparing many files
+  no longer evicts remembered folders (and vice versa).
+- Keyboard navigation in the **Compare** dialog now moves cleanly with arrow
+  keys across the header mode toggle, picker row (stepping out of text entries
+  at start/end with no selection), and both recent comparison columns
+  (**Left**/**Right** between **Folders** and **Files**, **Up** from the top
+  row back to the picker row), lets **Delete** remove a focused recent row, and
+  restores focus after removing a row by keyboard.
 - File comparison tabs (Compare Files and Folder Compare file-pair reviews) now
   check both compared files for external changes on window focus and tab
   selection, prompting **Reload from Disk** / **Keep Current Text** for
