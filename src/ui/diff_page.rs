@@ -86,6 +86,7 @@ pub struct DiffPage {
     pub inspect_button: gtk::Button,
     pub accept_button: gtk::Button,
     pub accept_all_button: gtk::Button,
+    pub one_sided_button: gtk::Button,
     pub undo_button: gtk::Button,
     pub swap_button: gtk::Button,
     pub exit_button: gtk::Button,
@@ -94,6 +95,7 @@ pub struct DiffPage {
     inspection_layout: Cell<bool>,
     left_absent: Cell<bool>,
     right_absent: Cell<bool>,
+    delete_staged: Cell<bool>,
     full_focus: Cell<Option<Hunk>>,
     full_focus_lines: RefCell<[Range<usize>; 2]>,
     inspection_generation: Cell<u64>,
@@ -336,6 +338,8 @@ impl DiffPage {
         accept_button.set_tooltip_text(Some("Accept hunk (Right)"));
         let accept_all_button = gtk::Button::with_label("Accept All");
         accept_all_button.set_tooltip_text(Some("Accept all remaining hunks"));
+        let one_sided_button = gtk::Button::new();
+        one_sided_button.set_visible(false);
         let undo_button = icon_button("edit-undo-symbolic", "Undo last accept (Left)");
         let swap_button = gtk::Button::with_label("Swap Sides");
         swap_button.set_visible(false);
@@ -354,6 +358,7 @@ impl DiffPage {
         toolbar.append(&inspect_button);
         toolbar.append(&accept_button);
         toolbar.append(&accept_all_button);
+        toolbar.append(&one_sided_button);
         toolbar.append(&undo_button);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
@@ -411,6 +416,7 @@ impl DiffPage {
             inspect_button,
             accept_button,
             accept_all_button,
+            one_sided_button,
             undo_button,
             swap_button,
             exit_button,
@@ -419,6 +425,7 @@ impl DiffPage {
             inspection_layout: Cell::new(false),
             left_absent: Cell::new(false),
             right_absent: Cell::new(false),
+            delete_staged: Cell::new(false),
             full_focus: Cell::new(None),
             full_focus_lines: RefCell::default(),
             inspection_generation: Cell::new(0),
@@ -1052,18 +1059,26 @@ impl DiffPage {
                 &baseline_markers,
                 edit.is_none(),
             );
-            left.update(
-                &self.left_buffer,
-                live_markers,
-                with_trailing_range(live_ranges, live_trailing),
-                &diff.live_inline,
-            );
-            right.update(
-                &self.right_buffer,
-                baseline_markers,
-                with_trailing_range(baseline_ranges, baseline_trailing),
-                &diff.baseline_inline,
-            );
+            let one_sided = self.left_absent.get() || self.right_absent.get();
+            if one_sided {
+                left.update(&self.left_buffer, Vec::new(), Vec::new(), &[]);
+                right.update(&self.right_buffer, Vec::new(), Vec::new(), &[]);
+                clear_tags(&self.left_buffer);
+                clear_tags(&self.right_buffer);
+            } else {
+                left.update(
+                    &self.left_buffer,
+                    live_markers,
+                    with_trailing_range(live_ranges, live_trailing),
+                    &diff.live_inline,
+                );
+                right.update(
+                    &self.right_buffer,
+                    baseline_markers,
+                    with_trailing_range(baseline_ranges, baseline_trailing),
+                    &diff.baseline_inline,
+                );
+            }
 
             let live_stats = self.full_stats.get().map_or_else(
                 || {
@@ -1258,7 +1273,8 @@ impl DiffPage {
     fn sync_absent_panes(&self, session: &DiffSession, inspecting: bool) {
         let child = if inspecting { "inspection" } else { "full" };
         let show_left_absent = self.left_absent.get() && session.live().is_empty();
-        let show_right_absent = self.right_absent.get() && session.baseline().is_empty();
+        let show_right_absent =
+            self.delete_staged.get() || (self.right_absent.get() && session.baseline().is_empty());
         self.left_stack
             .set_visible_child_name(if show_left_absent { "absent" } else { child });
         self.right_stack
@@ -1267,6 +1283,12 @@ impl DiffPage {
 
     /// Refresh controls without touching buffers, highlights or scroll position.
     pub(super) fn update_toolbar(&self, toolbar: DiffToolbarState) {
+        let left_absent = self.left_absent.get();
+        let right_absent = self.right_absent.get();
+        let one_sided = left_absent || right_absent;
+        let delete_staged = self.delete_staged.get();
+        let inspecting = toolbar.inspection.is_some();
+
         for button in [
             &self.previous_button,
             &self.next_button,
@@ -1274,7 +1296,24 @@ impl DiffPage {
         ] {
             button.set_sensitive(toolbar.has_pending);
         }
-        let inspecting = toolbar.inspection.is_some();
+        self.previous_button.set_visible(!one_sided);
+        self.next_button.set_visible(!one_sided);
+        self.accept_button.set_visible(!one_sided);
+        self.inspect_button.set_visible(!one_sided && !inspecting);
+        self.accept_all_button
+            .set_visible(!one_sided && !inspecting);
+
+        self.one_sided_button.set_visible(one_sided);
+        if right_absent {
+            self.one_sided_button.set_label("Copy to Right");
+            self.one_sided_button.set_tooltip_text(None);
+            self.one_sided_button.set_sensitive(toolbar.has_pending);
+        } else if left_absent {
+            self.one_sided_button.set_label("Delete File");
+            self.one_sided_button.set_tooltip_text(None);
+            self.one_sided_button.set_sensitive(!delete_staged);
+        }
+
         self.accept_button.set_tooltip_text(Some(if inspecting {
             "Accept change (Right)"
         } else {
@@ -1290,18 +1329,28 @@ impl DiffPage {
         } else {
             "Next hunk (Down)"
         }));
-        self.inspect_button.set_visible(!inspecting);
         self.inspect_button.set_sensitive(toolbar.can_accept);
-        self.accept_all_button.set_visible(!inspecting);
         self.accept_button.set_sensitive(toolbar.can_accept);
-        self.undo_button.set_sensitive(toolbar.can_undo);
-        apply_exit_state(
-            &self.exit_button,
-            toolbar.exit,
-            toolbar.accepted_hunks,
-            toolbar.has_pending,
-            self.toolbar_wording.get(),
-        );
+        self.undo_button
+            .set_sensitive(toolbar.can_undo || delete_staged);
+
+        if delete_staged {
+            self.exit_button.set_label("Confirm");
+            self.exit_button.set_tooltip_text(None);
+            self.exit_button.remove_css_class("suggested-action");
+            self.exit_button.remove_css_class("success");
+            self.exit_button.remove_css_class("flat");
+            self.exit_button.add_css_class("destructive-action");
+        } else {
+            self.exit_button.remove_css_class("destructive-action");
+            apply_exit_state(
+                &self.exit_button,
+                toolbar.exit,
+                toolbar.accepted_hunks,
+                toolbar.has_pending,
+                self.toolbar_wording.get(),
+            );
+        }
     }
 
     fn clear_full_focus(&self) {
@@ -1319,6 +1368,12 @@ impl DiffPage {
     /// Move the reddish-orange focus highlight (line and word level) to the
     /// focused hunk, leaving every other hunk in the yellowish base colors.
     fn apply_focus(&self, diff: &DiffResult, focus: Option<usize>) {
+        if self.left_absent.get() || self.right_absent.get() {
+            self.set_full_carets(None);
+            self.left_line_numbers.set_strong(None);
+            self.right_line_numbers.set_strong(None);
+            return;
+        }
         let Some(hunk) = focus.and_then(|index| diff.hunks.get(index)) else {
             self.set_full_carets(None);
             self.left_line_numbers.set_strong(None);
@@ -1675,6 +1730,10 @@ impl DiffPage {
     pub(super) fn set_right_absent(&self) {
         self.right_absent.set(true);
         set_time_label(&self.right_time, None, "");
+    }
+
+    pub(super) fn set_delete_staged(&self, staged: bool) {
+        self.delete_staged.set(staged);
     }
 
     /// Pane headers stay the same in full diff and inspection, even on empty

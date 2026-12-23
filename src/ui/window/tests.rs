@@ -15838,8 +15838,18 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .clone();
     window.open_folder_pair_file(&compare_tab, &compare_state, &one_sided_rel);
     assert!(compare_tab.compare_review_active());
+    // Staging Delete File replaces the right pane with the No file state
+    // and marks the tab as having uncommitted changes; Undo clears it.
+    window.compare_one_sided_action_for(&compare_tab);
+    assert!(compare_state.delete_staged.get());
+    assert!(compare_tab.has_accepted_diff());
+    window.compare_undo_accept_for(&compare_tab);
+    assert!(!compare_state.delete_staged.get());
+    assert!(!compare_tab.has_accepted_diff());
+    // Swapping turns it into a LeftOnly file so Copy to Right creates it.
     window.compare_swap_sides_for(&compare_tab);
-    window.compare_accept_all_for(&compare_tab);
+    window.compare_one_sided_action_for(&compare_tab);
+    assert!(compare_tab.has_accepted_diff());
     window.compare_confirm_for(&compare_tab, None);
     assert!(!compare_tab.compare_review_active());
     assert!(right_dir.join(&one_sided_rel).is_file());

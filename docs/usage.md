@@ -250,10 +250,14 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file
-  opens it in the review view inside the same tab (an absent side displays **No
-  file**; accepting a `Left only` file and clicking **Confirm** creates it on
-  the right, and using **Swap Sides** on a `Right only` file lets you copy it
-  to the left). **Esc** or **Close** returns to the tree, refreshes that row,
+  opens it in the review view inside the same tab without hunk highlighting (an
+  absent side displays **No file**). On a `Left only` file, the toolbar shows
+  **Copy to Right** (staging the copy for **Confirm**); on a `Right only` file,
+  it shows **Delete File** (switching the right pane to **No file** until you
+  click **Undo**, or moving the file to Trash when you click **Confirm**).
+  **Right** triggers **Copy to Right** / **Delete File** and **Left** triggers
+  **Undo**. **Swap Sides** switches between copying and deleting.
+  **Esc** or **Close** returns to the tree, refreshes that row,
   and selects the next `Different` file. Right-clicking a row offers **Open
   Left**, **Open Right**, **Copy to Right** (for **Left only** files and
   folders), **Copy to Left** (for **Right only** files and folders), and

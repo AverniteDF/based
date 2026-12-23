@@ -272,6 +272,7 @@ pub(super) struct CompareTabState {
     pub(super) show_hidden: Cell<bool>,
     pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     pub(super) stale_next_check: Cell<std::time::Instant>,
+    pub(super) delete_staged: Cell<bool>,
 }
 
 impl CompareTabState {
@@ -324,11 +325,12 @@ impl CompareTabState {
 
     pub(super) fn has_accepted_diff(&self) -> bool {
         self.review_active()
-            && self
-                .session
-                .borrow()
-                .as_ref()
-                .is_some_and(DiffSession::baseline_changed)
+            && (self.delete_staged.get()
+                || self
+                    .session
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(DiffSession::baseline_changed))
     }
 }
 

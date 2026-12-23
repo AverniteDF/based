@@ -194,6 +194,7 @@ impl AppWindow {
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
+            delete_staged: Cell::new(false),
         });
 
         tab.stack.add_named(&compare.stack, Some("compare"));
@@ -727,6 +728,7 @@ impl AppWindow {
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
+            delete_staged: Cell::new(false),
         })
     }
 
@@ -763,6 +765,9 @@ impl AppWindow {
         connect_btn(&page.accept_all_button, |this, tab| {
             this.compare_accept_all_for(tab);
         });
+        connect_btn(&page.one_sided_button, |this, tab| {
+            this.compare_one_sided_action_for(tab);
+        });
         connect_btn(&page.undo_button, |this, tab| {
             this.compare_undo_accept_for(tab);
         });
@@ -788,6 +793,7 @@ impl AppWindow {
         right_text: String,
         left_text: String,
     ) {
+        compare.delete_staged.set(false);
         let page = self.ensure_compare_diff_page(tab, compare);
         *compare.session.borrow_mut() = Some(DiffSession::new(right_text, left_text));
         self.update_compare_headers(compare, &page);
@@ -831,6 +837,7 @@ impl AppWindow {
         } else {
             page.set_right_time(compare.right_mtime.get(), "Last saved");
         }
+        page.set_delete_staged(compare.delete_staged.get());
         page.set_toolbar_wording(ReviewToolbarWording::FILE_PAIR);
     }
 
@@ -866,6 +873,10 @@ impl AppWindow {
     }
 
     pub(super) fn compare_accept_focused_for(&self, tab: &DocumentTab) {
+        if self.compare_is_one_sided(tab) {
+            self.compare_one_sided_action_for(tab);
+            return;
+        }
         let mut error = None;
         self.change_compare_session_for(tab, |session| match session.accept_focused() {
             Ok(changed) => changed,
@@ -879,19 +890,67 @@ impl AppWindow {
         }
     }
 
+    fn compare_is_one_sided(&self, tab: &DocumentTab) -> bool {
+        tab.compare.borrow().as_ref().is_some_and(|compare| {
+            matches!(
+                compare.review_target.borrow().as_ref(),
+                Some(ReviewTarget::FilePair {
+                    left_version: None,
+                    ..
+                }) | Some(ReviewTarget::FilePair {
+                    right_version: None,
+                    ..
+                })
+            )
+        })
+    }
+
     pub(super) fn compare_accept_all_for(&self, tab: &DocumentTab) {
         self.change_compare_session_for(tab, DiffSession::accept_all);
     }
 
+    pub(super) fn compare_one_sided_action_for(&self, tab: &DocumentTab) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let (left_absent, right_absent) = match compare.review_target.borrow().as_ref() {
+            Some(ReviewTarget::FilePair {
+                left_version,
+                right_version,
+                ..
+            }) => (left_version.is_none(), right_version.is_none()),
+            _ => (false, false),
+        };
+        if right_absent {
+            self.compare_accept_all_for(tab);
+        } else if left_absent && !compare.delete_staged.replace(true) {
+            self.render_compare_for(tab, &compare);
+            self.update_title_for(tab);
+        }
+    }
+
     pub(super) fn compare_undo_accept_for(&self, tab: &DocumentTab) {
+        if let Some(compare) = tab.compare.borrow().clone()
+            && compare.delete_staged.replace(false)
+        {
+            self.render_compare_for(tab, &compare);
+            self.update_title_for(tab);
+            return;
+        }
         self.change_compare_session_for(tab, DiffSession::undo);
     }
 
     pub(super) fn compare_toggle_inspection_for(&self, tab: &DocumentTab) -> bool {
+        if self.compare_is_one_sided(tab) {
+            return false;
+        }
         self.change_compare_session_for(tab, DiffSession::toggle_inspection)
     }
 
     pub(super) fn compare_focus_relative_for(&self, tab: &DocumentTab, direction: i32) {
+        if self.compare_is_one_sided(tab) {
+            return;
+        }
         let Some(compare) = tab.compare.borrow().clone() else {
             return;
         };
@@ -936,6 +995,7 @@ impl AppWindow {
             return;
         };
         if compare.folder_page.borrow().is_some() {
+            compare.delete_staged.set(false);
             let rel = compare.active_rel_path.borrow_mut().take();
             compare.session.borrow_mut().take();
             compare.stack.set_visible_child_name("tree");
@@ -1112,7 +1172,8 @@ impl AppWindow {
             )
         };
 
-        if left_version.is_none() {
+        let delete_staged = compare.delete_staged.get();
+        if left_version.is_none() && !delete_staged {
             self.show_error(
                 "Left file does not exist",
                 "Swap sides first to copy this file to the other folder.",
@@ -1174,6 +1235,22 @@ impl AppWindow {
                     }
                 },
             );
+            return;
+        }
+
+        if delete_staged {
+            if let Err(err) = gtk::gio::File::for_path(&right).trash(None::<&gtk::gio::Cancellable>)
+            {
+                self.show_error("Could not move file to Trash", &err.to_string());
+                return;
+            }
+            compare.delete_staged.set(false);
+            compare.active_rel_path.borrow_mut().take();
+            compare.session.borrow_mut().take();
+            compare.stack.set_visible_child_name("tree");
+            self.start_folder_scan(tab, &compare);
+            tab.update_tab_page();
+            self.reconcile_tab_chrome(tab);
             return;
         }
 
