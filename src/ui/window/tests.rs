@@ -1095,6 +1095,33 @@ fn explorer_context_actions_scenario(app: &adw::Application, dir: &Path, store: 
     window.explorer.item_popover.popdown();
     wait_for(|| !window.explorer.item_popover.is_visible());
 
+    // Regression: right-clicking a sidebar row while focus is in the editor
+    // and immediately dismissing the popover must restore focus to the row
+    // rather than leaving it on an ancestor fallback such as GtkPaned.
+    window.active_tab().editor_view.grab_focus();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(
+                window
+                    .active_tab()
+                    .editor_view
+                    .clone()
+                    .upcast::<gtk::Widget>(),
+            )
+    });
+    let r1 = window.explorer.row_bounds_for_test(1).unwrap();
+    assert!(window.explorer.open_context_popover_at_for_test(
+        f64::from(r1.x() + 12),
+        f64::from(r1.y() + r1.height() / 2),
+    ));
+    window.explorer.item_popover.popdown();
+    wait_for(|| !window.explorer.item_popover.is_visible());
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window).is_some_and(|w| {
+            w.is_ancestor(&window.explorer.root) && w.type_().name() == "GtkTreeExpander"
+        })
+    });
+
     // Pressing the Menu key (or Shift+F10) opens the unarmed context popover
     // for the selected row(s) with the first action visibly focused.
     window.window.set_focus_visible(false);
@@ -15427,6 +15454,12 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     let compare_state = compare_tab.compare.borrow().clone().unwrap();
     let weak_compare = Rc::downgrade(&compare_state);
     assert_eq!(compare_tab.display_name(), "left.txt | right.txt");
+    {
+        let diff_page = compare_state.diff_page.borrow();
+        let exit_button = &diff_page.as_ref().unwrap().exit_button;
+        assert!(exit_button.has_css_class("flat"));
+        assert!(!exit_button.has_css_class("suggested-action"));
+    }
 
     // Header Copy Selected Text targets the compare pane and selects all when
     // nothing is selected.
@@ -15448,6 +15481,12 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     assert!(compare_tab.compare_review_active());
     assert!(!compare_tab.has_accepted_diff());
     assert_toast(&window, ToastKind::Success, "Files are identical");
+    {
+        let diff_page = compare_state.diff_page.borrow();
+        let exit_button = &diff_page.as_ref().unwrap().exit_button;
+        assert!(exit_button.has_css_class("suggested-action"));
+        assert!(!exit_button.has_css_class("flat"));
+    }
 
     // 3. Swap Sides and unordered pair deduplication (including from an inactive tab).
     window.compare_swap_sides_for(&compare_tab);

@@ -3911,7 +3911,9 @@ fn apply_shift_click(
 }
 
 fn focus_list_row(list_view: &gtk::ListView, pos: u32) {
-    list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+    if list_view.model().is_some_and(|m| pos < m.n_items()) {
+        list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+    }
     list_view.grab_focus();
 }
 
