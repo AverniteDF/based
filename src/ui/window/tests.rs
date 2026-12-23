@@ -15447,7 +15447,7 @@ fn compare_files_scenario(app: &adw::Application, dir: &Path, store: &BaselineSt
     );
     assert!(compare_tab.compare_review_active());
     assert!(!compare_tab.has_accepted_diff());
-    assert_toast(&window, ToastKind::Info, "Files are identical");
+    assert_toast(&window, ToastKind::Success, "Files are identical");
 
     // 3. Swap Sides and unordered pair deduplication (including from an inactive tab).
     window.compare_swap_sides_for(&compare_tab);

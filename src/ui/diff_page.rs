@@ -343,6 +343,7 @@ impl DiffPage {
             &exit_button,
             ExitState::Close,
             0,
+            true,
             crate::core::review_target::ReviewToolbarWording::BASELINE,
         );
 
@@ -1286,6 +1287,7 @@ impl DiffPage {
             &self.exit_button,
             toolbar.exit,
             toolbar.accepted_hunks,
+            toolbar.has_pending,
             self.toolbar_wording.get(),
         );
     }
@@ -1779,6 +1781,7 @@ fn apply_exit_state(
     button: &gtk::Button,
     state: ExitState,
     accepted: usize,
+    has_pending: bool,
     wording: crate::core::review_target::ReviewToolbarWording,
 ) {
     button.set_label(&state.label(accepted));
@@ -1787,6 +1790,13 @@ fn apply_exit_state(
         button.add_css_class("success");
     } else {
         button.remove_css_class("success");
+    }
+    if state == ExitState::Close && !has_pending {
+        button.remove_css_class("flat");
+        button.add_css_class("suggested-action");
+    } else {
+        button.remove_css_class("suggested-action");
+        button.add_css_class("flat");
     }
 }
 

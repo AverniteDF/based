@@ -223,9 +223,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   files from disk (staying in Diff Mode even if the files are now identical).
   If the two files already match when you run **Compare With…**, Based opens
   the comparison tab and shows a neutral **Files are identical** toast.
-  Confirming all changes writes the right-hand file, shows a **Files are
-  identical** toast, and stays in Diff Mode; **Esc** or **Close** closes the
-  Compare Files tab (prompting first if accepted changes are uncommitted).
+  Confirming all changes writes the right-hand file, shows a success
+  **Files are identical** toast, and stays in Diff Mode; **Esc** or **Close**
+  closes the Compare Files tab (prompting first if accepted changes are
+  uncommitted).
   Right-clicking inside a multi-selection keeps the selection and shows
    multi-item actions (**Open** when all selected items are files, **Cut**,
    **Copy**, **Create Baselines…** when no selected item is in Trash,
@@ -952,7 +953,8 @@ The same actions are available as buttons in the Diff Mode toolbar. In the full
 diff, the **Inspect** and **Accept** tooltips read **Inspect hunk (Enter)** and
 **Accept hunk (Right)**. In inspection, **Accept** shows **Accept change (Right)**.
 The leave button on the right reads **Close** in the full diff or **Back** in inspection
-while no uncommitted changes have been accepted, and
+while no uncommitted changes have been accepted (**Close** uses blue
+suggested-action styling when the two panes are identical), and
 **Confirm (1 change)** or **Confirm (2 changes)**, and so on, once at least one has;
 **Confirm** turns green when every hunk has
 been accepted. **Confirm** commits the accepted baseline to disk. If differences

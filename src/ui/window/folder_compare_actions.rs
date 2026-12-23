@@ -1124,7 +1124,7 @@ impl AppWindow {
             tab.update_tab_page();
             self.reconcile_tab_chrome(tab);
             if complete {
-                self.toast(ToastKind::Info, "Files are identical");
+                self.toast(ToastKind::Success, "Files are identical");
             }
         }
     }

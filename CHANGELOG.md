@@ -37,7 +37,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   window title also mirror `⇄` / `▲` for document tabs.
 - Removed the **Updated right file** toast on partial Compare Files confirms
   and Folder Compare confirms to match Baseline Diff Mode (**Files are
-  identical** is still shown when files match).
+  identical** is still shown as a success toast when confirming changes makes
+  both files match, and neutral on initial open).
+- In Diff Mode and Compare Files tabs, **Close** now uses blue suggested-action
+  styling when the two panes are identical.
 - **Copy Selected Text** now selects all and copies the focused pane when no
   text is selected in Diff Mode, Compare review, or hunk inspection, matching
   editor behavior (an empty buffer still shows **No selected text to copy!**).
