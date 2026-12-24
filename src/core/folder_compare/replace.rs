@@ -64,6 +64,32 @@ fn unique_sibling_path(parent: &Path, prefix: &str) -> PathBuf {
     ))
 }
 
+fn try_unique_sibling<T>(
+    parent: &Path,
+    prefix: &str,
+    retry_interrupted: bool,
+    fallback_msg: &'static str,
+    mut op: impl FnMut(&Path) -> io::Result<T>,
+) -> io::Result<(PathBuf, T)> {
+    let mut last_error = None;
+    for attempt in 0..4 {
+        let candidate = unique_sibling_path(parent, prefix);
+        match op(&candidate) {
+            Ok(value) => return Ok((candidate, value)),
+            Err(err) => {
+                let retry = (err.kind() == io::ErrorKind::AlreadyExists
+                    || (retry_interrupted && err.kind() == io::ErrorKind::Interrupted))
+                    && attempt < 3;
+                last_error = Some(err);
+                if !retry {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| io::Error::other(fallback_msg)))
+}
+
 fn remove_staged_entry(path: &Path, is_dir: bool) {
     if is_dir {
         let _ = fs::remove_dir_all(path);
@@ -180,43 +206,20 @@ pub fn replace_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> 
     fs::create_dir_all(parent)?;
 
     // Stage the incoming entry completely before touching the destination.
-    let mut staged_path = None;
     let staged_is_dir = src_kind == ReplaceKind::Dir;
-    match src_kind {
+    let staged = match src_kind {
         ReplaceKind::File => {
             let mut src_file = File::open(&src)?;
-            let mut opened = None;
-            let mut last_error = None;
-            for attempt in 0..4 {
-                let candidate = unique_sibling_path(parent, "stage");
-                let mut options = fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                if let Some(permissions) = &existing_permissions {
-                    use std::os::unix::fs::PermissionsExt;
-                    options.mode(permissions.mode() & 0o777);
-                }
-                match options.open(&candidate) {
-                    Ok(file) => {
-                        opened = Some((candidate, file));
-                        break;
+            let (candidate, mut temp_file) =
+                try_unique_sibling(parent, "stage", true, "Could not create temp file.", |p| {
+                    let mut options = fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    if let Some(permissions) = &existing_permissions {
+                        use std::os::unix::fs::PermissionsExt;
+                        options.mode(permissions.mode() & 0o777);
                     }
-                    Err(err) => {
-                        let retry = matches!(
-                            err.kind(),
-                            io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
-                        ) && attempt < 3;
-                        last_error = Some(err);
-                        if !retry {
-                            break;
-                        }
-                    }
-                }
-            }
-            let Some((candidate, mut temp_file)) = opened else {
-                return Err(
-                    last_error.unwrap_or_else(|| io::Error::other("Could not create temp file."))
-                );
-            };
+                    options.open(p)
+                })?;
             let copy_result =
                 io::copy(&mut src_file, &mut temp_file).and_then(|_| temp_file.sync_all());
             if let Err(err) = copy_result {
@@ -228,85 +231,53 @@ pub fn replace_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> 
                 let _ = temp_file.set_permissions(permissions.clone());
             }
             drop(temp_file);
-            staged_path = Some(candidate);
+            candidate
         }
         ReplaceKind::SymlinkFile => {
             let target = fs::read_link(&src)?;
-            let mut last_error = None;
-            for attempt in 0..4 {
-                let candidate = unique_sibling_path(parent, "stage");
-                #[cfg(unix)]
-                let res = std::os::unix::fs::symlink(&target, &candidate);
-                match res {
-                    Ok(()) => {
-                        staged_path = Some(candidate);
-                        break;
+            let (candidate, ()) = try_unique_sibling(
+                parent,
+                "stage",
+                false,
+                "Could not stage symbolic link.",
+                |p| {
+                    #[cfg(unix)]
+                    {
+                        std::os::unix::fs::symlink(&target, p)
                     }
-                    Err(err) => {
-                        let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
-                        last_error = Some(err);
-                        if !retry {
-                            break;
-                        }
-                    }
-                }
-            }
-            if staged_path.is_none() {
-                return Err(last_error
-                    .unwrap_or_else(|| io::Error::other("Could not stage symbolic link.")));
-            }
+                },
+            )?;
+            candidate
         }
         ReplaceKind::Dir => {
-            let mut last_error = None;
-            for attempt in 0..4 {
-                let candidate = unique_sibling_path(parent, "stage");
-                match fs::create_dir(&candidate) {
-                    Ok(()) => {
-                        let mut failed = None;
-                        match fs::read_dir(&src) {
-                            Ok(entries) => {
-                                for entry in entries {
-                                    match entry.and_then(|e| {
-                                        copy_entry_recursive(
-                                            &e.path(),
-                                            &candidate.join(e.file_name()),
-                                        )
-                                    }) {
-                                        Ok(()) => {}
-                                        Err(err) => {
-                                            failed = Some(err);
-                                            break;
-                                        }
-                                    }
-                                }
+            let (candidate, ()) =
+                try_unique_sibling(parent, "stage", false, "Could not stage folder.", |p| {
+                    fs::create_dir(p)
+                })?;
+            let mut failed = None;
+            match fs::read_dir(&src) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry.and_then(|e| {
+                            copy_entry_recursive(&e.path(), &candidate.join(e.file_name()))
+                        }) {
+                            Ok(()) => {}
+                            Err(err) => {
+                                failed = Some(err);
+                                break;
                             }
-                            Err(err) => failed = Some(err),
-                        }
-                        if let Some(err) = failed {
-                            remove_staged_entry(&candidate, true);
-                            return Err(err);
-                        }
-                        staged_path = Some(candidate);
-                        break;
-                    }
-                    Err(err) => {
-                        let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
-                        last_error = Some(err);
-                        if !retry {
-                            break;
                         }
                     }
                 }
+                Err(err) => failed = Some(err),
             }
-            if staged_path.is_none() {
-                return Err(
-                    last_error.unwrap_or_else(|| io::Error::other("Could not stage folder."))
-                );
+            if let Some(err) = failed {
+                remove_staged_entry(&candidate, true);
+                return Err(err);
             }
+            candidate
         }
-    }
-
-    let staged = staged_path.expect("staged path set on success");
+    };
 
     let Some((dst_kind, _)) = existing else {
         // Destination did not exist when checked; install without replacing.
@@ -323,29 +294,18 @@ pub fn replace_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> 
     };
 
     // Move existing destination to a unique hidden backup sibling using no-replace rename.
-    let mut backup_path = None;
-    let mut last_error = None;
-    for attempt in 0..4 {
-        let candidate = unique_sibling_path(parent, "backup");
-        match fsutil::rename_noreplace(&dst, &candidate) {
-            Ok(()) => {
-                backup_path = Some(candidate);
-                break;
-            }
-            Err(err) => {
-                let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
-                last_error = Some(err);
-                if !retry {
-                    break;
-                }
-            }
+    let (backup, ()) = match try_unique_sibling(
+        parent,
+        "backup",
+        false,
+        "Could not move existing destination to backup.",
+        |p| fsutil::rename_noreplace(&dst, p),
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            remove_staged_entry(&staged, staged_is_dir);
+            return Err(err);
         }
-    }
-    let Some(backup) = backup_path else {
-        remove_staged_entry(&staged, staged_is_dir);
-        return Err(last_error.unwrap_or_else(|| {
-            io::Error::other("Could not move existing destination to backup.")
-        }));
     };
 
     // Atomically install the staged entry at the destination path.
