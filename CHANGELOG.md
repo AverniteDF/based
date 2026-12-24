@@ -63,6 +63,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Folder Compare and File Explorer rows that keep selection while focus is
+  outside the list now still show hover highlighting when the pointer moves
+  over them.
 - Folder Compare Flat view now includes **Type differs** entries where one side
   is a folder and the other is a file (previously hidden because empty
   directory-like nodes were only kept for **Left only** and **Right only**).

@@ -304,10 +304,10 @@ impl FolderComparePage {
                 // Single-click on the disclosure arrow toggles expand/collapse.
                 let arrow_click = gtk::GestureClick::new();
                 arrow_click.set_button(gdk::BUTTON_PRIMARY);
-                let page_weak = page_weak.clone();
+                let arrow_page_weak = page_weak.clone();
                 let item_weak = item.downgrade();
                 arrow_click.connect_pressed(move |gesture, _, _, _| {
-                    let Some(page) = page_weak.upgrade() else {
+                    let Some(page) = arrow_page_weak.upgrade() else {
                         return;
                     };
                     let Some(item) = item_weak.upgrade() else {
@@ -332,6 +332,27 @@ impl FolderComparePage {
                 // Always show YYYY-MM-DD HH:MM tooltip on modified timestamps.
                 attach_timestamp_tooltip(&row.left_mod, item, |node| node.mtime_left);
                 attach_timestamp_tooltip(&row.right_mod, item, |node| node.mtime_right);
+                // Keep SingleSelection aligned with the clicked row on button
+                // down so regaining focus never flashes the previously selected
+                // row before button release.
+                let press_select = gtk::GestureClick::new();
+                press_select.set_button(gdk::BUTTON_PRIMARY);
+                press_select.set_propagation_phase(gtk::PropagationPhase::Capture);
+                let select_page_weak = page_weak.clone();
+                let item_weak = item.downgrade();
+                press_select.connect_pressed(move |_, _, _, _| {
+                    let Some(page) = select_page_weak.upgrade() else {
+                        return;
+                    };
+                    let Some(item) = item_weak.upgrade() else {
+                        return;
+                    };
+                    let pos = item.position();
+                    if pos != gtk::INVALID_LIST_POSITION && page.selection.selected() != pos {
+                        page.selection.set_selected(pos);
+                    }
+                });
+                row.root.add_controller(press_select);
                 // Attach secondary-click context menu.
                 let click = gtk::GestureClick::new();
                 click.set_button(gdk::BUTTON_SECONDARY);
