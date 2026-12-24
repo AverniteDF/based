@@ -180,6 +180,7 @@ impl ProcessLogView {
         }
 
         let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("based-plain-scroll");
         scroller.set_child(Some(&view));
         scroller.set_hexpand(true);
         scroller.set_vexpand(true);
@@ -465,6 +466,7 @@ impl DocumentTab {
         }
 
         let editor_scroller = gtk::ScrolledWindow::new();
+        editor_scroller.add_css_class("based-plain-scroll");
         editor_scroller.set_child(Some(&editor_view));
         editor_scroller.set_hexpand(true);
         editor_scroller.set_vexpand(true);

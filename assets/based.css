@@ -324,6 +324,19 @@ popover.based-trim-popover > contents {
     border-radius: 999px;
 }
 
+.diff-pane-header {
+    border-bottom: 1px solid alpha(currentColor, 0.2);
+}
+
+/* Content panes with their own header or divider above them suppress
+   Adwaita's scroll-edge shadow so scrolled content does not paint a second
+   gradient under that header. */
+.based-plain-scroll > undershoot.top,
+.based-plain-scroll > overshoot.top {
+    background: none;
+    box-shadow: none;
+}
+
 .diff-pane-divider {
     border-left: 1px solid alpha(currentColor, 0.2);
 }

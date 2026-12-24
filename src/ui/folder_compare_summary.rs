@@ -32,6 +32,9 @@ impl SummaryPane {
         title.set_xalign(0.0);
         title.set_hexpand(true);
         title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        title.set_margin_start(12);
+        title.set_margin_top(4);
+        title.set_margin_bottom(4);
         title.add_css_class("caption-heading");
         title.add_css_class("dim-label");
         let full_path = Rc::new(RefCell::new(None));
@@ -40,16 +43,15 @@ impl SummaryPane {
         let time = gtk::Label::new(None);
         time.set_xalign(1.0);
         time.set_visible(false);
+        time.set_margin_end(12);
+        time.set_margin_top(4);
+        time.set_margin_bottom(4);
         time.add_css_class("caption");
         time.add_css_class("dim-label");
         time.add_css_class("numeric");
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         header.add_css_class("diff-pane-header");
-        header.set_margin_start(12);
-        header.set_margin_end(12);
-        header.set_margin_top(4);
-        header.set_margin_bottom(4);
         header.append(&title);
         header.append(&time);
 

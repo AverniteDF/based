@@ -352,6 +352,12 @@ mod tests {
             assert!(css.contains(&palette.preview.text));
             assert!(css.contains("min-height: 1px;"));
             assert!(css.contains("border-radius: 9px;"));
+            assert!(css.contains(
+                ".diff-pane-header {\n    border-bottom: 1px solid alpha(currentColor, 0.2);\n}"
+            ));
+            assert!(css.contains(
+                ".based-plain-scroll > undershoot.top,\n.based-plain-scroll > overshoot.top {\n    background: none;\n    box-shadow: none;\n}"
+            ));
         }
     }
 

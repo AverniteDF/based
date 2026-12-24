@@ -249,6 +249,7 @@ impl ExplorerPanel {
         list_view.add_css_class("explorer-tree");
 
         let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("based-plain-scroll");
         scroller.add_css_class("explorer-tree-scroller");
         scroller.set_child(Some(&list_view));
         scroller.set_vexpand(true);

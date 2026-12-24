@@ -281,6 +281,7 @@ impl FolderComparePage {
 
         // Scrolled ListView
         let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("based-plain-scroll");
         scroller.set_hexpand(true);
         scroller.set_vexpand(true);
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);

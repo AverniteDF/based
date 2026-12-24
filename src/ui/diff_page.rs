@@ -1847,6 +1847,7 @@ fn make_pane(tab_width: u32) -> (sourceview5::Buffer, sourceview5::View, gtk::Sc
     view.set_hexpand(true);
     view.set_vexpand(true);
     let scroller = gtk::ScrolledWindow::new();
+    scroller.add_css_class("based-plain-scroll");
     // Keep focus on the text view itself so dismissing a pane's context menu
     // returns keyboard focus to the view rather than the enclosing scroller.
     scroller.set_focusable(false);
@@ -1873,6 +1874,7 @@ fn pane_title(text: &str) -> gtk::Label {
 
 fn pane_header(title: &gtk::Label, time: &gtk::Label) -> gtk::Box {
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.add_css_class("diff-pane-header");
     header.set_hexpand(true);
     title.set_hexpand(true);
     header.append(title);

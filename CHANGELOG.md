@@ -45,7 +45,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Two-pane comparison headers (Diff Mode and the Folder Compare summary view)
   now show the full path as a tooltip whenever the displayed header path is
-  shortened (for example, with `~`) or ellipsized.
+  shortened (for example, with `~`) or ellipsized, and each header has a thin
+  grey bottom border matching the divider between the panes.
+- The Diff Mode panes, main editor, Markdown Preview, process log view, Folder
+  Compare overview list, and Folder Sidebar tree no longer paint Adwaita's
+  scroll-edge shadow gradient at their top edge.
 - Folder Compare one-sided views and summary views now replace **Swap Sides**
   and staged **Delete File** / **Confirm** actions with explicit left/right
   side-action buttons (**Delete File** / **Delete Folder**, **Copy to Right** /

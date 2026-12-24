@@ -103,6 +103,7 @@ impl MarkdownPage {
         view.set_vexpand(true);
 
         let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("based-plain-scroll");
         // Keep focus on the preview view itself so dismissing its context menu
         // returns keyboard focus to the view rather than the enclosing scroller.
         scroller.set_focusable(false);
