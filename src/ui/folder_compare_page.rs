@@ -1453,3 +1453,80 @@ fn show_row_popover(
     crate::ui::install_popover_menu_navigation(&popover, Some("folder-compare-row-menu"));
     crate::ui::popup_menu_popover(&popover, None);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::folder_compare::EntryKind;
+
+    fn make_node(kind_left: Option<EntryKind>, status: CompareStatus) -> CompareNode {
+        CompareNode {
+            name: "item".to_string(),
+            rel_path: PathBuf::from("item"),
+            kind_left,
+            kind_right: None,
+            size_left: None,
+            size_right: None,
+            mtime_left: None,
+            mtime_right: None,
+            status,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn status_symbols_and_labels_cover_all_variants() {
+        let cases = [
+            (
+                make_node(Some(EntryKind::Dir), CompareStatus::Different),
+                "contains diffs",
+                ("△", Some("warning")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::Identical),
+                "Identical",
+                ("\u{2714}\u{FE0E}", Some("compare-status-identical")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::Different),
+                "Different",
+                ("▲", Some("warning")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::LeftOnly),
+                "Left only",
+                ("◧", Some("dim-label")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::RightOnly),
+                "Right only",
+                ("◨", Some("dim-label")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::TypeDiffers),
+                "Type differs",
+                ("▲", Some("compare-status-error")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::BinaryDiffers),
+                "Binary differs",
+                ("▲", Some("compare-status-error")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::TooLarge),
+                "Too large",
+                ("\u{26A0}\u{FE0E}", Some("compare-status-error")),
+            ),
+            (
+                make_node(Some(EntryKind::File), CompareStatus::Unreadable),
+                "Unreadable",
+                ("\u{26A0}\u{FE0E}", Some("compare-status-error")),
+            ),
+        ];
+
+        for (node, expected_label, expected_symbol) in cases {
+            assert_eq!(node_status_label(&node), expected_label);
+            assert_eq!(node_status_symbol(&node), expected_symbol);
+        }
+    }
+}

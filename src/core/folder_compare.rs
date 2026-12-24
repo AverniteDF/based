@@ -1374,6 +1374,10 @@ mod tests {
         let huge_same = base.join("huge_same.txt");
         let f2 = File::create(&huge_same).unwrap();
         f2.set_len(MAX_OPEN_BYTES + 1).unwrap();
+        let huge_diff = base.join("huge_diff.txt");
+        fs::write(&huge_diff, "X").unwrap();
+        let f3 = fs::OpenOptions::new().write(true).open(&huge_diff).unwrap();
+        f3.set_len(MAX_OPEN_BYTES + 1).unwrap();
         let huge_meta = Some((EntryKind::File, Some(MAX_OPEN_BYTES + 1)));
         let text_meta = Some((EntryKind::File, Some(10)));
         assert_eq!(
@@ -1383,6 +1387,10 @@ mod tests {
         assert_eq!(
             classify_pair(huge_meta, huge_meta, &huge, &huge_same),
             CompareStatus::Identical
+        );
+        assert_eq!(
+            classify_pair(huge_meta, huge_meta, &huge, &huge_diff),
+            CompareStatus::TooLarge
         );
 
         let _ = fs::remove_dir_all(base);
