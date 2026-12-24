@@ -1237,7 +1237,7 @@ fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>
             ("▲", Some("compare-status-error"))
         }
         (_, CompareStatus::TooLarge | CompareStatus::Unreadable) => {
-            ("\u{26A0}\u{FE0E}", Some("warning"))
+            ("\u{26A0}\u{FE0E}", Some("compare-status-error"))
         }
     }
 }

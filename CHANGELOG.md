@@ -26,9 +26,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Folder Compare **Status** column now uses compact color-coded symbols (`●`
   green for **Identical**, `▲` yellow for **Different**, `△` yellow for
   **contains diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
-  red for **Type differs** / **Binary differs**, and `⚠︎` yellow for **Too
+  red for **Type differs** / **Binary differs**, and `⚠︎` red for **Too
   large** / **Unreadable**) with full status labels in hover tooltips, shrinking
   the column from `112 px` to `64 px`.
+- Folder Compare now flags differing file pairs over 16 MiB as **Too large**
+  immediately during the scan (leaving identical pairs over 16 MiB as
+  **Identical**).
 - Folder Compare overview summaries now highlight `N different` in yellow
   (`.warning`, matching the **Status** column) and **Folders are identical** in
   green (`.success`).

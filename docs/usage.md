@@ -255,8 +255,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Status** column shows compact color-coded symbols (`●` green for
   **Identical**, `▲` yellow for **Different**, `△` yellow for **contains
   diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
-  **Type differs** / **Binary differs**, and `⚠︎` yellow for **Too large** /
-  **Unreadable**), with the full status text in a tooltip on hover. Toggling
+  **Type differs** / **Binary differs**, and `⚠︎` red for **Too large** /
+  **Unreadable**), with the full status text in a tooltip on hover. Differing
+  file pairs over 16 MiB are flagged as **Too large** immediately during the
+  scan, while identical ones stay **Identical**. Toggling
   **Tree** off switches to a flat, sortable list that omits shared folders,
   flattens one-sided folders to their files (keeping empty one-sided folders
   and **Type differs** entries),

@@ -860,10 +860,20 @@ fn classify_pair(
                 return CompareStatus::Identical;
             }
             if kl.is_file_like() && kr.is_file_like() {
+                let exceeds_limit = sl.is_some_and(|s| s > MAX_OPEN_BYTES)
+                    || sr.is_some_and(|s| s > MAX_OPEN_BYTES);
                 if sl != sr {
-                    return CompareStatus::Different;
+                    return if exceeds_limit {
+                        CompareStatus::TooLarge
+                    } else {
+                        CompareStatus::Different
+                    };
                 }
-                return compare_files_streamed(left_path, right_path);
+                let status = compare_files_streamed(left_path, right_path);
+                if status == CompareStatus::Different && exceeds_limit {
+                    return CompareStatus::TooLarge;
+                }
+                return status;
             }
             CompareStatus::TypeDiffers
         }
@@ -1361,6 +1371,20 @@ mod tests {
             Err(CompareStatus::TooLarge)
         );
 
+        let huge_same = base.join("huge_same.txt");
+        let f2 = File::create(&huge_same).unwrap();
+        f2.set_len(MAX_OPEN_BYTES + 1).unwrap();
+        let huge_meta = Some((EntryKind::File, Some(MAX_OPEN_BYTES + 1)));
+        let text_meta = Some((EntryKind::File, Some(10)));
+        assert_eq!(
+            classify_pair(huge_meta, text_meta, &huge, &text),
+            CompareStatus::TooLarge
+        );
+        assert_eq!(
+            classify_pair(huge_meta, huge_meta, &huge, &huge_same),
+            CompareStatus::Identical
+        );
+
         let _ = fs::remove_dir_all(base);
     }
 
@@ -1490,6 +1514,8 @@ mod tests {
         fs::create_dir_all(right.join("shared/sub")).unwrap();
         fs::create_dir_all(left.join("only_left/nested")).unwrap();
         fs::create_dir_all(right.join("empty_right")).unwrap();
+        fs::create_dir_all(left.join("diff_type")).unwrap();
+        fs::write(right.join("diff_type"), "file").unwrap();
 
         fs::write(left.join("root.txt"), "aa").unwrap();
         fs::write(right.join("root.txt"), "aa").unwrap();
@@ -1508,12 +1534,14 @@ mod tests {
             .iter()
             .map(|n| n.rel_path.to_string_lossy().into_owned())
             .collect();
-        // Shared folders omitted; one-sided non-empty folder flattened; empty one-sided folder kept.
-        assert_eq!(rels.len(), 4);
+        // Shared folders omitted; one-sided non-empty folder flattened; empty one-sided folder
+        // and TypeDiffers (dir vs file) kept.
+        assert_eq!(rels.len(), 5);
         assert!(rels.contains(&"root.txt".to_string()));
         assert!(rels.contains(&"shared/sub/diff.txt".to_string()));
         assert!(rels.contains(&"only_left/nested/item.txt".to_string()));
         assert!(rels.contains(&"empty_right".to_string()));
+        assert!(rels.contains(&"diff_type".to_string()));
 
         assert_eq!(node_location(Path::new("root.txt")), ".");
         assert_eq!(
@@ -1521,7 +1549,7 @@ mod tests {
             "shared/sub"
         );
 
-        // Status ascending puts Different, LeftOnly, RightOnly, Identical.
+        // Status ascending puts Different, LeftOnly, RightOnly, TypeDiffers, Identical.
         sort_flat_nodes(
             &mut flat,
             CompareSortColumn::Status,
@@ -1534,6 +1562,7 @@ mod tests {
                 CompareStatus::Different,
                 CompareStatus::LeftOnly,
                 CompareStatus::RightOnly,
+                CompareStatus::TypeDiffers,
                 CompareStatus::Identical,
             ]
         );
@@ -1545,9 +1574,10 @@ mod tests {
             SortDirection::Descending,
         );
         assert_eq!(flat[0].rel_path, Path::new("shared/sub/diff.txt"));
-        assert_eq!(flat[1].rel_path, Path::new("root.txt"));
-        assert!(flat[2].size_right.is_none());
+        assert_eq!(flat[1].rel_path, Path::new("diff_type"));
+        assert_eq!(flat[2].rel_path, Path::new("root.txt"));
         assert!(flat[3].size_right.is_none());
+        assert!(flat[4].size_right.is_none());
 
         sort_flat_nodes(
             &mut flat,
@@ -1555,9 +1585,10 @@ mod tests {
             SortDirection::Ascending,
         );
         assert_eq!(flat[0].rel_path, Path::new("root.txt"));
-        assert_eq!(flat[1].rel_path, Path::new("shared/sub/diff.txt"));
-        assert!(flat[2].size_right.is_none());
+        assert_eq!(flat[1].rel_path, Path::new("diff_type"));
+        assert_eq!(flat[2].rel_path, Path::new("shared/sub/diff.txt"));
         assert!(flat[3].size_right.is_none());
+        assert!(flat[4].size_right.is_none());
 
         let _ = fs::remove_dir_all(base);
     }
