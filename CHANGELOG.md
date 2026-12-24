@@ -22,6 +22,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare overview summaries now highlight `N different` in yellow
+  (`.warning`, matching the **Status** column) and **Folders are identical** in
+  green (`.success`).
 - Folder Compare **Left modified** and **Right modified** columns now show
   the local date and time (`YYYY-MM-DD HH:MM`) in a tooltip on hover while
   keeping the compact `YYYY-MM-DD` display, and temporarily show `HH:MM:SS`

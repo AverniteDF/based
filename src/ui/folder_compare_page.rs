@@ -75,6 +75,7 @@ pub(crate) struct FolderComparePage {
     right_entry: gtk::Entry,
     refresh_button: gtk::Button,
     stale: Cell<bool>,
+    summary_diff_label: gtk::Label,
     summary_label: gtk::Label,
     progress_box: gtk::Box,
     progress_label: gtk::Label,
@@ -164,8 +165,14 @@ impl FolderComparePage {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
 
+        let summary_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let summary_diff_label = gtk::Label::new(None);
+        summary_diff_label.add_css_class("warning");
+        summary_diff_label.set_visible(false);
         let summary_label = gtk::Label::new(Some("Scanning…"));
         summary_label.add_css_class("dim-label");
+        summary_box.append(&summary_diff_label);
+        summary_box.append(&summary_label);
 
         filter_bar.append(&identical_check);
         filter_bar.append(&left_only_check);
@@ -173,7 +180,7 @@ impl FolderComparePage {
         filter_bar.append(&hidden_check);
         filter_bar.append(&tree_check);
         filter_bar.append(&spacer);
-        filter_bar.append(&summary_label);
+        filter_bar.append(&summary_box);
 
         // Background scan progress strip
         let progress_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -242,6 +249,7 @@ impl FolderComparePage {
             right_entry,
             refresh_button: refresh_button.clone(),
             stale: Cell::new(false),
+            summary_diff_label,
             summary_label,
             progress_box,
             progress_label,
@@ -554,6 +562,9 @@ impl FolderComparePage {
                 self.progress_label
                     .set_text(&format!("Scanning… {n} entries"));
                 self.progress_box.set_visible(true);
+                self.summary_diff_label.set_visible(false);
+                self.summary_label.remove_css_class("success");
+                self.summary_label.add_css_class("dim-label");
                 self.summary_label.set_text("Scanning…");
             }
             None => {
@@ -682,9 +693,6 @@ impl FolderComparePage {
 
     fn update_summary(&self, counts: &CompareCounts, truncated: bool) {
         let mut parts = Vec::new();
-        if counts.different > 0 {
-            parts.push(format!("{} different", counts.different));
-        }
         if counts.left_only > 0 {
             parts.push(format!("{} left", counts.left_only));
         }
@@ -703,15 +711,34 @@ impl FolderComparePage {
         if counts.unreadable > 0 {
             parts.push(format!("{} unreadable", counts.unreadable));
         }
-        let mut text = if parts.is_empty() {
-            "Folders are identical".to_string()
-        } else {
-            parts.join(" · ")
-        };
         if truncated {
-            text.push_str(" · truncated");
+            parts.push("truncated".to_string());
         }
-        self.summary_label.set_text(&text);
+
+        if counts.different > 0 {
+            self.summary_diff_label
+                .set_text(&format!("{} different", counts.different));
+            self.summary_diff_label.set_visible(true);
+            let rest = if parts.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", parts.join(" · "))
+            };
+            self.summary_label.remove_css_class("success");
+            self.summary_label.add_css_class("dim-label");
+            self.summary_label.set_text(&rest);
+        } else {
+            self.summary_diff_label.set_visible(false);
+            if parts.is_empty() {
+                self.summary_label.remove_css_class("dim-label");
+                self.summary_label.add_css_class("success");
+                self.summary_label.set_text("Folders are identical");
+            } else {
+                self.summary_label.remove_css_class("success");
+                self.summary_label.add_css_class("dim-label");
+                self.summary_label.set_text(&parts.join(" · "));
+            }
+        }
     }
 
     pub(crate) fn selected_rel_path(&self) -> Option<PathBuf> {
