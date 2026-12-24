@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Folder Compare overview tabs now support **Copy to Right** and **Copy to
+  Left** on **Different**, **Binary differs**, and **Too large** file pairs
+  (in addition to **Left only** / **Right only** entries), plus keyboard
+  shortcuts **Alt+Left** / **Alt+Right** (confirming **Replace existing
+  file?** when overwriting) and **Alt+Shift+Left** / **Alt+Shift+Right**
+  (overwriting without confirmation). Replacements stream to a temporary file
+  and rename atomically.
 - Folder Compare overview tabs now include a **Tree** toggle beside **Hidden**
   to switch between the default tree view and a flat, sortable table that adds a
   **Location** column (showing `.` for direct children), omits shared folders,

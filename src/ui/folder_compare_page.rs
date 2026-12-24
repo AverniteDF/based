@@ -12,7 +12,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::format_file_size;
 use crate::core::folder_compare::{
-    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree,
+    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree, EntryKind,
     flatten_compare_nodes, node_location, sort_flat_nodes,
 };
 use crate::core::session_layout::FolderCompareViewState;
@@ -23,8 +23,14 @@ pub(crate) enum FolderCompareEvent {
     OpenPair(PathBuf),
     OpenLeft(PathBuf),
     OpenRight(PathBuf),
-    CopyToRight(PathBuf),
-    CopyToLeft(PathBuf),
+    CopyToRight {
+        rel_path: PathBuf,
+        skip_confirm: bool,
+    },
+    CopyToLeft {
+        rel_path: PathBuf,
+        skip_confirm: bool,
+    },
     Refresh,
     SwapSides,
     CancelScan,
@@ -461,7 +467,8 @@ impl FolderComparePage {
             });
         }
 
-        // Keyboard navigation: Left/Right/Space collapse/expand, Ctrl+Up/Down scroll
+        // Keyboard navigation: Alt+Left/Right copy (Shift skips overwrite confirm),
+        // Left/Right/Space collapse/expand, Ctrl+Up/Down scroll
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
@@ -470,6 +477,23 @@ impl FolderComparePage {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
+                let alt_only = modifiers.contains(gdk::ModifierType::ALT_MASK)
+                    && !modifiers.contains(gdk::ModifierType::CONTROL_MASK)
+                    && !modifiers.contains(gdk::ModifierType::SUPER_MASK);
+                if alt_only {
+                    let skip_confirm = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+                    match keyval {
+                        gdk::Key::Left => {
+                            this.copy_selected(false, skip_confirm);
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::Right => {
+                            this.copy_selected(true, skip_confirm);
+                            return glib::Propagation::Stop;
+                        }
+                        _ => {}
+                    }
+                }
                 if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                     let vadj = this.scroller.vadjustment();
                     let step = vadj.step_increment().max(32.0);
@@ -854,6 +878,28 @@ impl FolderComparePage {
                 self.list_view
                     .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
             }
+        }
+    }
+
+    fn copy_selected(&self, to_right: bool, skip_confirm: bool) {
+        let selected = self.selection.selected();
+        if selected == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+            return;
+        };
+        let node = row.node;
+        if to_right && can_copy_right(&node) {
+            (self.on_event)(FolderCompareEvent::CopyToRight {
+                rel_path: node.rel_path,
+                skip_confirm,
+            });
+        } else if !to_right && can_copy_left(&node) {
+            (self.on_event)(FolderCompareEvent::CopyToLeft {
+                rel_path: node.rel_path,
+                skip_confirm,
+            });
         }
     }
 
@@ -1390,6 +1436,22 @@ fn format_opt_date(time: Option<SystemTime>, show_time: bool) -> String {
         .unwrap_or_else(|_| "—".to_string())
 }
 
+fn is_replaceable_pair(node: &CompareNode) -> bool {
+    matches!(
+        node.status,
+        CompareStatus::Different | CompareStatus::BinaryDiffers | CompareStatus::TooLarge
+    ) && node.kind_left.is_some_and(EntryKind::is_file_like)
+        && node.kind_right.is_some_and(EntryKind::is_file_like)
+}
+
+fn can_copy_right(node: &CompareNode) -> bool {
+    node.status == CompareStatus::LeftOnly || is_replaceable_pair(node)
+}
+
+fn can_copy_left(node: &CompareNode) -> bool {
+    node.status == CompareStatus::RightOnly || is_replaceable_pair(node)
+}
+
 fn show_row_popover(
     target: &gtk::Widget,
     x: f64,
@@ -1424,18 +1486,29 @@ fn show_row_popover(
         actions.add_action(&act);
         menu.append(Some("Open Right"), Some("row.open-right"));
     }
-    if node.status == CompareStatus::LeftOnly {
+    if can_copy_right(node) {
         let act = gio::SimpleAction::new("copy-to-right", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
-        act.connect_activate(move |_, _| on_event(FolderCompareEvent::CopyToRight(rel.clone())));
+        act.connect_activate(move |_, _| {
+            on_event(FolderCompareEvent::CopyToRight {
+                rel_path: rel.clone(),
+                skip_confirm: false,
+            })
+        });
         actions.add_action(&act);
         menu.append(Some("Copy to Right"), Some("row.copy-to-right"));
-    } else if node.status == CompareStatus::RightOnly {
+    }
+    if can_copy_left(node) {
         let act = gio::SimpleAction::new("copy-to-left", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
-        act.connect_activate(move |_, _| on_event(FolderCompareEvent::CopyToLeft(rel.clone())));
+        act.connect_activate(move |_, _| {
+            on_event(FolderCompareEvent::CopyToLeft {
+                rel_path: rel.clone(),
+                skip_confirm: false,
+            })
+        });
         actions.add_action(&act);
         menu.append(Some("Copy to Left"), Some("row.copy-to-left"));
     }
@@ -1527,6 +1600,125 @@ mod tests {
         for (node, expected_label, expected_symbol) in cases {
             assert_eq!(node_status_label(&node), expected_label);
             assert_eq!(node_status_symbol(&node), expected_symbol);
+        }
+    }
+
+    fn make_pair_node(
+        kind_left: Option<EntryKind>,
+        kind_right: Option<EntryKind>,
+        status: CompareStatus,
+    ) -> CompareNode {
+        CompareNode {
+            name: "item".to_string(),
+            rel_path: PathBuf::from("item"),
+            kind_left,
+            kind_right,
+            size_left: None,
+            size_right: None,
+            mtime_left: None,
+            mtime_right: None,
+            status,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn copy_eligibility_covers_all_statuses_and_kinds() {
+        let cases = [
+            // One-sided entries (files and folders)
+            (
+                Some(EntryKind::File),
+                None,
+                CompareStatus::LeftOnly,
+                false,
+                true,
+            ),
+            (
+                Some(EntryKind::Dir),
+                None,
+                CompareStatus::LeftOnly,
+                false,
+                true,
+            ),
+            (
+                None,
+                Some(EntryKind::File),
+                CompareStatus::RightOnly,
+                true,
+                false,
+            ),
+            (
+                None,
+                Some(EntryKind::Dir),
+                CompareStatus::RightOnly,
+                true,
+                false,
+            ),
+            // Replaceable file-like pairs
+            (
+                Some(EntryKind::File),
+                Some(EntryKind::File),
+                CompareStatus::Different,
+                true,
+                true,
+            ),
+            (
+                Some(EntryKind::SymlinkFile),
+                Some(EntryKind::File),
+                CompareStatus::BinaryDiffers,
+                true,
+                true,
+            ),
+            (
+                Some(EntryKind::File),
+                Some(EntryKind::SymlinkFile),
+                CompareStatus::TooLarge,
+                true,
+                true,
+            ),
+            // Non-copyable pairs
+            (
+                Some(EntryKind::Dir),
+                Some(EntryKind::Dir),
+                CompareStatus::Different,
+                false,
+                false,
+            ),
+            (
+                Some(EntryKind::File),
+                Some(EntryKind::File),
+                CompareStatus::Identical,
+                false,
+                false,
+            ),
+            (
+                Some(EntryKind::Dir),
+                Some(EntryKind::File),
+                CompareStatus::TypeDiffers,
+                false,
+                false,
+            ),
+            (
+                Some(EntryKind::File),
+                Some(EntryKind::File),
+                CompareStatus::Unreadable,
+                false,
+                false,
+            ),
+        ];
+
+        for (left, right, status, expect_left, expect_right) in cases {
+            let node = make_pair_node(left, right, status);
+            assert_eq!(
+                can_copy_left(&node),
+                expect_left,
+                "can_copy_left mismatch for ({left:?}, {right:?}, {status:?})"
+            );
+            assert_eq!(
+                can_copy_right(&node),
+                expect_right,
+                "can_copy_right mismatch for ({left:?}, {right:?}, {status:?})"
+            );
         }
     }
 }

@@ -8,10 +8,11 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::MAX_OPEN_BYTES;
 use crate::core::fsutil;
@@ -289,12 +290,7 @@ impl CompareNode {
     }
 }
 
-/// Copy a one-sided file or folder from `src_root/rel_path` to
-/// `dst_root/rel_path` without overwriting any existing destination.
-///
-/// Missing parent directories under `dst_root` are created. Symlinked
-/// directories are skipped to avoid cycles, matching [`scan_folders`].
-pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
+fn validate_rel_path(rel_path: &Path) -> io::Result<()> {
     if rel_path.as_os_str().is_empty()
         || rel_path
             .components()
@@ -305,6 +301,16 @@ pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io:
             "Invalid relative path for copy.",
         ));
     }
+    Ok(())
+}
+
+/// Copy a one-sided file or folder from `src_root/rel_path` to
+/// `dst_root/rel_path` without overwriting any existing destination.
+///
+/// Missing parent directories under `dst_root` are created. Symlinked
+/// directories are skipped to avoid cycles, matching [`scan_folders`].
+pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
+    validate_rel_path(rel_path)?;
     let src = src_root.join(rel_path);
     let dst = dst_root.join(rel_path);
     if fs::symlink_metadata(&dst).is_ok() {
@@ -319,6 +325,117 @@ pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io:
         fs::create_dir_all(parent)?;
     }
     copy_entry_recursive(&src, &dst)
+}
+
+static REPLACE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Stream `src_root/rel_path` to a sibling temporary file and atomically
+/// rename it over `dst_root/rel_path`.
+///
+/// Refuses directories, broken symlinks, special files, and path traversal.
+/// A failure while opening, writing, syncing, or renaming the temporary file
+/// never touches or corrupts an existing destination.
+pub fn replace_side_file(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
+    validate_rel_path(rel_path)?;
+    let src = src_root.join(rel_path);
+    let dst = dst_root.join(rel_path);
+
+    let src_sym_meta = fs::symlink_metadata(&src)?;
+    if src_sym_meta.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Only regular files can be replaced.",
+        ));
+    }
+    let src_meta = fs::metadata(&src)?;
+    if !src_meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Only regular files can be replaced.",
+        ));
+    }
+
+    let existing_permissions = match fs::symlink_metadata(&dst) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "Cannot replace a folder with a file.",
+            ));
+        }
+        Ok(_) => fs::metadata(&dst).ok().map(|meta| meta.permissions()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let mut src_file = File::open(&src)?;
+
+    let mut opened = None;
+    let mut last_error = None;
+    for attempt in 0..4 {
+        let nonce = REPLACE_TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_path = parent.join(format!(".based-{}-{stamp}-{nonce}.tmp", std::process::id()));
+
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        if let Some(permissions) = &existing_permissions {
+            use std::os::unix::fs::PermissionsExt;
+            options.mode(permissions.mode() & 0o777);
+        }
+        match options.open(&temp_path) {
+            Ok(file) => {
+                opened = Some((temp_path, file));
+                break;
+            }
+            Err(err) => {
+                let retry = matches!(
+                    err.kind(),
+                    io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
+                ) && attempt < 3;
+                last_error = Some(err);
+                if retry {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    let Some((temp_path, mut temp_file)) = opened else {
+        return Err(last_error.unwrap_or_else(|| io::Error::other("Could not create temp file.")));
+    };
+
+    let copy_result = io::copy(&mut src_file, &mut temp_file).and_then(|_| temp_file.sync_all());
+    if let Err(err) = copy_result {
+        drop(temp_file);
+        let _ = fs::remove_file(&temp_path);
+        return Err(err);
+    }
+
+    if let Some(permissions) = &existing_permissions {
+        let _ = temp_file.set_permissions(permissions.clone());
+    }
+    drop(temp_file);
+
+    match fs::rename(&temp_path, &dst) {
+        Ok(()) => {
+            fsutil::sync_parent_dir(parent);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&temp_path);
+            Err(err)
+        }
+    }
 }
 
 fn copy_entry_recursive(src: &Path, dst: &Path) -> io::Result<()> {
@@ -1597,6 +1714,59 @@ mod tests {
         assert_eq!(flat[2].rel_path, Path::new("shared/sub/diff.txt"));
         assert!(flat[3].size_right.is_none());
         assert!(flat[4].size_right.is_none());
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn replace_side_file_replaces_existing_and_validates_inputs() {
+        let base = temp_dir("replace_side_file");
+        let left = base.join("left");
+        let right = base.join("right");
+        fs::create_dir_all(left.join("sub")).unwrap();
+        fs::create_dir_all(right.join("sub")).unwrap();
+
+        // Replaces an existing file with new contents.
+        fs::write(left.join("a.txt"), "new content").unwrap();
+        fs::write(right.join("a.txt"), "old content").unwrap();
+        replace_side_file(&left, &right, Path::new("a.txt")).unwrap();
+        assert_eq!(
+            fs::read_to_string(right.join("a.txt")).unwrap(),
+            "new content"
+        );
+
+        // Streams a file larger than MAX_OPEN_BYTES (16 MiB).
+        let big_size = MAX_OPEN_BYTES + 4096;
+        let big_data = vec![b'x'; big_size as usize];
+        fs::write(left.join("big.bin"), &big_data).unwrap();
+        fs::write(right.join("big.bin"), b"small").unwrap();
+        replace_side_file(&left, &right, Path::new("big.bin")).unwrap();
+        assert_eq!(fs::metadata(right.join("big.bin")).unwrap().len(), big_size);
+
+        // Refuses path traversal and empty paths.
+        assert!(replace_side_file(&left, &right, Path::new("")).is_err());
+        assert!(replace_side_file(&left, &right, Path::new("../outside")).is_err());
+        assert!(replace_side_file(&left, &right, Path::new("/etc/passwd")).is_err());
+
+        // Refuses source directories and leaves existing destination untouched.
+        fs::write(right.join("sub"), "keep me").ok();
+        let dir_err = replace_side_file(&left, &right, Path::new("sub")).unwrap_err();
+        assert_eq!(dir_err.kind(), io::ErrorKind::InvalidInput);
+
+        // Refuses replacing a destination directory with a file.
+        fs::write(left.join("clash"), "file").unwrap();
+        fs::create_dir_all(right.join("clash")).unwrap();
+        let clash_err = replace_side_file(&left, &right, Path::new("clash")).unwrap_err();
+        assert_eq!(clash_err.kind(), io::ErrorKind::IsADirectory);
+        assert!(right.join("clash").is_dir());
+
+        // Missing source leaves destination untouched.
+        fs::write(right.join("only_dst.txt"), "original").unwrap();
+        assert!(replace_side_file(&left, &right, Path::new("only_dst.txt")).is_err());
+        assert_eq!(
+            fs::read_to_string(right.join("only_dst.txt")).unwrap(),
+            "original"
+        );
 
         let _ = fs::remove_dir_all(base);
     }

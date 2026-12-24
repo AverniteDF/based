@@ -355,7 +355,7 @@ fn may_fall_back_to_direct_write(err: &io::Error) -> bool {
 
 /// Best-effort directory sync so a completed rename survives a crash. Failure
 /// is not fatal: the file and rename have already succeeded.
-fn sync_parent_dir(parent: &Path) {
+pub(crate) fn sync_parent_dir(parent: &Path) {
     let _ = fs::File::open(parent).and_then(|directory| directory.sync_all());
 }
 

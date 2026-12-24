@@ -381,21 +381,17 @@ impl AppWindow {
                 let path = compare.right.borrow().join(&rel_path);
                 self.open_path_in_tab(&path, false);
             }
-            FolderCompareEvent::CopyToRight(rel_path) => {
-                let left = compare.left.borrow().clone();
-                let right = compare.right.borrow().clone();
-                match folder_compare::copy_side_entry(&left, &right, &rel_path) {
-                    Ok(()) => self.start_folder_scan(tab, &compare),
-                    Err(err) => self.show_error("Could not copy to right", &err.to_string()),
-                }
+            FolderCompareEvent::CopyToRight {
+                rel_path,
+                skip_confirm,
+            } => {
+                self.copy_folder_compare_entry(tab, &compare, &rel_path, true, skip_confirm);
             }
-            FolderCompareEvent::CopyToLeft(rel_path) => {
-                let left = compare.left.borrow().clone();
-                let right = compare.right.borrow().clone();
-                match folder_compare::copy_side_entry(&right, &left, &rel_path) {
-                    Ok(()) => self.start_folder_scan(tab, &compare),
-                    Err(err) => self.show_error("Could not copy to left", &err.to_string()),
-                }
+            FolderCompareEvent::CopyToLeft {
+                rel_path,
+                skip_confirm,
+            } => {
+                self.copy_folder_compare_entry(tab, &compare, &rel_path, false, skip_confirm);
             }
             FolderCompareEvent::Refresh => self.start_folder_scan(tab, &compare),
             FolderCompareEvent::SwapSides => self.compare_swap_sides_for(tab),
@@ -409,6 +405,71 @@ impl AppWindow {
                 self.start_folder_scan(tab, &compare);
             }
         }
+    }
+
+    fn copy_folder_compare_entry(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        rel_path: &Path,
+        to_right: bool,
+        skip_confirm: bool,
+    ) {
+        let left = compare.left.borrow().clone();
+        let right = compare.right.borrow().clone();
+        let (src_root, dst_root, err_title) = if to_right {
+            (&left, &right, "Could not copy to right")
+        } else {
+            (&right, &left, "Could not copy to left")
+        };
+        let dst = dst_root.join(rel_path);
+        let exists = std::fs::symlink_metadata(&dst).is_ok();
+        if !exists {
+            match folder_compare::copy_side_entry(src_root, dst_root, rel_path) {
+                Ok(()) => self.start_folder_scan(tab, compare),
+                Err(err) => self.show_error(err_title, &err.to_string()),
+            }
+            return;
+        }
+        if skip_confirm {
+            match folder_compare::replace_side_file(src_root, dst_root, rel_path) {
+                Ok(()) => self.start_folder_scan(tab, compare),
+                Err(err) => self.show_error(err_title, &err.to_string()),
+            }
+            return;
+        }
+
+        let name = rel_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("This file");
+        let side = if to_right { "right" } else { "left" };
+        let body = format!("Replace {name} on the {side} side with the selected file?");
+        let this = self.clone();
+        let tab = tab.clone();
+        let compare = compare.clone();
+        let src_root = src_root.clone();
+        let dst_root = dst_root.clone();
+        let rel_path = rel_path.to_path_buf();
+        dialogs::ask(
+            &self.window,
+            "Replace existing file?",
+            &body,
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("replace", "Replace"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "replace" {
+                    match folder_compare::replace_side_file(&src_root, &dst_root, &rel_path) {
+                        Ok(()) => this.start_folder_scan(&tab, &compare),
+                        Err(err) => this.show_error(err_title, &err.to_string()),
+                    }
+                }
+            },
+        );
     }
 
     fn start_folder_scan(self: &Rc<Self>, tab: &Rc<DocumentTab>, compare: &Rc<CompareTabState>) {

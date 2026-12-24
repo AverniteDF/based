@@ -280,9 +280,15 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Undo**. **Swap Sides** switches between copying and deleting.
   **Esc** or **Close** returns to the tree, refreshes that row,
   and selects the next `Different` file. Right-clicking a row offers **Open
-  Left**, **Open Right**, **Copy to Right** (for **Left only** files and
-  folders), **Copy to Left** (for **Right only** files and folders), and
-  **Refresh**. **F5** rescans
+  Left**, **Open Right**, **Copy to Right** (for **Left only** entries and
+  **Different** / **Binary differs** / **Too large** file pairs), **Copy to
+  Left** (for **Right only** entries and **Different** / **Binary differs** /
+  **Too large** file pairs), and **Refresh**. You can also copy the selected
+  row with **Alt+Left** (**Copy to Left**) or **Alt+Right** (**Copy to
+  Right**). Overwriting an existing file asks **Replace existing file?**
+  (**Cancel** / **Replace**); **Alt+Shift+Left** and **Alt+Shift+Right**
+  overwrite without asking. **Identical**, **Type differs**, **Unreadable**,
+  and shared folders cannot be copied. **F5** rescans
   the folders (or refreshes the active pair). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
