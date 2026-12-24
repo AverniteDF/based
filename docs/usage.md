@@ -248,8 +248,11 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Create Baselines…**. Comparing two folders (via **Compare…** / **Ctrl+Alt+C**)
   opens a Folder Compare tab (`left | right`) with a folder icon (adding `⇄`
   or `▲` while reviewing a file pair), a cancellable background
-  scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
-  only** / **Right only** / **Hidden** filter toggles, summary counts
+  scan, path bar with **Swap Sides** and **Refresh**, a linked
+  **Left** | **Identical** | **Right** filter button group, a **Hidden** eye
+  toggle icon (revealed when active, crossed out when hidden), a linked copy
+  split button (`<` / `>`, matching **Alt+Left** / **Alt+Right**, with each
+  side disabled when not actionable for the selected row), summary counts
   (highlighting `N different` in yellow and **Folders are identical** in green),
   and a flat, sortable list showing name, location, status, size, and modified
   date for both sides. The
@@ -298,7 +301,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
   Compare Files and Folder Compare tabs (including each Folder Compare tab's
-  **Identical** / **Left only** / **Right only** / **Hidden** toggle
+  **Left** | **Identical** | **Right** / **Hidden** toggle
   states and sort column and direction) are restored on relaunch (skipping any
   pair whose paths are no longer available). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the

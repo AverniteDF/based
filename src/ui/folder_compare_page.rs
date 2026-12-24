@@ -78,6 +78,8 @@ pub(crate) struct FolderComparePage {
     left_entry: gtk::Entry,
     right_entry: gtk::Entry,
     refresh_button: gtk::Button,
+    copy_left_btn: gtk::Button,
+    copy_right_btn: gtk::Button,
     stale: Cell<bool>,
     scanning: Cell<bool>,
     copying: Cell<bool>,
@@ -151,18 +153,40 @@ impl FolderComparePage {
         filter_bar.set_margin_top(2);
         filter_bar.set_margin_bottom(6);
 
+        let filter_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        filter_group.add_css_class("linked");
+        filter_group.set_valign(gtk::Align::Center);
+        let left_only_check = gtk::ToggleButton::with_label("Left");
+        left_only_check.set_active(initial_view.show_left_only);
         let identical_check = gtk::ToggleButton::with_label("Identical");
         identical_check.set_active(initial_view.show_identical);
-        identical_check.add_css_class("flat");
-        let left_only_check = gtk::ToggleButton::with_label("Left only");
-        left_only_check.set_active(initial_view.show_left_only);
-        left_only_check.add_css_class("flat");
-        let right_only_check = gtk::ToggleButton::with_label("Right only");
+        let right_only_check = gtk::ToggleButton::with_label("Right");
         right_only_check.set_active(initial_view.show_right_only);
-        right_only_check.add_css_class("flat");
-        let hidden_check = gtk::ToggleButton::with_label("Hidden");
+        filter_group.append(&left_only_check);
+        filter_group.append(&identical_check);
+        filter_group.append(&right_only_check);
+
+        let hidden_check = gtk::ToggleButton::new();
+        hidden_check.set_icon_name(if initial_view.show_hidden {
+            "view-reveal-symbolic"
+        } else {
+            "view-conceal-symbolic"
+        });
         hidden_check.set_active(initial_view.show_hidden);
         hidden_check.add_css_class("flat");
+        hidden_check.set_valign(gtk::Align::Center);
+
+        let copy_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        copy_group.add_css_class("linked");
+        copy_group.set_valign(gtk::Align::Center);
+        let copy_left_btn = gtk::Button::from_icon_name("go-previous-symbolic");
+        copy_left_btn.set_focus_on_click(false);
+        copy_left_btn.set_sensitive(false);
+        let copy_right_btn = gtk::Button::from_icon_name("go-next-symbolic");
+        copy_right_btn.set_focus_on_click(false);
+        copy_right_btn.set_sensitive(false);
+        copy_group.append(&copy_left_btn);
+        copy_group.append(&copy_right_btn);
 
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
@@ -200,10 +224,9 @@ impl FolderComparePage {
         summary_box.append(&summary_diff_label);
         summary_box.append(&summary_label);
 
-        filter_bar.append(&identical_check);
-        filter_bar.append(&left_only_check);
-        filter_bar.append(&right_only_check);
+        filter_bar.append(&filter_group);
         filter_bar.append(&hidden_check);
+        filter_bar.append(&copy_group);
         filter_bar.append(&spacer);
         filter_bar.append(&progress_box);
         filter_bar.append(&summary_box);
@@ -255,6 +278,8 @@ impl FolderComparePage {
             left_entry,
             right_entry,
             refresh_button: refresh_button.clone(),
+            copy_left_btn: copy_left_btn.clone(),
+            copy_right_btn: copy_right_btn.clone(),
             stale: Cell::new(false),
             scanning: Cell::new(false),
             copying: Cell::new(false),
@@ -427,10 +452,39 @@ impl FolderComparePage {
             let on_event = on_event.clone();
             hidden_check.connect_toggled(move |btn| {
                 let show = btn.is_active();
+                btn.set_icon_name(if show {
+                    "view-reveal-symbolic"
+                } else {
+                    "view-conceal-symbolic"
+                });
                 if let Some(this) = weak.upgrade() {
                     this.show_hidden.set(show);
                 }
                 on_event(FolderCompareEvent::ToggleHidden(show));
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            copy_left_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.copy_selected(false, false);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            copy_right_btn.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.copy_selected(true, false);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            this.selection.connect_selected_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_copy_buttons();
+                }
             });
         }
         for (column, _, btn, _) in header_controls.iter() {
@@ -843,6 +897,22 @@ impl FolderComparePage {
                     .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
             }
         }
+        self.update_copy_buttons();
+    }
+
+    fn update_copy_buttons(&self) {
+        let selected = self.selection.selected();
+        let (enable_left, enable_right) = if selected == gtk::INVALID_LIST_POSITION {
+            (false, false)
+        } else {
+            self.rows
+                .borrow()
+                .get(selected as usize)
+                .map(|row| (can_copy_left(&row.node), can_copy_right(&row.node)))
+                .unwrap_or((false, false))
+        };
+        self.copy_left_btn.set_sensitive(enable_left);
+        self.copy_right_btn.set_sensitive(enable_right);
     }
 
     fn row_widget_for(&self, pos: u32) -> Option<gtk::Widget> {

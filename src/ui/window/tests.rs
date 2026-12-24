@@ -15816,18 +15816,28 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         assert_eq!(tree.counts.right_only, 3);
     }
 
-    // 5. Verify flat-only UI (no Tree toggle, visible Location header,
-    // pointer-cursor sort headers, sorting, and inert folder row) plus focus
-    // restoration to the list on the selected row.
+    // 5. Verify flat-only UI (no Tree toggle, linked Left|Identical|Right
+    // filter buttons, eye Hidden toggle, linked copy buttons, visible Location
+    // header, pointer-cursor sort headers, sorting, and inert folder row) plus
+    // focus restoration to the list on the selected row.
     let page = compare_state.folder_page.borrow().clone().unwrap();
     let mut toggle_labels = Vec::new();
     let mut sort_headers = Vec::new();
+    let mut linked_boxes = Vec::new();
+    let mut hidden_toggle = None;
     let mut stack: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
     while let Some(w) = stack.pop() {
-        if let Some(toggle) = w.downcast_ref::<gtk::ToggleButton>()
-            && let Some(label) = toggle.label()
+        if let Some(b) = w.downcast_ref::<gtk::Box>()
+            && b.has_css_class("linked")
         {
-            toggle_labels.push(label.to_string());
+            linked_boxes.push(b.clone());
+        }
+        if let Some(toggle) = w.downcast_ref::<gtk::ToggleButton>() {
+            if let Some(label) = toggle.label() {
+                toggle_labels.push(label.to_string());
+            } else if toggle.icon_name().is_some() {
+                hidden_toggle = Some(toggle.clone());
+            }
         } else if let Some(btn) = w.downcast_ref::<gtk::Button>()
             && btn.has_css_class("compare-sort-header")
         {
@@ -15843,6 +15853,69 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         !toggle_labels.iter().any(|l| l == "Tree"),
         "Tree toggle must be removed; found toggles: {toggle_labels:?}"
     );
+    let filter_labels: Vec<String> = linked_boxes
+        .iter()
+        .find_map(|b| {
+            let mut labels = Vec::new();
+            let mut c = b.first_child();
+            while let Some(w) = c {
+                c = w.next_sibling();
+                labels.push(w.downcast::<gtk::ToggleButton>().ok()?.label()?.to_string());
+            }
+            (!labels.is_empty()).then_some(labels)
+        })
+        .expect("linked Left|Identical|Right filter group should exist");
+    assert_eq!(filter_labels, vec!["Left", "Identical", "Right"]);
+    let hidden_toggle = hidden_toggle.expect("eye Hidden toggle should exist");
+    assert_eq!(
+        hidden_toggle.icon_name().as_deref(),
+        Some("view-conceal-symbolic")
+    );
+    let (copy_left_btn, copy_right_btn) = linked_boxes
+        .iter()
+        .find_map(|b| {
+            let first = b.first_child()?.downcast::<gtk::Button>().ok()?;
+            let second = first.next_sibling()?.downcast::<gtk::Button>().ok()?;
+            if first.icon_name().as_deref() == Some("go-previous-symbolic")
+                && second.icon_name().as_deref() == Some("go-next-symbolic")
+            {
+                Some((first, second))
+            } else {
+                None
+            }
+        })
+        .expect("linked copy-left/copy-right split button should exist");
+    assert!(page.select_rel_path(Path::new("same.txt")));
+    assert!(!copy_left_btn.is_sensitive());
+    assert!(!copy_right_btn.is_sensitive());
+    let right_only_file = compare_state
+        .tree
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.is_dir() && n.status == CompareStatus::RightOnly)
+        .unwrap()
+        .rel_path
+        .clone();
+    assert!(page.select_rel_path(&right_only_file));
+    assert!(copy_left_btn.is_sensitive());
+    assert!(!copy_right_btn.is_sensitive());
+    let left_only_file = compare_state
+        .tree
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.is_dir() && n.status == CompareStatus::LeftOnly)
+        .unwrap()
+        .rel_path
+        .clone();
+    assert!(page.select_rel_path(&left_only_file));
+    assert!(!copy_left_btn.is_sensitive());
+    assert!(copy_right_btn.is_sensitive());
     assert_eq!(sort_headers.len(), 7, "all 7 sort headers should exist");
     for btn in &sort_headers {
         assert_eq!(

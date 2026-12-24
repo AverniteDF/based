@@ -37,6 +37,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   bar after a brief delay (`150 ms`) so rows never shift or flicker.
 - Folder Compare column headers no longer paint hover or pressed background
   shading (keeping the keyboard focus outline) and now use the pointer cursor.
+- Folder Compare overview tabs now group the **Left**, **Identical**, and
+  **Right** filters into a linked 3-part toggle bar, show **Hidden** as an eye
+  icon that reflects its state, and add a linked **Copy to Left** / **Copy to
+  Right** split button beside it with each side independently disabled when not
+  actionable for the selected row.
 - Folder Compare overview row context menus can now be opened with **Menu** /
   **Shift+F10**, display `Enter` instead of `Return`, show keyboard shortcuts,
   replace **Open Left** / **Open Right** with **Open** (`Enter`, for **Left
