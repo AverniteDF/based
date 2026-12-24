@@ -321,6 +321,8 @@ impl FolderComparePage {
                     page.toggle_expand_and_select(&node.rel_path);
                 });
                 row.arrow.add_controller(arrow_click);
+                // Always show full status text as a tooltip on the symbol.
+                attach_status_tooltip(&row.status, item);
                 // Always show YYYY-MM-DD HH:MM tooltip on modified timestamps.
                 attach_timestamp_tooltip(&row.left_mod, item, |node| node.mtime_left);
                 attach_timestamp_tooltip(&row.right_mod, item, |node| node.mtime_right);
@@ -1008,6 +1010,7 @@ impl ColumnSizeGroups {
 struct RowWidgets {
     root: gtk::Box,
     arrow: gtk::Label,
+    status: gtk::Label,
     left_mod: gtk::Label,
     right_mod: gtk::Label,
 }
@@ -1041,7 +1044,7 @@ fn build_column_header(groups: &ColumnSizeGroups) -> HeaderWidgets {
     let (name_btn, name_lbl) = sortable_header_button("Name", true, 0.0);
     let (loc_btn, loc_lbl) = sortable_header_button("Location", true, 0.0);
     loc_btn.set_visible(false);
-    let (status_btn, status_lbl) = fixed_header_button("Status", 112, 0.0, &groups.status);
+    let (status_btn, status_lbl) = fixed_header_button("Status", 64, 0.5, &groups.status);
     let (left_size_btn, left_size_lbl) =
         fixed_header_button("Left size", 84, 1.0, &groups.left_size);
     let (left_mod_btn, left_mod_lbl) =
@@ -1160,7 +1163,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     location.set_visible(false);
     attach_ellipsized_tooltip(&location);
 
-    let status = fixed_cell_label(112, 0.0, false, true, &groups.status);
+    let status = fixed_cell_label(64, 0.5, false, false, &groups.status);
     let left_size = fixed_cell_label(84, 1.0, true, true, &groups.left_size);
     let left_mod = fixed_cell_label(112, 1.0, true, false, &groups.left_mod);
     let right_size = fixed_cell_label(84, 1.0, true, true, &groups.right_size);
@@ -1182,6 +1185,7 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     RowWidgets {
         root,
         arrow,
+        status,
         left_mod,
         right_mod,
     }
@@ -1206,6 +1210,55 @@ fn fixed_cell_label(
     }
     group.add_widget(&label);
     label
+}
+
+fn node_status_label(node: &CompareNode) -> &'static str {
+    match (node.is_dir(), node.status) {
+        (true, CompareStatus::Different) => "contains diffs",
+        (_, CompareStatus::Identical) => "Identical",
+        (_, CompareStatus::Different) => "Different",
+        (_, CompareStatus::LeftOnly) => "Left only",
+        (_, CompareStatus::RightOnly) => "Right only",
+        (_, CompareStatus::TypeDiffers) => "Type differs",
+        (_, CompareStatus::BinaryDiffers) => "Binary differs",
+        (_, CompareStatus::TooLarge) => "Too large",
+        (_, CompareStatus::Unreadable) => "Unreadable",
+    }
+}
+
+fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>) {
+    match (node.is_dir(), node.status) {
+        (true, CompareStatus::Different) => ("△", Some("warning")),
+        (_, CompareStatus::Identical) => ("●", Some("compare-status-identical")),
+        (_, CompareStatus::Different) => ("▲", Some("warning")),
+        (_, CompareStatus::LeftOnly) => ("◧", Some("dim-label")),
+        (_, CompareStatus::RightOnly) => ("◨", Some("dim-label")),
+        (_, CompareStatus::TypeDiffers | CompareStatus::BinaryDiffers) => {
+            ("▲", Some("compare-status-error"))
+        }
+        (_, CompareStatus::TooLarge | CompareStatus::Unreadable) => {
+            ("\u{26A0}\u{FE0E}", Some("warning"))
+        }
+    }
+}
+
+fn attach_status_tooltip(label: &gtk::Label, item: &gtk::ListItem) {
+    label.set_has_tooltip(true);
+    let item_weak = item.downgrade();
+    label.connect_query_tooltip(move |_, _, _, _, tooltip| {
+        let Some(item) = item_weak.upgrade() else {
+            return false;
+        };
+        let Some(boxed) = item
+            .item()
+            .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+        else {
+            return false;
+        };
+        let text = node_status_label(&boxed.borrow::<RowData>().node);
+        tooltip.set_text(Some(text));
+        true
+    });
 }
 
 fn attach_timestamp_tooltip(
@@ -1300,24 +1353,14 @@ fn bind_row_widget(
         name.set_text(&data.node.name);
     }
 
-    let status_text = match (data.node.is_dir(), data.node.status) {
-        (true, CompareStatus::Different) => "contains diffs",
-        (_, CompareStatus::Identical) => "Identical",
-        (_, CompareStatus::Different) => "Different",
-        (_, CompareStatus::LeftOnly) => "Left only",
-        (_, CompareStatus::RightOnly) => "Right only",
-        (_, CompareStatus::TypeDiffers) => "Type differs",
-        (_, CompareStatus::BinaryDiffers) => "Binary differs",
-        (_, CompareStatus::TooLarge) => "Too large",
-        (_, CompareStatus::Unreadable) => "Unreadable",
-    };
-    status.set_text(status_text);
-    if data.node.status == CompareStatus::Different {
-        status.remove_css_class("dim-label");
-        status.add_css_class("warning");
-    } else {
-        status.remove_css_class("warning");
-        status.add_css_class("dim-label");
+    let (symbol, class) = node_status_symbol(&data.node);
+    status.set_text(symbol);
+    status.remove_css_class("warning");
+    status.remove_css_class("compare-status-identical");
+    status.remove_css_class("compare-status-error");
+    status.remove_css_class("dim-label");
+    if let Some(css) = class {
+        status.add_css_class(css);
     }
 
     left_size.set_text(&format_opt_size(data.node.size_left));

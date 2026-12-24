@@ -251,9 +251,15 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
   only** / **Right only** / **Hidden** / **Tree** filter toggles, summary counts
   (highlighting `N different` in yellow and **Folders are identical** in green),
-  and a merged tree showing status, size, and modified date for both sides. Toggling
+  and a merged tree showing status, size, and modified date for both sides. The
+  **Status** column shows compact color-coded symbols (`●` green for
+  **Identical**, `▲` yellow for **Different**, `△` yellow for **contains
+  diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
+  **Type differs** / **Binary differs**, and `⚠︎` yellow for **Too large** /
+  **Unreadable**), with the full status text in a tooltip on hover. Toggling
   **Tree** off switches to a flat, sortable list that omits shared folders,
-  flattens one-sided folders to their files (keeping empty one-sided folders),
+  flattens one-sided folders to their files (keeping empty one-sided folders
+  and **Type differs** entries),
   adds a **Location** column (showing `.` for direct children), and lets you
   click any column header to sort (**Status** sorts differences before
   **Identical**, and missing sizes or dates sort last). Hovering any ellipsized

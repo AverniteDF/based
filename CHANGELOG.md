@@ -23,6 +23,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare **Status** column now uses compact color-coded symbols (`●`
+  green for **Identical**, `▲` yellow for **Different**, `△` yellow for
+  **contains diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
+  red for **Type differs** / **Binary differs**, and `⚠︎` yellow for **Too
+  large** / **Unreadable**) with full status labels in hover tooltips, shrinking
+  the column from `112 px` to `64 px`.
 - Folder Compare overview summaries now highlight `N different` in yellow
   (`.warning`, matching the **Status** column) and **Folders are identical** in
   green (`.success`).
@@ -47,6 +53,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Folder Compare Flat view now includes **Type differs** entries where one side
+  is a folder and the other is a file (previously hidden because empty
+  directory-like nodes were only kept for **Left only** and **Right only**).
 - Recent comparison rows in the **Compare** dialog now keep hover highlighting
   when hovering over the overlaid dismiss button, matching other recent entry
   lists in the app.

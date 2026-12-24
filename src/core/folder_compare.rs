@@ -121,9 +121,9 @@ pub fn flatten_compare_nodes(nodes: &[CompareNode], out: &mut Vec<CompareNode>) 
         if node.is_dir() {
             if !node.children.is_empty() {
                 flatten_compare_nodes(&node.children, out);
-            } else if matches!(
+            } else if !matches!(
                 node.status,
-                CompareStatus::LeftOnly | CompareStatus::RightOnly
+                CompareStatus::Identical | CompareStatus::Different
             ) {
                 out.push(node.clone());
             }

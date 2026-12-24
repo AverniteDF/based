@@ -292,7 +292,8 @@ popover.based-trim-popover > contents {
     padding: 0 1px;
 }
 
-.status-bar .trailing-dot.trailing-clean {
+.status-bar .trailing-dot.trailing-clean,
+.compare-status-identical {
     color: #2ec27e;
 }
 
@@ -306,7 +307,8 @@ popover.based-trim-popover > contents {
 .status-bar .trailing-dot.trailing-blank,
 .whitespace-find-glyph.trailing-blank,
 .script-not-executable,
-.script-missing-dependency {
+.script-missing-dependency,
+.compare-status-error {
     color: #e01b24;
 }
 
