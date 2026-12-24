@@ -47,7 +47,7 @@ impl Default for FolderCompareViewState {
             show_left_only: true,
             show_right_only: true,
             show_hidden: false,
-            tree_mode: true,
+            tree_mode: false,
             sort_column: CompareSortColumn::Status,
             sort_direction: SortDirection::Ascending,
         }

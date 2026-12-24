@@ -500,6 +500,10 @@ impl FolderComparePage {
                 let alt_only = modifiers.contains(gdk::ModifierType::ALT_MASK)
                     && !modifiers.contains(gdk::ModifierType::CONTROL_MASK)
                     && !modifiers.contains(gdk::ModifierType::SUPER_MASK);
+                if crate::ui::is_context_menu_key(keyval, modifiers) {
+                    this.open_context_menu_for_selected();
+                    return glib::Propagation::Stop;
+                }
                 if alt_only {
                     let skip_confirm = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
                     match keyval {
@@ -902,6 +906,44 @@ impl FolderComparePage {
                 self.list_view
                     .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
             }
+        }
+    }
+
+    fn row_widget_for(&self, pos: u32) -> Option<gtk::Widget> {
+        let mut target = None;
+        self.timestamp_cells
+            .borrow_mut()
+            .retain(|(item_weak, _, _)| {
+                let Some(item) = item_weak.upgrade() else {
+                    return false;
+                };
+                if target.is_none() && item.position() == pos {
+                    target = item.child();
+                }
+                true
+            });
+        target
+    }
+
+    fn open_context_menu_for_selected(&self) {
+        let selected = self.selection.selected();
+        if selected == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+            return;
+        };
+        if let Some(widget) = self.row_widget_for(selected) {
+            let y = (widget.height() as f64 / 2.0).max(1.0);
+            show_row_popover(&widget, 24.0, y, &row.node, &self.on_event);
+        } else {
+            show_row_popover(
+                self.list_view.upcast_ref(),
+                24.0,
+                24.0,
+                &row.node,
+                &self.on_event,
+            );
         }
     }
 
@@ -1493,6 +1535,22 @@ fn append_menu_item(menu: &gio::Menu, label: &str, action: &str, accel: &str) {
     menu.append_item(&item);
 }
 
+fn replace_shortcut_return_label(root: &gtk::Widget) {
+    let mut stack = vec![root.clone()];
+    while let Some(widget) = stack.pop() {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && label.text() == "Return"
+        {
+            label.set_text("Enter");
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+}
+
 fn show_row_popover(
     target: &gtk::Widget,
     x: f64,
@@ -1565,6 +1623,7 @@ fn show_row_popover(
     popover.insert_action_group("row", Some(&actions));
     crate::ui::install_popover_menu_navigation(&popover, Some("folder-compare-row-menu"));
     crate::ui::popup_menu_popover(&popover, None);
+    replace_shortcut_return_label(popover.upcast_ref());
 }
 
 #[cfg(test)]

@@ -258,8 +258,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Type differs** / **Binary differs**, and `⚠︎` red for **Too large** /
   **Unreadable**), with the full status text in a tooltip on hover. Differing
   file pairs over 16 MiB are flagged as **Too large** immediately during the
-  scan, while identical ones stay **Identical**. Toggling
-  **Tree** off switches to a flat, sortable list that omits shared folders,
+  scan, while identical ones stay **Identical**. **Tree** is off by default,
+  showing a flat, sortable list that omits shared folders,
   flattens one-sided folders to their files (keeping empty one-sided folders
   and **Type differs** entries),
   adds a **Location** column (showing `.` for direct children), and lets you
@@ -279,7 +279,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Right** triggers **Copy to Right** / **Delete File** and **Left** triggers
   **Undo**. **Swap Sides** switches between copying and deleting.
   **Esc** or **Close** returns to the tree, refreshes that row,
-  and selects the next `Different` file. Right-clicking a row shows keyboard
+  and selects the next `Different` file. Right-clicking a row (or pressing
+  **Menu** / **Shift+F10**) shows keyboard
   shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
   files) or **Compare** (`Enter`, for **Different** files), **Copy to Right**
   (`Alt+Right`, for **Left only** entries and **Different** / **Binary
