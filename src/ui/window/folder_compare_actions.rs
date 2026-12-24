@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 const STALE_CHECK_BASE_INTERVAL: Duration = Duration::from_secs(1);
 const STALE_CHECK_FAST_THRESHOLD: Duration = Duration::from_millis(200);
 const STALE_CHECK_MAX_INTERVAL: Duration = Duration::from_secs(30);
+const SCAN_PROGRESS_DELAY: Duration = Duration::from_millis(150);
 
 fn stale_check_interval(elapsed: Duration) -> Duration {
     if elapsed <= STALE_CHECK_FAST_THRESHOLD {
@@ -571,13 +572,17 @@ impl AppWindow {
         };
 
         if let Some(page) = compare.folder_page.borrow().as_ref() {
-            page.set_scanning(Some(0));
+            page.set_stale(false);
         }
 
         enum ScanMsg {
             Progress(usize),
             Done(Result<CompareTree, ScanError>),
         }
+
+        let started = Instant::now();
+        let mut progress_shown = false;
+        let mut last_count = 0usize;
 
         let (tx, rx) = mpsc::channel::<ScanMsg>();
         let cancel_bg = cancel.clone();
@@ -613,8 +618,12 @@ impl AppWindow {
             loop {
                 match rx.try_recv() {
                     Ok(ScanMsg::Progress(n)) => {
-                        if let Some(page) = compare.folder_page.borrow().as_ref() {
-                            page.set_scanning(Some(n));
+                        last_count = n;
+                        if progress_shown || started.elapsed() >= SCAN_PROGRESS_DELAY {
+                            progress_shown = true;
+                            if let Some(page) = compare.folder_page.borrow().as_ref() {
+                                page.set_scanning(Some(n));
+                            }
                         }
                     }
                     Ok(ScanMsg::Done(result)) => {
@@ -643,7 +652,15 @@ impl AppWindow {
                         let _ = tab;
                         return glib::ControlFlow::Break;
                     }
-                    Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                    Err(TryRecvError::Empty) => {
+                        if !progress_shown && started.elapsed() >= SCAN_PROGRESS_DELAY {
+                            progress_shown = true;
+                            if let Some(page) = compare.folder_page.borrow().as_ref() {
+                                page.set_scanning(Some(last_count));
+                            }
+                        }
+                        return glib::ControlFlow::Continue;
+                    }
                     Err(TryRecvError::Disconnected) => {
                         compare.scan_cancel.borrow_mut().take();
                         if let Some(page) = compare.folder_page.borrow().as_ref() {
