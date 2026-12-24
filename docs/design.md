@@ -420,7 +420,7 @@ identical files opens the comparison tab in Diff Mode and shows a neutral
 **Files are identical** toast. Closing a standalone Compare Files review
 closes the tab directly (prompting first when uncommitted accepts exist);
 confirming all changes writes the right-hand file, shows **Files are
-identical**, and stays in Diff Mode (or returns to the Folder Compare tree and
+identical**, and stays in Diff Mode (or returns to the Folder Compare overview and
 refreshes the row).
 
 - **Pair identity:** `TabWorkspace` tracks each compare tab by its unordered

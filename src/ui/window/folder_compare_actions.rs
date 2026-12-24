@@ -226,8 +226,8 @@ impl AppWindow {
                 this.handle_folder_compare_event(&tab, event);
             },
         );
-        stack.add_named(&folder_page.root, Some("tree"));
-        stack.set_visible_child_name("tree");
+        stack.add_named(&folder_page.root, Some("overview"));
+        stack.set_visible_child_name("overview");
 
         let compare = Rc::new(CompareTabState {
             left: RefCell::new(left_canonical.clone()),
@@ -275,9 +275,9 @@ impl AppWindow {
             let Some(compare) = tab.compare.borrow().clone() else {
                 return;
             };
-            if compare.stack.visible_child_name().as_deref() == Some("tree") {
+            if compare.stack.visible_child_name().as_deref() == Some("overview") {
                 if let Some(page) = compare.folder_page.borrow().clone() {
-                    page.focus_tree();
+                    page.focus_list();
                 }
             } else if let Some(page) = compare.diff_page.borrow().clone() {
                 page.active_left_view().grab_focus();
@@ -1211,7 +1211,7 @@ impl AppWindow {
             compare.delete_staged.set(false);
             let rel = compare.active_rel_path.borrow_mut().take();
             compare.session.borrow_mut().take();
-            compare.stack.set_visible_child_name("tree");
+            compare.stack.set_visible_child_name("overview");
             if let Some(ref rel_path) = rel
                 && let Some(tree) = compare.tree.borrow_mut().as_mut()
             {
@@ -1219,7 +1219,7 @@ impl AppWindow {
                 if let Some(page) = compare.folder_page.borrow().as_ref() {
                     page.set_tree(tree);
                     page.select_next_diff(Some(rel_path));
-                    page.focus_tree();
+                    page.focus_list();
                 }
             }
             tab.update_tab_page();
@@ -1478,7 +1478,7 @@ impl AppWindow {
             compare.delete_staged.set(false);
             compare.active_rel_path.borrow_mut().take();
             compare.session.borrow_mut().take();
-            compare.stack.set_visible_child_name("tree");
+            compare.stack.set_visible_child_name("overview");
             self.start_folder_scan(tab, &compare);
             tab.update_tab_page();
             self.reconcile_tab_chrome(tab);

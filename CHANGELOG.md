@@ -16,14 +16,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   file?** when overwriting) and **Alt+Shift+Left** / **Alt+Shift+Right**
   (overwriting without confirmation). Replacements stream to a temporary file
   and rename atomically.
-- Folder Compare overview tabs now include a **Tree** toggle beside **Hidden**
-  to switch between the default tree view and a flat, sortable table that adds a
-  **Location** column (showing `.` for direct children), omits shared folders,
-  and flattens one-sided folders to their files (keeping empty one-sided
-  folders). Hovering an ellipsized cell shows its untruncated text in a tooltip,
-  and all five filter/view toggle states plus the flat-view sort column and
-  direction are saved and restored per tab when **Remember session state** is
-  enabled.
+- Folder Compare overview tabs now use a flat, sortable table as the only view
+  (removing the **Tree** toggle and tree-view presentation). The table includes
+  a **Location** column (showing `.` for direct children), omits shared
+  folders, flattens one-sided folders to their files (keeping empty one-sided
+  folders and **Type differs** entries as inert rows), shows untruncated text
+  in tooltips for ellipsized cells, and saves and restores all four filter
+  toggle states plus the sort column and direction per tab when **Remember
+  session state** is enabled.
 - The **Compare** dialog's path entry context menus now include **Set to
   Current Folder** (in **Folders** mode) or **Set to Current File** (in
   **Files** mode) when an Explorer folder or active file is available.
@@ -35,8 +35,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Scanning…** / **Copying…** text, and a red cancel icon button to the left
   of the spinner for scans) now replaces the summary counts inline in the filter
   bar after a brief delay (`150 ms`) so rows never shift or flicker.
-- Folder Compare now defaults to Flat view (**Tree** toggle off) when no saved
-  session state is available.
+- Folder Compare column headers no longer paint hover or pressed background
+  shading (keeping the keyboard focus outline) and now use the pointer cursor.
 - Folder Compare overview row context menus can now be opened with **Menu** /
   **Shift+F10**, display `Enter` instead of `Return`, show keyboard shortcuts,
   replace **Open Left** / **Open Right** with **Open** (`Enter`, for **Left
@@ -44,8 +44,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   files), and change **Refresh** (`Alt+F5`) to refresh that single row while
   **F5** continues to rescan both folders.
 - Folder Compare **Status** column now uses compact color-coded symbols (`✔︎`
-  green for **Identical**, `▲` yellow for **Different**, `△` yellow for
-  **contains diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
+  green for **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
   red for **Type differs** / **Binary differs**, and `⚠︎` red for **Too
   large** / **Unreadable**) with full status labels in hover tooltips, shrinking
   the column from `112 px` to `64 px`.

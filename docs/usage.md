@@ -249,36 +249,35 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   opens a Folder Compare tab (`left | right`) with a folder icon (adding `⇄`
   or `▲` while reviewing a file pair), a cancellable background
   scan, path bar with **Swap Sides** and **Refresh**, **Identical** / **Left
-  only** / **Right only** / **Hidden** / **Tree** filter toggles, summary counts
+  only** / **Right only** / **Hidden** filter toggles, summary counts
   (highlighting `N different` in yellow and **Folders are identical** in green),
-  and a merged tree showing status, size, and modified date for both sides. The
+  and a flat, sortable list showing name, location, status, size, and modified
+  date for both sides. The
   **Status** column shows compact color-coded symbols (`✔︎` green for
-  **Identical**, `▲` yellow for **Different**, `△` yellow for **contains
-  diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
+  **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
   **Type differs** / **Binary differs**, and `⚠︎` red for **Too large** /
   **Unreadable**), with the full status text in a tooltip on hover. Differing
   file pairs over 16 MiB are flagged as **Too large** immediately during the
-  scan, while identical ones stay **Identical**. **Tree** is off by default,
-  showing a flat, sortable list that omits shared folders,
-  flattens one-sided folders to their files (keeping empty one-sided folders
-  and **Type differs** entries),
-  adds a **Location** column (showing `.` for direct children), and lets you
-  click any column header to sort (**Status** sorts differences before
-  **Identical**, and missing sizes or dates sort last). Hovering any ellipsized
+  scan, while identical ones stay **Identical**. The overview omits shared
+  folders, flattens one-sided folders to their files (keeping empty one-sided
+  folders and **Type differs** entries as inert rows; each one-sided folder
+  still counts as a single entry in the summary), shows a **Location** column
+  (`.` for direct children), and lets you click any column header to sort
+  (**Status** sorts differences before **Identical**, and missing sizes or
+  dates sort last). Hovering any ellipsized
   cell shows its full untruncated text as a tooltip, and hovering a modified
   date always shows the full timestamp (`YYYY-MM-DD HH:MM`). Holding **Alt**
-  switches the modified columns to show `HH:MM:SS` in place of the date. **Left
-  only** and **Right only** folders can be expanded to inspect their contents
-  (each one-sided folder still counts as a single entry in the summary). Pressing
+  switches the modified columns to show `HH:MM:SS` in place of the date. Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file
   opens it in the review view inside the same tab without hunk highlighting (an
-  absent side displays **No file**). On a `Left only` file, the toolbar shows
+  absent side displays **No file**); activating a folder row does nothing. On a
+  `Left only` file, the toolbar shows
   **Copy to Right** (staging the copy for **Confirm**); on a `Right only` file,
   it shows **Delete File** (switching the right pane to **No file** until you
   click **Undo**, or moving the file to Trash when you click **Confirm**).
   **Right** triggers **Copy to Right** / **Delete File** and **Left** triggers
   **Undo**. **Swap Sides** switches between copying and deleting.
-  **Esc** or **Close** returns to the tree, refreshes that row,
+  **Esc** or **Close** returns to the overview, refreshes that row,
   and selects the next `Different` file. Right-clicking a row (or pressing
   **Menu** / **Shift+F10**) shows keyboard
   shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
@@ -299,8 +298,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
   Compare Files and Folder Compare tabs (including each Folder Compare tab's
-  **Identical** / **Left only** / **Right only** / **Hidden** / **Tree** toggle
-  states and flat-view sort column and direction) are restored on relaunch (skipping any
+  **Identical** / **Left only** / **Right only** / **Hidden** toggle
+  states and sort column and direction) are restored on relaunch (skipping any
   pair whose paths are no longer available). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
   background (**Scanning files…**, updating once per second with the count of

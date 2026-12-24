@@ -15738,6 +15738,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     std::fs::create_dir_all(&left_dir).unwrap();
     std::fs::create_dir_all(&right_dir).unwrap();
 
+    std::fs::create_dir_all(left_dir.join("empty-left")).unwrap();
     std::fs::write(left_dir.join("diff.txt"), "old\nnew\n").unwrap();
     std::fs::write(right_dir.join("diff.txt"), "old\nold\n").unwrap();
     std::fs::write(left_dir.join("same.txt"), "same\n").unwrap();
@@ -15764,7 +15765,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         let tree = tree.as_ref().unwrap();
         assert_eq!(tree.counts.different, 1);
         assert_eq!(tree.counts.identical, 1);
-        assert_eq!(tree.counts.left_only, 2);
+        assert_eq!(tree.counts.left_only, 3);
         assert_eq!(tree.counts.right_only, 1);
     }
 
@@ -15812,11 +15813,98 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         let tree = compare_state.tree.borrow();
         let tree = tree.as_ref().unwrap();
         assert_eq!(tree.counts.left_only, 1);
-        assert_eq!(tree.counts.right_only, 2);
+        assert_eq!(tree.counts.right_only, 3);
     }
 
-    // 5. Returning to the Folder Compare tab restores focus to the tree on the selected row.
+    // 5. Verify flat-only UI (no Tree toggle, visible Location header,
+    // pointer-cursor sort headers, sorting, and inert folder row) plus focus
+    // restoration to the list on the selected row.
     let page = compare_state.folder_page.borrow().clone().unwrap();
+    let mut toggle_labels = Vec::new();
+    let mut sort_headers = Vec::new();
+    let mut stack: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
+    while let Some(w) = stack.pop() {
+        if let Some(toggle) = w.downcast_ref::<gtk::ToggleButton>()
+            && let Some(label) = toggle.label()
+        {
+            toggle_labels.push(label.to_string());
+        } else if let Some(btn) = w.downcast_ref::<gtk::Button>()
+            && btn.has_css_class("compare-sort-header")
+        {
+            sort_headers.push(btn.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            stack.push(next);
+        }
+    }
+    assert!(
+        !toggle_labels.iter().any(|l| l == "Tree"),
+        "Tree toggle must be removed; found toggles: {toggle_labels:?}"
+    );
+    assert_eq!(sort_headers.len(), 7, "all 7 sort headers should exist");
+    for btn in &sort_headers {
+        assert_eq!(
+            btn.cursor().and_then(|c| c.name()).as_deref(),
+            Some("pointer"),
+            "sort header button should use pointer cursor"
+        );
+    }
+    let location_header = sort_headers
+        .iter()
+        .find(|btn| {
+            btn.child()
+                .and_downcast::<gtk::Label>()
+                .is_some_and(|l| l.text().starts_with("Location"))
+        })
+        .expect("Location header should exist");
+    assert!(location_header.is_visible());
+    location_header.emit_clicked();
+    assert_eq!(
+        page.view_state().sort_column,
+        crate::core::folder_compare::CompareSortColumn::Location
+    );
+    assert_eq!(
+        page.view_state().sort_direction,
+        crate::core::trash::SortDirection::Ascending
+    );
+    location_header.emit_clicked();
+    assert_eq!(
+        page.view_state().sort_direction,
+        crate::core::trash::SortDirection::Descending
+    );
+
+    // Folder rows are inert: Right/Space/activate neither expand nor open review.
+    let list_view = {
+        let mut found = None;
+        let mut s: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
+        while let Some(w) = s.pop() {
+            if let Ok(lv) = w.clone().downcast::<gtk::ListView>() {
+                found = Some(lv);
+                break;
+            }
+            let mut c = w.first_child();
+            while let Some(next) = c {
+                c = next.next_sibling();
+                s.push(next);
+            }
+        }
+        found.expect("folder compare ListView should exist")
+    };
+    let row_count_before = list_view.model().unwrap().n_items();
+    let folder_rel = Path::new("empty-left");
+    assert!(page.select_rel_path(folder_rel));
+    let folder_pos = list_view
+        .model()
+        .unwrap()
+        .downcast::<gtk::SingleSelection>()
+        .unwrap()
+        .selected();
+    list_view.emit_by_name::<()>("activate", &[&folder_pos]);
+    assert!(!compare_tab.compare_review_active());
+    assert_eq!(list_view.model().unwrap().n_items(), row_count_before);
+
     let target_rel = compare_state
         .tree
         .borrow()
@@ -15829,12 +15917,12 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .rel_path
         .clone();
     assert!(page.select_rel_path(&target_rel));
-    page.focus_tree();
+    page.focus_list();
     window.open_path_in_tab(&left_dir.join(&target_rel), false);
     let opened_tab = window.active_tab();
     assert_ne!(opened_tab.id, compare_tab.id);
     window.tab_view.set_selected_page(compare_tab.page());
-    wait_for(|| page.is_tree_focused());
+    wait_for(|| page.is_list_focused());
     assert_eq!(
         page.selected_rel_path().as_deref(),
         Some(target_rel.as_path())
@@ -15851,7 +15939,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         wait_for(|| compare_state.scan_cancel.borrow().is_none() && !page.is_stale());
         let tree = compare_state.tree.borrow();
         let tree = tree.as_ref().unwrap();
-        assert_eq!(tree.counts.right_only, 3);
+        assert_eq!(tree.counts.right_only, 4);
     }
     drop(page);
 

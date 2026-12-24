@@ -1,6 +1,6 @@
-//! Folder Compare tree page: path bar, filter toggles, background-scan
-//! progress/cancel strip, stale/error banner, and a lazy `TreeListModel` +
-//! `ListView` displaying merged left/right entries with roll-up statuses.
+//! Folder Compare overview page: path bar, filter toggles, background-scan
+//! progress/cancel strip, stale/error banner, and a flat, sortable `ListView`
+//! displaying merged left/right entries.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -39,10 +39,9 @@ pub(crate) enum FolderCompareEvent {
 #[derive(Clone)]
 struct RowData {
     node: CompareNode,
-    depth: u32,
 }
 
-/// Filter visibility settings for the Folder Compare tree.
+/// Filter visibility settings for the Folder Compare overview.
 #[derive(Clone, Copy, Debug)]
 struct Filters {
     show_identical: bool,
@@ -73,7 +72,7 @@ impl Filters {
 
 type TimestampCell = (glib::WeakRef<gtk::ListItem>, gtk::Label, gtk::Label);
 
-/// Widgets and client-side state for the Folder Compare tree view.
+/// Widgets and client-side state for the Folder Compare flat overview.
 pub(crate) struct FolderComparePage {
     pub(crate) root: gtk::Box,
     left_entry: gtk::Entry,
@@ -96,15 +95,11 @@ pub(crate) struct FolderComparePage {
     store: gio::ListStore,
     selection: gtk::SingleSelection,
     rows: RefCell<Vec<RowData>>,
-    expanded: Rc<RefCell<Vec<PathBuf>>>,
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
-    tree_mode: Cell<bool>,
     alt_held: Cell<bool>,
     timestamp_cells: Rc<RefCell<Vec<TimestampCell>>>,
     sort: Cell<(CompareSortColumn, SortDirection)>,
-    arrow_spacer: gtk::Box,
-    location_header: gtk::Button,
     header_controls: Rc<Vec<(CompareSortColumn, &'static str, gtk::Button, gtk::Label)>>,
     current_tree: RefCell<Option<CompareTree>>,
     on_event: Rc<dyn Fn(FolderCompareEvent)>,
@@ -168,9 +163,6 @@ impl FolderComparePage {
         let hidden_check = gtk::ToggleButton::with_label("Hidden");
         hidden_check.set_active(initial_view.show_hidden);
         hidden_check.add_css_class("flat");
-        let tree_check = gtk::ToggleButton::with_label("Tree");
-        tree_check.set_active(initial_view.tree_mode);
-        tree_check.add_css_class("flat");
 
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
@@ -212,7 +204,6 @@ impl FolderComparePage {
         filter_bar.append(&left_only_check);
         filter_bar.append(&right_only_check);
         filter_bar.append(&hidden_check);
-        filter_bar.append(&tree_check);
         filter_bar.append(&spacer);
         filter_bar.append(&progress_box);
         filter_bar.append(&summary_box);
@@ -234,8 +225,6 @@ impl FolderComparePage {
         let col_groups = ColumnSizeGroups::new();
         let header_widgets = build_column_header(&col_groups);
         let header = header_widgets.row;
-        let arrow_spacer = header_widgets.arrow_spacer;
-        let location_header = header_widgets.location_header;
         let header_controls = header_widgets.controls;
 
         // Scrolled ListView
@@ -249,7 +238,7 @@ impl FolderComparePage {
         selection.set_autoselect(false);
         let list_view = gtk::ListView::new(Some(selection.clone()), None::<gtk::ListItemFactory>);
         list_view.add_css_class("navigation-sidebar");
-        list_view.add_css_class("compare-tree");
+        list_view.add_css_class("compare-list");
         list_view.set_single_click_activate(false);
         scroller.set_child(Some(&list_view));
 
@@ -261,7 +250,6 @@ impl FolderComparePage {
         root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.append(&scroller);
 
-        let expanded = Rc::new(RefCell::new(Vec::new()));
         let this = Rc::new(Self {
             root,
             left_entry,
@@ -284,19 +272,15 @@ impl FolderComparePage {
             store,
             selection,
             rows: RefCell::new(Vec::new()),
-            expanded: expanded.clone(),
             filters: Cell::new(Filters {
                 show_identical: initial_view.show_identical,
                 show_left_only: initial_view.show_left_only,
                 show_right_only: initial_view.show_right_only,
             }),
             show_hidden: Cell::new(initial_view.show_hidden),
-            tree_mode: Cell::new(initial_view.tree_mode),
             alt_held: Cell::new(false),
             timestamp_cells: Rc::new(RefCell::new(Vec::new())),
             sort: Cell::new((initial_view.sort_column, initial_view.sort_direction)),
-            arrow_spacer,
-            location_header,
             header_controls: header_controls.clone(),
             current_tree: RefCell::new(None),
             on_event: on_event.clone(),
@@ -319,32 +303,6 @@ impl FolderComparePage {
                         row.right_mod.clone(),
                     ));
                 }
-                // Single-click on the disclosure arrow toggles expand/collapse.
-                let arrow_click = gtk::GestureClick::new();
-                arrow_click.set_button(gdk::BUTTON_PRIMARY);
-                let arrow_page_weak = page_weak.clone();
-                let item_weak = item.downgrade();
-                arrow_click.connect_pressed(move |gesture, _, _, _| {
-                    let Some(page) = arrow_page_weak.upgrade() else {
-                        return;
-                    };
-                    let Some(item) = item_weak.upgrade() else {
-                        return;
-                    };
-                    let Some(boxed) = item
-                        .item()
-                        .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
-                    else {
-                        return;
-                    };
-                    let node = boxed.borrow::<RowData>().node.clone();
-                    if !node.is_dir() {
-                        return;
-                    }
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    page.toggle_expand_and_select(&node.rel_path);
-                });
-                row.arrow.add_controller(arrow_click);
                 // Always show full status text as a tooltip on the symbol.
                 attach_status_tooltip(&row.status, item);
                 // Always show YYYY-MM-DD HH:MM tooltip on modified timestamps.
@@ -410,11 +368,8 @@ impl FolderComparePage {
                 let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
                     return;
                 };
-                let (tree_mode, alt_held) = page_weak
-                    .upgrade()
-                    .map(|p| (p.tree_mode.get(), p.alt_held.get()))
-                    .unwrap_or((true, false));
-                bind_row_widget(&child, &data, &expanded.borrow(), tree_mode, alt_held);
+                let alt_held = page_weak.upgrade().is_some_and(|p| p.alt_held.get());
+                bind_row_widget(&child, &data, alt_held);
             });
         }
         this.list_view.set_factory(Some(&factory));
@@ -478,14 +433,6 @@ impl FolderComparePage {
                 on_event(FolderCompareEvent::ToggleHidden(show));
             });
         }
-        {
-            let weak = Rc::downgrade(&this);
-            tree_check.connect_toggled(move |btn| {
-                if let Some(this) = weak.upgrade() {
-                    this.set_tree_mode(btn.is_active());
-                }
-            });
-        }
         for (column, _, btn, _) in header_controls.iter() {
             let weak = Rc::downgrade(&this);
             let column = *column;
@@ -507,7 +454,7 @@ impl FolderComparePage {
         }
 
         // Keyboard navigation: Alt+Left/Right copy (Shift skips overwrite confirm),
-        // Left/Right/Space collapse/expand, Ctrl+Up/Down scroll
+        // Ctrl+Up/Down scroll, Alt+F5 refreshes row, F5 rescans.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
@@ -558,21 +505,6 @@ impl FolderComparePage {
                     }
                 }
                 match keyval {
-                    gdk::Key::Left if this.tree_mode.get() => {
-                        this.collapse_selected();
-                        glib::Propagation::Stop
-                    }
-                    gdk::Key::Right if this.tree_mode.get() => {
-                        this.expand_selected();
-                        glib::Propagation::Stop
-                    }
-                    gdk::Key::space
-                        if this.tree_mode.get()
-                            && !modifiers.contains(gdk::ModifierType::ALT_MASK) =>
-                    {
-                        this.toggle_selected();
-                        glib::Propagation::Stop
-                    }
                     gdk::Key::F5 => {
                         (this.on_event)(FolderCompareEvent::Refresh);
                         glib::Propagation::Stop
@@ -594,7 +526,6 @@ impl FolderComparePage {
             show_left_only: filters.show_left_only,
             show_right_only: filters.show_right_only,
             show_hidden: self.show_hidden.get(),
-            tree_mode: self.tree_mode.get(),
             sort_column,
             sort_direction,
         }
@@ -703,16 +634,7 @@ impl FolderComparePage {
         self.set_error(None);
         self.set_scanning(None);
         self.set_stale(false);
-        // Auto-expand top-level folders that contain differences on initial load.
         let is_initial = self.current_tree.borrow().is_none();
-        if is_initial {
-            let mut expanded = self.expanded.borrow_mut();
-            for node in &tree.nodes {
-                if node.is_dir() && node.status.is_diff() {
-                    expanded.push(node.rel_path.clone());
-                }
-            }
-        }
         *self.current_tree.borrow_mut() = Some(tree.clone());
         self.update_summary(&tree.counts, tree.truncated);
         self.rebuild_rows();
@@ -731,7 +653,7 @@ impl FolderComparePage {
         }
     }
 
-    pub(crate) fn focus_tree(&self) {
+    pub(crate) fn focus_list(&self) {
         self.list_view.grab_focus();
         let selected = self.selection.selected();
         if selected != gtk::INVALID_LIST_POSITION {
@@ -759,7 +681,7 @@ impl FolderComparePage {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_tree_focused(&self) -> bool {
+    pub(crate) fn is_list_focused(&self) -> bool {
         self.list_view
             .root()
             .and_downcast::<gtk::Window>()
@@ -844,18 +766,7 @@ impl FolderComparePage {
         self.rows.borrow().get(idx).map(|r| r.node.rel_path.clone())
     }
 
-    fn set_tree_mode(&self, tree_mode: bool) {
-        if self.tree_mode.replace(tree_mode) == tree_mode {
-            return;
-        }
-        self.update_header_state();
-        self.rebuild_rows();
-    }
-
     fn toggle_sort_column(&self, column: CompareSortColumn) {
-        if self.tree_mode.get() {
-            return;
-        }
         let (cur_col, cur_dir) = self.sort.get();
         let next = if cur_col == column {
             let flipped = match cur_dir {
@@ -879,18 +790,13 @@ impl FolderComparePage {
     }
 
     fn update_header_state(&self) {
-        let is_tree = self.tree_mode.get();
         let (sort_col, sort_dir) = self.sort.get();
-        self.arrow_spacer.set_visible(is_tree);
-        self.location_header.set_visible(!is_tree);
         let arrow = match sort_dir {
             SortDirection::Ascending => "▲",
             SortDirection::Descending => "▼",
         };
-        for (column, title, btn, label) in self.header_controls.iter() {
-            btn.set_can_target(!is_tree);
-            btn.set_focusable(!is_tree);
-            if !is_tree && *column == sort_col {
+        for (column, title, _, label) in self.header_controls.iter() {
+            if *column == sort_col {
                 label.set_text(&format!("{title} {arrow}"));
                 label.remove_css_class("dim-label");
             } else {
@@ -901,33 +807,22 @@ impl FolderComparePage {
     }
 
     fn rebuild_rows(&self) {
-        self.rebuild_rows_with_target(None, false);
-    }
-
-    fn rebuild_rows_with_target(&self, target_rel: Option<PathBuf>, force_focus: bool) {
         let Some(tree) = self.current_tree.borrow().clone() else {
             return;
         };
-        let prev_rel = target_rel.or_else(|| self.selected_rel_path());
-        let had_focus = force_focus
-            || self
-                .list_view
-                .root()
-                .and_then(|r| r.focus())
-                .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
+        let prev_rel = self.selected_rel_path();
+        let had_focus = self
+            .list_view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
         let filters = self.filters.get();
-        let mut flat = Vec::new();
-        if self.tree_mode.get() {
-            let expanded = self.expanded.borrow();
-            flatten_nodes(&tree.nodes, 0, filters, &expanded, &mut flat);
-        } else {
-            let mut leaves = Vec::new();
-            flatten_compare_nodes(&tree.nodes, &mut leaves);
-            leaves.retain(|node| filters.includes(node.status));
-            let (sort_col, sort_dir) = self.sort.get();
-            sort_flat_nodes(&mut leaves, sort_col, sort_dir);
-            flat.extend(leaves.into_iter().map(|node| RowData { node, depth: 0 }));
-        }
+        let mut leaves = Vec::new();
+        flatten_compare_nodes(&tree.nodes, &mut leaves);
+        leaves.retain(|node| filters.includes(node.status));
+        let (sort_col, sort_dir) = self.sort.get();
+        sort_flat_nodes(&mut leaves, sort_col, sort_dir);
+        let flat: Vec<RowData> = leaves.into_iter().map(|node| RowData { node }).collect();
 
         let restore_idx = prev_rel
             .as_deref()
@@ -1027,7 +922,6 @@ impl FolderComparePage {
         };
         let node = row.node;
         if node.is_dir() {
-            self.toggle_expand(&node.rel_path);
             return;
         }
         match node.status {
@@ -1035,117 +929,6 @@ impl FolderComparePage {
                 (self.on_event)(FolderCompareEvent::OpenPair(node.rel_path))
             }
             _ => {}
-        }
-    }
-
-    fn toggle_expand(&self, rel_path: &Path) {
-        self.toggle_expand_inner(rel_path);
-        self.rebuild_rows();
-    }
-
-    fn toggle_expand_and_select(&self, rel_path: &Path) {
-        self.toggle_expand_inner(rel_path);
-        self.rebuild_rows_with_target(Some(rel_path.to_path_buf()), true);
-    }
-
-    fn toggle_expand_inner(&self, rel_path: &Path) {
-        let mut expanded = self.expanded.borrow_mut();
-        if let Some(pos) = expanded.iter().position(|p| p == rel_path) {
-            expanded.remove(pos);
-        } else {
-            expanded.push(rel_path.to_path_buf());
-        }
-    }
-
-    fn toggle_selected(&self) {
-        let idx = self.selection.selected() as usize;
-        let rel = self
-            .rows
-            .borrow()
-            .get(idx)
-            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
-        if let Some(path) = rel {
-            self.toggle_expand(&path);
-        }
-    }
-
-    fn expand_selected(&self) {
-        let idx = self.selection.selected() as usize;
-        let rel = self
-            .rows
-            .borrow()
-            .get(idx)
-            .and_then(|r| r.node.is_dir().then_some(r.node.rel_path.clone()));
-        let Some(path) = rel else {
-            return;
-        };
-        let changed = {
-            let mut expanded = self.expanded.borrow_mut();
-            if expanded.contains(&path) {
-                false
-            } else {
-                expanded.push(path);
-                true
-            }
-        };
-        if changed {
-            self.rebuild_rows();
-        }
-    }
-
-    fn collapse_selected(&self) {
-        let idx = self.selection.selected() as usize;
-        let (is_dir, rel_path, parent_idx) = {
-            let rows = self.rows.borrow();
-            let Some(row) = rows.get(idx) else {
-                return;
-            };
-            let parent_idx = row
-                .depth
-                .checked_sub(1)
-                .and_then(|parent_depth| rows[..idx].iter().rposition(|r| r.depth == parent_depth));
-            (row.node.is_dir(), row.node.rel_path.clone(), parent_idx)
-        };
-        if is_dir {
-            let collapsed = {
-                let mut expanded = self.expanded.borrow_mut();
-                if let Some(pos) = expanded.iter().position(|p| p == &rel_path) {
-                    expanded.remove(pos);
-                    true
-                } else {
-                    false
-                }
-            };
-            if collapsed {
-                self.rebuild_rows();
-                return;
-            }
-        }
-        if let Some(parent_idx) = parent_idx {
-            self.selection.set_selected(parent_idx as u32);
-            self.list_view
-                .scroll_to(parent_idx as u32, gtk::ListScrollFlags::FOCUS, None);
-        }
-    }
-}
-
-fn flatten_nodes(
-    nodes: &[CompareNode],
-    depth: u32,
-    filters: Filters,
-    expanded: &[PathBuf],
-    out: &mut Vec<RowData>,
-) {
-    for node in nodes {
-        if !filters.includes(node.status) {
-            continue;
-        }
-        out.push(RowData {
-            node: node.clone(),
-            depth,
-        });
-        if node.is_dir() && expanded.iter().any(|p| p == &node.rel_path) {
-            flatten_nodes(&node.children, depth + 1, filters, expanded, out);
         }
     }
 }
@@ -1173,7 +956,6 @@ impl ColumnSizeGroups {
 
 struct RowWidgets {
     root: gtk::Box,
-    arrow: gtk::Label,
     status: gtk::Label,
     left_mod: gtk::Label,
     right_mod: gtk::Label,
@@ -1181,13 +963,8 @@ struct RowWidgets {
 
 struct HeaderWidgets {
     row: gtk::Box,
-    arrow_spacer: gtk::Box,
-    location_header: gtk::Button,
     controls: Rc<Vec<(CompareSortColumn, &'static str, gtk::Button, gtk::Label)>>,
 }
-
-/// Width of the disclosure arrow column (and matching header spacer).
-const DISCLOSURE_ARROW_WIDTH: i32 = 18;
 
 /// Horizontal inset added around each row by Adwaita's `navigation-sidebar`
 /// `ListView` (6px outer margin + 6px inner padding = 12px per side).
@@ -1200,14 +977,8 @@ fn build_column_header(groups: &ColumnSizeGroups) -> HeaderWidgets {
     row.set_margin_top(4);
     row.set_margin_bottom(4);
 
-    // Spacer matching the row's disclosure arrow column so "Name" lines up
-    // with the filename text below.
-    let arrow_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    arrow_spacer.set_width_request(DISCLOSURE_ARROW_WIDTH);
-
     let (name_btn, name_lbl) = sortable_header_button("Name", true, 0.0);
     let (loc_btn, loc_lbl) = sortable_header_button("Location", true, 0.0);
-    loc_btn.set_visible(false);
     let (status_btn, status_lbl) = fixed_header_button("Status", 64, 0.5, &groups.status);
     let (left_size_btn, left_size_lbl) =
         fixed_header_button("Left size", 84, 1.0, &groups.left_size);
@@ -1224,7 +995,6 @@ fn build_column_header(groups: &ColumnSizeGroups) -> HeaderWidgets {
     text_cols.append(&name_btn);
     text_cols.append(&loc_btn);
 
-    row.append(&arrow_spacer);
     row.append(&text_cols);
     row.append(&status_btn);
     row.append(&left_size_btn);
@@ -1234,12 +1004,7 @@ fn build_column_header(groups: &ColumnSizeGroups) -> HeaderWidgets {
 
     let controls = Rc::new(vec![
         (CompareSortColumn::Name, "Name", name_btn, name_lbl),
-        (
-            CompareSortColumn::Location,
-            "Location",
-            loc_btn.clone(),
-            loc_lbl,
-        ),
+        (CompareSortColumn::Location, "Location", loc_btn, loc_lbl),
         (CompareSortColumn::Status, "Status", status_btn, status_lbl),
         (
             CompareSortColumn::LeftSize,
@@ -1267,12 +1032,7 @@ fn build_column_header(groups: &ColumnSizeGroups) -> HeaderWidgets {
         ),
     ]);
 
-    HeaderWidgets {
-        row,
-        arrow_spacer,
-        location_header: loc_btn,
-        controls,
-    }
+    HeaderWidgets { row, controls }
 }
 
 fn sortable_header_button(text: &str, hexpand: bool, xalign: f32) -> (gtk::Button, gtk::Label) {
@@ -1287,6 +1047,7 @@ fn sortable_header_button(text: &str, hexpand: bool, xalign: f32) -> (gtk::Butto
     btn.add_css_class("flat");
     btn.add_css_class("compare-sort-header");
     btn.set_focus_on_click(false);
+    btn.set_cursor_from_name(Some("pointer"));
     btn.set_halign(gtk::Align::Fill);
     btn.set_hexpand(hexpand);
     (btn, label)
@@ -1311,8 +1072,6 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     root.set_margin_top(2);
     root.set_margin_bottom(2);
 
-    let arrow = gtk::Label::new(None);
-    arrow.set_width_request(DISCLOSURE_ARROW_WIDTH);
     let name = gtk::Label::new(None);
     name.set_xalign(0.0);
     name.set_hexpand(true);
@@ -1324,7 +1083,6 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     location.set_hexpand(true);
     location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     location.add_css_class("dim-label");
-    location.set_visible(false);
     attach_ellipsized_tooltip(&location);
 
     let status = fixed_cell_label(64, 0.5, false, false, &groups.status);
@@ -1339,7 +1097,6 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     text_cols.append(&name);
     text_cols.append(&location);
 
-    root.append(&arrow);
     root.append(&text_cols);
     root.append(&status);
     root.append(&left_size);
@@ -1348,7 +1105,6 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     root.append(&right_mod);
     RowWidgets {
         root,
-        arrow,
         status,
         left_mod,
         right_mod,
@@ -1377,30 +1133,28 @@ fn fixed_cell_label(
 }
 
 fn node_status_label(node: &CompareNode) -> &'static str {
-    match (node.is_dir(), node.status) {
-        (true, CompareStatus::Different) => "contains diffs",
-        (_, CompareStatus::Identical) => "Identical",
-        (_, CompareStatus::Different) => "Different",
-        (_, CompareStatus::LeftOnly) => "Left only",
-        (_, CompareStatus::RightOnly) => "Right only",
-        (_, CompareStatus::TypeDiffers) => "Type differs",
-        (_, CompareStatus::BinaryDiffers) => "Binary differs",
-        (_, CompareStatus::TooLarge) => "Too large",
-        (_, CompareStatus::Unreadable) => "Unreadable",
+    match node.status {
+        CompareStatus::Identical => "Identical",
+        CompareStatus::Different => "Different",
+        CompareStatus::LeftOnly => "Left only",
+        CompareStatus::RightOnly => "Right only",
+        CompareStatus::TypeDiffers => "Type differs",
+        CompareStatus::BinaryDiffers => "Binary differs",
+        CompareStatus::TooLarge => "Too large",
+        CompareStatus::Unreadable => "Unreadable",
     }
 }
 
 fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>) {
-    match (node.is_dir(), node.status) {
-        (true, CompareStatus::Different) => ("△", Some("warning")),
-        (_, CompareStatus::Identical) => ("\u{2714}\u{FE0E}", Some("compare-status-identical")),
-        (_, CompareStatus::Different) => ("▲", Some("warning")),
-        (_, CompareStatus::LeftOnly) => ("◧", Some("dim-label")),
-        (_, CompareStatus::RightOnly) => ("◨", Some("dim-label")),
-        (_, CompareStatus::TypeDiffers | CompareStatus::BinaryDiffers) => {
+    match node.status {
+        CompareStatus::Identical => ("\u{2714}\u{FE0E}", Some("compare-status-identical")),
+        CompareStatus::Different => ("▲", Some("warning")),
+        CompareStatus::LeftOnly => ("◧", Some("dim-label")),
+        CompareStatus::RightOnly => ("◨", Some("dim-label")),
+        CompareStatus::TypeDiffers | CompareStatus::BinaryDiffers => {
             ("▲", Some("compare-status-error"))
         }
-        (_, CompareStatus::TooLarge | CompareStatus::Unreadable) => {
+        CompareStatus::TooLarge | CompareStatus::Unreadable => {
             ("\u{26A0}\u{FE0E}", Some("compare-status-error"))
         }
     }
@@ -1462,15 +1216,8 @@ fn attach_ellipsized_tooltip(label: &gtk::Label) {
     });
 }
 
-fn bind_row_widget(
-    root: &gtk::Box,
-    data: &RowData,
-    expanded: &[PathBuf],
-    tree_mode: bool,
-    alt_held: bool,
-) {
-    let arrow = root.first_child().and_downcast::<gtk::Label>().unwrap();
-    let text_cols = arrow.next_sibling().and_downcast::<gtk::Box>().unwrap();
+fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
+    let text_cols = root.first_child().and_downcast::<gtk::Box>().unwrap();
     let name = text_cols
         .first_child()
         .and_downcast::<gtk::Label>()
@@ -1494,26 +1241,10 @@ fn bind_row_widget(
         .and_downcast::<gtk::Label>()
         .unwrap();
 
-    arrow.set_visible(tree_mode);
-    location.set_visible(!tree_mode);
-
-    if tree_mode {
-        arrow.set_margin_start((data.depth * 16) as i32);
-    } else {
-        arrow.set_margin_start(0);
-        location.set_text(&node_location(&data.node.rel_path));
-    }
-
+    location.set_text(&node_location(&data.node.rel_path));
     if data.node.is_dir() {
-        if tree_mode {
-            let is_open = expanded.iter().any(|p| p == &data.node.rel_path);
-            arrow.set_text(if is_open { "▾" } else { "▸" });
-        } else {
-            arrow.set_text("");
-        }
         name.set_text(&format!("{}/", data.node.name));
     } else {
-        arrow.set_text("");
         name.set_text(&data.node.name);
     }
 
@@ -1690,11 +1421,6 @@ mod tests {
     #[test]
     fn status_symbols_and_labels_cover_all_variants() {
         let cases = [
-            (
-                make_node(Some(EntryKind::Dir), CompareStatus::Different),
-                "contains diffs",
-                ("△", Some("warning")),
-            ),
             (
                 make_node(Some(EntryKind::File), CompareStatus::Identical),
                 "Identical",

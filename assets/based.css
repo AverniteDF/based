@@ -538,7 +538,7 @@ listview.navigation-sidebar.explorer-tree > row {
    while focus is outside the tree; hover shading is separate. */
 listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected:not(:hover),
 listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selected,
-listview.navigation-sidebar.compare-tree:not(:focus-within) > row:selected:not(:hover) {
+listview.navigation-sidebar.compare-list:not(:focus-within) > row:selected:not(:hover) {
     background-color: transparent;
 }
 
@@ -584,6 +584,14 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
     min-height: 0;
     min-width: 0;
     padding: 0;
+}
+
+button.compare-sort-header:hover,
+button.compare-sort-header:active,
+button.compare-sort-header:hover:active {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
 }
 
 .explorer-trash-date {

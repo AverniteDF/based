@@ -35,7 +35,6 @@ pub struct FolderCompareViewState {
     pub show_left_only: bool,
     pub show_right_only: bool,
     pub show_hidden: bool,
-    pub tree_mode: bool,
     pub sort_column: CompareSortColumn,
     pub sort_direction: SortDirection,
 }
@@ -47,7 +46,6 @@ impl Default for FolderCompareViewState {
             show_left_only: true,
             show_right_only: true,
             show_hidden: false,
-            tree_mode: false,
             sort_column: CompareSortColumn::Status,
             sort_direction: SortDirection::Ascending,
         }
@@ -176,14 +174,13 @@ impl SessionLayout {
                 } => {
                     let _ = writeln!(
                         text,
-                        "compare\t{active}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "compare\t{active}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         encode_path(left),
                         encode_path(right),
                         view.show_identical,
                         view.show_left_only,
                         view.show_right_only,
                         view.show_hidden,
-                        view.tree_mode,
                         sort_column_name(view.sort_column),
                         sort_direction_name(view.sort_direction)
                     );
@@ -272,7 +269,6 @@ impl SessionLayout {
                     show_left_only,
                     show_right_only,
                     show_hidden,
-                    tree_mode,
                     sort_column,
                     sort_direction,
                 ] => {
@@ -283,7 +279,6 @@ impl SessionLayout {
                         Ok(show_left_only),
                         Ok(show_right_only),
                         Ok(show_hidden),
-                        Ok(tree_mode),
                         Some(sort_column),
                         Some(sort_direction),
                     ) = (
@@ -293,7 +288,6 @@ impl SessionLayout {
                         show_left_only.parse(),
                         show_right_only.parse(),
                         show_hidden.parse(),
-                        tree_mode.parse(),
                         parse_sort_column(sort_column),
                         parse_sort_direction(sort_direction),
                     ) {
@@ -308,7 +302,6 @@ impl SessionLayout {
                                 show_left_only,
                                 show_right_only,
                                 show_hidden,
-                                tree_mode,
                                 sort_column,
                                 sort_direction,
                             }),
@@ -411,7 +404,6 @@ mod tests {
                         show_left_only: true,
                         show_right_only: false,
                         show_hidden: true,
-                        tree_mode: false,
                         sort_column: CompareSortColumn::LeftModified,
                         sort_direction: SortDirection::Descending,
                     }),
@@ -425,7 +417,7 @@ mod tests {
             }),
         };
         let text = format!(
-            "file\ttrue\t00\tfalse\ttrue\tfalse\nfile\ttrue\tno-path\tfalse\ttrue\tfalse\nscratchpad\ttrue\tunknown.txt\tfalse\ttrue\tfalse\n{}",
+            "file\ttrue\t00\tfalse\ttrue\tfalse\nfile\ttrue\tno-path\tfalse\ttrue\tfalse\nscratchpad\ttrue\tunknown.txt\tfalse\ttrue\tfalse\ncompare\tfalse\t2f61\t2f62\ttrue\ttrue\ttrue\tfalse\tfalse\tstatus\tasc\n{}",
             layout.encode()
         );
         assert_eq!(SessionLayout::parse(&text), layout);

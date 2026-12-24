@@ -667,7 +667,7 @@ impl AppWindow {
             } else if let Some(page) = compare.folder_page.borrow().clone()
                 && !within(page.root.upcast_ref())
             {
-                page.focus_tree();
+                page.focus_list();
             }
         } else if tab.diff_active() {
             if let Some(diff) = tab.diff_page()
