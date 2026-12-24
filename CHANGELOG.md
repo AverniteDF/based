@@ -43,6 +43,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Two-pane comparison headers (Diff Mode and the Folder Compare summary view)
+  now show the full path as a tooltip whenever the displayed header path is
+  shortened (for example, with `~`) or ellipsized.
 - Folder Compare one-sided views and summary views now replace **Swap Sides**
   and staged **Delete File** / **Confirm** actions with explicit left/right
   side-action buttons (**Delete File** / **Delete Folder**, **Copy to Right** /

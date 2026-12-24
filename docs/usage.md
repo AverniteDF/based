@@ -286,7 +286,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   extra notes separated by a blank line such as `Too large to display (16 MiB
   limit)` or `Binary or non-UTF-8 file`, or recursive `N folders, M files`
   counts computed in the background for folders — including hidden entries and
-  capped at `50,000+ entries`; modified timestamps stay in the pane header),
+  capped at `50,000+ entries`; modified timestamps stay in the pane header, and
+  hovering a shortened or ellipsized pane-header path shows the full path as a
+  tooltip),
   with no text editor, line numbers, or **Swap
   Sides**. Pressing **Enter** or double-clicking a `Different` file opens it in
   the normal text review view with **Swap Sides**; opening a `Left only` or
@@ -986,7 +988,8 @@ Press **F5** or click **Review Changes (F5)** in the header bar.
 Diff Mode compares the baseline with the current editor text, so unsaved edits
 can be reviewed without writing them first. The left pane is the live document
 (read-only) and its header shows the document's path, shortened to `~/...` when
-it is under your home folder; hover for the full path. The right pane is
+it is under your home folder; hovering a shortened or ellipsized path shows the
+full path as a tooltip. The right pane is
 the baseline and its header reads `Baseline`. Each header has a right-aligned
 local timestamp in `YYYY-MM-DD HH:MM` form. The live side shows the last
 in-memory edit, or the file's last-save time before any edit; its tooltip says

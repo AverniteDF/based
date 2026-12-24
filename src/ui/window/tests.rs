@@ -11649,10 +11649,8 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
         window.diff().header_texts().0,
         crate::ui::display_path(&canonical, &gtk::glib::home_dir())
     );
-    assert_eq!(
-        window.diff().document_path_tooltip().as_deref(),
-        Some(canonical.to_string_lossy().as_ref())
-    );
+    // Not under $HOME and not ellipsized, so no redundant path tooltip.
+    assert_eq!(window.diff().document_path_tooltip(), None);
     let (left_time, right_time) = window.diff().header_times();
     assert_timestamp(&left_time);
     assert_timestamp(&right_time);
@@ -11818,10 +11816,8 @@ fn inspection_scenario(app: &adw::Application, dir: &Path, store: &BaselineStore
         window.diff().header_texts().0,
         crate::ui::display_path(&canonical, &gtk::glib::home_dir())
     );
-    assert_eq!(
-        window.diff().document_path_tooltip().as_deref(),
-        Some(canonical.to_string_lossy().as_ref())
-    );
+    // Not under $HOME and not ellipsized, so no redundant path tooltip.
+    assert_eq!(window.diff().document_path_tooltip(), None);
     assert!(press(Key::Up));
     assert_panes(added, "", wrapped);
 

@@ -6,7 +6,8 @@
 //! buttons and **Close**. It owns no text editor, line numbers, diff session,
 //! or **Swap Sides** control.
 
-use std::path::Path;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -20,6 +21,7 @@ use crate::core::folder_compare::{
 struct SummaryPane {
     stack: gtk::Stack,
     title: gtk::Label,
+    full_path: Rc<RefCell<Option<PathBuf>>>,
     time: gtk::Label,
     summary_page: adw::StatusPage,
 }
@@ -32,6 +34,8 @@ impl SummaryPane {
         title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         title.add_css_class("caption-heading");
         title.add_css_class("dim-label");
+        let full_path = Rc::new(RefCell::new(None));
+        super::attach_path_header_tooltip(&title, Rc::clone(&full_path));
 
         let time = gtk::Label::new(None);
         time.set_xalign(1.0);
@@ -80,6 +84,7 @@ impl SummaryPane {
             Self {
                 stack,
                 title,
+                full_path,
                 time,
                 summary_page,
             },
@@ -88,6 +93,7 @@ impl SummaryPane {
 
     fn set_path(&self, path: &Path) {
         let home = glib::home_dir();
+        self.full_path.replace(Some(path.to_path_buf()));
         self.title.set_text(&super::display_path(path, &home));
     }
 

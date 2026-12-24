@@ -60,8 +60,8 @@ pub struct DiffPage {
     right_title: gtk::Label,
     left_time: gtk::Label,
     right_time: gtk::Label,
-    left_path: RefCell<Option<PathBuf>>,
-    right_path: RefCell<Option<PathBuf>>,
+    left_path: Rc<RefCell<Option<PathBuf>>>,
+    right_path: Rc<RefCell<Option<PathBuf>>>,
     toolbar_wording: Cell<crate::core::review_target::ReviewToolbarWording>,
     left_status: StatusBar,
     right_status: StatusBar,
@@ -294,6 +294,10 @@ impl DiffPage {
 
         let left_title = pane_title("Document");
         let right_title = pane_title("Baseline");
+        let left_path = Rc::new(RefCell::new(None));
+        let right_path = Rc::new(RefCell::new(None));
+        super::attach_path_header_tooltip(&left_title, Rc::clone(&left_path));
+        super::attach_path_header_tooltip(&right_title, Rc::clone(&right_path));
         let left_time = pane_time();
         let right_time = pane_time();
         let left_header = pane_header(&left_title, &left_time);
@@ -395,8 +399,8 @@ impl DiffPage {
             right_title,
             left_time,
             right_time,
-            left_path: RefCell::new(None),
-            right_path: RefCell::new(None),
+            left_path,
+            right_path,
             toolbar_wording: Cell::new(crate::core::review_target::ReviewToolbarWording::BASELINE),
             left_status,
             right_status,
@@ -1691,7 +1695,12 @@ impl DiffPage {
 
     #[cfg(test)]
     pub fn document_path_tooltip(&self) -> Option<String> {
-        self.left_title.tooltip_text().map(|text| text.to_string())
+        let full = self
+            .left_path
+            .borrow()
+            .as_deref()
+            .map(|p| p.display().to_string())?;
+        super::path_header_tooltip_text(&self.left_title, &full)
     }
 
     /// The live document path is shown in the left header for this review.
@@ -1771,27 +1780,24 @@ impl DiffPage {
     }
 
     /// Pane headers stay the same in full diff and inspection, even on empty
-    /// sides. Each title shortens the home directory with the full canonical
-    /// path as its tooltip, falling back to `"Document"` / `"Baseline"`.
+    /// sides. Each title shortens the home directory and shows the full path as
+    /// its tooltip when shortened or ellipsized, falling back to `"Document"` /
+    /// `"Baseline"`.
     fn set_headers(&self) {
         let home = glib::home_dir();
         let left_path = self.left_path.borrow();
-        let left_text = left_path.as_deref().map(|path| path.display().to_string());
         let left_display = left_path
             .as_deref()
             .map(|path| super::display_path(path, &home));
         self.left_title
             .set_text(left_display.as_deref().unwrap_or("Document"));
-        self.left_title.set_tooltip_text(left_text.as_deref());
 
         let right_path = self.right_path.borrow();
-        let right_text = right_path.as_deref().map(|path| path.display().to_string());
         let right_display = right_path
             .as_deref()
             .map(|path| super::display_path(path, &home));
         self.right_title
             .set_text(right_display.as_deref().unwrap_or("Baseline"));
-        self.right_title.set_tooltip_text(right_text.as_deref());
     }
 }
 

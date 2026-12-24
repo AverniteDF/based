@@ -1481,6 +1481,43 @@ pub(crate) fn ellipsized_tooltip_text(label: &gtk::Label) -> Option<gtk::glib::G
     (label.width() > 0 && label.layout().is_ellipsized()).then(|| label.text())
 }
 
+/// Full path tooltip text for a pane-header label when its displayed text has
+/// been shortened (for example, `~/` replacing the home directory) or is
+/// currently ellipsized.
+pub(crate) fn path_header_tooltip_text(label: &gtk::Label, full_path: &str) -> Option<String> {
+    use gtk::prelude::*;
+
+    let shortened = label.text().as_str() != full_path;
+    let ellipsized = label.width() > 0 && label.layout().is_ellipsized();
+    (shortened || ellipsized).then(|| full_path.to_string())
+}
+
+/// Attach a dynamic full-path tooltip to a pane-header label backed by
+/// `full_path`. The tooltip appears when the displayed path is shortened (e.g.
+/// with `~`) or ellipsized.
+pub(crate) fn attach_path_header_tooltip(
+    label: &gtk::Label,
+    full_path: std::rc::Rc<std::cell::RefCell<Option<std::path::PathBuf>>>,
+) {
+    use gtk::prelude::*;
+
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(move |label, _, _, _, tooltip| {
+        let Some(path) = full_path
+            .borrow()
+            .as_deref()
+            .map(|p| p.display().to_string())
+        else {
+            return false;
+        };
+        let Some(text) = path_header_tooltip_text(label, &path) else {
+            return false;
+        };
+        tooltip.set_text(Some(&text));
+        true
+    });
+}
+
 const POPOVER_FALLBACK_DISPLAY_HEIGHT: i32 = 720;
 const POPOVER_MIN_LIST_HEIGHT: i32 = 120;
 
