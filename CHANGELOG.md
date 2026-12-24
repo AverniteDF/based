@@ -30,6 +30,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare overview row context menus now show keyboard shortcuts,
+  replace **Open Left** / **Open Right** with **Open** (`Enter`, for **Left
+  only** / **Right only** files) or **Compare** (`Enter`, for **Different**
+  files), and change **Refresh** (`Alt+F5`) to refresh that single row while
+  **F5** continues to rescan both folders.
 - Folder Compare **Status** column now uses compact color-coded symbols (`✔︎`
   green for **Identical**, `▲` yellow for **Different**, `△` yellow for
   **contains diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`

@@ -279,13 +279,14 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Right** triggers **Copy to Right** / **Delete File** and **Left** triggers
   **Undo**. **Swap Sides** switches between copying and deleting.
   **Esc** or **Close** returns to the tree, refreshes that row,
-  and selects the next `Different` file. Right-clicking a row offers **Open
-  Left**, **Open Right**, **Copy to Right** (for **Left only** entries and
-  **Different** / **Binary differs** / **Too large** file pairs), **Copy to
-  Left** (for **Right only** entries and **Different** / **Binary differs** /
-  **Too large** file pairs), and **Refresh**. You can also copy the selected
-  row with **Alt+Left** (**Copy to Left**) or **Alt+Right** (**Copy to
-  Right**). Overwriting an existing file asks **Replace existing file?**
+  and selects the next `Different` file. Right-clicking a row shows keyboard
+  shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
+  files) or **Compare** (`Enter`, for **Different** files), **Copy to Right**
+  (`Alt+Right`, for **Left only** entries and **Different** / **Binary
+  differs** / **Too large** file pairs), **Copy to Left** (`Alt+Left`, for
+  **Right only** entries and **Different** / **Binary differs** / **Too large**
+  file pairs), and **Refresh** (`Alt+F5`, refreshes that single row).
+  Overwriting an existing file asks **Replace existing file?**
   (**Cancel** / **Replace**); **Alt+Shift+Left** and **Alt+Shift+Right**
   overwrite without asking. **Identical**, **Type differs**, **Unreadable**,
   and shared folders cannot be copied. **F5** rescans

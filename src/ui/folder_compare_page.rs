@@ -21,8 +21,6 @@ use crate::core::trash::SortDirection;
 /// Events emitted by [`FolderComparePage`] to `AppWindow`.
 pub(crate) enum FolderCompareEvent {
     OpenPair(PathBuf),
-    OpenLeft(PathBuf),
-    OpenRight(PathBuf),
     CopyToRight {
         rel_path: PathBuf,
         skip_confirm: bool,
@@ -32,6 +30,7 @@ pub(crate) enum FolderCompareEvent {
         skip_confirm: bool,
     },
     Refresh,
+    RefreshPair(PathBuf),
     SwapSides,
     CancelScan,
     ToggleHidden(bool),
@@ -512,6 +511,10 @@ impl FolderComparePage {
                             this.copy_selected(true, skip_confirm);
                             return glib::Propagation::Stop;
                         }
+                        gdk::Key::F5 if !skip_confirm => {
+                            this.refresh_selected();
+                            return glib::Propagation::Stop;
+                        }
                         _ => {}
                     }
                 }
@@ -900,6 +903,17 @@ impl FolderComparePage {
                     .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
             }
         }
+    }
+
+    fn refresh_selected(&self) {
+        let selected = self.selection.selected();
+        if selected == gtk::INVALID_LIST_POSITION {
+            return;
+        }
+        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+            return;
+        };
+        (self.on_event)(FolderCompareEvent::RefreshPair(row.node.rel_path));
     }
 
     fn copy_selected(&self, to_right: bool, skip_confirm: bool) {
@@ -1473,6 +1487,12 @@ fn can_copy_left(node: &CompareNode) -> bool {
     node.status == CompareStatus::RightOnly || is_replaceable_pair(node)
 }
 
+fn append_menu_item(menu: &gio::Menu, label: &str, action: &str, accel: &str) {
+    let item = gio::MenuItem::new(Some(label), Some(action));
+    item.set_attribute_value("accel", Some(&accel.to_variant()));
+    menu.append_item(&item);
+}
+
 fn show_row_popover(
     target: &gtk::Widget,
     x: f64,
@@ -1491,21 +1511,20 @@ fn show_row_popover(
     let actions = gio::SimpleActionGroup::new();
     let rel = node.rel_path.clone();
 
-    if !node.is_dir() && node.kind_left.is_some() {
-        let act = gio::SimpleAction::new("open-left", None);
-        let on_event = on_event.clone();
-        let rel = rel.clone();
-        act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenLeft(rel.clone())));
-        actions.add_action(&act);
-        menu.append(Some("Open Left"), Some("row.open-left"));
-    }
-    if !node.is_dir() && node.kind_right.is_some() {
-        let act = gio::SimpleAction::new("open-right", None);
-        let on_event = on_event.clone();
-        let rel = rel.clone();
-        act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenRight(rel.clone())));
-        actions.add_action(&act);
-        menu.append(Some("Open Right"), Some("row.open-right"));
+    if !node.is_dir() {
+        let primary_label = match node.status {
+            CompareStatus::LeftOnly | CompareStatus::RightOnly => Some("Open"),
+            CompareStatus::Different => Some("Compare"),
+            _ => None,
+        };
+        if let Some(label) = primary_label {
+            let act = gio::SimpleAction::new("open-pair", None);
+            let on_event = on_event.clone();
+            let rel = rel.clone();
+            act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenPair(rel.clone())));
+            actions.add_action(&act);
+            append_menu_item(&menu, label, "row.open-pair", "Return");
+        }
     }
     if can_copy_right(node) {
         let act = gio::SimpleAction::new("copy-to-right", None);
@@ -1518,7 +1537,7 @@ fn show_row_popover(
             })
         });
         actions.add_action(&act);
-        menu.append(Some("Copy to Right"), Some("row.copy-to-right"));
+        append_menu_item(&menu, "Copy to Right", "row.copy-to-right", "<Alt>Right");
     }
     if can_copy_left(node) {
         let act = gio::SimpleAction::new("copy-to-left", None);
@@ -1531,13 +1550,13 @@ fn show_row_popover(
             })
         });
         actions.add_action(&act);
-        menu.append(Some("Copy to Left"), Some("row.copy-to-left"));
+        append_menu_item(&menu, "Copy to Left", "row.copy-to-left", "<Alt>Left");
     }
     let refresh = gio::SimpleAction::new("refresh", None);
     let on_event = on_event.clone();
-    refresh.connect_activate(move |_, _| on_event(FolderCompareEvent::Refresh));
+    refresh.connect_activate(move |_, _| on_event(FolderCompareEvent::RefreshPair(rel.clone())));
     actions.add_action(&refresh);
-    menu.append(Some("Refresh"), Some("row.refresh"));
+    append_menu_item(&menu, "Refresh", "row.refresh", "<Alt>F5");
 
     let (parent, px, py) = crate::ui::popover_parent_and_point(target, x, y);
     let popover = gtk::PopoverMenu::from_model(Some(&menu));

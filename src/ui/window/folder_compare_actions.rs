@@ -373,14 +373,6 @@ impl AppWindow {
             FolderCompareEvent::OpenPair(rel_path) => {
                 self.open_folder_pair_file(tab, &compare, &rel_path);
             }
-            FolderCompareEvent::OpenLeft(rel_path) => {
-                let path = compare.left.borrow().join(&rel_path);
-                self.open_path_in_tab(&path, false);
-            }
-            FolderCompareEvent::OpenRight(rel_path) => {
-                let path = compare.right.borrow().join(&rel_path);
-                self.open_path_in_tab(&path, false);
-            }
             FolderCompareEvent::CopyToRight {
                 rel_path,
                 skip_confirm,
@@ -394,6 +386,17 @@ impl AppWindow {
                 self.copy_folder_compare_entry(tab, &compare, &rel_path, false, skip_confirm);
             }
             FolderCompareEvent::Refresh => self.start_folder_scan(tab, &compare),
+            FolderCompareEvent::RefreshPair(rel_path) => {
+                if let Some(tree) = compare.tree.borrow_mut().as_mut() {
+                    if tree.refresh_pair(&rel_path) {
+                        if let Some(page) = compare.folder_page.borrow().as_ref() {
+                            page.set_tree(tree);
+                        }
+                    } else {
+                        self.start_folder_scan(tab, &compare);
+                    }
+                }
+            }
             FolderCompareEvent::SwapSides => self.compare_swap_sides_for(tab),
             FolderCompareEvent::CancelScan => {
                 if let Some(cancel) = compare.scan_cancel.borrow_mut().take() {
