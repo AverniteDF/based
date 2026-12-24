@@ -270,7 +270,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   file pairs over 16 MiB are flagged as **Too large** immediately during the
   scan, while identical ones stay **Identical**. The overview omits shared
   folders, flattens one-sided folders to their files (keeping empty one-sided
-  folders and **Type mismatch** entries as inert rows; each one-sided folder
+  folders and **Type mismatch** entries; each one-sided folder
   still counts as a single entry in the summary), shows a **Location** column
   (`.` for direct children), and lets you click any column header to sort
   (**Status** sorts differences before **Identical**, and missing sizes or
@@ -278,33 +278,51 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   cell shows its full untruncated text as a tooltip, and hovering a modified
   date always shows the full timestamp (`YYYY-MM-DD HH:MM`). Holding **Alt**
   switches the modified columns to show `HH:MM:SS` in place of the date. Pressing
-  **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file
-  opens it in the review view inside the same tab without hunk highlighting (an
-  absent side displays **No file**); activating a folder row does nothing. On a
-  `Left only` file, the toolbar shows
-  **Copy to Right** (staging the copy for **Confirm**); on a `Right only` file,
-  it shows **Delete File** (switching the right pane to **No file** until you
-  click **Undo**, or moving the file to Trash when you click **Confirm**).
-  **Right** triggers **Copy to Right** / **Delete File** and **Left** triggers
-  **Undo**. **Swap Sides** switches between copying and deleting.
+  **Enter**, double-clicking, or choosing **Open** on a **Type mismatch** row,
+  a **Too large** row, or an empty one-sided folder opens a read-only two-pane
+  summary view with centered icon, label (`File`, `Folder`, `Broken link`, or
+  `Other`), and metadata lines (size, type, `Too large to
+  display (16 MiB limit)` on oversized sides, or recursive `N folders, M files`
+  counts computed in the background for folders — including hidden entries and
+  capped at `50,000+ entries`; modified timestamps stay in the pane header),
+  with no text editor, line numbers, or **Swap
+  Sides**. Pressing **Enter** or double-clicking a `Different` file opens it in
+  the normal text review view with **Swap Sides**; opening a `Left only` or
+  `Right only` file shows its text on the present side and **No file** on the
+  absent side, without **Swap Sides**. All whole-entry row views expose explicit
+  left and right side actions directly: **Delete File** / **Delete Folder** and
+  **Copy to Right** / **Copy to Left** on one-sided rows (deleting asks for
+  confirmation and moves the entry to Trash with **Move to Trash**; in
+  one-sided file views, **Right** triggers non-destructive **Copy to Right**
+  and **Left** triggers non-destructive **Copy to Left**), and
+  **Overwrite Left Side** / **Overwrite Right Side** on **Too large** and
+  supported **Type mismatch** rows (including file ↔ folder overwrites;
+  unsupported special entries, broken symlinks, and symlinked folders omit
+  that direction).
   **Esc** or **Close** returns to the overview, refreshes that row,
   and selects the next `Different` file. Right-clicking a row (or pressing
   **Menu** / **Shift+F10**) shows keyboard
   shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
-  files) or **Compare** (`Enter`, for **Different** files), **Copy to Right**
-  (`Alt+Right`, for **Left only** entries and **Different** / **Binary
-  differs** / **Too large** file pairs), **Copy to Left** (`Alt+Left`, for
-  **Right only** entries and **Different** / **Binary differs** / **Too large**
-  file pairs), and **Refresh** (`Alt+F5`, refreshes that single row).
-  Overwriting an existing file asks **Replace existing file?**
-  (**Cancel** / **Replace**); **Alt+Shift+Left** and **Alt+Shift+Right**
-  overwrite without asking. Copy and replace operations run in the background;
-  if a scan or copy takes longer than a brief moment, a spinner and
+  entries, **Type mismatch**, and **Too large** rows) or **Compare** (`Enter`,
+  for **Different** files), **Copy to Right** (`Alt+Right`, for **Left only**
+  entries) or **Overwrite Right Side** (`Alt+Right`, for **Different** /
+  **Binary differs** / **Too large** / supported **Type mismatch** pairs),
+  **Copy to Left** (`Alt+Left`, for **Right only** entries) or **Overwrite Left
+  Side** (`Alt+Left`, for **Different** / **Binary differs** / **Too large** /
+  supported **Type mismatch** pairs), and **Refresh** (`Alt+F5`, refreshes that
+  single row).
+  Overwriting an existing entry asks **Overwrite existing file?** or
+  **Overwrite existing folder?** (**Cancel** / **Overwrite**);
+  **Alt+Shift+Left** and **Alt+Shift+Right** overwrite without asking. Copy and
+  replace operations run in the background, supporting regular files, file
+  symlinks (copied as symlinks, never followed), and real folders (including
+  file ↔ folder replacement). If a scan or copy takes longer than a brief
+  moment, a spinner and
   **Scanning…** (with a red cancel icon button on the left) or **Copying…**
   temporarily replace the summary counts inline in the filter bar so rows do
-  not shift. **Identical**, **Type mismatch**, **Unreadable**,
-  and shared folders cannot be copied. **F5** rescans
-  the folders (or refreshes the active pair). While the window is active, Based
+  not shift. **Identical**, **Unreadable**, unsupported **Type mismatch**
+  combinations, and shared folders cannot be copied. **F5** rescans
+  the folders (or refreshes the active pair or summary view). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when
   either folder changes on disk. With **Remember session state** enabled, open
   Compare Files and Folder Compare tabs (including each Folder Compare tab's

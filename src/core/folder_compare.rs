@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::MAX_OPEN_BYTES;
+use crate::core::explorer::format_file_size;
 use crate::core::fsutil;
+use crate::core::textstats::format_thousands;
 use crate::core::trash::SortDirection;
 
 /// Explicit entry limit for folder comparison scans (distinct from
@@ -46,6 +48,318 @@ impl EntryKind {
 
     pub fn is_file_like(self) -> bool {
         matches!(self, Self::File | Self::SymlinkFile)
+    }
+
+    pub fn is_copyable(self) -> bool {
+        matches!(self, Self::File | Self::SymlinkFile | Self::Dir)
+    }
+
+    pub fn type_description(self) -> &'static str {
+        match self {
+            Self::File => "Regular file",
+            Self::Dir => "Folder",
+            Self::SymlinkFile => "Symbolic link to file",
+            Self::SymlinkDir => "Symbolic link to folder",
+            Self::BrokenSymlink => "Broken symbolic link",
+            Self::Other => "Special entry",
+        }
+    }
+}
+
+/// Visual icon category for a read-only row summary card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntrySummaryKind {
+    File,
+    Folder,
+    BrokenLink,
+    Other,
+}
+
+/// Read-only metadata summary displayed in one pane of a summary view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntrySummary {
+    pub kind: EntrySummaryKind,
+    pub label: &'static str,
+    pub detail_lines: Vec<String>,
+}
+
+/// Recursive folder content counts used by Folder summary cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderCount {
+    pub folders: usize,
+    pub files: usize,
+    pub truncated: bool,
+    pub unreadable: bool,
+}
+
+impl FolderCount {
+    pub fn total(&self) -> usize {
+        self.folders.saturating_add(self.files)
+    }
+}
+
+/// Format a [`FolderCount`] for display inside a folder summary card.
+pub fn format_folder_count(count: &FolderCount) -> String {
+    if count.unreadable {
+        return "Contents unavailable".to_string();
+    }
+    if count.truncated {
+        return format!("{}+ entries", format_thousands(count.total()));
+    }
+    let folder_noun = if count.folders == 1 {
+        "folder"
+    } else {
+        "folders"
+    };
+    let file_noun = if count.files == 1 { "file" } else { "files" };
+    format!(
+        "{} {folder_noun}, {} {file_noun}",
+        format_thousands(count.folders),
+        format_thousands(count.files)
+    )
+}
+
+/// Build an [`EntrySummary`] for one side of a row summary view.
+///
+/// The modified timestamp is displayed in the pane header rather than repeated
+/// below the icon. When `folder_count` is `Some`, a `Dir` entry displays the
+/// formatted count line; when `None`, it displays `"Counting…"` until
+/// background counting completes.
+pub fn build_entry_summary(
+    kind: EntryKind,
+    size: Option<u64>,
+    too_large_note: bool,
+    folder_count: Option<&FolderCount>,
+) -> EntrySummary {
+    let mut detail_lines = Vec::new();
+    match kind {
+        EntryKind::File | EntryKind::SymlinkFile => {
+            let size_text = size
+                .map(format_file_size)
+                .unwrap_or_else(|| "—".to_string());
+            detail_lines.push(format!("Size: {size_text}"));
+            detail_lines.push(format!("Type: {}", kind.type_description()));
+            if too_large_note {
+                detail_lines.push("Too large to display (16 MiB limit)".to_string());
+            }
+            EntrySummary {
+                kind: EntrySummaryKind::File,
+                label: "File",
+                detail_lines,
+            }
+        }
+        EntryKind::Dir => {
+            let contents = match folder_count {
+                Some(count) => format_folder_count(count),
+                None => "Counting…".to_string(),
+            };
+            detail_lines.push(contents);
+            EntrySummary {
+                kind: EntrySummaryKind::Folder,
+                label: "Folder",
+                detail_lines,
+            }
+        }
+        EntryKind::BrokenSymlink => {
+            detail_lines.push(format!("Type: {}", kind.type_description()));
+            EntrySummary {
+                kind: EntrySummaryKind::BrokenLink,
+                label: "Broken link",
+                detail_lines,
+            }
+        }
+        EntryKind::SymlinkDir | EntryKind::Other => {
+            detail_lines.push(format!("Type: {}", kind.type_description()));
+            EntrySummary {
+                kind: EntrySummaryKind::Other,
+                label: "Other",
+                detail_lines,
+            }
+        }
+    }
+}
+
+/// Recursively count folders and files under `dir`, including hidden entries,
+/// without following symlinked directories.
+///
+/// Returns `None` if cancelled via `cancel`. Stops and sets `truncated = true`
+/// when `max_entries` is reached.
+pub fn count_folder_contents(
+    dir: &Path,
+    max_entries: usize,
+    cancel: &AtomicBool,
+) -> Option<FolderCount> {
+    let mut count = FolderCount::default();
+    let root_entries = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(_) => {
+            count.unreadable = true;
+            return Some(count);
+        }
+    };
+    let mut stack = vec![root_entries];
+    while let Some(iter) = stack.last_mut() {
+        if cancel.load(AtomicOrdering::Relaxed) {
+            return None;
+        }
+        let Some(entry_res) = iter.next() else {
+            stack.pop();
+            continue;
+        };
+        if count.total() >= max_entries {
+            count.truncated = true;
+            break;
+        }
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(sym) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let ft = sym.file_type();
+        if ft.is_symlink() {
+            if fs::metadata(&path).is_ok_and(|target| target.is_file()) {
+                count.files += 1;
+            }
+        } else if ft.is_dir() {
+            count.folders += 1;
+            if let Ok(sub) = fs::read_dir(&path) {
+                stack.push(sub);
+            }
+        } else if ft.is_file() {
+            count.files += 1;
+        }
+    }
+    Some(count)
+}
+
+/// Whole-entry side actions available in row views and context menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideAction {
+    CopyToRight,
+    CopyToLeft,
+    OverwriteRight,
+    OverwriteLeft,
+    DeleteFile,
+    DeleteFolder,
+}
+
+impl SideAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CopyToRight => "Copy to Right",
+            Self::CopyToLeft => "Copy to Left",
+            Self::OverwriteRight => "Overwrite Right Side",
+            Self::OverwriteLeft => "Overwrite Left Side",
+            Self::DeleteFile => "Delete File",
+            Self::DeleteFolder => "Delete Folder",
+        }
+    }
+
+    pub fn is_destructive(self) -> bool {
+        matches!(
+            self,
+            Self::OverwriteRight | Self::OverwriteLeft | Self::DeleteFile | Self::DeleteFolder
+        )
+    }
+}
+
+/// Left and right side actions for a single row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowSideActions {
+    pub left: Option<SideAction>,
+    pub right: Option<SideAction>,
+}
+
+/// True when `node` represents a pair whose existing entries can overwrite each
+/// other (regular files, file symlinks, and real folders in cross-type pairs).
+pub fn is_replaceable_pair(node: &CompareNode) -> bool {
+    matches!(
+        node.status,
+        CompareStatus::Different
+            | CompareStatus::BinaryDiffers
+            | CompareStatus::TooLarge
+            | CompareStatus::TypeDiffers
+    ) && matches!(
+        (node.kind_left, node.kind_right),
+        (Some(kl), Some(kr))
+            if kl.is_copyable()
+                && kr.is_copyable()
+                && !(kl == EntryKind::Dir && kr == EntryKind::Dir)
+    )
+}
+
+/// True when copying left → right is supported for `node`.
+pub fn can_copy_right(node: &CompareNode) -> bool {
+    match node.status {
+        CompareStatus::LeftOnly => node.kind_left.is_some_and(EntryKind::is_copyable),
+        CompareStatus::Different
+        | CompareStatus::BinaryDiffers
+        | CompareStatus::TooLarge
+        | CompareStatus::TypeDiffers => is_replaceable_pair(node),
+        _ => false,
+    }
+}
+
+/// True when copying right → left is supported for `node`.
+pub fn can_copy_left(node: &CompareNode) -> bool {
+    match node.status {
+        CompareStatus::RightOnly => node.kind_right.is_some_and(EntryKind::is_copyable),
+        CompareStatus::Different
+        | CompareStatus::BinaryDiffers
+        | CompareStatus::TooLarge
+        | CompareStatus::TypeDiffers => is_replaceable_pair(node),
+        _ => false,
+    }
+}
+
+/// True when activating `node` opens the read-only two-pane summary view.
+pub fn is_summary_openable(node: &CompareNode) -> bool {
+    match node.status {
+        CompareStatus::TypeDiffers | CompareStatus::TooLarge => true,
+        CompareStatus::LeftOnly | CompareStatus::RightOnly => node.is_dir(),
+        _ => false,
+    }
+}
+
+/// Derive the explicit left/right side actions for a row view.
+pub fn row_side_actions(node: &CompareNode) -> RowSideActions {
+    match node.status {
+        CompareStatus::LeftOnly => RowSideActions {
+            left: node.kind_left.map(|k| {
+                if k == EntryKind::Dir {
+                    SideAction::DeleteFolder
+                } else {
+                    SideAction::DeleteFile
+                }
+            }),
+            right: node
+                .kind_left
+                .filter(|k| k.is_copyable())
+                .map(|_| SideAction::CopyToRight),
+        },
+        CompareStatus::RightOnly => RowSideActions {
+            left: node
+                .kind_right
+                .filter(|k| k.is_copyable())
+                .map(|_| SideAction::CopyToLeft),
+            right: node.kind_right.map(|k| {
+                if k == EntryKind::Dir {
+                    SideAction::DeleteFolder
+                } else {
+                    SideAction::DeleteFile
+                }
+            }),
+        },
+        CompareStatus::Different
+        | CompareStatus::BinaryDiffers
+        | CompareStatus::TooLarge
+        | CompareStatus::TypeDiffers => RowSideActions {
+            left: can_copy_left(node).then_some(SideAction::OverwriteLeft),
+            right: can_copy_right(node).then_some(SideAction::OverwriteRight),
+        },
+        CompareStatus::Identical | CompareStatus::Unreadable => RowSideActions::default(),
     }
 }
 
@@ -304,6 +618,54 @@ fn validate_rel_path(rel_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn ensure_not_into_self_or_descendant(src: &Path, dst: &Path) -> io::Result<()> {
+    let Ok(src_canon) = fs::canonicalize(src) else {
+        return Ok(());
+    };
+    let dst_resolved = if let Ok(canon) = fs::canonicalize(dst) {
+        canon
+    } else if let (Some(parent), Some(name)) = (dst.parent(), dst.file_name()) {
+        let parent_dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        let Ok(parent_canon) = fs::canonicalize(parent_dir) else {
+            return Ok(());
+        };
+        parent_canon.join(name)
+    } else {
+        return Ok(());
+    };
+    if dst_resolved == src_canon || dst_resolved.starts_with(&src_canon) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Cannot copy a folder into itself or one of its descendants.",
+        ));
+    }
+    Ok(())
+}
+
+fn unique_sibling_path(parent: &Path, prefix: &str) -> PathBuf {
+    let nonce = REPLACE_TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(
+        ".based-{prefix}-{}-{stamp}-{nonce}.tmp",
+        std::process::id()
+    ))
+}
+
+fn remove_staged_entry(path: &Path, is_dir: bool) {
+    if is_dir {
+        let _ = fs::remove_dir_all(path);
+    } else {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Copy a one-sided file or folder from `src_root/rel_path` to
 /// `dst_root/rel_path` without overwriting any existing destination.
 ///
@@ -319,6 +681,10 @@ pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io:
             "The destination already exists.",
         ));
     }
+    let src_sym_meta = fs::symlink_metadata(&src)?;
+    if src_sym_meta.file_type().is_dir() {
+        ensure_not_into_self_or_descendant(&src, &dst)?;
+    }
     if let Some(parent) = dst.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -329,42 +695,76 @@ pub fn copy_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io:
 
 static REPLACE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Stream `src_root/rel_path` to a sibling temporary file and atomically
-/// rename it over `dst_root/rel_path`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplaceKind {
+    File,
+    SymlinkFile,
+    Dir,
+}
+
+fn classify_replace_entry(path: &Path) -> io::Result<(ReplaceKind, fs::Metadata)> {
+    let sym_meta = fs::symlink_metadata(path)?;
+    let ft = sym_meta.file_type();
+    if ft.is_symlink() {
+        match fs::metadata(path) {
+            Ok(target) if target.is_file() => Ok((ReplaceKind::SymlinkFile, sym_meta)),
+            Ok(target) if target.is_dir() => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Symbolic links to folders cannot be replaced or copied.",
+            )),
+            Ok(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Only regular files, folders, and file symlinks can be replaced.",
+            )),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Broken symbolic links cannot be replaced or copied.",
+            )),
+        }
+    } else if ft.is_dir() {
+        Ok((ReplaceKind::Dir, sym_meta))
+    } else if ft.is_file() {
+        Ok((ReplaceKind::File, sym_meta))
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Only regular files, folders, and file symlinks can be replaced.",
+        ))
+    }
+}
+
+/// Transactionally replace `dst_root/rel_path` with `src_root/rel_path`.
 ///
-/// Refuses directories, broken symlinks, special files, and path traversal.
-/// A failure while opening, writing, syncing, or renaming the temporary file
-/// never touches or corrupts an existing destination.
-pub fn replace_side_file(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
+/// Supports regular files, file symlinks (copied as symlinks, never followed),
+/// and real folders, including file ↔ folder overwrites. Refuses special
+/// entries, broken symlinks, symlinked directories, folder-into-itself or
+/// descendant copies, missing sources, and invalid relative paths.
+///
+/// The incoming entry is staged completely in a unique hidden sibling before
+/// the existing destination is moved aside to a unique hidden backup path with
+/// a no-replace rename. If installing the staged entry fails, the backup is
+/// restored. After installation succeeds, the backup is removed; if backup
+/// cleanup fails, an error naming the leftover path is returned without rolling
+/// back the installed destination.
+pub fn replace_side_entry(src_root: &Path, dst_root: &Path, rel_path: &Path) -> io::Result<()> {
     validate_rel_path(rel_path)?;
     let src = src_root.join(rel_path);
     let dst = dst_root.join(rel_path);
 
-    let src_sym_meta = fs::symlink_metadata(&src)?;
-    if src_sym_meta.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Only regular files can be replaced.",
-        ));
-    }
-    let src_meta = fs::metadata(&src)?;
-    if !src_meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Only regular files can be replaced.",
-        ));
+    let (src_kind, _src_meta) = classify_replace_entry(&src)?;
+    if src_kind == ReplaceKind::Dir {
+        ensure_not_into_self_or_descendant(&src, &dst)?;
     }
 
-    let existing_permissions = match fs::symlink_metadata(&dst) {
-        Ok(meta) if meta.file_type().is_dir() => {
-            return Err(io::Error::new(
-                io::ErrorKind::IsADirectory,
-                "Cannot replace a folder with a file.",
-            ));
-        }
-        Ok(_) => fs::metadata(&dst).ok().map(|meta| meta.permissions()),
+    let existing = match classify_replace_entry(&dst) {
+        Ok((kind, meta)) => Some((kind, meta)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err),
+    };
+
+    let existing_permissions = match (src_kind, &existing) {
+        (ReplaceKind::File, Some((ReplaceKind::File, meta))) => Some(meta.permissions()),
+        _ => None,
     };
 
     let parent = dst
@@ -373,69 +773,200 @@ pub fn replace_side_file(src_root: &Path, dst_root: &Path, rel_path: &Path) -> i
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
 
-    let mut src_file = File::open(&src)?;
+    // Stage the incoming entry completely before touching the destination.
+    let mut staged_path = None;
+    let staged_is_dir = src_kind == ReplaceKind::Dir;
+    match src_kind {
+        ReplaceKind::File => {
+            let mut src_file = File::open(&src)?;
+            let mut opened = None;
+            let mut last_error = None;
+            for attempt in 0..4 {
+                let candidate = unique_sibling_path(parent, "stage");
+                let mut options = fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                if let Some(permissions) = &existing_permissions {
+                    use std::os::unix::fs::PermissionsExt;
+                    options.mode(permissions.mode() & 0o777);
+                }
+                match options.open(&candidate) {
+                    Ok(file) => {
+                        opened = Some((candidate, file));
+                        break;
+                    }
+                    Err(err) => {
+                        let retry = matches!(
+                            err.kind(),
+                            io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
+                        ) && attempt < 3;
+                        last_error = Some(err);
+                        if !retry {
+                            break;
+                        }
+                    }
+                }
+            }
+            let Some((candidate, mut temp_file)) = opened else {
+                return Err(
+                    last_error.unwrap_or_else(|| io::Error::other("Could not create temp file."))
+                );
+            };
+            let copy_result =
+                io::copy(&mut src_file, &mut temp_file).and_then(|_| temp_file.sync_all());
+            if let Err(err) = copy_result {
+                drop(temp_file);
+                remove_staged_entry(&candidate, false);
+                return Err(err);
+            }
+            if let Some(permissions) = &existing_permissions {
+                let _ = temp_file.set_permissions(permissions.clone());
+            }
+            drop(temp_file);
+            staged_path = Some(candidate);
+        }
+        ReplaceKind::SymlinkFile => {
+            let target = fs::read_link(&src)?;
+            let mut last_error = None;
+            for attempt in 0..4 {
+                let candidate = unique_sibling_path(parent, "stage");
+                #[cfg(unix)]
+                let res = std::os::unix::fs::symlink(&target, &candidate);
+                match res {
+                    Ok(()) => {
+                        staged_path = Some(candidate);
+                        break;
+                    }
+                    Err(err) => {
+                        let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
+                        last_error = Some(err);
+                        if !retry {
+                            break;
+                        }
+                    }
+                }
+            }
+            if staged_path.is_none() {
+                return Err(last_error
+                    .unwrap_or_else(|| io::Error::other("Could not stage symbolic link.")));
+            }
+        }
+        ReplaceKind::Dir => {
+            let mut last_error = None;
+            for attempt in 0..4 {
+                let candidate = unique_sibling_path(parent, "stage");
+                match fs::create_dir(&candidate) {
+                    Ok(()) => {
+                        let mut failed = None;
+                        match fs::read_dir(&src) {
+                            Ok(entries) => {
+                                for entry in entries {
+                                    match entry.and_then(|e| {
+                                        copy_entry_recursive(
+                                            &e.path(),
+                                            &candidate.join(e.file_name()),
+                                        )
+                                    }) {
+                                        Ok(()) => {}
+                                        Err(err) => {
+                                            failed = Some(err);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => failed = Some(err),
+                        }
+                        if let Some(err) = failed {
+                            remove_staged_entry(&candidate, true);
+                            return Err(err);
+                        }
+                        staged_path = Some(candidate);
+                        break;
+                    }
+                    Err(err) => {
+                        let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
+                        last_error = Some(err);
+                        if !retry {
+                            break;
+                        }
+                    }
+                }
+            }
+            if staged_path.is_none() {
+                return Err(
+                    last_error.unwrap_or_else(|| io::Error::other("Could not stage folder."))
+                );
+            }
+        }
+    }
 
-    let mut opened = None;
+    let staged = staged_path.expect("staged path set on success");
+
+    let Some((dst_kind, _)) = existing else {
+        // Destination did not exist when checked; install without replacing.
+        return match fsutil::rename_noreplace(&staged, &dst) {
+            Ok(()) => {
+                fsutil::sync_parent_dir(parent);
+                Ok(())
+            }
+            Err(err) => {
+                remove_staged_entry(&staged, staged_is_dir);
+                Err(err)
+            }
+        };
+    };
+
+    // Move existing destination to a unique hidden backup sibling using no-replace rename.
+    let mut backup_path = None;
     let mut last_error = None;
     for attempt in 0..4 {
-        let nonce = REPLACE_TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let temp_path = parent.join(format!(".based-{}-{stamp}-{nonce}.tmp", std::process::id()));
-
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        if let Some(permissions) = &existing_permissions {
-            use std::os::unix::fs::PermissionsExt;
-            options.mode(permissions.mode() & 0o777);
-        }
-        match options.open(&temp_path) {
-            Ok(file) => {
-                opened = Some((temp_path, file));
+        let candidate = unique_sibling_path(parent, "backup");
+        match fsutil::rename_noreplace(&dst, &candidate) {
+            Ok(()) => {
+                backup_path = Some(candidate);
                 break;
             }
             Err(err) => {
-                let retry = matches!(
-                    err.kind(),
-                    io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
-                ) && attempt < 3;
+                let retry = err.kind() == io::ErrorKind::AlreadyExists && attempt < 3;
                 last_error = Some(err);
-                if retry {
-                    continue;
+                if !retry {
+                    break;
                 }
-                break;
             }
         }
     }
-
-    let Some((temp_path, mut temp_file)) = opened else {
-        return Err(last_error.unwrap_or_else(|| io::Error::other("Could not create temp file.")));
+    let Some(backup) = backup_path else {
+        remove_staged_entry(&staged, staged_is_dir);
+        return Err(last_error.unwrap_or_else(|| {
+            io::Error::other("Could not move existing destination to backup.")
+        }));
     };
 
-    let copy_result = io::copy(&mut src_file, &mut temp_file).and_then(|_| temp_file.sync_all());
-    if let Err(err) = copy_result {
-        drop(temp_file);
-        let _ = fs::remove_file(&temp_path);
+    // Atomically install the staged entry at the destination path.
+    if let Err(err) = fsutil::rename_noreplace(&staged, &dst) {
+        let _ = fsutil::rename_noreplace(&backup, &dst);
+        remove_staged_entry(&staged, staged_is_dir);
         return Err(err);
     }
 
-    if let Some(permissions) = &existing_permissions {
-        let _ = temp_file.set_permissions(permissions.clone());
+    // Installation succeeded; clean up backup without rolling back on cleanup failure.
+    let backup_is_dir = dst_kind == ReplaceKind::Dir;
+    let cleanup = if backup_is_dir {
+        fs::remove_dir_all(&backup)
+    } else {
+        fs::remove_file(&backup)
+    };
+    fsutil::sync_parent_dir(parent);
+    if let Err(err) = cleanup {
+        return Err(io::Error::new(
+            err.kind(),
+            format!(
+                "Replaced destination, but could not remove backup {}: {err}",
+                backup.display()
+            ),
+        ));
     }
-    drop(temp_file);
-
-    match fs::rename(&temp_path, &dst) {
-        Ok(()) => {
-            fsutil::sync_parent_dir(parent);
-            Ok(())
-        }
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            Err(err)
-        }
-    }
+    Ok(())
 }
 
 fn copy_entry_recursive(src: &Path, dst: &Path) -> io::Result<()> {
@@ -714,14 +1245,17 @@ pub fn scan_folders(
     Ok(tree)
 }
 
-#[derive(Clone, Debug)]
-struct EntryMeta {
-    kind: EntryKind,
-    size: Option<u64>,
-    mtime: Option<SystemTime>,
+/// Metadata observed for one filesystem entry in a comparison.
+#[derive(Clone, Copy, Debug)]
+pub struct EntryMeta {
+    pub kind: EntryKind,
+    pub size: Option<u64>,
+    pub mtime: Option<SystemTime>,
 }
 
-fn probe_entry(path: &Path) -> Option<EntryMeta> {
+/// Stat `path` without following directory symlinks, returning `None` if it
+/// does not exist.
+pub fn probe_entry(path: &Path) -> Option<EntryMeta> {
     let sym = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
@@ -1719,55 +2253,343 @@ mod tests {
     }
 
     #[test]
-    fn replace_side_file_replaces_existing_and_validates_inputs() {
-        let base = temp_dir("replace_side_file");
+    fn replace_side_entry_handles_files_folders_symlinks_and_validation() {
+        let base = temp_dir("replace_side_entry");
         let left = base.join("left");
         let right = base.join("right");
         fs::create_dir_all(left.join("sub")).unwrap();
         fs::create_dir_all(right.join("sub")).unwrap();
 
-        // Replaces an existing file with new contents.
+        // 1. Replaces an existing file and preserves permissions.
         fs::write(left.join("a.txt"), "new content").unwrap();
         fs::write(right.join("a.txt"), "old content").unwrap();
-        replace_side_file(&left, &right, Path::new("a.txt")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(right.join("a.txt"), fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        replace_side_entry(&left, &right, Path::new("a.txt")).unwrap();
         assert_eq!(
             fs::read_to_string(right.join("a.txt")).unwrap(),
             "new content"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(right.join("a.txt"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640
+            );
+        }
 
-        // Streams a file larger than MAX_OPEN_BYTES (16 MiB).
+        // 2. Streams a file larger than MAX_OPEN_BYTES (16 MiB).
         let big_size = MAX_OPEN_BYTES + 4096;
         let big_data = vec![b'x'; big_size as usize];
         fs::write(left.join("big.bin"), &big_data).unwrap();
         fs::write(right.join("big.bin"), b"small").unwrap();
-        replace_side_file(&left, &right, Path::new("big.bin")).unwrap();
+        replace_side_entry(&left, &right, Path::new("big.bin")).unwrap();
         assert_eq!(fs::metadata(right.join("big.bin")).unwrap().len(), big_size);
 
-        // Refuses path traversal and empty paths.
-        assert!(replace_side_file(&left, &right, Path::new("")).is_err());
-        assert!(replace_side_file(&left, &right, Path::new("../outside")).is_err());
-        assert!(replace_side_file(&left, &right, Path::new("/etc/passwd")).is_err());
+        // 3. Replaces a folder with a file.
+        fs::write(left.join("file_over_dir"), "plain").unwrap();
+        fs::create_dir_all(right.join("file_over_dir/nested")).unwrap();
+        fs::write(right.join("file_over_dir/nested/old.txt"), "old").unwrap();
+        replace_side_entry(&left, &right, Path::new("file_over_dir")).unwrap();
+        assert!(
+            fs::symlink_metadata(right.join("file_over_dir"))
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(
+            fs::read_to_string(right.join("file_over_dir")).unwrap(),
+            "plain"
+        );
 
-        // Refuses source directories and leaves existing destination untouched.
-        fs::write(right.join("sub"), "keep me").ok();
-        let dir_err = replace_side_file(&left, &right, Path::new("sub")).unwrap_err();
-        assert_eq!(dir_err.kind(), io::ErrorKind::InvalidInput);
+        // 4. Replaces a file with a folder.
+        fs::create_dir_all(left.join("dir_over_file/sub")).unwrap();
+        fs::write(left.join("dir_over_file/sub/new.txt"), "inside").unwrap();
+        fs::write(right.join("dir_over_file"), "old file").unwrap();
+        replace_side_entry(&left, &right, Path::new("dir_over_file")).unwrap();
+        assert!(
+            fs::symlink_metadata(right.join("dir_over_file"))
+                .unwrap()
+                .is_dir()
+        );
+        assert_eq!(
+            fs::read_to_string(right.join("dir_over_file/sub/new.txt")).unwrap(),
+            "inside"
+        );
 
-        // Refuses replacing a destination directory with a file.
-        fs::write(left.join("clash"), "file").unwrap();
-        fs::create_dir_all(right.join("clash")).unwrap();
-        let clash_err = replace_side_file(&left, &right, Path::new("clash")).unwrap_err();
-        assert_eq!(clash_err.kind(), io::ErrorKind::IsADirectory);
-        assert!(right.join("clash").is_dir());
+        // 5. Replaces a folder with another folder.
+        fs::create_dir_all(left.join("dir_over_dir")).unwrap();
+        fs::write(left.join("dir_over_dir/new.txt"), "new").unwrap();
+        fs::create_dir_all(right.join("dir_over_dir")).unwrap();
+        fs::write(right.join("dir_over_dir/old.txt"), "old").unwrap();
+        replace_side_entry(&left, &right, Path::new("dir_over_dir")).unwrap();
+        assert!(right.join("dir_over_dir/new.txt").is_file());
+        assert!(!right.join("dir_over_dir/old.txt").exists());
 
-        // Missing source leaves destination untouched.
+        // 6. Symlink to file is copied as a symlink, not followed.
+        let ext_target = base.join("ext_target.txt");
+        fs::write(&ext_target, "external").unwrap();
+        symlink(&ext_target, left.join("sym.txt")).unwrap();
+        fs::write(right.join("sym.txt"), "old").unwrap();
+        replace_side_entry(&left, &right, Path::new("sym.txt")).unwrap();
+        let sym_meta = fs::symlink_metadata(right.join("sym.txt")).unwrap();
+        assert!(sym_meta.file_type().is_symlink());
+        assert_eq!(fs::read_link(right.join("sym.txt")).unwrap(), ext_target);
+        assert_eq!(fs::read_to_string(&ext_target).unwrap(), "external");
+
+        // 7. Refuses path traversal and empty paths.
+        assert!(replace_side_entry(&left, &right, Path::new("")).is_err());
+        assert!(replace_side_entry(&left, &right, Path::new("../outside")).is_err());
+        assert!(replace_side_entry(&left, &right, Path::new("/etc/passwd")).is_err());
+
+        // 8. Refuses broken symlink source and leaves destination untouched.
+        symlink(base.join("missing-target"), left.join("broken")).unwrap();
+        fs::write(right.join("broken"), "keep").unwrap();
+        assert!(replace_side_entry(&left, &right, Path::new("broken")).is_err());
+        assert_eq!(fs::read_to_string(right.join("broken")).unwrap(), "keep");
+
+        // 9. Refuses symlinked directory source and destination.
+        let ext_dir = base.join("ext_dir");
+        fs::create_dir_all(&ext_dir).unwrap();
+        symlink(&ext_dir, left.join("dir_link")).unwrap();
+        fs::write(right.join("dir_link"), "keep").unwrap();
+        assert!(replace_side_entry(&left, &right, Path::new("dir_link")).is_err());
+        assert_eq!(fs::read_to_string(right.join("dir_link")).unwrap(), "keep");
+
+        // 10. Refuses copying a folder into itself or a descendant.
+        let nested_parent = base.join("nested_src");
+        fs::create_dir_all(nested_parent.join("item/sub")).unwrap();
+        assert_eq!(
+            replace_side_entry(
+                &nested_parent,
+                &nested_parent.join("item"),
+                Path::new("item")
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            copy_side_entry(
+                &nested_parent,
+                &nested_parent.join("item/sub"),
+                Path::new("item")
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        // 11. Missing source leaves destination untouched.
         fs::write(right.join("only_dst.txt"), "original").unwrap();
-        assert!(replace_side_file(&left, &right, Path::new("only_dst.txt")).is_err());
+        assert!(replace_side_entry(&left, &right, Path::new("only_dst.txt")).is_err());
         assert_eq!(
             fs::read_to_string(right.join("only_dst.txt")).unwrap(),
             "original"
         );
 
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn entry_summary_and_folder_count_formatting() {
+        let file = build_entry_summary(EntryKind::File, Some(2048), false, None);
+        assert_eq!(file.kind, EntrySummaryKind::File);
+        assert_eq!(file.label, "File");
+        assert!(file.detail_lines.iter().any(|l| l.contains("2.0 KiB")));
+        assert!(file.detail_lines.iter().any(|l| l == "Type: Regular file"));
+        assert!(!file.detail_lines.iter().any(|l| l.starts_with("Modified:")));
+        assert!(!file.detail_lines.iter().any(|l| l.contains("16 MiB")));
+
+        let large =
+            build_entry_summary(EntryKind::SymlinkFile, Some(MAX_OPEN_BYTES + 1), true, None);
+        assert_eq!(large.kind, EntrySummaryKind::File);
+        assert!(
+            large
+                .detail_lines
+                .iter()
+                .any(|l| l == "Type: Symbolic link to file")
+        );
+        assert!(
+            large
+                .detail_lines
+                .iter()
+                .any(|l| l == "Too large to display (16 MiB limit)")
+        );
+
+        let counting = build_entry_summary(EntryKind::Dir, None, false, None);
+        assert_eq!(counting.kind, EntrySummaryKind::Folder);
+        assert_eq!(counting.label, "Folder");
+        assert_eq!(counting.detail_lines, vec!["Counting…".to_string()]);
+
+        assert_eq!(
+            format_folder_count(&FolderCount {
+                folders: 1,
+                files: 1,
+                truncated: false,
+                unreadable: false,
+            }),
+            "1 folder, 1 file"
+        );
+        assert_eq!(
+            format_folder_count(&FolderCount {
+                folders: 0,
+                files: 2,
+                truncated: false,
+                unreadable: false,
+            }),
+            "0 folders, 2 files"
+        );
+        assert_eq!(
+            format_folder_count(&FolderCount {
+                folders: 100,
+                files: 49_900,
+                truncated: true,
+                unreadable: false,
+            }),
+            "50,000+ entries"
+        );
+        assert_eq!(
+            format_folder_count(&FolderCount {
+                unreadable: true,
+                ..FolderCount::default()
+            }),
+            "Contents unavailable"
+        );
+
+        let broken = build_entry_summary(EntryKind::BrokenSymlink, None, false, None);
+        assert_eq!(broken.kind, EntrySummaryKind::BrokenLink);
+        assert_eq!(broken.label, "Broken link");
+
+        let other = build_entry_summary(EntryKind::SymlinkDir, None, false, None);
+        assert_eq!(other.kind, EntrySummaryKind::Other);
+        assert_eq!(other.label, "Other");
+    }
+
+    #[test]
+    fn count_folder_contents_includes_hidden_skips_dir_symlinks_and_truncates() {
+        let base = temp_dir("folder-count");
+        let root = base.join("root");
+        let sub = root.join("sub");
+        let ext = base.join("ext");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&ext).unwrap();
+        fs::write(root.join("a.txt"), "a").unwrap();
+        fs::write(root.join(".hidden"), "h").unwrap();
+        fs::write(sub.join("b.txt"), "b").unwrap();
+        fs::write(ext.join("outside.txt"), "x").unwrap();
+        symlink(root.join("a.txt"), root.join("file_link")).unwrap();
+        symlink(&ext, root.join("dir_link")).unwrap();
+        symlink(base.join("missing"), root.join("broken_link")).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let count = count_folder_contents(&root, 100, &cancel).unwrap();
+        assert_eq!(count.folders, 1);
+        assert_eq!(count.files, 4); // a.txt, .hidden, sub/b.txt, file_link
+        assert!(!count.truncated);
+        assert!(!count.unreadable);
+
+        let truncated = count_folder_contents(&root, 2, &cancel).unwrap();
+        assert!(truncated.truncated);
+        assert_eq!(truncated.total(), 2);
+
+        let cancelled = AtomicBool::new(true);
+        assert!(count_folder_contents(&root, 100, &cancelled).is_none());
+
+        let missing = count_folder_contents(&base.join("does-not-exist"), 100, &cancel).unwrap();
+        assert!(missing.unreadable);
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn side_action_matrix_and_labels() {
+        let make = |kl, kr, status| CompareNode {
+            name: "x".to_string(),
+            rel_path: PathBuf::from("x"),
+            kind_left: kl,
+            kind_right: kr,
+            size_left: None,
+            size_right: None,
+            mtime_left: None,
+            mtime_right: None,
+            status,
+            children: Vec::new(),
+        };
+
+        assert_eq!(
+            row_side_actions(&make(Some(EntryKind::File), None, CompareStatus::LeftOnly)),
+            RowSideActions {
+                left: Some(SideAction::DeleteFile),
+                right: Some(SideAction::CopyToRight),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(Some(EntryKind::Dir), None, CompareStatus::LeftOnly)),
+            RowSideActions {
+                left: Some(SideAction::DeleteFolder),
+                right: Some(SideAction::CopyToRight),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(None, Some(EntryKind::File), CompareStatus::RightOnly)),
+            RowSideActions {
+                left: Some(SideAction::CopyToLeft),
+                right: Some(SideAction::DeleteFile),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(None, Some(EntryKind::Dir), CompareStatus::RightOnly)),
+            RowSideActions {
+                left: Some(SideAction::CopyToLeft),
+                right: Some(SideAction::DeleteFolder),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(
+                Some(EntryKind::File),
+                Some(EntryKind::File),
+                CompareStatus::TooLarge
+            )),
+            RowSideActions {
+                left: Some(SideAction::OverwriteLeft),
+                right: Some(SideAction::OverwriteRight),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(
+                Some(EntryKind::File),
+                Some(EntryKind::Dir),
+                CompareStatus::TypeDiffers
+            )),
+            RowSideActions {
+                left: Some(SideAction::OverwriteLeft),
+                right: Some(SideAction::OverwriteRight),
+            }
+        );
+        assert_eq!(
+            row_side_actions(&make(
+                Some(EntryKind::Dir),
+                Some(EntryKind::SymlinkDir),
+                CompareStatus::TypeDiffers
+            )),
+            RowSideActions {
+                left: None,
+                right: None,
+            }
+        );
+        assert_eq!(SideAction::CopyToRight.label(), "Copy to Right");
+        assert_eq!(SideAction::CopyToLeft.label(), "Copy to Left");
+        assert_eq!(SideAction::OverwriteRight.label(), "Overwrite Right Side");
+        assert_eq!(SideAction::OverwriteLeft.label(), "Overwrite Left Side");
+        assert_eq!(SideAction::DeleteFile.label(), "Delete File");
+        assert_eq!(SideAction::DeleteFolder.label(), "Delete Folder");
     }
 }

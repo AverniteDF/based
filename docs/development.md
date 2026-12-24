@@ -157,6 +157,8 @@ src/
     file_chooser_dialog.rs custom themed adw::Dialog file and folder chooser
     folder_compare_page.rs Folder Compare flat overview UI: filter menu, copy buttons, aligned
                         columns, progress/cancel bar, and staleness Refresh state
+    folder_compare_summary.rs  read-only two-pane summary view for non-text
+                        Folder Compare rows with explicit left/right side actions
     gutter_selection.rs whole-line selection from left line-number gutters
     line_numbers.rs     shared line-number gutter renderer for editor and Diff Mode
     markdown_page.rs    read-only Markdown Preview view (`sourceview5::View` +

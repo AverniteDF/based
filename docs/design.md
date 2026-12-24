@@ -434,12 +434,22 @@ refreshes the row).
   changes), and silently reloads a clean open tab of the right-hand file.
 - **Folder Compare and staleness:** `core::folder_compare` scans both trees on
   a background thread with symlink/cycle protection, nested-root exclusion,
-  status roll-ups, and a truncation cap. While a Folder Compare tab is active
-  and idle, a background metadata-only watcher calls
-  `folder_snapshot_matches` to highlight the **Refresh** button when either
-  tree changes on disk. It polls every 1 s when checks complete in `<= 200 ms`,
-  backs off to `10 × elapsed` (capped at 30 s) when slower, and resets to 1 s
-  on **Refresh** / `F5` or a new scan.
+  status roll-ups, and a truncation cap. Non-text openable rows (**Type
+  mismatch**, **Too large**, and empty one-sided folders) open in a lightweight
+  read-only two-pane summary view (`ui::folder_compare_summary`) with no
+  `DiffSession`, no text editor, no external-change prompts, and no **Swap
+  Sides** button. Both summary views and one-sided file views expose explicit
+  left/right side actions derived from `core::folder_compare::row_side_actions`.
+  Destructive overwrites (including file ↔ folder replacements) go through
+  `replace_side_entry`, which stages the incoming entry in a unique hidden
+  sibling before moving the destination to a unique hidden backup via
+  no-replace rename, rolling back if installing the staged entry fails and
+  reporting any post-install backup cleanup failure without rolling back. While
+  a Folder Compare tab is active and idle, a background metadata-only watcher
+  calls `folder_snapshot_matches` to highlight the **Refresh** button when
+  either tree changes on disk. It polls every 1 s when checks complete in
+  `<= 200 ms`, backs off to `10 × elapsed` (capped at 30 s) when slower, and
+  resets to 1 s on **Refresh** / `F5` or a new scan.
 
 ### 5.3 Navigation and Commit Keys
 

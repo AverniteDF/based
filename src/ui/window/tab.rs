@@ -19,7 +19,7 @@ use crate::core::baseline_store::BaselineStore;
 use crate::core::behavior::Behavior;
 use crate::core::document::Document;
 use crate::core::edit_history::HistoryPool;
-use crate::core::folder_compare::CompareTree;
+use crate::core::folder_compare::{CompareTree, RowSideActions};
 use crate::core::indent::IndentStyle;
 use crate::core::process_stream;
 use crate::core::review_target::ReviewTarget;
@@ -29,6 +29,7 @@ use crate::core::session::DiffSession;
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::folder_compare_page::FolderComparePage;
+use crate::ui::folder_compare_summary::FolderCompareSummaryPage;
 use crate::ui::gutter_selection;
 use crate::ui::line_numbers::LineNumberRenderer;
 use crate::ui::markdown_page::MarkdownPage;
@@ -255,6 +256,12 @@ impl ProcessTabState {
     }
 }
 
+/// Active read-only row summary view metadata.
+pub(super) struct RowViewState {
+    pub(super) rel_path: PathBuf,
+    pub(super) actions: RowSideActions,
+}
+
 /// Per-tab state for a Compare Files or Folder Compare tab.
 pub(super) struct CompareTabState {
     pub(super) left: RefCell<PathBuf>,
@@ -265,15 +272,17 @@ pub(super) struct CompareTabState {
     pub(super) review_target: RefCell<Option<ReviewTarget>>,
     pub(super) session: RefCell<Option<DiffSession>>,
     pub(super) diff_page: RefCell<Option<Rc<DiffPage>>>,
+    pub(super) summary_page: RefCell<Option<Rc<FolderCompareSummaryPage>>>,
+    pub(super) row_view: RefCell<Option<RowViewState>>,
     pub(super) stack: gtk::Stack,
     pub(super) folder_page: RefCell<Option<Rc<FolderComparePage>>>,
     pub(super) tree: RefCell<Option<CompareTree>>,
     pub(super) active_rel_path: RefCell<Option<PathBuf>>,
     pub(super) show_hidden: Cell<bool>,
     pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    pub(super) count_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     pub(super) copy_in_flight: RefCell<std::collections::HashSet<PathBuf>>,
     pub(super) stale_next_check: Cell<std::time::Instant>,
-    pub(super) delete_staged: Cell<bool>,
 }
 
 impl CompareTabState {
@@ -296,7 +305,7 @@ impl CompareTabState {
     pub(super) fn title_prefix(&self) -> &'static str {
         if self.has_accepted_diff() {
             "▲  "
-        } else if self.review_active() {
+        } else if self.review_active() || self.summary_active() {
             "⇄  "
         } else {
             ""
@@ -315,6 +324,10 @@ impl CompareTabState {
         self.stack.visible_child_name().as_deref() == Some("review")
     }
 
+    pub(super) fn summary_active(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("summary")
+    }
+
     pub(super) fn is_inspecting(&self) -> bool {
         self.review_active()
             && self
@@ -326,12 +339,11 @@ impl CompareTabState {
 
     pub(super) fn has_accepted_diff(&self) -> bool {
         self.review_active()
-            && (self.delete_staged.get()
-                || self
-                    .session
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(DiffSession::baseline_changed))
+            && self
+                .session
+                .borrow()
+                .as_ref()
+                .is_some_and(DiffSession::baseline_changed)
     }
 }
 
@@ -736,9 +748,14 @@ impl DocumentTab {
             if let Some(cancel) = compare.scan_cancel.borrow_mut().take() {
                 cancel.store(true, Ordering::Relaxed);
             }
+            if let Some(cancel) = compare.count_cancel.borrow_mut().take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
             compare.session.borrow_mut().take();
             compare.review_target.borrow_mut().take();
             compare.diff_page.borrow_mut().take();
+            compare.summary_page.borrow_mut().take();
+            compare.row_view.borrow_mut().take();
             compare.folder_page.borrow_mut().take();
             compare.tree.borrow_mut().take();
             self.stack.set_visible_child_name("editor");

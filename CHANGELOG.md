@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Folder Compare **Type mismatch**, **Too large**, and empty one-sided folder
+  rows now open a read-only two-pane summary view displaying icon, entry label,
+  size/type/modified/limit metadata, and background-counted folder totals
+  (including hidden entries, capped at `50,000+ entries`), with no text editor,
+  line numbers, or **Swap Sides**.
+- Folder Compare now supports transactional file ↔ folder overwrites (file over
+  folder, folder over file, and folder over folder) in addition to file-over-file
+  replacement, staging into a unique hidden sibling and moving the existing
+  destination to a backup before swapping.
 - Folder Compare overview tabs now support **Copy to Right** and **Copy to
   Left** on **Different**, **Binary differs**, and **Too large** file pairs
   (in addition to **Left only** / **Right only** entries), plus keyboard
@@ -30,6 +39,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare one-sided views and summary views now replace **Swap Sides**
+  and staged **Delete File** / **Confirm** actions with explicit left/right
+  side-action buttons (**Delete File** / **Delete Folder**, **Copy to Right** /
+  **Copy to Left**, and **Overwrite Left Side** / **Overwrite Right Side**).
+  Deleting asks for confirmation and moves the entry to Trash; destructive
+  overwrites in both row views and context menus are labeled **Overwrite Right
+  Side** / **Overwrite Left Side** and prompt **Overwrite existing file?** /
+  **Overwrite existing folder?**. **Swap Sides** remains in the Folder Compare
+  overview and normal text-diff reviews.
 - Folder Compare copy and replace operations now run in the background (ignoring
   duplicate requests for an in-flight path), and scan/copy progress (spinner,
   **Scanning…** / **Copying…** text, and a red cancel icon button to the left

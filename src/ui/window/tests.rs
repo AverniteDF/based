@@ -16011,7 +16011,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         crate::core::trash::SortDirection::Descending
     );
 
-    // Folder rows are inert: Right/Space/activate neither expand nor open review.
+    // Empty one-sided folder rows open the read-only summary view without Swap Sides.
     let list_view = {
         let mut found = None;
         let mut s: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
@@ -16038,7 +16038,28 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .selected();
     list_view.emit_by_name::<()>("activate", &[&folder_pos]);
+    assert!(compare_state.summary_active());
     assert!(!compare_tab.compare_review_active());
+    assert!(!compare_tab.has_accepted_diff());
+    assert_eq!(compare_state.title_prefix(), "⇄  ");
+    {
+        let summary_page = compare_state.summary_page.borrow().clone().unwrap();
+        let (left_child, left_label, _) = summary_page.side_state(true);
+        let (right_child, _, _) = summary_page.side_state(false);
+        assert_eq!(left_child, "absent");
+        assert_eq!(right_child, "summary");
+        assert_eq!(left_label, "");
+        assert_eq!(
+            summary_page.left_action_button.label().as_deref(),
+            Some("Copy to Left")
+        );
+        assert_eq!(
+            summary_page.right_action_button.label().as_deref(),
+            Some("Delete Folder")
+        );
+    }
+    window.compare_close_review_for(&compare_tab);
+    assert!(!compare_state.summary_active());
     assert_eq!(list_view.model().unwrap().n_items(), row_count_before);
 
     let target_rel = compare_state
@@ -16080,7 +16101,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     drop(page);
 
     // 7. Close releases compare tab state cleanly.
-    // First exercise opening a one-sided file in review mode and confirming to create it.
+    // Exercise opening a one-sided file: explicit side actions replace Swap Sides & staging.
     let one_sided_rel = compare_state
         .tree
         .borrow()
@@ -16094,19 +16115,22 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .clone();
     window.open_folder_pair_file(&compare_tab, &compare_state, &one_sided_rel);
     assert!(compare_tab.compare_review_active());
-    // Staging Delete File via the Right key replaces the right pane with the No file
-    // state and marks the tab as having uncommitted changes; Left undoes it.
-    let diff_keys = named_key_controller(window.window.upcast_ref(), "based-diff-keys");
-    let press_diff_key = |key: gdk::Key| {
-        diff_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
-    };
-    assert!(press_diff_key(gdk::Key::Right));
-    assert!(compare_state.delete_staged.get());
-    assert!(compare_tab.has_accepted_diff());
-    // External modification during staged Delete labels the destructive button "Move to Trash".
-    let orig_one_sided = std::fs::read_to_string(left_dir.join(&one_sided_rel)).unwrap();
-    std::fs::write(left_dir.join(&one_sided_rel), "modified-before-trash\n").unwrap();
-    window.compare_confirm_for(&compare_tab, None);
+    {
+        let diff_page = compare_state.diff_page.borrow().clone().unwrap();
+        assert!(!diff_page.swap_button.is_visible());
+        assert!(diff_page.left_side_button.is_visible());
+        assert!(diff_page.right_side_button.is_visible());
+        assert_eq!(
+            diff_page.left_side_button.label().as_deref(),
+            Some("Copy to Left")
+        );
+        assert_eq!(
+            diff_page.right_side_button.label().as_deref(),
+            Some("Delete File")
+        );
+    }
+    // Delete File opens a Move to Trash confirmation; Cancel keeps both view and file.
+    window.compare_right_side_action_for(&compare_tab);
     wait_for(|| {
         window
             .window
@@ -16119,33 +16143,109 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
+    assert_eq!(trash_dialog.heading().as_deref(), Some("Delete File"));
     assert!(find_response_button(trash_dialog.upcast_ref(), "Move to Trash").is_some());
     find_response_button(trash_dialog.upcast_ref(), "Cancel")
         .unwrap()
         .emit_clicked();
     wait_for(|| window.window.visible_dialog().is_none());
-    std::fs::write(left_dir.join(&one_sided_rel), orig_one_sided).unwrap();
-
-    assert!(press_diff_key(gdk::Key::Left));
-    assert!(!compare_state.delete_staged.get());
+    assert!(compare_tab.compare_review_active());
     assert!(!compare_tab.has_accepted_diff());
-    // Swapping turns it into a LeftOnly file so Copy to Right creates it.
-    window.compare_swap_sides_for(&compare_tab);
-    window.compare_one_sided_action_for(&compare_tab);
-    assert!(compare_tab.has_accepted_diff());
-    window.compare_confirm_for(&compare_tab, None);
-    assert!(!compare_tab.compare_review_active());
+    // Right arrow does nothing on a RightOnly file (Delete File is destructive).
+    let diff_keys = named_key_controller(window.window.upcast_ref(), "based-diff-keys");
+    let press_diff_key = |key: gdk::Key| {
+        diff_keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()])
+    };
+    assert!(press_diff_key(gdk::Key::Right));
+    assert!(compare_tab.compare_review_active());
+    assert!(window.window.visible_dialog().is_none());
+    // Left arrow triggers non-destructive Copy to Left and returns to overview.
+    assert!(press_diff_key(gdk::Key::Left));
+    wait_for(|| {
+        !compare_tab.compare_review_active() && compare_state.copy_in_flight.borrow().is_empty()
+    });
     assert!(right_dir.join(&one_sided_rel).is_file());
     assert!(left_dir.join(&one_sided_rel).is_file());
+
+    // Type mismatch (file vs folder) opens summary view with Overwrite side actions.
+    let mismatch_rel = Path::new("mismatch-entry");
+    let cur_left = compare_state.left.borrow().clone();
+    let cur_right = compare_state.right.borrow().clone();
+    std::fs::create_dir_all(cur_left.join(mismatch_rel)).unwrap();
+    std::fs::write(cur_right.join(mismatch_rel), "from-right\n").unwrap();
+    window.open_folder_pair_summary(&compare_tab, &compare_state, mismatch_rel);
+    assert!(compare_state.summary_active());
+    assert!(!compare_tab.has_accepted_diff());
+    {
+        let summary_page = compare_state.summary_page.borrow().clone().unwrap();
+        assert_eq!(summary_page.side_state(true).1, "Folder");
+        assert_eq!(summary_page.side_state(false).1, "File");
+        assert!(
+            !summary_page
+                .side_state(false)
+                .2
+                .iter()
+                .any(|l| l.starts_with("Modified:"))
+        );
+        assert_eq!(
+            summary_page.left_action_button.label().as_deref(),
+            Some("Overwrite Left Side")
+        );
+        assert_eq!(
+            summary_page.right_action_button.label().as_deref(),
+            Some("Overwrite Right Side")
+        );
+    }
+    // F5 refreshes the active summary view from disk.
+    std::fs::write(cur_right.join(mismatch_rel), "longer-from-right\n").unwrap();
+    assert!(press_diff_key(gdk::Key::F5));
+    assert!(compare_state.summary_active());
+    {
+        let summary_page = compare_state.summary_page.borrow().clone().unwrap();
+        assert!(
+            summary_page
+                .side_state(false)
+                .2
+                .iter()
+                .any(|l| l.contains("18 B"))
+        );
+    }
+    // Overwrite Right Side (folder over file) prompts confirmation and replaces on disk.
+    window.compare_right_side_action_for(&compare_tab);
+    wait_for(|| {
+        window
+            .window
+            .visible_dialog()
+            .is_some_and(|d| d.is_mapped())
+    });
+    let overwrite_dialog = window
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(
+        overwrite_dialog.heading().as_deref(),
+        Some("Overwrite existing file?")
+    );
+    find_response_button(overwrite_dialog.upcast_ref(), "Overwrite")
+        .unwrap()
+        .emit_clicked();
+    wait_for(|| {
+        !compare_state.summary_active() && compare_state.copy_in_flight.borrow().is_empty()
+    });
+    assert!(cur_right.join(mismatch_rel).is_dir());
 
     // 8. In Folder Compare review, deleting one side and choosing Discard switches to No file,
     // and deleting the remaining side offers Close Review to return to the tree.
     let fc_rel = Path::new("removed-in-review.txt");
-    std::fs::write(left_dir.join(fc_rel), "l\n").unwrap();
-    std::fs::write(right_dir.join(fc_rel), "r\n").unwrap();
+    let cur_left = compare_state.left.borrow().clone();
+    let cur_right = compare_state.right.borrow().clone();
+    std::fs::write(cur_left.join(fc_rel), "l\n").unwrap();
+    std::fs::write(cur_right.join(fc_rel), "r\n").unwrap();
     window.open_folder_pair_file(&compare_tab, &compare_state, fc_rel);
     assert!(compare_tab.compare_review_active());
-    std::fs::remove_file(right_dir.join(fc_rel)).unwrap();
+    std::fs::remove_file(cur_right.join(fc_rel)).unwrap();
     window.check_external_for(&compare_tab, crate::core::pending::ExternalCheck::Focus);
     wait_for(|| {
         window
@@ -16176,7 +16276,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
             ..
         })
     ));
-    std::fs::remove_file(left_dir.join(fc_rel)).unwrap();
+    std::fs::remove_file(cur_left.join(fc_rel)).unwrap();
     window.check_external_for(&compare_tab, crate::core::pending::ExternalCheck::Focus);
     wait_for(|| {
         window

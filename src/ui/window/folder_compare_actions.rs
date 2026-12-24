@@ -32,7 +32,9 @@ use gtk::glib;
 use crate::core::MAX_OPEN_BYTES;
 use crate::core::document::{DiskChange, check_disk_change};
 use crate::core::folder_compare::{
-    self, CompareStatus, CompareTree, ScanError, ScanOptions, classify_opened_pair,
+    self, CompareStatus, CompareTree, DEFAULT_MAX_SCAN_ENTRIES, EntryKind, EntryMeta, FolderCount,
+    RowSideActions, ScanError, ScanOptions, SideAction, build_entry_summary, classify_opened_pair,
+    count_folder_contents, probe_entry, row_side_actions,
 };
 use crate::core::fsutil::{self, FileVersion};
 use crate::core::recent_comparisons::CompareKind;
@@ -44,16 +46,48 @@ use crate::ui::dialogs::{self, Response};
 use crate::ui::diff_page::DiffPage;
 use crate::ui::diff_toolbar::DiffToolbarState;
 use crate::ui::folder_compare_page::{FolderCompareEvent, FolderComparePage};
+use crate::ui::folder_compare_summary::FolderCompareSummaryPage;
 use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::diff_actions::AfterDiscardReview;
-use super::tab::{CompareTabState, DocumentTab};
+use super::tab::{CompareTabState, DocumentTab, RowViewState};
 
 fn file_label(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+fn entry_noun(kind: Option<EntryKind>) -> &'static str {
+    match kind {
+        Some(EntryKind::Dir) => "folder",
+        Some(EntryKind::File | EntryKind::SymlinkFile) => "file",
+        _ => "item",
+    }
+}
+
+fn summary_status_for_sides(left: Option<EntryMeta>, right: Option<EntryMeta>) -> CompareStatus {
+    match (left, right) {
+        (Some(_), None) => CompareStatus::LeftOnly,
+        (None, Some(_)) => CompareStatus::RightOnly,
+        (Some(l), Some(r)) => {
+            if l.kind.is_file_like() && r.kind.is_file_like() {
+                if l.size.is_some_and(|s| s > MAX_OPEN_BYTES)
+                    || r.size.is_some_and(|s| s > MAX_OPEN_BYTES)
+                {
+                    CompareStatus::TooLarge
+                } else {
+                    CompareStatus::Different
+                }
+            } else if l.kind == EntryKind::Dir && r.kind == EntryKind::Dir {
+                CompareStatus::Identical
+            } else {
+                CompareStatus::TypeDiffers
+            }
+        }
+        (None, None) => CompareStatus::Unreadable,
+    }
 }
 
 fn review_target_matches(compare: &CompareTabState, left: &Path, right: &Path) -> bool {
@@ -238,15 +272,17 @@ impl AppWindow {
             review_target: RefCell::new(None),
             session: RefCell::new(None),
             diff_page: RefCell::new(None),
+            summary_page: RefCell::new(None),
+            row_view: RefCell::new(None),
             stack,
             folder_page: RefCell::new(Some(folder_page)),
             tree: RefCell::new(None),
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(initial_view.show_hidden),
             scan_cancel: RefCell::new(None),
+            count_cancel: RefCell::new(None),
             copy_in_flight: RefCell::new(HashSet::new()),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
-            delete_staged: Cell::new(false),
         });
 
         self.record_recent_comparison(CompareKind::Folder, &left_canonical, &right_canonical);
@@ -278,6 +314,10 @@ impl AppWindow {
             if compare.stack.visible_child_name().as_deref() == Some("overview") {
                 if let Some(page) = compare.folder_page.borrow().clone() {
                     page.focus_list();
+                }
+            } else if compare.summary_active() {
+                if let Some(page) = compare.summary_page.borrow().clone() {
+                    page.root.grab_focus();
                 }
             } else if let Some(page) = compare.diff_page.borrow().clone() {
                 page.active_left_view().grab_focus();
@@ -376,17 +416,27 @@ impl AppWindow {
             FolderCompareEvent::OpenPair(rel_path) => {
                 self.open_folder_pair_file(tab, &compare, &rel_path);
             }
+            FolderCompareEvent::OpenSummary(rel_path) => {
+                self.open_folder_pair_summary(tab, &compare, &rel_path);
+            }
             FolderCompareEvent::CopyToRight {
                 rel_path,
                 skip_confirm,
             } => {
-                self.copy_folder_compare_entry(tab, &compare, &rel_path, true, skip_confirm);
+                self.copy_folder_compare_entry(tab, &compare, &rel_path, true, skip_confirm, false);
             }
             FolderCompareEvent::CopyToLeft {
                 rel_path,
                 skip_confirm,
             } => {
-                self.copy_folder_compare_entry(tab, &compare, &rel_path, false, skip_confirm);
+                self.copy_folder_compare_entry(
+                    tab,
+                    &compare,
+                    &rel_path,
+                    false,
+                    skip_confirm,
+                    false,
+                );
             }
             FolderCompareEvent::Refresh => self.start_folder_scan(tab, &compare),
             FolderCompareEvent::RefreshPair(rel_path) => {
@@ -413,6 +463,349 @@ impl AppWindow {
         }
     }
 
+    fn ensure_compare_summary_page(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+    ) -> Rc<FolderCompareSummaryPage> {
+        if let Some(page) = compare.summary_page.borrow().clone() {
+            return page;
+        }
+        let page = FolderCompareSummaryPage::new();
+        compare.stack.add_named(&page.root, Some("summary"));
+
+        let connect_btn = |button: &gtk::Button, action: fn(&Rc<AppWindow>, &Rc<DocumentTab>)| {
+            let weak = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(tab);
+            button.connect_clicked(move |_| {
+                if let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) {
+                    action(&this, &tab);
+                }
+            });
+        };
+        connect_btn(&page.left_action_button, |this, tab| {
+            this.compare_left_side_action_for(tab);
+        });
+        connect_btn(&page.right_action_button, |this, tab| {
+            this.compare_right_side_action_for(tab);
+        });
+        connect_btn(&page.close_button, |this, tab| {
+            this.compare_close_review_for(tab);
+        });
+
+        *compare.summary_page.borrow_mut() = Some(page.clone());
+        page
+    }
+
+    pub(super) fn open_folder_pair_summary(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        rel_path: &Path,
+    ) {
+        if let Some(prev) = compare.count_cancel.borrow_mut().take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+
+        let left_path = compare.left.borrow().join(rel_path);
+        let right_path = compare.right.borrow().join(rel_path);
+        let left_meta = probe_entry(&left_path);
+        let right_meta = probe_entry(&right_path);
+
+        if left_meta.is_none() && right_meta.is_none() {
+            self.toast(ToastKind::Info, "Entry is no longer available.");
+            if compare.summary_active() {
+                self.compare_close_review_for(tab);
+            }
+            return;
+        }
+
+        let status = summary_status_for_sides(left_meta, right_meta);
+        let node = folder_compare::CompareNode {
+            name: file_label(rel_path),
+            rel_path: rel_path.to_path_buf(),
+            kind_left: left_meta.map(|m| m.kind),
+            kind_right: right_meta.map(|m| m.kind),
+            size_left: left_meta.and_then(|m| m.size),
+            size_right: right_meta.and_then(|m| m.size),
+            mtime_left: left_meta.and_then(|m| m.mtime),
+            mtime_right: right_meta.and_then(|m| m.mtime),
+            status,
+            children: Vec::new(),
+        };
+        let actions = row_side_actions(&node);
+        let busy = compare.copy_in_flight.borrow().contains(rel_path);
+
+        let page = self.ensure_compare_summary_page(tab, compare);
+        page.set_paths(&left_path, &right_path);
+
+        let left_summary = left_meta.map(|meta| {
+            let too_large_note =
+                status == CompareStatus::TooLarge && meta.size.is_some_and(|s| s > MAX_OPEN_BYTES);
+            build_entry_summary(meta.kind, meta.size, too_large_note, None)
+        });
+        let right_summary = right_meta.map(|meta| {
+            let too_large_note =
+                status == CompareStatus::TooLarge && meta.size.is_some_and(|s| s > MAX_OPEN_BYTES);
+            build_entry_summary(meta.kind, meta.size, too_large_note, None)
+        });
+
+        page.set_left_side(left_summary.as_ref(), left_meta.and_then(|m| m.mtime));
+        page.set_right_side(right_summary.as_ref(), right_meta.and_then(|m| m.mtime));
+        page.set_actions(actions, busy);
+
+        compare.session.borrow_mut().take();
+        *compare.active_rel_path.borrow_mut() = Some(rel_path.to_path_buf());
+        *compare.row_view.borrow_mut() = Some(RowViewState {
+            rel_path: rel_path.to_path_buf(),
+            actions,
+        });
+        compare.stack.set_visible_child_name("summary");
+        if self.is_active_tab(tab) {
+            page.root.grab_focus();
+        }
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(tab);
+
+        let count_left = left_meta.is_some_and(|m| m.kind == EntryKind::Dir);
+        let count_right = right_meta.is_some_and(|m| m.kind == EntryKind::Dir);
+        if count_left || count_right {
+            let cancel = Arc::new(AtomicBool::new(false));
+            *compare.count_cancel.borrow_mut() = Some(cancel.clone());
+            let (tx, rx) = mpsc::channel::<(bool, FolderCount)>();
+            let cancel_bg = cancel.clone();
+            let left_dir = left_path;
+            let right_dir = right_path;
+            thread::spawn(move || {
+                if count_left
+                    && let Some(count) =
+                        count_folder_contents(&left_dir, DEFAULT_MAX_SCAN_ENTRIES, &cancel_bg)
+                {
+                    let _ = tx.send((true, count));
+                }
+                if count_right
+                    && let Some(count) =
+                        count_folder_contents(&right_dir, DEFAULT_MAX_SCAN_ENTRIES, &cancel_bg)
+                {
+                    let _ = tx.send((false, count));
+                }
+            });
+
+            let expected_rel = rel_path.to_path_buf();
+            let weak_compare = Rc::downgrade(compare);
+            let this_cancel = cancel;
+            glib::timeout_add_local(Duration::from_millis(30), move || {
+                let Some(compare) = weak_compare.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let is_current = compare
+                    .count_cancel
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|c| Arc::ptr_eq(c, &this_cancel));
+                if !is_current || !compare.summary_active() {
+                    return glib::ControlFlow::Break;
+                }
+                let matches_rel = compare
+                    .row_view
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|rv| rv.rel_path == expected_rel);
+                if !matches_rel {
+                    return glib::ControlFlow::Break;
+                }
+                loop {
+                    match rx.try_recv() {
+                        Ok((is_left, count)) => {
+                            if let Some(page) = compare.summary_page.borrow().as_ref() {
+                                page.update_folder_count(is_left, &count);
+                            }
+                        }
+                        Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                        Err(TryRecvError::Disconnected) => {
+                            compare.count_cancel.borrow_mut().take();
+                            return glib::ControlFlow::Break;
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn sync_row_view_busy(&self, compare: &CompareTabState, rel_path: &Path) {
+        let busy = compare.copy_in_flight.borrow().contains(rel_path);
+        if compare.summary_active()
+            && let Some(rv) = compare.row_view.borrow().as_ref()
+            && rv.rel_path == rel_path
+            && let Some(page) = compare.summary_page.borrow().as_ref()
+        {
+            page.set_actions(rv.actions, busy);
+        }
+        if compare.review_active()
+            && compare.active_rel_path.borrow().as_deref() == Some(rel_path)
+            && let Some(page) = compare.diff_page.borrow().as_ref()
+        {
+            let actions = self.current_one_sided_actions(compare);
+            page.set_side_actions(actions, busy);
+        }
+    }
+
+    fn current_one_sided_actions(&self, compare: &CompareTabState) -> RowSideActions {
+        let (left_version, right_version) = match compare.review_target.borrow().as_ref() {
+            Some(ReviewTarget::FilePair {
+                left_version,
+                right_version,
+                ..
+            }) => (*left_version, *right_version),
+            _ => return RowSideActions::default(),
+        };
+        match (left_version.is_some(), right_version.is_some()) {
+            (true, false) => RowSideActions {
+                left: Some(SideAction::DeleteFile),
+                right: Some(SideAction::CopyToRight),
+            },
+            (false, true) => RowSideActions {
+                left: Some(SideAction::CopyToLeft),
+                right: Some(SideAction::DeleteFile),
+            },
+            _ => RowSideActions::default(),
+        }
+    }
+
+    pub(super) fn compare_left_side_action_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let target = if compare.summary_active() {
+            compare
+                .row_view
+                .borrow()
+                .as_ref()
+                .and_then(|rv| rv.actions.left.map(|a| (rv.rel_path.clone(), a)))
+        } else if compare.review_active() {
+            compare.active_rel_path.borrow().clone().and_then(|rel| {
+                self.current_one_sided_actions(&compare)
+                    .left
+                    .map(|a| (rel, a))
+            })
+        } else {
+            None
+        };
+        if let Some((rel_path, action)) = target {
+            self.execute_side_action_for(tab, &compare, &rel_path, action);
+        }
+    }
+
+    pub(super) fn compare_right_side_action_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        let target = if compare.summary_active() {
+            compare
+                .row_view
+                .borrow()
+                .as_ref()
+                .and_then(|rv| rv.actions.right.map(|a| (rv.rel_path.clone(), a)))
+        } else if compare.review_active() {
+            compare.active_rel_path.borrow().clone().and_then(|rel| {
+                self.current_one_sided_actions(&compare)
+                    .right
+                    .map(|a| (rel, a))
+            })
+        } else {
+            None
+        };
+        if let Some((rel_path, action)) = target {
+            self.execute_side_action_for(tab, &compare, &rel_path, action);
+        }
+    }
+
+    fn execute_side_action_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        rel_path: &Path,
+        action: SideAction,
+    ) {
+        if compare.copy_in_flight.borrow().contains(rel_path) {
+            return;
+        }
+        match action {
+            SideAction::CopyToRight | SideAction::OverwriteRight => {
+                self.copy_folder_compare_entry(tab, compare, rel_path, true, false, true);
+            }
+            SideAction::CopyToLeft | SideAction::OverwriteLeft => {
+                self.copy_folder_compare_entry(tab, compare, rel_path, false, false, true);
+            }
+            SideAction::DeleteFile | SideAction::DeleteFolder => {
+                self.confirm_delete_side_entry(tab, compare, rel_path, action);
+            }
+        }
+    }
+
+    fn confirm_delete_side_entry(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        rel_path: &Path,
+        action: SideAction,
+    ) {
+        let left_path = compare.left.borrow().join(rel_path);
+        let right_path = compare.right.borrow().join(rel_path);
+        let (target_path, side) = if fs::symlink_metadata(&left_path).is_ok() {
+            (left_path, "left")
+        } else if fs::symlink_metadata(&right_path).is_ok() {
+            (right_path, "right")
+        } else {
+            self.toast(ToastKind::Info, "Entry is no longer available.");
+            self.compare_close_review_for(tab);
+            return;
+        };
+
+        let is_folder = action == SideAction::DeleteFolder;
+        let heading = if is_folder {
+            "Delete Folder"
+        } else {
+            "Delete File"
+        };
+        let noun = if is_folder { "folder" } else { "file" };
+        let name = file_label(rel_path);
+        let body = format!("Move {noun} {name} on the {side} side to Trash?");
+
+        let this = self.clone();
+        let tab = tab.clone();
+        let compare = compare.clone();
+        dialogs::ask(
+            &self.window,
+            heading,
+            &body,
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("trash", "Move to Trash"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response != "trash" {
+                    return;
+                }
+                if let Err(err) =
+                    gtk::gio::File::for_path(&target_path).trash(None::<&gtk::gio::Cancellable>)
+                {
+                    let err_title = if is_folder {
+                        "Could not move folder to Trash"
+                    } else {
+                        "Could not move file to Trash"
+                    };
+                    this.show_error(err_title, &err.to_string());
+                    return;
+                }
+                this.compare_close_review_for(&tab);
+                this.start_folder_scan(&tab, &compare);
+            },
+        );
+    }
+
     fn copy_folder_compare_entry(
         self: &Rc<Self>,
         tab: &Rc<DocumentTab>,
@@ -420,6 +813,7 @@ impl AppWindow {
         rel_path: &Path,
         to_right: bool,
         skip_confirm: bool,
+        close_row_view_on_success: bool,
     ) {
         if compare.copy_in_flight.borrow().contains(rel_path) {
             return;
@@ -431,45 +825,82 @@ impl AppWindow {
         } else {
             (right, left, "Could not copy to left")
         };
+        let src = src_root.join(rel_path);
         let dst = dst_root.join(rel_path);
         let exists = std::fs::symlink_metadata(&dst).is_ok();
         if !exists {
             self.run_folder_compare_copy(
-                tab, compare, src_root, dst_root, rel_path, false, err_title,
+                tab,
+                compare,
+                src_root,
+                dst_root,
+                rel_path,
+                false,
+                err_title,
+                close_row_view_on_success,
             );
             return;
         }
         if skip_confirm {
             self.run_folder_compare_copy(
-                tab, compare, src_root, dst_root, rel_path, true, err_title,
+                tab,
+                compare,
+                src_root,
+                dst_root,
+                rel_path,
+                true,
+                err_title,
+                close_row_view_on_success,
             );
             return;
         }
 
+        let src_kind = probe_entry(&src).map(|m| m.kind);
+        let dst_kind = probe_entry(&dst).map(|m| m.kind);
+        let dst_noun = entry_noun(dst_kind);
+        let src_noun = entry_noun(src_kind);
+        let heading = match dst_kind {
+            Some(EntryKind::Dir) => "Overwrite existing folder?",
+            Some(EntryKind::File | EntryKind::SymlinkFile) => "Overwrite existing file?",
+            _ => "Overwrite existing entry?",
+        };
         let name = rel_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("This file");
-        let side = if to_right { "right" } else { "left" };
-        let body = format!("Replace {name} on the {side} side with the selected file?");
+            .unwrap_or("This item");
+        let (dst_side, src_side) = if to_right {
+            ("right", "left")
+        } else {
+            ("left", "right")
+        };
+        let body = format!(
+            "Overwrite {dst_noun} {name} on the {dst_side} side with the {src_noun} from the {src_side} side?"
+        );
         let this = self.clone();
         let tab = tab.clone();
         let compare = compare.clone();
         let rel_path = rel_path.to_path_buf();
         dialogs::ask(
             &self.window,
-            "Replace existing file?",
+            heading,
             &body,
             &[
                 Response::new("cancel", "Cancel"),
-                Response::destructive("replace", "Replace"),
+                Response::destructive("overwrite", "Overwrite"),
             ],
             "cancel",
             "cancel",
             move |response| {
-                if response == "replace" {
+                if response == "overwrite" {
                     this.run_folder_compare_copy(
-                        &tab, &compare, src_root, dst_root, &rel_path, true, err_title,
+                        &tab,
+                        &compare,
+                        src_root,
+                        dst_root,
+                        &rel_path,
+                        true,
+                        err_title,
+                        close_row_view_on_success,
                     );
                 }
             },
@@ -486,6 +917,7 @@ impl AppWindow {
         rel_path: &Path,
         replace: bool,
         err_title: &'static str,
+        close_row_view_on_success: bool,
     ) {
         if !compare
             .copy_in_flight
@@ -494,12 +926,13 @@ impl AppWindow {
         {
             return;
         }
+        self.sync_row_view_busy(compare, rel_path);
 
         let rel = rel_path.to_path_buf();
         let (tx, rx) = mpsc::channel::<std::io::Result<()>>();
         thread::spawn(move || {
             let result = if replace {
-                folder_compare::replace_side_file(&src_root, &dst_root, &rel)
+                folder_compare::replace_side_entry(&src_root, &dst_root, &rel)
             } else {
                 folder_compare::copy_side_entry(&src_root, &dst_root, &rel)
             };
@@ -523,12 +956,22 @@ impl AppWindow {
             match rx.try_recv() {
                 Ok(result) => {
                     compare.copy_in_flight.borrow_mut().remove(&rel_key);
+                    this.sync_row_view_busy(&compare, &rel_key);
                     let still_copying = !compare.copy_in_flight.borrow().is_empty();
                     if let Some(page) = compare.folder_page.borrow().as_ref() {
                         page.set_copying(still_copying);
                     }
                     match result {
-                        Ok(()) => this.start_folder_scan(&tab, &compare),
+                        Ok(()) => {
+                            if close_row_view_on_success
+                                && (compare.summary_active() || compare.review_active())
+                                && compare.active_rel_path.borrow().as_deref()
+                                    == Some(rel_key.as_path())
+                            {
+                                this.compare_close_review_for(&tab);
+                            }
+                            this.start_folder_scan(&tab, &compare);
+                        }
                         Err(err) => this.show_error(err_title, &err.to_string()),
                     }
                     glib::ControlFlow::Break
@@ -544,6 +987,7 @@ impl AppWindow {
                 }
                 Err(TryRecvError::Disconnected) => {
                     compare.copy_in_flight.borrow_mut().remove(&rel_key);
+                    this.sync_row_view_busy(&compare, &rel_key);
                     let still_copying = !compare.copy_in_flight.borrow().is_empty();
                     if let Some(page) = compare.folder_page.borrow().as_ref() {
                         page.set_copying(still_copying);
@@ -933,15 +1377,17 @@ impl AppWindow {
             review_target: RefCell::new(Some(target)),
             session: RefCell::new(None),
             diff_page: RefCell::new(None),
+            summary_page: RefCell::new(None),
+            row_view: RefCell::new(None),
             stack,
             folder_page: RefCell::new(None),
             tree: RefCell::new(None),
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
+            count_cancel: RefCell::new(None),
             copy_in_flight: RefCell::new(HashSet::new()),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
-            delete_staged: Cell::new(false),
         })
     }
 
@@ -978,8 +1424,11 @@ impl AppWindow {
         connect_btn(&page.accept_all_button, |this, tab| {
             this.compare_accept_all_for(tab);
         });
-        connect_btn(&page.one_sided_button, |this, tab| {
-            this.compare_one_sided_action_for(tab);
+        connect_btn(&page.left_side_button, |this, tab| {
+            this.compare_left_side_action_for(tab);
+        });
+        connect_btn(&page.right_side_button, |this, tab| {
+            this.compare_right_side_action_for(tab);
         });
         connect_btn(&page.undo_button, |this, tab| {
             this.compare_undo_accept_for(tab);
@@ -1006,7 +1455,10 @@ impl AppWindow {
         right_text: String,
         left_text: String,
     ) {
-        compare.delete_staged.set(false);
+        if let Some(prev) = compare.count_cancel.borrow_mut().take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        compare.row_view.borrow_mut().take();
         let page = self.ensure_compare_diff_page(tab, compare);
         *compare.session.borrow_mut() = Some(DiffSession::new(right_text, left_text));
         self.update_compare_headers(compare, &page);
@@ -1050,7 +1502,17 @@ impl AppWindow {
         } else {
             page.set_right_time(compare.right_mtime.get(), "Last saved");
         }
-        page.set_delete_staged(compare.delete_staged.get());
+        if left_absent || right_absent {
+            let busy = compare
+                .active_rel_path
+                .borrow()
+                .as_deref()
+                .is_some_and(|rel| compare.copy_in_flight.borrow().contains(rel));
+            let actions = self.current_one_sided_actions(compare);
+            page.set_side_actions(actions, busy);
+        } else {
+            page.set_side_actions(RowSideActions::default(), false);
+        }
         page.set_toolbar_wording(ReviewToolbarWording::FILE_PAIR);
     }
 
@@ -1085,9 +1547,38 @@ impl AppWindow {
         changed
     }
 
-    pub(super) fn compare_accept_focused_for(&self, tab: &DocumentTab) {
+    pub(super) fn compare_one_sided_copy_for(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        to_right: bool,
+    ) {
+        let Some(compare) = tab.compare.borrow().clone() else {
+            return;
+        };
+        if !compare.review_active() {
+            return;
+        }
+        let actions = self.current_one_sided_actions(&compare);
+        let expected = if to_right {
+            SideAction::CopyToRight
+        } else {
+            SideAction::CopyToLeft
+        };
+        let actual = if to_right {
+            actions.right
+        } else {
+            actions.left
+        };
+        if actual == Some(expected)
+            && let Some(rel_path) = compare.active_rel_path.borrow().clone()
+        {
+            self.execute_side_action_for(tab, &compare, &rel_path, expected);
+        }
+    }
+
+    pub(super) fn compare_accept_focused_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
         if self.compare_is_one_sided(tab) {
-            self.compare_one_sided_action_for(tab);
+            self.compare_one_sided_copy_for(tab, true);
             return;
         }
         let mut error = None;
@@ -1122,32 +1613,9 @@ impl AppWindow {
         self.change_compare_session_for(tab, DiffSession::accept_all);
     }
 
-    pub(super) fn compare_one_sided_action_for(&self, tab: &DocumentTab) {
-        let Some(compare) = tab.compare.borrow().clone() else {
-            return;
-        };
-        let (left_absent, right_absent) = match compare.review_target.borrow().as_ref() {
-            Some(ReviewTarget::FilePair {
-                left_version,
-                right_version,
-                ..
-            }) => (left_version.is_none(), right_version.is_none()),
-            _ => (false, false),
-        };
-        if right_absent {
-            self.compare_accept_all_for(tab);
-        } else if left_absent && !compare.delete_staged.replace(true) {
-            self.render_compare_for(tab, &compare);
-            self.update_title_for(tab);
-        }
-    }
-
-    pub(super) fn compare_undo_accept_for(&self, tab: &DocumentTab) {
-        if let Some(compare) = tab.compare.borrow().clone()
-            && compare.delete_staged.replace(false)
-        {
-            self.render_compare_for(tab, &compare);
-            self.update_title_for(tab);
+    pub(super) fn compare_undo_accept_for(self: &Rc<Self>, tab: &Rc<DocumentTab>) {
+        if self.compare_is_one_sided(tab) {
+            self.compare_one_sided_copy_for(tab, false);
             return;
         }
         self.change_compare_session_for(tab, DiffSession::undo);
@@ -1207,9 +1675,12 @@ impl AppWindow {
         let Some(compare) = tab.compare.borrow().clone() else {
             return;
         };
+        if let Some(prev) = compare.count_cancel.borrow_mut().take() {
+            prev.store(true, Ordering::Relaxed);
+        }
         if compare.folder_page.borrow().is_some() {
-            compare.delete_staged.set(false);
-            let rel = compare.active_rel_path.borrow_mut().take();
+            let rv_rel = compare.row_view.borrow_mut().take().map(|rv| rv.rel_path);
+            let rel = compare.active_rel_path.borrow_mut().take().or(rv_rel);
             compare.session.borrow_mut().take();
             compare.stack.set_visible_child_name("overview");
             if let Some(ref rel_path) = rel
@@ -1221,6 +1692,8 @@ impl AppWindow {
                     page.select_next_diff(Some(rel_path));
                     page.focus_list();
                 }
+            } else if let Some(page) = compare.folder_page.borrow().as_ref() {
+                page.focus_list();
             }
             tab.update_tab_page();
             self.reconcile_tab_chrome(tab);
@@ -1234,6 +1707,31 @@ impl AppWindow {
         let Some(compare) = tab.compare.borrow().clone() else {
             return;
         };
+        if compare.summary_active() {
+            let rel = compare
+                .row_view
+                .borrow()
+                .as_ref()
+                .map(|rv| rv.rel_path.clone());
+            if let Some(rel_path) = rel {
+                let left_path = compare.left.borrow().join(&rel_path);
+                let right_path = compare.right.borrow().join(&rel_path);
+                let status =
+                    summary_status_for_sides(probe_entry(&left_path), probe_entry(&right_path));
+                match status {
+                    CompareStatus::Different => {
+                        self.open_folder_pair_file(tab, &compare, &rel_path);
+                    }
+                    CompareStatus::Identical | CompareStatus::Unreadable => {
+                        self.compare_close_review_for(tab);
+                    }
+                    _ => {
+                        self.open_folder_pair_summary(tab, &compare, &rel_path);
+                    }
+                }
+            }
+            return;
+        }
         if compare.folder_page.borrow().is_some() && !compare.review_active() {
             self.start_folder_scan(tab, &compare);
             return;
@@ -1302,6 +1800,9 @@ impl AppWindow {
         let Some(compare) = tab.compare.borrow().clone() else {
             return;
         };
+        if compare.summary_active() {
+            return;
+        }
         let new_left = compare.right.borrow().clone();
         let new_right = compare.left.borrow().clone();
         *compare.left.borrow_mut() = new_left.clone();
@@ -1397,11 +1898,10 @@ impl AppWindow {
             )
         };
 
-        let delete_staged = compare.delete_staged.get();
-        if left_version.is_none() && !delete_staged {
+        if left_version.is_none() {
             self.show_error(
                 "Left file does not exist",
-                "Swap sides first to copy this file to the other folder.",
+                "Use Copy to Left or Delete File instead.",
             );
             return;
         }
@@ -1436,11 +1936,7 @@ impl AppWindow {
             let tab = tab.clone();
             let right_name = file_label(&right);
             let body = format!("{right_name} changed on disk since this comparison opened.");
-            let confirm_label = if delete_staged {
-                "Move to Trash"
-            } else {
-                "Overwrite"
-            };
+            let confirm_label = "Overwrite";
             dialogs::ask(
                 &self.window,
                 "Right file changed on disk",
@@ -1465,23 +1961,6 @@ impl AppWindow {
                     }
                 },
             );
-            return;
-        }
-
-        if delete_staged {
-            if let Err(err) = gtk::gio::File::for_path(&right).trash(None::<&gtk::gio::Cancellable>)
-                && !err.matches(gtk::gio::IOErrorEnum::NotFound)
-            {
-                self.show_error("Could not move file to Trash", &err.to_string());
-                return;
-            }
-            compare.delete_staged.set(false);
-            compare.active_rel_path.borrow_mut().take();
-            compare.session.borrow_mut().take();
-            compare.stack.set_visible_child_name("overview");
-            self.start_folder_scan(tab, &compare);
-            tab.update_tab_page();
-            self.reconcile_tab_chrome(tab);
             return;
         }
 

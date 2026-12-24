@@ -86,7 +86,8 @@ pub struct DiffPage {
     pub inspect_button: gtk::Button,
     pub accept_button: gtk::Button,
     pub accept_all_button: gtk::Button,
-    pub one_sided_button: gtk::Button,
+    pub left_side_button: gtk::Button,
+    pub right_side_button: gtk::Button,
     pub undo_button: gtk::Button,
     pub swap_button: gtk::Button,
     pub exit_button: gtk::Button,
@@ -95,7 +96,8 @@ pub struct DiffPage {
     inspection_layout: Cell<bool>,
     left_absent: Cell<bool>,
     right_absent: Cell<bool>,
-    delete_staged: Cell<bool>,
+    side_actions: Cell<crate::core::folder_compare::RowSideActions>,
+    side_actions_busy: Cell<bool>,
     full_focus: Cell<Option<Hunk>>,
     full_focus_lines: RefCell<[Range<usize>; 2]>,
     inspection_generation: Cell<u64>,
@@ -338,8 +340,10 @@ impl DiffPage {
         accept_button.set_tooltip_text(Some("Accept hunk (Right)"));
         let accept_all_button = gtk::Button::with_label("Accept All");
         accept_all_button.set_tooltip_text(Some("Accept all remaining hunks"));
-        let one_sided_button = gtk::Button::new();
-        one_sided_button.set_visible(false);
+        let left_side_button = gtk::Button::new();
+        left_side_button.set_visible(false);
+        let right_side_button = gtk::Button::new();
+        right_side_button.set_visible(false);
         let undo_button = icon_button("edit-undo-symbolic", "Undo last accept (Left)");
         let swap_button = gtk::Button::with_label("Swap Sides");
         swap_button.set_visible(false);
@@ -358,7 +362,8 @@ impl DiffPage {
         toolbar.append(&inspect_button);
         toolbar.append(&accept_button);
         toolbar.append(&accept_all_button);
-        toolbar.append(&one_sided_button);
+        toolbar.append(&left_side_button);
+        toolbar.append(&right_side_button);
         toolbar.append(&undo_button);
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
@@ -416,7 +421,8 @@ impl DiffPage {
             inspect_button,
             accept_button,
             accept_all_button,
-            one_sided_button,
+            left_side_button,
+            right_side_button,
             undo_button,
             swap_button,
             exit_button,
@@ -425,7 +431,8 @@ impl DiffPage {
             inspection_layout: Cell::new(false),
             left_absent: Cell::new(false),
             right_absent: Cell::new(false),
-            delete_staged: Cell::new(false),
+            side_actions: Cell::new(crate::core::folder_compare::RowSideActions::default()),
+            side_actions_busy: Cell::new(false),
             full_focus: Cell::new(None),
             full_focus_lines: RefCell::default(),
             inspection_generation: Cell::new(0),
@@ -1273,8 +1280,7 @@ impl DiffPage {
     fn sync_absent_panes(&self, session: &DiffSession, inspecting: bool) {
         let child = if inspecting { "inspection" } else { "full" };
         let show_left_absent = self.left_absent.get() && session.live().is_empty();
-        let show_right_absent =
-            self.delete_staged.get() || (self.right_absent.get() && session.baseline().is_empty());
+        let show_right_absent = self.right_absent.get() && session.baseline().is_empty();
         self.left_stack
             .set_visible_child_name(if show_left_absent { "absent" } else { child });
         self.right_stack
@@ -1286,7 +1292,6 @@ impl DiffPage {
         let left_absent = self.left_absent.get();
         let right_absent = self.right_absent.get();
         let one_sided = left_absent || right_absent;
-        let delete_staged = self.delete_staged.get();
         let inspecting = toolbar.inspection.is_some();
 
         for button in [
@@ -1302,16 +1307,32 @@ impl DiffPage {
         self.inspect_button.set_visible(!one_sided && !inspecting);
         self.accept_all_button
             .set_visible(!one_sided && !inspecting);
+        self.undo_button.set_visible(!one_sided);
+        self.swap_button.set_visible(
+            !one_sided
+                && self.toolbar_wording.get()
+                    == crate::core::review_target::ReviewToolbarWording::FILE_PAIR,
+        );
 
-        self.one_sided_button.set_visible(one_sided);
-        if right_absent {
-            self.one_sided_button.set_label("Copy to Right");
-            self.one_sided_button.set_tooltip_text(None);
-            self.one_sided_button.set_sensitive(toolbar.has_pending);
-        } else if left_absent {
-            self.one_sided_button.set_label("Delete File");
-            self.one_sided_button.set_tooltip_text(None);
-            self.one_sided_button.set_sensitive(!delete_staged);
+        if one_sided {
+            let actions = self.side_actions.get();
+            let busy = self.side_actions_busy.get();
+            crate::ui::folder_compare_summary::apply_side_action_button(
+                &self.left_side_button,
+                actions.left,
+                busy,
+            );
+            crate::ui::folder_compare_summary::apply_side_action_button(
+                &self.right_side_button,
+                actions.right,
+                busy,
+            );
+        } else {
+            self.left_side_button.set_visible(false);
+            self.right_side_button.set_visible(false);
+            self.left_side_button.remove_css_class("destructive-action");
+            self.right_side_button
+                .remove_css_class("destructive-action");
         }
 
         self.accept_button.set_tooltip_text(Some(if inspecting {
@@ -1331,26 +1352,20 @@ impl DiffPage {
         }));
         self.inspect_button.set_sensitive(toolbar.can_accept);
         self.accept_button.set_sensitive(toolbar.can_accept);
-        self.undo_button
-            .set_sensitive(toolbar.can_undo || delete_staged);
+        self.undo_button.set_sensitive(toolbar.can_undo);
 
-        if delete_staged {
-            self.exit_button.set_label("Confirm");
-            self.exit_button.set_tooltip_text(None);
-            self.exit_button.remove_css_class("suggested-action");
-            self.exit_button.remove_css_class("success");
-            self.exit_button.remove_css_class("flat");
-            self.exit_button.add_css_class("destructive-action");
-        } else {
-            self.exit_button.remove_css_class("destructive-action");
-            apply_exit_state(
-                &self.exit_button,
-                toolbar.exit,
-                toolbar.accepted_hunks,
-                toolbar.has_pending,
-                self.toolbar_wording.get(),
-            );
-        }
+        self.exit_button.remove_css_class("destructive-action");
+        apply_exit_state(
+            &self.exit_button,
+            if one_sided {
+                ExitState::Close
+            } else {
+                toolbar.exit
+            },
+            toolbar.accepted_hunks,
+            toolbar.has_pending,
+            self.toolbar_wording.get(),
+        );
     }
 
     fn clear_full_focus(&self) {
@@ -1697,8 +1712,10 @@ impl DiffPage {
         wording: crate::core::review_target::ReviewToolbarWording,
     ) {
         self.toolbar_wording.set(wording);
-        self.swap_button
-            .set_visible(wording == crate::core::review_target::ReviewToolbarWording::FILE_PAIR);
+        let one_sided = self.left_absent.get() || self.right_absent.get();
+        self.swap_button.set_visible(
+            !one_sided && wording == crate::core::review_target::ReviewToolbarWording::FILE_PAIR,
+        );
     }
 
     /// The live side's timestamp and whether it came from an in-memory edit
@@ -1732,8 +1749,25 @@ impl DiffPage {
         set_time_label(&self.right_time, None, "");
     }
 
-    pub(super) fn set_delete_staged(&self, staged: bool) {
-        self.delete_staged.set(staged);
+    pub(super) fn set_side_actions(
+        &self,
+        actions: crate::core::folder_compare::RowSideActions,
+        busy: bool,
+    ) {
+        self.side_actions.set(actions);
+        self.side_actions_busy.set(busy);
+        if self.left_absent.get() || self.right_absent.get() {
+            crate::ui::folder_compare_summary::apply_side_action_button(
+                &self.left_side_button,
+                actions.left,
+                busy,
+            );
+            crate::ui::folder_compare_summary::apply_side_action_button(
+                &self.right_side_button,
+                actions.right,
+                busy,
+            );
+        }
     }
 
     /// Pane headers stay the same in full diff and inspection, even on empty

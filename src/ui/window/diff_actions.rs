@@ -95,6 +95,18 @@ impl AppWindow {
                         this.compare_refresh_for(&tab);
                         return glib::Propagation::Stop;
                     }
+                    if tab
+                        .compare
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|c| c.summary_active())
+                    {
+                        if keyval == gdk::Key::Escape {
+                            this.compare_close_review_for(&tab);
+                            return glib::Propagation::Stop;
+                        }
+                        return glib::Propagation::Proceed;
+                    }
                     if !tab.compare_review_active() {
                         return glib::Propagation::Proceed;
                     }

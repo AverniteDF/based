@@ -12,8 +12,9 @@ use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::format_file_size;
 use crate::core::folder_compare::{
-    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree, EntryKind,
-    flatten_compare_nodes, node_location, sort_flat_nodes,
+    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree, can_copy_left,
+    can_copy_right, flatten_compare_nodes, is_summary_openable, node_location, row_side_actions,
+    sort_flat_nodes,
 };
 use crate::core::session_layout::FolderCompareViewState;
 use crate::core::trash::SortDirection;
@@ -21,6 +22,7 @@ use crate::core::trash::SortDirection;
 /// Events emitted by [`FolderComparePage`] to `AppWindow`.
 pub(crate) enum FolderCompareEvent {
     OpenPair(PathBuf),
+    OpenSummary(PathBuf),
     CopyToRight {
         rel_path: PathBuf,
         skip_confirm: bool,
@@ -1129,6 +1131,10 @@ impl FolderComparePage {
             return;
         };
         let node = row.node;
+        if is_summary_openable(&node) {
+            (self.on_event)(FolderCompareEvent::OpenSummary(node.rel_path));
+            return;
+        }
         if node.is_dir() {
             return;
         }
@@ -1493,22 +1499,6 @@ fn format_opt_date(time: Option<SystemTime>, show_time: bool) -> String {
         .unwrap_or_else(|_| "—".to_string())
 }
 
-fn is_replaceable_pair(node: &CompareNode) -> bool {
-    matches!(
-        node.status,
-        CompareStatus::Different | CompareStatus::BinaryDiffers | CompareStatus::TooLarge
-    ) && node.kind_left.is_some_and(EntryKind::is_file_like)
-        && node.kind_right.is_some_and(EntryKind::is_file_like)
-}
-
-fn can_copy_right(node: &CompareNode) -> bool {
-    node.status == CompareStatus::LeftOnly || is_replaceable_pair(node)
-}
-
-fn can_copy_left(node: &CompareNode) -> bool {
-    node.status == CompareStatus::RightOnly || is_replaceable_pair(node)
-}
-
 fn build_filter_toggle_row(label_text: &str, active: bool) -> (gtk::Button, gtk::Image) {
     let check = gtk::Image::from_icon_name("object-select-symbolic");
     check.set_opacity(if active { 1.0 } else { 0.0 });
@@ -1561,14 +1551,22 @@ fn show_row_popover(
         node.status,
         CompareStatus::LeftOnly | CompareStatus::RightOnly
     );
-    if node.is_dir() && !is_one_sided {
+    let summary_openable = is_summary_openable(node);
+    if node.is_dir() && !is_one_sided && !summary_openable {
         return;
     }
     let menu = gio::Menu::new();
     let actions = gio::SimpleActionGroup::new();
     let rel = node.rel_path.clone();
 
-    if !node.is_dir() {
+    if summary_openable {
+        let act = gio::SimpleAction::new("open-summary", None);
+        let on_event = on_event.clone();
+        let rel = rel.clone();
+        act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenSummary(rel.clone())));
+        actions.add_action(&act);
+        append_menu_item(&menu, "Open", "row.open-summary", "Return");
+    } else if !node.is_dir() {
         let primary_label = match node.status {
             CompareStatus::LeftOnly | CompareStatus::RightOnly => Some("Open"),
             CompareStatus::Different => Some("Compare"),
@@ -1583,7 +1581,12 @@ fn show_row_popover(
             append_menu_item(&menu, label, "row.open-pair", "Return");
         }
     }
+    let side_actions = row_side_actions(node);
     if can_copy_right(node) {
+        let label = side_actions
+            .right
+            .map(|a| a.label())
+            .unwrap_or("Copy to Right");
         let act = gio::SimpleAction::new("copy-to-right", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
@@ -1594,9 +1597,13 @@ fn show_row_popover(
             })
         });
         actions.add_action(&act);
-        append_menu_item(&menu, "Copy to Right", "row.copy-to-right", "<Alt>Right");
+        append_menu_item(&menu, label, "row.copy-to-right", "<Alt>Right");
     }
     if can_copy_left(node) {
+        let label = side_actions
+            .left
+            .map(|a| a.label())
+            .unwrap_or("Copy to Left");
         let act = gio::SimpleAction::new("copy-to-left", None);
         let on_event = on_event.clone();
         let rel = rel.clone();
@@ -1607,7 +1614,7 @@ fn show_row_popover(
             })
         });
         actions.add_action(&act);
-        append_menu_item(&menu, "Copy to Left", "row.copy-to-left", "<Alt>Left");
+        append_menu_item(&menu, label, "row.copy-to-left", "<Alt>Left");
     }
     let refresh = gio::SimpleAction::new("refresh", None);
     let on_event = on_event.clone();
@@ -1784,9 +1791,25 @@ mod tests {
                 false,
                 false,
             ),
+            // Cross-type overwrite (file <-> folder) is now supported.
             (
                 Some(EntryKind::Dir),
                 Some(EntryKind::File),
+                CompareStatus::TypeDiffers,
+                true,
+                true,
+            ),
+            // Unsupported type mismatches remain non-copyable.
+            (
+                Some(EntryKind::Dir),
+                Some(EntryKind::SymlinkDir),
+                CompareStatus::TypeDiffers,
+                false,
+                false,
+            ),
+            (
+                Some(EntryKind::File),
+                Some(EntryKind::BrokenSymlink),
                 CompareStatus::TypeDiffers,
                 false,
                 false,
