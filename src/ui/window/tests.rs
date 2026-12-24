@@ -16075,6 +16075,8 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .clone();
     assert!(page.select_rel_path(&target_rel));
     page.focus_list();
+    assert!(page.row_tooltip_suppression_smoke());
+    wait_for(|| !window.window.visible_dialog().is_some());
     window.open_path_in_tab(&left_dir.join(&target_rel), false);
     let opened_tab = window.active_tab();
     assert_ne!(opened_tab.id, compare_tab.id);

@@ -59,6 +59,23 @@ fn file_label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
+fn find_node_status(
+    nodes: &[folder_compare::CompareNode],
+    rel_path: &Path,
+) -> Option<CompareStatus> {
+    for node in nodes {
+        if node.rel_path == rel_path {
+            return Some(node.status);
+        }
+        if rel_path.starts_with(&node.rel_path)
+            && let Some(status) = find_node_status(&node.children, rel_path)
+        {
+            return Some(status);
+        }
+    }
+    None
+}
+
 fn entry_noun(kind: Option<EntryKind>) -> &'static str {
     match kind {
         Some(EntryKind::Dir) => "folder",
@@ -520,7 +537,13 @@ impl AppWindow {
             return;
         }
 
-        let status = summary_status_for_sides(left_meta, right_meta);
+        let mut status = summary_status_for_sides(left_meta, right_meta);
+        if status == CompareStatus::Different
+            && let Some(tree) = compare.tree.borrow().as_ref()
+            && find_node_status(&tree.nodes, rel_path) == Some(CompareStatus::BinaryDiffers)
+        {
+            status = CompareStatus::BinaryDiffers;
+        }
         let node = folder_compare::CompareNode {
             name: file_label(rel_path),
             rel_path: rel_path.to_path_buf(),
@@ -539,16 +562,22 @@ impl AppWindow {
         let page = self.ensure_compare_summary_page(tab, compare);
         page.set_paths(&left_path, &right_path);
 
-        let left_summary = left_meta.map(|meta| {
+        let make_summary = |path: &Path, meta: EntryMeta| {
             let too_large_note =
                 status == CompareStatus::TooLarge && meta.size.is_some_and(|s| s > MAX_OPEN_BYTES);
-            build_entry_summary(meta.kind, meta.size, too_large_note, None)
-        });
-        let right_summary = right_meta.map(|meta| {
-            let too_large_note =
-                status == CompareStatus::TooLarge && meta.size.is_some_and(|s| s > MAX_OPEN_BYTES);
-            build_entry_summary(meta.kind, meta.size, too_large_note, None)
-        });
+            let mut summary = build_entry_summary(meta.kind, meta.size, too_large_note, None);
+            if meta.kind == EntryKind::SymlinkFile
+                && let Ok(target) = fs::read_link(path)
+            {
+                summary = summary.with_symlink_target(&target.display().to_string());
+            }
+            if status == CompareStatus::BinaryDiffers && meta.kind.is_file_like() {
+                summary = summary.with_extra_note("Binary or non-UTF-8 file");
+            }
+            summary
+        };
+        let left_summary = left_meta.map(|meta| make_summary(&left_path, meta));
+        let right_summary = right_meta.map(|meta| make_summary(&right_path, meta));
 
         page.set_left_side(left_summary.as_ref(), left_meta.and_then(|m| m.mtime));
         page.set_right_side(right_summary.as_ref(), right_meta.and_then(|m| m.mtime));

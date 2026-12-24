@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Folder Compare **Binary differs** rows now open in the read-only two-pane
+  summary view (with a `Binary or non-UTF-8 file` note and **Overwrite Left
+  Side** / **Overwrite Right Side**), and file-symlink summary cards now show
+  the symlink `Target:` line below `Type:`.
 - Folder Compare **Type mismatch**, **Too large**, and empty one-sided folder
   rows now open a read-only two-pane summary view displaying icon, entry label,
   size/type/modified/limit metadata, and background-counted folder totals

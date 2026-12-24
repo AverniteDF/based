@@ -279,10 +279,12 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   date always shows the full timestamp (`YYYY-MM-DD HH:MM`). Holding **Alt**
   switches the modified columns to show `HH:MM:SS` in place of the date. Pressing
   **Enter**, double-clicking, or choosing **Open** on a **Type mismatch** row,
-  a **Too large** row, or an empty one-sided folder opens a read-only two-pane
+  a **Too large** row, a **Binary differs** row, or an empty one-sided folder
+  opens a read-only two-pane
   summary view with centered icon, label (`File`, `Folder`, `Broken link`, or
-  `Other`), and metadata lines (size, type, `Too large to
-  display (16 MiB limit)` on oversized sides, or recursive `N folders, M files`
+  `Other`), and metadata lines (size, type, symlink target for file symlinks,
+  extra notes separated by a blank line such as `Too large to display (16 MiB
+  limit)` or `Binary or non-UTF-8 file`, or recursive `N folders, M files`
   counts computed in the background for folders — including hidden entries and
   capped at `50,000+ entries`; modified timestamps stay in the pane header),
   with no text editor, line numbers, or **Swap
@@ -295,15 +297,17 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   confirmation and moves the entry to Trash with **Move to Trash**; in
   one-sided file views, **Right** triggers non-destructive **Copy to Right**
   and **Left** triggers non-destructive **Copy to Left**), and
-  **Overwrite Left Side** / **Overwrite Right Side** on **Too large** and
-  supported **Type mismatch** rows (including file ↔ folder overwrites;
+  **Overwrite Left Side** / **Overwrite Right Side** on **Too large**,
+  **Binary differs**, and supported **Type mismatch** rows (including
+  file ↔ folder overwrites;
   unsupported special entries, broken symlinks, and symlinked folders omit
   that direction).
   **Esc** or **Close** returns to the overview, refreshes that row,
   and selects the next `Different` file. Right-clicking a row (or pressing
   **Menu** / **Shift+F10**) shows keyboard
   shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
-  entries, **Type mismatch**, and **Too large** rows) or **Compare** (`Enter`,
+  entries, **Type mismatch**, **Too large**, and **Binary differs** rows) or
+  **Compare** (`Enter`,
   for **Different** files), **Copy to Right** (`Alt+Right`, for **Left only**
   entries) or **Overwrite Right Side** (`Alt+Right`, for **Different** /
   **Binary differs** / **Too large** / supported **Type mismatch** pairs),

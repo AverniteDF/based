@@ -98,6 +98,29 @@ impl FolderCount {
     }
 }
 
+impl EntrySummary {
+    /// Append an extra note line separated by a blank row above it.
+    pub fn with_extra_note(mut self, note: &str) -> Self {
+        self.detail_lines.push(String::new());
+        self.detail_lines.push(note.to_string());
+        self
+    }
+
+    /// Insert a symlink target detail line immediately after `Type:` when
+    /// present.
+    pub fn with_symlink_target(mut self, target: &str) -> Self {
+        let insert_at = self
+            .detail_lines
+            .iter()
+            .position(|l| l.starts_with("Type:"))
+            .map(|i| i + 1)
+            .unwrap_or(self.detail_lines.len());
+        self.detail_lines
+            .insert(insert_at, format!("Target: {target}"));
+        self
+    }
+}
+
 /// Format a [`FolderCount`] for display inside a folder summary card.
 pub fn format_folder_count(count: &FolderCount) -> String {
     if count.unreadable {
@@ -318,7 +341,7 @@ pub fn can_copy_left(node: &CompareNode) -> bool {
 /// True when activating `node` opens the read-only two-pane summary view.
 pub fn is_summary_openable(node: &CompareNode) -> bool {
     match node.status {
-        CompareStatus::TypeDiffers | CompareStatus::TooLarge => true,
+        CompareStatus::TypeDiffers | CompareStatus::TooLarge | CompareStatus::BinaryDiffers => true,
         CompareStatus::LeftOnly | CompareStatus::RightOnly => node.is_dir(),
         _ => false,
     }
@@ -2399,6 +2422,46 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn replace_side_entry_unwritable_parent_leaves_destination_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = temp_dir("replace_unwritable");
+        let left = base.join("left");
+        let right = base.join("right");
+        let src_dir = left.join("locked");
+        let dst_dir = right.join("locked");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::write(src_dir.join("target.txt"), "new content").unwrap();
+        fs::write(dst_dir.join("target.txt"), "original").unwrap();
+
+        let original_mode = fs::metadata(&dst_dir).unwrap().permissions().mode();
+        fs::set_permissions(&dst_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        // When running as root, chmod 0o555 does not deny writes; only assert failure
+        // when the OS actually rejected staging.
+        let res = replace_side_entry(&left, &right, Path::new("locked/target.txt"));
+        fs::set_permissions(&dst_dir, fs::Permissions::from_mode(original_mode)).unwrap();
+        if let Err(err) = res {
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                fs::read_to_string(dst_dir.join("target.txt")).unwrap(),
+                "original"
+            );
+            // No leftover temp/backup files in the parent directory.
+            let entries: Vec<_> = fs::read_dir(&dst_dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(entries, vec!["target.txt".to_string()]);
+        }
+
+        let _ = fs::remove_dir_all(base);
+    }
+
     #[test]
     fn entry_summary_and_folder_count_formatting() {
         let file = build_entry_summary(EntryKind::File, Some(2048), false, None);
@@ -2410,15 +2473,29 @@ mod tests {
         assert!(!file.detail_lines.iter().any(|l| l.contains("16 MiB")));
 
         let large =
-            build_entry_summary(EntryKind::SymlinkFile, Some(MAX_OPEN_BYTES + 1), true, None);
+            build_entry_summary(EntryKind::SymlinkFile, Some(MAX_OPEN_BYTES + 1), true, None)
+                .with_symlink_target("/tmp/real.bin");
         assert_eq!(large.kind, EntrySummaryKind::File);
         assert_eq!(
             large.detail_lines,
             vec![
                 "Size: 16.0 MiB".to_string(),
                 "Type: Symbolic link to file".to_string(),
+                "Target: /tmp/real.bin".to_string(),
                 String::new(),
                 "Too large to display (16 MiB limit)".to_string(),
+            ]
+        );
+
+        let binary = build_entry_summary(EntryKind::File, Some(512), false, None)
+            .with_extra_note("Binary or non-UTF-8 file");
+        assert_eq!(
+            binary.detail_lines,
+            vec![
+                "Size: 512 B".to_string(),
+                "Type: Regular file".to_string(),
+                String::new(),
+                "Binary or non-UTF-8 file".to_string(),
             ]
         );
 

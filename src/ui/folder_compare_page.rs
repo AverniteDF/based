@@ -120,7 +120,7 @@ pub(crate) struct FolderComparePage {
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
     alt_held: Cell<bool>,
-    row_popover_open: Rc<Cell<bool>>,
+    row_popover_open: Rc<Cell<usize>>,
     timestamp_cells: Rc<RefCell<Vec<TimestampCell>>>,
     sort: Cell<(CompareSortColumn, SortDirection)>,
     header_controls: Rc<Vec<(CompareSortColumn, &'static str, gtk::Button, gtk::Label)>>,
@@ -362,7 +362,7 @@ impl FolderComparePage {
             }),
             show_hidden: Cell::new(initial_view.show_hidden),
             alt_held: Cell::new(false),
-            row_popover_open: Rc::new(Cell::new(false)),
+            row_popover_open: Rc::new(Cell::new(0)),
             timestamp_cells: Rc::new(RefCell::new(Vec::new())),
             sort: Cell::new((initial_view.sort_column, initial_view.sort_direction)),
             header_controls: header_controls.clone(),
@@ -849,6 +849,46 @@ impl FolderComparePage {
     }
 
     #[cfg(test)]
+    pub(crate) fn row_tooltip_suppression_smoke(&self) -> bool {
+        let Some(row) = self.rows.borrow().first().cloned() else {
+            return false;
+        };
+        let target: gtk::Widget = self
+            .row_widget_for(0)
+            .unwrap_or_else(|| self.list_view.clone().upcast());
+        let mut before = Vec::new();
+        collect_tooltip_labels(self.list_view.upcast_ref(), &mut before);
+        if before.is_empty() {
+            return false;
+        }
+        show_row_popover(
+            &target,
+            24.0,
+            12.0,
+            &row.node,
+            &self.on_event,
+            &self.row_popover_open,
+        );
+        let suppressed =
+            self.row_popover_open.get() == 1 && before.iter().all(|l| !l.has_tooltip());
+        // Dismiss any open popover parented under the list or its ancestors.
+        let mut cur: Option<gtk::Widget> = Some(self.root.clone().upcast());
+        while let Some(w) = cur {
+            let mut c = w.first_child();
+            while let Some(next) = c {
+                if let Some(p) = next.downcast_ref::<gtk::PopoverMenu>()
+                    && p.is_visible()
+                {
+                    p.popdown();
+                }
+                c = next.next_sibling();
+            }
+            cur = w.parent();
+        }
+        suppressed
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_list_focused(&self) -> bool {
         self.list_view
             .root()
@@ -1301,7 +1341,7 @@ fn fixed_header_button(
     (btn, label)
 }
 
-fn build_row_widget(groups: &ColumnSizeGroups, row_popover_open: &Rc<Cell<bool>>) -> RowWidgets {
+fn build_row_widget(groups: &ColumnSizeGroups, row_popover_open: &Rc<Cell<usize>>) -> RowWidgets {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     root.set_margin_start(8);
     root.set_margin_end(12);
@@ -1351,7 +1391,7 @@ fn fixed_cell_label(
     width: i32,
     xalign: f32,
     numeric: bool,
-    row_popover_open: Option<&Rc<Cell<bool>>>,
+    row_popover_open: Option<&Rc<Cell<usize>>>,
     group: &gtk::SizeGroup,
 ) -> gtk::Label {
     let label = gtk::Label::new(None);
@@ -1399,13 +1439,13 @@ fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>
 fn attach_status_tooltip(
     label: &gtk::Label,
     item: &gtk::ListItem,
-    row_popover_open: &Rc<Cell<bool>>,
+    row_popover_open: &Rc<Cell<usize>>,
 ) {
     label.set_has_tooltip(true);
     let item_weak = item.downgrade();
     let popover_open = row_popover_open.clone();
     label.connect_query_tooltip(move |_, _, _, _, tooltip| {
-        if popover_open.get() {
+        if popover_open.get() > 0 {
             return false;
         }
         let Some(item) = item_weak.upgrade() else {
@@ -1427,13 +1467,13 @@ fn attach_timestamp_tooltip(
     label: &gtk::Label,
     item: &gtk::ListItem,
     pick: fn(&CompareNode) -> Option<SystemTime>,
-    row_popover_open: &Rc<Cell<bool>>,
+    row_popover_open: &Rc<Cell<usize>>,
 ) {
     label.set_has_tooltip(true);
     let item_weak = item.downgrade();
     let popover_open = row_popover_open.clone();
     label.connect_query_tooltip(move |_, _, _, _, tooltip| {
-        if popover_open.get() {
+        if popover_open.get() > 0 {
             return false;
         }
         let Some(item) = item_weak.upgrade() else {
@@ -1454,11 +1494,11 @@ fn attach_timestamp_tooltip(
     });
 }
 
-fn attach_ellipsized_tooltip(label: &gtk::Label, row_popover_open: &Rc<Cell<bool>>) {
+fn attach_ellipsized_tooltip(label: &gtk::Label, row_popover_open: &Rc<Cell<usize>>) {
     label.set_has_tooltip(true);
     let popover_open = row_popover_open.clone();
     label.connect_query_tooltip(move |label, _, _, _, tooltip| {
-        if popover_open.get() {
+        if popover_open.get() > 0 {
             return false;
         }
         let Some(text) = crate::ui::ellipsized_tooltip_text(label) else {
@@ -1598,7 +1638,7 @@ fn show_row_popover(
     y: f64,
     node: &CompareNode,
     on_event: &Rc<dyn Fn(FolderCompareEvent)>,
-    row_popover_open: &Rc<Cell<bool>>,
+    row_popover_open: &Rc<Cell<usize>>,
 ) {
     let is_one_sided = matches!(
         node.status,
@@ -1687,7 +1727,7 @@ fn show_row_popover(
         .unwrap_or_else(|| target.clone());
     let mut suppressed_labels = Vec::new();
     collect_tooltip_labels(&scope, &mut suppressed_labels);
-    row_popover_open.set(true);
+    row_popover_open.set(row_popover_open.get().saturating_add(1));
     for label in &suppressed_labels {
         label.set_has_tooltip(false);
     }
@@ -1695,10 +1735,13 @@ fn show_row_popover(
         suppressed_labels.iter().map(|l| l.downgrade()).collect();
     let popover_open = row_popover_open.clone();
     popover.connect_closed(move |_| {
-        popover_open.set(false);
-        for weak in &suppressed_weak {
-            if let Some(label) = weak.upgrade() {
-                label.set_has_tooltip(true);
+        let next = popover_open.get().saturating_sub(1);
+        popover_open.set(next);
+        if next == 0 {
+            for weak in &suppressed_weak {
+                if let Some(label) = weak.upgrade() {
+                    label.set_has_tooltip(true);
+                }
             }
         }
     });
