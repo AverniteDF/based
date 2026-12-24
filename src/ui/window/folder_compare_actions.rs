@@ -3,6 +3,7 @@
 //! `FileVersion` external-change protection, and **Swap Sides**.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -242,6 +243,7 @@ impl AppWindow {
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(initial_view.show_hidden),
             scan_cancel: RefCell::new(None),
+            copy_in_flight: RefCell::new(HashSet::new()),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
             delete_staged: Cell::new(false),
         });
@@ -418,27 +420,28 @@ impl AppWindow {
         to_right: bool,
         skip_confirm: bool,
     ) {
+        if compare.copy_in_flight.borrow().contains(rel_path) {
+            return;
+        }
         let left = compare.left.borrow().clone();
         let right = compare.right.borrow().clone();
         let (src_root, dst_root, err_title) = if to_right {
-            (&left, &right, "Could not copy to right")
+            (left, right, "Could not copy to right")
         } else {
-            (&right, &left, "Could not copy to left")
+            (right, left, "Could not copy to left")
         };
         let dst = dst_root.join(rel_path);
         let exists = std::fs::symlink_metadata(&dst).is_ok();
         if !exists {
-            match folder_compare::copy_side_entry(src_root, dst_root, rel_path) {
-                Ok(()) => self.start_folder_scan(tab, compare),
-                Err(err) => self.show_error(err_title, &err.to_string()),
-            }
+            self.run_folder_compare_copy(
+                tab, compare, src_root, dst_root, rel_path, false, err_title,
+            );
             return;
         }
         if skip_confirm {
-            match folder_compare::replace_side_file(src_root, dst_root, rel_path) {
-                Ok(()) => self.start_folder_scan(tab, compare),
-                Err(err) => self.show_error(err_title, &err.to_string()),
-            }
+            self.run_folder_compare_copy(
+                tab, compare, src_root, dst_root, rel_path, true, err_title,
+            );
             return;
         }
 
@@ -451,8 +454,6 @@ impl AppWindow {
         let this = self.clone();
         let tab = tab.clone();
         let compare = compare.clone();
-        let src_root = src_root.clone();
-        let dst_root = dst_root.clone();
         let rel_path = rel_path.to_path_buf();
         dialogs::ask(
             &self.window,
@@ -466,13 +467,90 @@ impl AppWindow {
             "cancel",
             move |response| {
                 if response == "replace" {
-                    match folder_compare::replace_side_file(&src_root, &dst_root, &rel_path) {
-                        Ok(()) => this.start_folder_scan(&tab, &compare),
-                        Err(err) => this.show_error(err_title, &err.to_string()),
-                    }
+                    this.run_folder_compare_copy(
+                        &tab, &compare, src_root, dst_root, &rel_path, true, err_title,
+                    );
                 }
             },
         );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_folder_compare_copy(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        src_root: PathBuf,
+        dst_root: PathBuf,
+        rel_path: &Path,
+        replace: bool,
+        err_title: &'static str,
+    ) {
+        if !compare
+            .copy_in_flight
+            .borrow_mut()
+            .insert(rel_path.to_path_buf())
+        {
+            return;
+        }
+
+        let rel = rel_path.to_path_buf();
+        let (tx, rx) = mpsc::channel::<std::io::Result<()>>();
+        thread::spawn(move || {
+            let result = if replace {
+                folder_compare::replace_side_file(&src_root, &dst_root, &rel)
+            } else {
+                folder_compare::copy_side_entry(&src_root, &dst_root, &rel)
+            };
+            let _ = tx.send(result);
+        });
+
+        let started = Instant::now();
+        let mut showed_busy = false;
+        let rel_key = rel_path.to_path_buf();
+        let weak_this = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        let weak_compare = Rc::downgrade(compare);
+        glib::timeout_add_local(Duration::from_millis(30), move || {
+            let (Some(this), Some(tab), Some(compare)) = (
+                weak_this.upgrade(),
+                weak_tab.upgrade(),
+                weak_compare.upgrade(),
+            ) else {
+                return glib::ControlFlow::Break;
+            };
+            match rx.try_recv() {
+                Ok(result) => {
+                    compare.copy_in_flight.borrow_mut().remove(&rel_key);
+                    let still_copying = !compare.copy_in_flight.borrow().is_empty();
+                    if let Some(page) = compare.folder_page.borrow().as_ref() {
+                        page.set_copying(still_copying);
+                    }
+                    match result {
+                        Ok(()) => this.start_folder_scan(&tab, &compare),
+                        Err(err) => this.show_error(err_title, &err.to_string()),
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => {
+                    if !showed_busy && started.elapsed() >= Duration::from_millis(200) {
+                        showed_busy = true;
+                        if let Some(page) = compare.folder_page.borrow().as_ref() {
+                            page.set_copying(true);
+                        }
+                    }
+                    glib::ControlFlow::Continue
+                }
+                Err(TryRecvError::Disconnected) => {
+                    compare.copy_in_flight.borrow_mut().remove(&rel_key);
+                    let still_copying = !compare.copy_in_flight.borrow().is_empty();
+                    if let Some(page) = compare.folder_page.borrow().as_ref() {
+                        page.set_copying(still_copying);
+                    }
+                    glib::ControlFlow::Break
+                }
+            }
+        });
     }
 
     fn start_folder_scan(self: &Rc<Self>, tab: &Rc<DocumentTab>, compare: &Rc<CompareTabState>) {
@@ -844,6 +922,7 @@ impl AppWindow {
             active_rel_path: RefCell::new(None),
             show_hidden: Cell::new(false),
             scan_cancel: RefCell::new(None),
+            copy_in_flight: RefCell::new(HashSet::new()),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
             delete_staged: Cell::new(false),
         })

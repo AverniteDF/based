@@ -271,6 +271,7 @@ pub(super) struct CompareTabState {
     pub(super) active_rel_path: RefCell<Option<PathBuf>>,
     pub(super) show_hidden: Cell<bool>,
     pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    pub(super) copy_in_flight: RefCell<std::collections::HashSet<PathBuf>>,
     pub(super) stale_next_check: Cell<std::time::Instant>,
     pub(super) delete_staged: Cell<bool>,
 }

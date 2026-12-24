@@ -80,10 +80,12 @@ pub(crate) struct FolderComparePage {
     right_entry: gtk::Entry,
     refresh_button: gtk::Button,
     stale: Cell<bool>,
+    scanning: Cell<bool>,
     summary_diff_label: gtk::Label,
     summary_label: gtk::Label,
     progress_box: gtk::Box,
     progress_label: gtk::Label,
+    cancel_btn: gtk::Button,
     error_banner: gtk::Box,
     error_label: gtk::Label,
     scroller: gtk::ScrolledWindow,
@@ -254,10 +256,12 @@ impl FolderComparePage {
             right_entry,
             refresh_button: refresh_button.clone(),
             stale: Cell::new(false),
+            scanning: Cell::new(false),
             summary_diff_label,
             summary_label,
             progress_box,
             progress_label,
+            cancel_btn: cancel_btn.clone(),
             error_banner,
             error_label,
             scroller,
@@ -615,9 +619,11 @@ impl FolderComparePage {
     pub(crate) fn set_scanning(&self, count: Option<usize>) {
         match count {
             Some(n) => {
+                self.scanning.set(true);
                 self.set_stale(false);
                 self.progress_label
                     .set_text(&format!("Scanning… {n} entries"));
+                self.cancel_btn.set_visible(true);
                 self.progress_box.set_visible(true);
                 self.summary_diff_label.set_visible(false);
                 self.summary_label.remove_css_class("success");
@@ -625,8 +631,22 @@ impl FolderComparePage {
                 self.summary_label.set_text("Scanning…");
             }
             None => {
+                self.scanning.set(false);
                 self.progress_box.set_visible(false);
             }
+        }
+    }
+
+    pub(crate) fn set_copying(&self, active: bool) {
+        if self.scanning.get() {
+            return;
+        }
+        if active {
+            self.progress_label.set_text("Copying…");
+            self.cancel_btn.set_visible(false);
+            self.progress_box.set_visible(true);
+        } else {
+            self.progress_box.set_visible(false);
         }
     }
 
