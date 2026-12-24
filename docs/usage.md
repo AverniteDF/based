@@ -256,7 +256,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   adds a **Location** column (showing `.` for direct children), and lets you
   click any column header to sort (**Status** sorts differences before
   **Identical**, and missing sizes or dates sort last). Hovering any ellipsized
-  cell shows its full untruncated text as a tooltip. **Left
+  cell shows its full untruncated text as a tooltip, and hovering a modified
+  date always shows the full timestamp (`YYYY-MM-DD HH:MM`). **Left
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file

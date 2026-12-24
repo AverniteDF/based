@@ -300,6 +300,9 @@ impl FolderComparePage {
                     page.toggle_expand_and_select(&node.rel_path);
                 });
                 row.arrow.add_controller(arrow_click);
+                // Always show YYYY-MM-DD HH:MM tooltip on modified timestamps.
+                attach_timestamp_tooltip(&row.left_mod, item, |node| node.mtime_left);
+                attach_timestamp_tooltip(&row.right_mod, item, |node| node.mtime_right);
                 // Attach secondary-click context menu.
                 let click = gtk::GestureClick::new();
                 click.set_button(gdk::BUTTON_SECONDARY);
@@ -937,6 +940,8 @@ impl ColumnSizeGroups {
 struct RowWidgets {
     root: gtk::Box,
     arrow: gtk::Label,
+    left_mod: gtk::Label,
+    right_mod: gtk::Label,
 }
 
 struct HeaderWidgets {
@@ -1087,11 +1092,11 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     location.set_visible(false);
     attach_ellipsized_tooltip(&location);
 
-    let status = fixed_cell_label(112, 0.0, false, &groups.status);
-    let left_size = fixed_cell_label(84, 1.0, true, &groups.left_size);
-    let left_mod = fixed_cell_label(112, 1.0, true, &groups.left_mod);
-    let right_size = fixed_cell_label(84, 1.0, true, &groups.right_size);
-    let right_mod = fixed_cell_label(112, 1.0, true, &groups.right_mod);
+    let status = fixed_cell_label(112, 0.0, false, true, &groups.status);
+    let left_size = fixed_cell_label(84, 1.0, true, true, &groups.left_size);
+    let left_mod = fixed_cell_label(112, 1.0, true, false, &groups.left_mod);
+    let right_size = fixed_cell_label(84, 1.0, true, true, &groups.right_size);
+    let right_mod = fixed_cell_label(112, 1.0, true, false, &groups.right_mod);
 
     let text_cols = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     text_cols.set_hexpand(true);
@@ -1106,10 +1111,21 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     root.append(&left_mod);
     root.append(&right_size);
     root.append(&right_mod);
-    RowWidgets { root, arrow }
+    RowWidgets {
+        root,
+        arrow,
+        left_mod,
+        right_mod,
+    }
 }
 
-fn fixed_cell_label(width: i32, xalign: f32, numeric: bool, group: &gtk::SizeGroup) -> gtk::Label {
+fn fixed_cell_label(
+    width: i32,
+    xalign: f32,
+    numeric: bool,
+    ellipsized_tooltip: bool,
+    group: &gtk::SizeGroup,
+) -> gtk::Label {
     let label = gtk::Label::new(None);
     label.set_xalign(xalign);
     label.set_width_request(width);
@@ -1117,9 +1133,37 @@ fn fixed_cell_label(width: i32, xalign: f32, numeric: bool, group: &gtk::SizeGro
     if numeric {
         label.add_css_class("numeric");
     }
-    attach_ellipsized_tooltip(&label);
+    if ellipsized_tooltip {
+        attach_ellipsized_tooltip(&label);
+    }
     group.add_widget(&label);
     label
+}
+
+fn attach_timestamp_tooltip(
+    label: &gtk::Label,
+    item: &gtk::ListItem,
+    pick: fn(&CompareNode) -> Option<SystemTime>,
+) {
+    label.set_has_tooltip(true);
+    let item_weak = item.downgrade();
+    label.connect_query_tooltip(move |_, _, _, _, tooltip| {
+        let Some(item) = item_weak.upgrade() else {
+            return false;
+        };
+        let Some(boxed) = item
+            .item()
+            .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+        else {
+            return false;
+        };
+        let time = pick(&boxed.borrow::<RowData>().node);
+        let Some(text) = time.and_then(crate::ui::format_local_time) else {
+            return false;
+        };
+        tooltip.set_text(Some(&text));
+        true
+    });
 }
 
 fn attach_ellipsized_tooltip(label: &gtk::Label) {
