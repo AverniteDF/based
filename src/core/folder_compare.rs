@@ -140,6 +140,7 @@ pub fn build_entry_summary(
             detail_lines.push(format!("Size: {size_text}"));
             detail_lines.push(format!("Type: {}", kind.type_description()));
             if too_large_note {
+                detail_lines.push(String::new());
                 detail_lines.push("Too large to display (16 MiB limit)".to_string());
             }
             EntrySummary {
@@ -2411,17 +2412,14 @@ mod tests {
         let large =
             build_entry_summary(EntryKind::SymlinkFile, Some(MAX_OPEN_BYTES + 1), true, None);
         assert_eq!(large.kind, EntrySummaryKind::File);
-        assert!(
-            large
-                .detail_lines
-                .iter()
-                .any(|l| l == "Type: Symbolic link to file")
-        );
-        assert!(
-            large
-                .detail_lines
-                .iter()
-                .any(|l| l == "Too large to display (16 MiB limit)")
+        assert_eq!(
+            large.detail_lines,
+            vec![
+                "Size: 16.0 MiB".to_string(),
+                "Type: Symbolic link to file".to_string(),
+                String::new(),
+                "Too large to display (16 MiB limit)".to_string(),
+            ]
         );
 
         let counting = build_entry_summary(EntryKind::Dir, None, false, None);

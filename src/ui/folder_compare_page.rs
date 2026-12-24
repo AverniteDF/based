@@ -120,6 +120,7 @@ pub(crate) struct FolderComparePage {
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
     alt_held: Cell<bool>,
+    row_popover_open: Rc<Cell<bool>>,
     timestamp_cells: Rc<RefCell<Vec<TimestampCell>>>,
     sort: Cell<(CompareSortColumn, SortDirection)>,
     header_controls: Rc<Vec<(CompareSortColumn, &'static str, gtk::Button, gtk::Label)>>,
@@ -361,6 +362,7 @@ impl FolderComparePage {
             }),
             show_hidden: Cell::new(initial_view.show_hidden),
             alt_held: Cell::new(false),
+            row_popover_open: Rc::new(Cell::new(false)),
             timestamp_cells: Rc::new(RefCell::new(Vec::new())),
             sort: Cell::new((initial_view.sort_column, initial_view.sort_direction)),
             header_controls: header_controls.clone(),
@@ -375,9 +377,10 @@ impl FolderComparePage {
         {
             let on_event = on_event.clone();
             let page_weak = Rc::downgrade(&this);
+            let row_popover_open = this.row_popover_open.clone();
             factory.connect_setup(move |_, obj| {
                 let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
-                let row = build_row_widget(&col_groups);
+                let row = build_row_widget(&col_groups, &row_popover_open);
                 item.set_child(Some(&row.root));
                 if let Some(page) = page_weak.upgrade() {
                     page.timestamp_cells.borrow_mut().push((
@@ -387,10 +390,20 @@ impl FolderComparePage {
                     ));
                 }
                 // Always show full status text as a tooltip on the symbol.
-                attach_status_tooltip(&row.status, item);
+                attach_status_tooltip(&row.status, item, &row_popover_open);
                 // Always show YYYY-MM-DD HH:MM tooltip on modified timestamps.
-                attach_timestamp_tooltip(&row.left_mod, item, |node| node.mtime_left);
-                attach_timestamp_tooltip(&row.right_mod, item, |node| node.mtime_right);
+                attach_timestamp_tooltip(
+                    &row.left_mod,
+                    item,
+                    |node| node.mtime_left,
+                    &row_popover_open,
+                );
+                attach_timestamp_tooltip(
+                    &row.right_mod,
+                    item,
+                    |node| node.mtime_right,
+                    &row_popover_open,
+                );
                 // Keep SingleSelection aligned with the clicked row on button
                 // down so regaining focus never flashes the previously selected
                 // row before button release.
@@ -417,6 +430,7 @@ impl FolderComparePage {
                 click.set_button(gdk::BUTTON_SECONDARY);
                 let on_event = on_event.clone();
                 let item_weak = item.downgrade();
+                let popover_open = row_popover_open.clone();
                 click.connect_pressed(move |gesture, _, x, y| {
                     let Some(item) = item_weak.upgrade() else {
                         return;
@@ -432,7 +446,7 @@ impl FolderComparePage {
                         return;
                     };
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    show_row_popover(&child, x, y, &data.node, &on_event);
+                    show_row_popover(&child, x, y, &data.node, &on_event, &popover_open);
                 });
                 row.root.add_controller(click);
             });
@@ -1081,7 +1095,14 @@ impl FolderComparePage {
         };
         if let Some(widget) = self.row_widget_for(selected) {
             let y = (widget.height() as f64 / 2.0).max(1.0);
-            show_row_popover(&widget, 24.0, y, &row.node, &self.on_event);
+            show_row_popover(
+                &widget,
+                24.0,
+                y,
+                &row.node,
+                &self.on_event,
+                &self.row_popover_open,
+            );
         } else {
             show_row_popover(
                 self.list_view.upcast_ref(),
@@ -1089,6 +1110,7 @@ impl FolderComparePage {
                 24.0,
                 &row.node,
                 &self.on_event,
+                &self.row_popover_open,
             );
         }
     }
@@ -1279,7 +1301,7 @@ fn fixed_header_button(
     (btn, label)
 }
 
-fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
+fn build_row_widget(groups: &ColumnSizeGroups, row_popover_open: &Rc<Cell<bool>>) -> RowWidgets {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     root.set_margin_start(8);
     root.set_margin_end(12);
@@ -1290,20 +1312,20 @@ fn build_row_widget(groups: &ColumnSizeGroups) -> RowWidgets {
     name.set_xalign(0.0);
     name.set_hexpand(true);
     name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    attach_ellipsized_tooltip(&name);
+    attach_ellipsized_tooltip(&name, row_popover_open);
 
     let location = gtk::Label::new(None);
     location.set_xalign(0.0);
     location.set_hexpand(true);
     location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     location.add_css_class("dim-label");
-    attach_ellipsized_tooltip(&location);
+    attach_ellipsized_tooltip(&location, row_popover_open);
 
-    let status = fixed_cell_label(64, 0.5, false, false, &groups.status);
-    let left_size = fixed_cell_label(84, 1.0, true, true, &groups.left_size);
-    let left_mod = fixed_cell_label(112, 1.0, true, false, &groups.left_mod);
-    let right_size = fixed_cell_label(84, 1.0, true, true, &groups.right_size);
-    let right_mod = fixed_cell_label(112, 1.0, true, false, &groups.right_mod);
+    let status = fixed_cell_label(64, 0.5, false, None, &groups.status);
+    let left_size = fixed_cell_label(84, 1.0, true, Some(row_popover_open), &groups.left_size);
+    let left_mod = fixed_cell_label(112, 1.0, true, None, &groups.left_mod);
+    let right_size = fixed_cell_label(84, 1.0, true, Some(row_popover_open), &groups.right_size);
+    let right_mod = fixed_cell_label(112, 1.0, true, None, &groups.right_mod);
 
     let text_cols = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     text_cols.set_hexpand(true);
@@ -1329,7 +1351,7 @@ fn fixed_cell_label(
     width: i32,
     xalign: f32,
     numeric: bool,
-    ellipsized_tooltip: bool,
+    row_popover_open: Option<&Rc<Cell<bool>>>,
     group: &gtk::SizeGroup,
 ) -> gtk::Label {
     let label = gtk::Label::new(None);
@@ -1339,8 +1361,8 @@ fn fixed_cell_label(
     if numeric {
         label.add_css_class("numeric");
     }
-    if ellipsized_tooltip {
-        attach_ellipsized_tooltip(&label);
+    if let Some(popover_open) = row_popover_open {
+        attach_ellipsized_tooltip(&label, popover_open);
     }
     group.add_widget(&label);
     label
@@ -1374,10 +1396,18 @@ fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>
     }
 }
 
-fn attach_status_tooltip(label: &gtk::Label, item: &gtk::ListItem) {
+fn attach_status_tooltip(
+    label: &gtk::Label,
+    item: &gtk::ListItem,
+    row_popover_open: &Rc<Cell<bool>>,
+) {
     label.set_has_tooltip(true);
     let item_weak = item.downgrade();
+    let popover_open = row_popover_open.clone();
     label.connect_query_tooltip(move |_, _, _, _, tooltip| {
+        if popover_open.get() {
+            return false;
+        }
         let Some(item) = item_weak.upgrade() else {
             return false;
         };
@@ -1397,10 +1427,15 @@ fn attach_timestamp_tooltip(
     label: &gtk::Label,
     item: &gtk::ListItem,
     pick: fn(&CompareNode) -> Option<SystemTime>,
+    row_popover_open: &Rc<Cell<bool>>,
 ) {
     label.set_has_tooltip(true);
     let item_weak = item.downgrade();
+    let popover_open = row_popover_open.clone();
     label.connect_query_tooltip(move |_, _, _, _, tooltip| {
+        if popover_open.get() {
+            return false;
+        }
         let Some(item) = item_weak.upgrade() else {
             return false;
         };
@@ -1419,15 +1454,32 @@ fn attach_timestamp_tooltip(
     });
 }
 
-fn attach_ellipsized_tooltip(label: &gtk::Label) {
+fn attach_ellipsized_tooltip(label: &gtk::Label, row_popover_open: &Rc<Cell<bool>>) {
     label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+    let popover_open = row_popover_open.clone();
+    label.connect_query_tooltip(move |label, _, _, _, tooltip| {
+        if popover_open.get() {
+            return false;
+        }
         let Some(text) = crate::ui::ellipsized_tooltip_text(label) else {
             return false;
         };
         tooltip.set_text(Some(text.as_str()));
         true
     });
+}
+
+fn collect_tooltip_labels(root: &gtk::Widget, out: &mut Vec<gtk::Label>) {
+    if let Some(label) = root.downcast_ref::<gtk::Label>()
+        && label.has_tooltip()
+    {
+        out.push(label.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(next) = child {
+        child = next.next_sibling();
+        collect_tooltip_labels(&next, out);
+    }
 }
 
 fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
@@ -1546,6 +1598,7 @@ fn show_row_popover(
     y: f64,
     node: &CompareNode,
     on_event: &Rc<dyn Fn(FolderCompareEvent)>,
+    row_popover_open: &Rc<Cell<bool>>,
 ) {
     let is_one_sided = matches!(
         node.status,
@@ -1628,6 +1681,28 @@ fn show_row_popover(
     popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
     popover.insert_action_group("row", Some(&actions));
     crate::ui::install_popover_menu_navigation(&popover, Some("folder-compare-row-menu"));
+
+    let scope = target
+        .ancestor(gtk::ListView::static_type())
+        .unwrap_or_else(|| target.clone());
+    let mut suppressed_labels = Vec::new();
+    collect_tooltip_labels(&scope, &mut suppressed_labels);
+    row_popover_open.set(true);
+    for label in &suppressed_labels {
+        label.set_has_tooltip(false);
+    }
+    let suppressed_weak: Vec<glib::WeakRef<gtk::Label>> =
+        suppressed_labels.iter().map(|l| l.downgrade()).collect();
+    let popover_open = row_popover_open.clone();
+    popover.connect_closed(move |_| {
+        popover_open.set(false);
+        for weak in &suppressed_weak {
+            if let Some(label) = weak.upgrade() {
+                label.set_has_tooltip(true);
+            }
+        }
+    });
+
     crate::ui::popup_menu_popover(&popover, None);
     replace_shortcut_return_label(popover.upcast_ref());
 }
