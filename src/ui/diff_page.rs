@@ -331,10 +331,6 @@ impl DiffPage {
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         toolbar.add_css_class("toolbar");
         toolbar.add_css_class("diff-toolbar");
-        toolbar.set_margin_start(8);
-        toolbar.set_margin_end(8);
-        toolbar.set_margin_top(6);
-        toolbar.set_margin_bottom(6);
 
         let previous_button = icon_button("go-up-symbolic", "Previous hunk (Up)");
         let next_button = icon_button("go-down-symbolic", "Next hunk (Down)");

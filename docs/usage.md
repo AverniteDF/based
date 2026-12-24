@@ -1043,7 +1043,8 @@ the accepted baseline in one go. Cancelling that save prompt keeps Diff Mode
 open and the baseline untouched. **Create Baseline** also needs a saved
 document.
 
-The same actions are available as buttons in the Diff Mode toolbar. In the full
+The same actions are available as buttons in the full-width Diff Mode
+toolbar. In the full
 diff, the **Inspect** and **Accept** tooltips read **Inspect hunk (Enter)** and
 **Accept hunk (Right)**. In inspection, **Accept** shows **Accept change (Right)**.
 The leave button on the right reads **Close** in the full diff or **Back** in inspection

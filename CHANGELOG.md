@@ -47,6 +47,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   now show the full path as a tooltip whenever the displayed header path is
   shortened (for example, with `~`) or ellipsized, and each header has a thin
   grey bottom border matching the divider between the panes.
+- The Diff Mode and Folder Compare summary toolbars now span the full width
+  of their view without outer margins, while keeping their internal button
+  padding.
 - The Diff Mode panes, main editor, Markdown Preview, process log view, Folder
   Compare overview list, and Folder Sidebar tree no longer paint Adwaita's
   scroll-edge shadow gradient at their top edge.
