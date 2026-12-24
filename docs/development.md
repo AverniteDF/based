@@ -155,7 +155,7 @@ src/
     explorer.rs         optional, collapsible folder-scoped Folder Sidebar
                         backed by lazy gtk::TreeListModel and gtk::ListView
     file_chooser_dialog.rs custom themed adw::Dialog file and folder chooser
-    folder_compare_page.rs Folder Compare flat overview UI: filter toggles, aligned
+    folder_compare_page.rs Folder Compare flat overview UI: filter menu, copy buttons, aligned
                         columns, progress/cancel bar, and staleness Refresh state
     gutter_selection.rs whole-line selection from left line-number gutters
     line_numbers.rs     shared line-number gutter renderer for editor and Diff Mode

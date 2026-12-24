@@ -15816,15 +15816,16 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         assert_eq!(tree.counts.right_only, 3);
     }
 
-    // 5. Verify flat-only UI (no Tree toggle, linked Left|Identical|Right
-    // filter buttons, eye Hidden toggle, linked copy buttons, visible Location
-    // header, pointer-cursor sort headers, sorting, and inert folder row) plus
-    // focus restoration to the list on the selected row.
+    // 5. Verify flat-only UI (no Tree toggle, eye filter menu popover with
+    // Identical/Different/Left Only/Right Only/Hidden checkmark rows, linked
+    // copy buttons gated on list focus, visible Location header, pointer-cursor
+    // sort headers, sorting, and inert folder row) plus focus restoration to the
+    // list on the selected row.
     let page = compare_state.folder_page.borrow().clone().unwrap();
     let mut toggle_labels = Vec::new();
     let mut sort_headers = Vec::new();
     let mut linked_boxes = Vec::new();
-    let mut hidden_toggle = None;
+    let mut filter_menu_btn = None;
     let mut stack: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
     while let Some(w) = stack.pop() {
         if let Some(b) = w.downcast_ref::<gtk::Box>()
@@ -15832,12 +15833,14 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         {
             linked_boxes.push(b.clone());
         }
-        if let Some(toggle) = w.downcast_ref::<gtk::ToggleButton>() {
-            if let Some(label) = toggle.label() {
-                toggle_labels.push(label.to_string());
-            } else if toggle.icon_name().is_some() {
-                hidden_toggle = Some(toggle.clone());
-            }
+        if let Some(mb) = w.downcast_ref::<gtk::MenuButton>()
+            && mb.icon_name().as_deref() == Some("view-reveal-symbolic")
+        {
+            filter_menu_btn = Some(mb.clone());
+        } else if let Some(toggle) = w.downcast_ref::<gtk::ToggleButton>()
+            && let Some(label) = toggle.label()
+        {
+            toggle_labels.push(label.to_string());
         } else if let Some(btn) = w.downcast_ref::<gtk::Button>()
             && btn.has_css_class("compare-sort-header")
         {
@@ -15853,23 +15856,38 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         !toggle_labels.iter().any(|l| l == "Tree"),
         "Tree toggle must be removed; found toggles: {toggle_labels:?}"
     );
-    let filter_labels: Vec<String> = linked_boxes
-        .iter()
-        .find_map(|b| {
-            let mut labels = Vec::new();
-            let mut c = b.first_child();
-            while let Some(w) = c {
-                c = w.next_sibling();
-                labels.push(w.downcast::<gtk::ToggleButton>().ok()?.label()?.to_string());
-            }
-            (!labels.is_empty()).then_some(labels)
-        })
-        .expect("linked Left|Identical|Right filter group should exist");
-    assert_eq!(filter_labels, vec!["Left", "Identical", "Right"]);
-    let hidden_toggle = hidden_toggle.expect("eye Hidden toggle should exist");
+    let filter_menu_btn = filter_menu_btn.expect("eye filter menu button should exist");
+    let filter_popover = filter_menu_btn
+        .popover()
+        .expect("filter menu button should have a popover");
+    let mut filter_row_labels = Vec::new();
+    let mut pstack: Vec<gtk::Widget> = vec![filter_popover.child().unwrap()];
+    while let Some(w) = pstack.pop() {
+        if let Some(btn) = w.downcast_ref::<gtk::Button>()
+            && btn.has_css_class("based-tab-menu-check-row")
+            && let Some(lbl) = btn
+                .child()
+                .and_then(|c| c.last_child())
+                .and_downcast::<gtk::Label>()
+        {
+            filter_row_labels.push(lbl.text().to_string());
+        }
+        let mut c = w.last_child();
+        while let Some(prev) = c {
+            c = prev.prev_sibling();
+            pstack.push(prev);
+        }
+    }
     assert_eq!(
-        hidden_toggle.icon_name().as_deref(),
-        Some("view-conceal-symbolic")
+        filter_row_labels,
+        vec![
+            "Identical",
+            "Different",
+            "Left Only",
+            "Right Only",
+            "Issues",
+            "Hidden"
+        ]
     );
     let (copy_left_btn, copy_right_btn) = linked_boxes
         .iter()
@@ -15897,7 +15915,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
         .rel_path
         .clone();
     // Without list focus (no row has selection shading), both copy buttons stay disabled.
-    gtk::prelude::GtkWindowExt::set_focus(&window.window, Some(&hidden_toggle));
+    gtk::prelude::GtkWindowExt::set_focus(&window.window, Some(&filter_menu_btn));
     assert!(!page.is_list_focused());
     assert!(page.select_rel_path(&left_only_file));
     assert!(!copy_left_btn.is_sensitive());

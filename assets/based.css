@@ -594,14 +594,6 @@ button.compare-sort-header:hover:active {
     box-shadow: none;
 }
 
-box.compare-filter-group > button:checked {
-    background-color: alpha(currentColor, 0.16);
-}
-
-box.compare-filter-group > button:checked:hover {
-    background-color: alpha(currentColor, 0.21);
-}
-
 .explorer-trash-date {
     font-variant-numeric: tabular-nums;
 }

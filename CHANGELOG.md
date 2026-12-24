@@ -10,7 +10,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Folder Compare overview tabs now support **Copy to Right** and **Copy to
-  Left** on **Different**, **Binary differs**, and **Oversize** file pairs
+  Left** on **Different**, **Binary differs**, and **Too large** file pairs
   (in addition to **Left only** / **Right only** entries), plus keyboard
   shortcuts **Alt+Left** / **Alt+Right** (confirming **Replace existing
   file?** when overwriting) and **Alt+Shift+Left** / **Alt+Shift+Right**
@@ -20,7 +20,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   (removing the **Tree** toggle and tree-view presentation). The table includes
   a **Location** column (showing `.` for direct children), omits shared
   folders, flattens one-sided folders to their files (keeping empty one-sided
-  folders and **Type differs** entries as inert rows), shows untruncated text
+  folders and **Type mismatch** entries as inert rows), shows untruncated text
   in tooltips for ellipsized cells, and saves and restores all four filter
   toggle states plus the sort column and direction per tab when **Remember
   session state** is enabled.
@@ -37,15 +37,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   bar after a brief delay (`150 ms`) so rows never shift or flicker.
 - Folder Compare column headers no longer paint hover or pressed background
   shading (keeping the keyboard focus outline) and now use the pointer cursor.
-- Folder Compare overview tabs now group the **Left**, **Identical**, and
-  **Right** filters into a linked 3-part toggle bar, show **Hidden** as an eye
-  icon that reflects its state, and add a linked **Copy to Left** / **Copy to
-  Right** split button beside it with each side independently disabled when not
-  actionable for the selected row.
-- Folder Compare now labels the **Too large** status **Oversize** (`N
-  oversize` in summaries), softens the checked shading on the **Left** |
-  **Identical** | **Right** filter toggles, and colors error summary counts
-  (`N type`, `N binary`, `N oversize`, `N unreadable`) red to match their
+- Folder Compare overview tabs now replace the inline filter buttons and
+  hidden toggle with an eye icon menu button opening a popover with
+  **Identical**, **Different**, **Left Only**, **Right Only**, **Issues**
+  (covering **Type mismatch**, **Binary differs**, **Too large**, and
+  **Unreadable**), and **Hidden** checkmark toggle rows with left-aligned
+  checkmarks, show **No matching items** / **Folders are empty** when the table
+  has no rows, add a linked **Copy to Left** / **Copy to Right** split
+  button beside it (each side independently disabled when the list is unfocused
+  or not actionable for the selected row), rename **Type differs** to **Type
+  mismatch**, spell out `N left only` / `N right only` / `N type mismatch` /
+  `N too large` in summaries, and color error summary counts red to match their
   status symbols.
 - Folder Compare overview row context menus can now be opened with **Menu** /
   **Shift+F10**, display `Enter` instead of `Return`, show keyboard shortcuts,
@@ -55,10 +57,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **F5** continues to rescan both folders.
 - Folder Compare **Status** column now uses compact color-coded symbols (`✔︎`
   green for **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
-  red for **Type differs** / **Binary differs**, and `⚠︎` red for **Oversize** /
+  red for **Type mismatch** / **Binary differs**, and `⚠︎` red for **Too large** /
   **Unreadable**) with full status labels in hover tooltips, shrinking
   the column from `112 px` to `64 px`.
-- Folder Compare now flags differing file pairs over 16 MiB as **Oversize**
+- Folder Compare now flags differing file pairs over 16 MiB as **Too large**
   immediately during the scan (leaving identical pairs over 16 MiB as
   **Identical**).
 - Folder Compare overview summaries now highlight `N different` in yellow
@@ -88,7 +90,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Folder Compare and File Explorer rows that keep selection while focus is
   outside the list now still show hover highlighting when the pointer moves
   over them.
-- Folder Compare Flat view now includes **Type differs** entries where one side
+- Folder Compare Flat view now includes **Type mismatch** entries where one side
   is a folder and the other is a file (previously hidden because empty
   directory-like nodes were only kept for **Left only** and **Right only**).
 - Recent comparison rows in the **Compare** dialog now keep hover highlighting
