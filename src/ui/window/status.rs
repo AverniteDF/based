@@ -196,6 +196,14 @@ impl AppWindow {
             tab.status.set_alt_held(false);
             tab.status.dismiss_whitespace_popover();
             tab.status.dismiss_read_only_warning();
+            if let Some(page) = tab
+                .compare
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.folder_page.borrow().clone())
+            {
+                page.set_alt_held(false);
+            }
         }
         self.update_tab_history_overlay_visibility();
     }
@@ -210,7 +218,16 @@ impl AppWindow {
         let previous = self.alt_keys.replace((left, right));
         if (previous.0 || previous.1) != (left || right) {
             if let Some(tab) = self.try_active_tab() {
-                tab.status.set_alt_held(left || right);
+                let held = left || right;
+                tab.status.set_alt_held(held);
+                if let Some(page) = tab
+                    .compare
+                    .borrow()
+                    .as_ref()
+                    .and_then(|c| c.folder_page.borrow().clone())
+                {
+                    page.set_alt_held(held);
+                }
             }
             self.update_tab_history_overlay_visibility();
         }

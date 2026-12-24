@@ -24,7 +24,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Folder Compare **Left modified** and **Right modified** columns now show
   the local date and time (`YYYY-MM-DD HH:MM`) in a tooltip on hover while
-  keeping the compact `YYYY-MM-DD` display.
+  keeping the compact `YYYY-MM-DD` display, and temporarily show `HH:MM:SS`
+  while **Alt** is held.
 - Removed **Compare With…** from Folder Sidebar context menus in favor of the
   dedicated **Compare…** dialog (`Ctrl+Alt+C`), which now pre-populates from
   the focused non-Trash sidebar item (or root folder button), fills both sides

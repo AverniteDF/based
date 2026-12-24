@@ -257,7 +257,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   click any column header to sort (**Status** sorts differences before
   **Identical**, and missing sizes or dates sort last). Hovering any ellipsized
   cell shows its full untruncated text as a tooltip, and hovering a modified
-  date always shows the full timestamp (`YYYY-MM-DD HH:MM`). **Left
+  date always shows the full timestamp (`YYYY-MM-DD HH:MM`). Holding **Alt**
+  switches the modified columns to show `HH:MM:SS` in place of the date. **Left
   only** and **Right only** folders can be expanded to inspect their contents
   (each one-sided folder still counts as a single entry in the summary). Pressing
   **Enter** or double-clicking a `Different`, `Left only`, or `Right only` file

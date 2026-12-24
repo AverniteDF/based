@@ -66,6 +66,8 @@ impl Filters {
     }
 }
 
+type TimestampCell = (glib::WeakRef<gtk::ListItem>, gtk::Label, gtk::Label);
+
 /// Widgets and client-side state for the Folder Compare tree view.
 pub(crate) struct FolderComparePage {
     pub(crate) root: gtk::Box,
@@ -87,6 +89,8 @@ pub(crate) struct FolderComparePage {
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
     tree_mode: Cell<bool>,
+    alt_held: Cell<bool>,
+    timestamp_cells: Rc<RefCell<Vec<TimestampCell>>>,
     sort: Cell<(CompareSortColumn, SortDirection)>,
     arrow_spacer: gtk::Box,
     location_header: gtk::Button,
@@ -256,6 +260,8 @@ impl FolderComparePage {
             }),
             show_hidden: Cell::new(initial_view.show_hidden),
             tree_mode: Cell::new(initial_view.tree_mode),
+            alt_held: Cell::new(false),
+            timestamp_cells: Rc::new(RefCell::new(Vec::new())),
             sort: Cell::new((CompareSortColumn::Status, SortDirection::Ascending)),
             arrow_spacer,
             location_header,
@@ -274,6 +280,13 @@ impl FolderComparePage {
                 let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
                 let row = build_row_widget(&col_groups);
                 item.set_child(Some(&row.root));
+                if let Some(page) = page_weak.upgrade() {
+                    page.timestamp_cells.borrow_mut().push((
+                        item.downgrade(),
+                        row.left_mod.clone(),
+                        row.right_mod.clone(),
+                    ));
+                }
                 // Single-click on the disclosure arrow toggles expand/collapse.
                 let arrow_click = gtk::GestureClick::new();
                 arrow_click.set_button(gdk::BUTTON_PRIMARY);
@@ -342,8 +355,11 @@ impl FolderComparePage {
                 let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
                     return;
                 };
-                let tree_mode = page_weak.upgrade().is_none_or(|p| p.tree_mode.get());
-                bind_row_widget(&child, &data, &expanded.borrow(), tree_mode);
+                let (tree_mode, alt_held) = page_weak
+                    .upgrade()
+                    .map(|p| (p.tree_mode.get(), p.alt_held.get()))
+                    .unwrap_or((true, false));
+                bind_row_widget(&child, &data, &expanded.borrow(), tree_mode, alt_held);
             });
         }
         this.list_view.set_factory(Some(&factory));
@@ -498,6 +514,28 @@ impl FolderComparePage {
             show_hidden: self.show_hidden.get(),
             tree_mode: self.tree_mode.get(),
         }
+    }
+
+    pub(crate) fn set_alt_held(&self, held: bool) {
+        if self.alt_held.replace(held) == held {
+            return;
+        }
+        self.timestamp_cells
+            .borrow_mut()
+            .retain(|(item_weak, left_mod, right_mod)| {
+                let Some(item) = item_weak.upgrade() else {
+                    return false;
+                };
+                if let Some(boxed) = item
+                    .item()
+                    .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
+                {
+                    let data = boxed.borrow::<RowData>();
+                    left_mod.set_text(&format_opt_date(data.node.mtime_left, held));
+                    right_mod.set_text(&format_opt_date(data.node.mtime_right, held));
+                }
+                true
+            });
     }
 
     pub(crate) fn set_roots(&self, left: &Path, right: &Path) {
@@ -1177,7 +1215,13 @@ fn attach_ellipsized_tooltip(label: &gtk::Label) {
     });
 }
 
-fn bind_row_widget(root: &gtk::Box, data: &RowData, expanded: &[PathBuf], tree_mode: bool) {
+fn bind_row_widget(
+    root: &gtk::Box,
+    data: &RowData,
+    expanded: &[PathBuf],
+    tree_mode: bool,
+    alt_held: bool,
+) {
     let arrow = root.first_child().and_downcast::<gtk::Label>().unwrap();
     let text_cols = arrow.next_sibling().and_downcast::<gtk::Box>().unwrap();
     let name = text_cols
@@ -1248,8 +1292,8 @@ fn bind_row_widget(root: &gtk::Box, data: &RowData, expanded: &[PathBuf], tree_m
 
     left_size.set_text(&format_opt_size(data.node.size_left));
     right_size.set_text(&format_opt_size(data.node.size_right));
-    left_mod.set_text(&format_opt_date(data.node.mtime_left));
-    right_mod.set_text(&format_opt_date(data.node.mtime_right));
+    left_mod.set_text(&format_opt_date(data.node.mtime_left, alt_held));
+    right_mod.set_text(&format_opt_date(data.node.mtime_right, alt_held));
 }
 
 fn format_opt_size(size: Option<u64>) -> String {
@@ -1257,7 +1301,7 @@ fn format_opt_size(size: Option<u64>) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-fn format_opt_date(time: Option<SystemTime>) -> String {
+fn format_opt_date(time: Option<SystemTime>, show_time: bool) -> String {
     let Some(time) = time else {
         return "—".to_string();
     };
@@ -1267,7 +1311,8 @@ fn format_opt_date(time: Option<SystemTime>) -> String {
     let Ok(dt) = glib::DateTime::from_unix_local(secs) else {
         return "—".to_string();
     };
-    dt.format("%Y-%m-%d")
+    let fmt = if show_time { "%H:%M:%S" } else { "%Y-%m-%d" };
+    dt.format(fmt)
         .map(|s| s.to_string())
         .unwrap_or_else(|_| "—".to_string())
 }
