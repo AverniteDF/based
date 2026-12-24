@@ -30,6 +30,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare copy and replace operations now run in the background (ignoring
+  duplicate requests for an in-flight path), and scan/copy progress (spinner,
+  **Scanning…** / **Copying…** text, and a red cancel icon button to the left
+  of the spinner for scans) now replaces the summary counts inline in the filter
+  bar after a brief delay (`150 ms`) so rows never shift or flicker.
 - Folder Compare now defaults to Flat view (**Tree** toggle off) when no saved
   session state is available.
 - Folder Compare overview row context menus can now be opened with **Menu** /

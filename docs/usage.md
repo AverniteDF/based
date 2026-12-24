@@ -289,7 +289,11 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   file pairs), and **Refresh** (`Alt+F5`, refreshes that single row).
   Overwriting an existing file asks **Replace existing file?**
   (**Cancel** / **Replace**); **Alt+Shift+Left** and **Alt+Shift+Right**
-  overwrite without asking. **Identical**, **Type differs**, **Unreadable**,
+  overwrite without asking. Copy and replace operations run in the background;
+  if a scan or copy takes longer than a brief moment, a spinner and
+  **Scanning…** (with a red cancel icon button on the left) or **Copying…**
+  temporarily replace the summary counts inline in the filter bar so rows do
+  not shift. **Identical**, **Type differs**, **Unreadable**,
   and shared folders cannot be copied. **F5** rescans
   the folders (or refreshes the active pair). While the window is active, Based
   checks folder metadata periodically and highlights **Refresh** in blue when

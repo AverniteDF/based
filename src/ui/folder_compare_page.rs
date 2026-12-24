@@ -203,7 +203,7 @@ impl FolderComparePage {
         let summary_diff_label = gtk::Label::new(None);
         summary_diff_label.add_css_class("warning");
         summary_diff_label.set_visible(false);
-        let summary_label = gtk::Label::new(Some("Scanning…"));
+        let summary_label = gtk::Label::new(None);
         summary_label.add_css_class("dim-label");
         summary_box.append(&summary_diff_label);
         summary_box.append(&summary_label);

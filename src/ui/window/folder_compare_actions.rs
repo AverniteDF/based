@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 const STALE_CHECK_BASE_INTERVAL: Duration = Duration::from_secs(1);
 const STALE_CHECK_FAST_THRESHOLD: Duration = Duration::from_millis(200);
 const STALE_CHECK_MAX_INTERVAL: Duration = Duration::from_secs(30);
-const SCAN_PROGRESS_DELAY: Duration = Duration::from_millis(150);
+const PROGRESS_DELAY: Duration = Duration::from_millis(150);
 
 fn stale_check_interval(elapsed: Duration) -> Duration {
     if elapsed <= STALE_CHECK_FAST_THRESHOLD {
@@ -534,7 +534,7 @@ impl AppWindow {
                     glib::ControlFlow::Break
                 }
                 Err(TryRecvError::Empty) => {
-                    if !showed_busy && started.elapsed() >= Duration::from_millis(200) {
+                    if !showed_busy && started.elapsed() >= PROGRESS_DELAY {
                         showed_busy = true;
                         if let Some(page) = compare.folder_page.borrow().as_ref() {
                             page.set_copying(true);
@@ -619,7 +619,7 @@ impl AppWindow {
                 match rx.try_recv() {
                     Ok(ScanMsg::Progress(n)) => {
                         last_count = n;
-                        if progress_shown || started.elapsed() >= SCAN_PROGRESS_DELAY {
+                        if progress_shown || started.elapsed() >= PROGRESS_DELAY {
                             progress_shown = true;
                             if let Some(page) = compare.folder_page.borrow().as_ref() {
                                 page.set_scanning(Some(n));
@@ -653,7 +653,7 @@ impl AppWindow {
                         return glib::ControlFlow::Break;
                     }
                     Err(TryRecvError::Empty) => {
-                        if !progress_shown && started.elapsed() >= SCAN_PROGRESS_DELAY {
+                        if !progress_shown && started.elapsed() >= PROGRESS_DELAY {
                             progress_shown = true;
                             if let Some(page) = compare.folder_page.borrow().as_ref() {
                                 page.set_scanning(Some(last_count));
