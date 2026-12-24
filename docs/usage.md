@@ -252,7 +252,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   only** / **Right only** / **Hidden** / **Tree** filter toggles, summary counts
   (highlighting `N different` in yellow and **Folders are identical** in green),
   and a merged tree showing status, size, and modified date for both sides. The
-  **Status** column shows compact color-coded symbols (`●` green for
+  **Status** column shows compact color-coded symbols (`✔︎` green for
   **Identical**, `▲` yellow for **Different**, `△` yellow for **contains
   diffs**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
   **Type differs** / **Binary differs**, and `⚠︎` red for **Too large** /

@@ -1229,7 +1229,7 @@ fn node_status_label(node: &CompareNode) -> &'static str {
 fn node_status_symbol(node: &CompareNode) -> (&'static str, Option<&'static str>) {
     match (node.is_dir(), node.status) {
         (true, CompareStatus::Different) => ("△", Some("warning")),
-        (_, CompareStatus::Identical) => ("●", Some("compare-status-identical")),
+        (_, CompareStatus::Identical) => ("\u{2714}\u{FE0E}", Some("compare-status-identical")),
         (_, CompareStatus::Different) => ("▲", Some("warning")),
         (_, CompareStatus::LeftOnly) => ("◧", Some("dim-label")),
         (_, CompareStatus::RightOnly) => ("◨", Some("dim-label")),
