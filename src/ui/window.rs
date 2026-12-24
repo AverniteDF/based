@@ -908,6 +908,14 @@ impl AppWindow {
             prev.status_state.cancel_timer();
             prev.status.set_alt_held(false);
             prev.status.dismiss_whitespace_popover();
+            if let Some(page) = prev
+                .compare
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.folder_page.borrow().clone())
+            {
+                page.set_alt_held(false);
+            }
         }
 
         let Some(tab) = self.try_active_tab() else {
@@ -915,6 +923,15 @@ impl AppWindow {
             self.update_tab_history_ui();
             return;
         };
+        let (alt_left, alt_right) = self.alt_keys.get();
+        if let Some(page) = tab
+            .compare
+            .borrow()
+            .as_ref()
+            .and_then(|c| c.folder_page.borrow().clone())
+        {
+            page.set_alt_held(alt_left || alt_right);
+        }
         self.workspace.borrow_mut().set_active(Some(tab.id));
         self.record_tab_visit(tab.id);
         self.sync_active_tab_chrome();
