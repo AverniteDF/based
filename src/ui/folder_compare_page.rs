@@ -81,9 +81,12 @@ pub(crate) struct FolderComparePage {
     refresh_button: gtk::Button,
     stale: Cell<bool>,
     scanning: Cell<bool>,
+    copying: Cell<bool>,
+    summary_box: gtk::Box,
     summary_diff_label: gtk::Label,
     summary_label: gtk::Label,
     progress_box: gtk::Box,
+    progress_spinner: gtk::Spinner,
     progress_label: gtk::Label,
     cancel_btn: gtk::Button,
     error_banner: gtk::Box,
@@ -172,7 +175,31 @@ impl FolderComparePage {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
 
+        // Inline progress (replaces summary counts inside filter_bar so rows never shift)
+        let progress_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        progress_box.set_valign(gtk::Align::Center);
+        let progress_spinner = gtk::Spinner::new();
+        progress_spinner.set_valign(gtk::Align::Center);
+        let progress_label = gtk::Label::new(Some("Scanning…"));
+        progress_label.add_css_class("dim-label");
+        progress_label.set_valign(gtk::Align::Center);
+        let cancel_icon = gtk::Image::from_icon_name("action-unavailable-symbolic");
+        cancel_icon.add_css_class("error");
+        cancel_icon.add_css_class("based-running-cancel-icon");
+        let cancel_btn = gtk::Button::new();
+        cancel_btn.set_child(Some(&cancel_icon));
+        cancel_btn.add_css_class("flat");
+        cancel_btn.add_css_class("circular");
+        cancel_btn.set_focus_on_click(false);
+        cancel_btn.set_valign(gtk::Align::Center);
+        cancel_btn.set_cursor_from_name(Some("pointer"));
+        progress_box.append(&cancel_btn);
+        progress_box.append(&progress_spinner);
+        progress_box.append(&progress_label);
+        progress_box.set_visible(false);
+
         let summary_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        summary_box.set_valign(gtk::Align::Center);
         let summary_diff_label = gtk::Label::new(None);
         summary_diff_label.add_css_class("warning");
         summary_diff_label.set_visible(false);
@@ -187,22 +214,8 @@ impl FolderComparePage {
         filter_bar.append(&hidden_check);
         filter_bar.append(&tree_check);
         filter_bar.append(&spacer);
+        filter_bar.append(&progress_box);
         filter_bar.append(&summary_box);
-
-        // Background scan progress strip
-        let progress_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        progress_box.set_margin_start(10);
-        progress_box.set_margin_end(10);
-        progress_box.set_margin_bottom(4);
-        let progress_label = gtk::Label::new(Some("Scanning…"));
-        progress_label.add_css_class("dim-label");
-        progress_label.set_halign(gtk::Align::Start);
-        progress_label.set_hexpand(true);
-        let cancel_btn = gtk::Button::with_label("Cancel");
-        cancel_btn.add_css_class("flat");
-        progress_box.append(&progress_label);
-        progress_box.append(&cancel_btn);
-        progress_box.set_visible(false);
 
         // Stale / error banner
         let error_banner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -242,7 +255,6 @@ impl FolderComparePage {
 
         root.append(&path_bar);
         root.append(&filter_bar);
-        root.append(&progress_box);
         root.append(&error_banner);
         root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.append(&header);
@@ -257,9 +269,12 @@ impl FolderComparePage {
             refresh_button: refresh_button.clone(),
             stale: Cell::new(false),
             scanning: Cell::new(false),
+            copying: Cell::new(false),
+            summary_box,
             summary_diff_label,
             summary_label,
             progress_box,
+            progress_spinner,
             progress_label,
             cancel_btn: cancel_btn.clone(),
             error_banner,
@@ -616,6 +631,25 @@ impl FolderComparePage {
         self.right_entry.set_tooltip_text(Some(&rt));
     }
 
+    fn sync_status_bar(&self) {
+        if self.scanning.get() {
+            self.summary_box.set_visible(false);
+            self.cancel_btn.set_visible(true);
+            self.progress_spinner.start();
+            self.progress_box.set_visible(true);
+        } else if self.copying.get() {
+            self.summary_box.set_visible(false);
+            self.progress_label.set_text("Copying…");
+            self.cancel_btn.set_visible(false);
+            self.progress_spinner.start();
+            self.progress_box.set_visible(true);
+        } else {
+            self.progress_spinner.stop();
+            self.progress_box.set_visible(false);
+            self.summary_box.set_visible(true);
+        }
+    }
+
     pub(crate) fn set_scanning(&self, count: Option<usize>) {
         match count {
             Some(n) => {
@@ -623,31 +657,18 @@ impl FolderComparePage {
                 self.set_stale(false);
                 self.progress_label
                     .set_text(&format!("Scanning… {n} entries"));
-                self.cancel_btn.set_visible(true);
-                self.progress_box.set_visible(true);
-                self.summary_diff_label.set_visible(false);
-                self.summary_label.remove_css_class("success");
-                self.summary_label.add_css_class("dim-label");
-                self.summary_label.set_text("Scanning…");
+                self.sync_status_bar();
             }
             None => {
                 self.scanning.set(false);
-                self.progress_box.set_visible(false);
+                self.sync_status_bar();
             }
         }
     }
 
     pub(crate) fn set_copying(&self, active: bool) {
-        if self.scanning.get() {
-            return;
-        }
-        if active {
-            self.progress_label.set_text("Copying…");
-            self.cancel_btn.set_visible(false);
-            self.progress_box.set_visible(true);
-        } else {
-            self.progress_box.set_visible(false);
-        }
+        self.copying.set(active);
+        self.sync_status_bar();
     }
 
     pub(crate) fn is_stale(&self) -> bool {
