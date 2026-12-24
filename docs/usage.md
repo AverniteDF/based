@@ -258,9 +258,9 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   date for both sides. The
   **Status** column shows compact color-coded symbols (`✔︎` green for
   **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
-  **Type differs** / **Binary differs**, and `⚠︎` red for **Too large** /
+  **Type differs** / **Binary differs**, and `⚠︎` red for **Oversize** /
   **Unreadable**), with the full status text in a tooltip on hover. Differing
-  file pairs over 16 MiB are flagged as **Too large** immediately during the
+  file pairs over 16 MiB are flagged as **Oversize** immediately during the
   scan, while identical ones stay **Identical**. The overview omits shared
   folders, flattens one-sided folders to their files (keeping empty one-sided
   folders and **Type differs** entries as inert rows; each one-sided folder
@@ -286,8 +286,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   shortcuts and offers **Open** (`Enter`, for **Left only** / **Right only**
   files) or **Compare** (`Enter`, for **Different** files), **Copy to Right**
   (`Alt+Right`, for **Left only** entries and **Different** / **Binary
-  differs** / **Too large** file pairs), **Copy to Left** (`Alt+Left`, for
-  **Right only** entries and **Different** / **Binary differs** / **Too large**
+  differs** / **Oversize** file pairs), **Copy to Left** (`Alt+Left`, for
+  **Right only** entries and **Different** / **Binary differs** / **Oversize**
   file pairs), and **Refresh** (`Alt+F5`, refreshes that single row).
   Overwriting an existing file asks **Replace existing file?**
   (**Cancel** / **Replace**); **Alt+Shift+Left** and **Alt+Shift+Right**

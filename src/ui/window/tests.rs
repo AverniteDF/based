@@ -15885,6 +15885,28 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
             }
         })
         .expect("linked copy-left/copy-right split button should exist");
+    let left_only_file = compare_state
+        .tree
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| !n.is_dir() && n.status == CompareStatus::LeftOnly)
+        .unwrap()
+        .rel_path
+        .clone();
+    // Without list focus (no row has selection shading), both copy buttons stay disabled.
+    gtk::prelude::GtkWindowExt::set_focus(&window.window, Some(&hidden_toggle));
+    assert!(!page.is_list_focused());
+    assert!(page.select_rel_path(&left_only_file));
+    assert!(!copy_left_btn.is_sensitive());
+    assert!(!copy_right_btn.is_sensitive());
+    // Once the list has focus, sensitivity follows the selected row's copy eligibility.
+    page.focus_list();
+    wait_for(|| page.is_list_focused());
+    assert!(!copy_left_btn.is_sensitive());
+    assert!(copy_right_btn.is_sensitive());
     assert!(page.select_rel_path(Path::new("same.txt")));
     assert!(!copy_left_btn.is_sensitive());
     assert!(!copy_right_btn.is_sensitive());
@@ -15902,20 +15924,6 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     assert!(page.select_rel_path(&right_only_file));
     assert!(copy_left_btn.is_sensitive());
     assert!(!copy_right_btn.is_sensitive());
-    let left_only_file = compare_state
-        .tree
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|n| !n.is_dir() && n.status == CompareStatus::LeftOnly)
-        .unwrap()
-        .rel_path
-        .clone();
-    assert!(page.select_rel_path(&left_only_file));
-    assert!(!copy_left_btn.is_sensitive());
-    assert!(copy_right_btn.is_sensitive());
     assert_eq!(sort_headers.len(), 7, "all 7 sort headers should exist");
     for btn in &sort_headers {
         assert_eq!(

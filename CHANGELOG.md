@@ -10,7 +10,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Folder Compare overview tabs now support **Copy to Right** and **Copy to
-  Left** on **Different**, **Binary differs**, and **Too large** file pairs
+  Left** on **Different**, **Binary differs**, and **Oversize** file pairs
   (in addition to **Left only** / **Right only** entries), plus keyboard
   shortcuts **Alt+Left** / **Alt+Right** (confirming **Replace existing
   file?** when overwriting) and **Alt+Shift+Left** / **Alt+Shift+Right**
@@ -42,6 +42,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   icon that reflects its state, and add a linked **Copy to Left** / **Copy to
   Right** split button beside it with each side independently disabled when not
   actionable for the selected row.
+- Folder Compare now labels the **Too large** status **Oversize** (`N
+  oversize` in summaries), softens the checked shading on the **Left** |
+  **Identical** | **Right** filter toggles, and colors error summary counts
+  (`N type`, `N binary`, `N oversize`, `N unreadable`) red to match their
+  status symbols.
 - Folder Compare overview row context menus can now be opened with **Menu** /
   **Shift+F10**, display `Enter` instead of `Return`, show keyboard shortcuts,
   replace **Open Left** / **Open Right** with **Open** (`Enter`, for **Left
@@ -50,10 +55,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **F5** continues to rescan both folders.
 - Folder Compare **Status** column now uses compact color-coded symbols (`✔︎`
   green for **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲`
-  red for **Type differs** / **Binary differs**, and `⚠︎` red for **Too
-  large** / **Unreadable**) with full status labels in hover tooltips, shrinking
+  red for **Type differs** / **Binary differs**, and `⚠︎` red for **Oversize** /
+  **Unreadable**) with full status labels in hover tooltips, shrinking
   the column from `112 px` to `64 px`.
-- Folder Compare now flags differing file pairs over 16 MiB as **Too large**
+- Folder Compare now flags differing file pairs over 16 MiB as **Oversize**
   immediately during the scan (leaving identical pairs over 16 MiB as
   **Identical**).
 - Folder Compare overview summaries now highlight `N different` in yellow

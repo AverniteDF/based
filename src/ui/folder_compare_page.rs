@@ -84,8 +84,6 @@ pub(crate) struct FolderComparePage {
     scanning: Cell<bool>,
     copying: Cell<bool>,
     summary_box: gtk::Box,
-    summary_diff_label: gtk::Label,
-    summary_label: gtk::Label,
     progress_box: gtk::Box,
     progress_spinner: gtk::Spinner,
     progress_label: gtk::Label,
@@ -155,6 +153,7 @@ impl FolderComparePage {
 
         let filter_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         filter_group.add_css_class("linked");
+        filter_group.add_css_class("compare-filter-group");
         filter_group.set_valign(gtk::Align::Center);
         let left_only_check = gtk::ToggleButton::with_label("Left");
         left_only_check.set_active(initial_view.show_left_only);
@@ -216,13 +215,6 @@ impl FolderComparePage {
 
         let summary_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         summary_box.set_valign(gtk::Align::Center);
-        let summary_diff_label = gtk::Label::new(None);
-        summary_diff_label.add_css_class("warning");
-        summary_diff_label.set_visible(false);
-        let summary_label = gtk::Label::new(None);
-        summary_label.add_css_class("dim-label");
-        summary_box.append(&summary_diff_label);
-        summary_box.append(&summary_label);
 
         filter_bar.append(&filter_group);
         filter_bar.append(&hidden_check);
@@ -284,8 +276,6 @@ impl FolderComparePage {
             scanning: Cell::new(false),
             copying: Cell::new(false),
             summary_box,
-            summary_diff_label,
-            summary_label,
             progress_box,
             progress_spinner,
             progress_label,
@@ -567,6 +557,24 @@ impl FolderComparePage {
                 }
             });
         }
+        let focus_ctrl = gtk::EventControllerFocus::new();
+        {
+            let weak = Rc::downgrade(&this);
+            focus_ctrl.connect_enter(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_copy_buttons_with_focus(true);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            focus_ctrl.connect_leave(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_copy_buttons_with_focus(false);
+                }
+            });
+        }
+        this.list_view.add_controller(focus_ctrl);
         this.list_view.add_controller(keys);
 
         this
@@ -766,52 +774,62 @@ impl FolderComparePage {
     }
 
     fn update_summary(&self, counts: &CompareCounts, truncated: bool) {
-        let mut parts = Vec::new();
+        while let Some(child) = self.summary_box.first_child() {
+            self.summary_box.remove(&child);
+        }
+        let mut parts: Vec<(String, &'static str)> = Vec::new();
+        if counts.different > 0 {
+            parts.push((format!("{} different", counts.different), "warning"));
+        }
         if counts.left_only > 0 {
-            parts.push(format!("{} left", counts.left_only));
+            parts.push((format!("{} left", counts.left_only), "dim-label"));
         }
         if counts.right_only > 0 {
-            parts.push(format!("{} right", counts.right_only));
+            parts.push((format!("{} right", counts.right_only), "dim-label"));
         }
         if counts.type_differs > 0 {
-            parts.push(format!("{} type", counts.type_differs));
+            parts.push((
+                format!("{} type", counts.type_differs),
+                "compare-status-error",
+            ));
         }
         if counts.binary_differs > 0 {
-            parts.push(format!("{} binary", counts.binary_differs));
+            parts.push((
+                format!("{} binary", counts.binary_differs),
+                "compare-status-error",
+            ));
         }
         if counts.too_large > 0 {
-            parts.push(format!("{} too large", counts.too_large));
+            parts.push((
+                format!("{} oversize", counts.too_large),
+                "compare-status-error",
+            ));
         }
         if counts.unreadable > 0 {
-            parts.push(format!("{} unreadable", counts.unreadable));
+            parts.push((
+                format!("{} unreadable", counts.unreadable),
+                "compare-status-error",
+            ));
         }
         if truncated {
-            parts.push("truncated".to_string());
+            parts.push(("truncated".to_string(), "dim-label"));
         }
 
-        if counts.different > 0 {
-            self.summary_diff_label
-                .set_text(&format!("{} different", counts.different));
-            self.summary_diff_label.set_visible(true);
-            let rest = if parts.is_empty() {
-                String::new()
-            } else {
-                format!(" · {}", parts.join(" · "))
-            };
-            self.summary_label.remove_css_class("success");
-            self.summary_label.add_css_class("dim-label");
-            self.summary_label.set_text(&rest);
-        } else {
-            self.summary_diff_label.set_visible(false);
-            if parts.is_empty() {
-                self.summary_label.remove_css_class("dim-label");
-                self.summary_label.add_css_class("success");
-                self.summary_label.set_text("Folders are identical");
-            } else {
-                self.summary_label.remove_css_class("success");
-                self.summary_label.add_css_class("dim-label");
-                self.summary_label.set_text(&parts.join(" · "));
+        if parts.is_empty() {
+            let label = gtk::Label::new(Some("Folders are identical"));
+            label.add_css_class("success");
+            self.summary_box.append(&label);
+            return;
+        }
+        for (idx, (text, class)) in parts.into_iter().enumerate() {
+            if idx > 0 {
+                let sep = gtk::Label::new(Some(" · "));
+                sep.add_css_class("dim-label");
+                self.summary_box.append(&sep);
             }
+            let label = gtk::Label::new(Some(&text));
+            label.add_css_class(class);
+            self.summary_box.append(&label);
         }
     }
 
@@ -901,8 +919,17 @@ impl FolderComparePage {
     }
 
     fn update_copy_buttons(&self) {
+        let has_focus = self
+            .list_view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
+        self.update_copy_buttons_with_focus(has_focus);
+    }
+
+    fn update_copy_buttons_with_focus(&self, has_focus: bool) {
         let selected = self.selection.selected();
-        let (enable_left, enable_right) = if selected == gtk::INVALID_LIST_POSITION {
+        let (enable_left, enable_right) = if !has_focus || selected == gtk::INVALID_LIST_POSITION {
             (false, false)
         } else {
             self.rows
@@ -1210,7 +1237,7 @@ fn node_status_label(node: &CompareNode) -> &'static str {
         CompareStatus::RightOnly => "Right only",
         CompareStatus::TypeDiffers => "Type differs",
         CompareStatus::BinaryDiffers => "Binary differs",
-        CompareStatus::TooLarge => "Too large",
+        CompareStatus::TooLarge => "Oversize",
         CompareStatus::Unreadable => "Unreadable",
     }
 }
@@ -1523,7 +1550,7 @@ mod tests {
             ),
             (
                 make_node(Some(EntryKind::File), CompareStatus::TooLarge),
-                "Too large",
+                "Oversize",
                 ("\u{26A0}\u{FE0E}", Some("compare-status-error")),
             ),
             (
