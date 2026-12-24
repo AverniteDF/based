@@ -7,8 +7,10 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use super::folder_compare::CompareSortColumn;
 use super::fsutil::{self, ReadError};
 use super::scratchpads::Scratchpad;
+use super::trash::SortDirection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabViewState {
@@ -34,6 +36,8 @@ pub struct FolderCompareViewState {
     pub show_right_only: bool,
     pub show_hidden: bool,
     pub tree_mode: bool,
+    pub sort_column: CompareSortColumn,
+    pub sort_direction: SortDirection,
 }
 
 impl Default for FolderCompareViewState {
@@ -44,7 +48,49 @@ impl Default for FolderCompareViewState {
             show_right_only: true,
             show_hidden: false,
             tree_mode: true,
+            sort_column: CompareSortColumn::Status,
+            sort_direction: SortDirection::Ascending,
         }
+    }
+}
+
+fn sort_column_name(column: CompareSortColumn) -> &'static str {
+    match column {
+        CompareSortColumn::Name => "name",
+        CompareSortColumn::Location => "location",
+        CompareSortColumn::Status => "status",
+        CompareSortColumn::LeftSize => "left_size",
+        CompareSortColumn::LeftModified => "left_modified",
+        CompareSortColumn::RightSize => "right_size",
+        CompareSortColumn::RightModified => "right_modified",
+    }
+}
+
+fn parse_sort_column(name: &str) -> Option<CompareSortColumn> {
+    match name {
+        "name" => Some(CompareSortColumn::Name),
+        "location" => Some(CompareSortColumn::Location),
+        "status" => Some(CompareSortColumn::Status),
+        "left_size" => Some(CompareSortColumn::LeftSize),
+        "left_modified" => Some(CompareSortColumn::LeftModified),
+        "right_size" => Some(CompareSortColumn::RightSize),
+        "right_modified" => Some(CompareSortColumn::RightModified),
+        _ => None,
+    }
+}
+
+fn sort_direction_name(direction: SortDirection) -> &'static str {
+    match direction {
+        SortDirection::Ascending => "asc",
+        SortDirection::Descending => "desc",
+    }
+}
+
+fn parse_sort_direction(name: &str) -> Option<SortDirection> {
+    match name {
+        "asc" => Some(SortDirection::Ascending),
+        "desc" => Some(SortDirection::Descending),
+        _ => None,
     }
 }
 
@@ -130,14 +176,16 @@ impl SessionLayout {
                 } => {
                     let _ = writeln!(
                         text,
-                        "compare\t{active}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "compare\t{active}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         encode_path(left),
                         encode_path(right),
                         view.show_identical,
                         view.show_left_only,
                         view.show_right_only,
                         view.show_hidden,
-                        view.tree_mode
+                        view.tree_mode,
+                        sort_column_name(view.sort_column),
+                        sort_direction_name(view.sort_direction)
                     );
                 }
                 SessionTab::Compare {
@@ -225,6 +273,8 @@ impl SessionLayout {
                     show_right_only,
                     show_hidden,
                     tree_mode,
+                    sort_column,
+                    sort_direction,
                 ] => {
                     if let (
                         Some(left),
@@ -234,6 +284,8 @@ impl SessionLayout {
                         Ok(show_right_only),
                         Ok(show_hidden),
                         Ok(tree_mode),
+                        Some(sort_column),
+                        Some(sort_direction),
                     ) = (
                         decode_path(left),
                         decode_path(right),
@@ -242,6 +294,8 @@ impl SessionLayout {
                         show_right_only.parse(),
                         show_hidden.parse(),
                         tree_mode.parse(),
+                        parse_sort_column(sort_column),
+                        parse_sort_direction(sort_direction),
                     ) {
                         if *active == "true" {
                             layout.active = Some(layout.tabs.len());
@@ -255,6 +309,8 @@ impl SessionLayout {
                                 show_right_only,
                                 show_hidden,
                                 tree_mode,
+                                sort_column,
+                                sort_direction,
                             }),
                         });
                     }
@@ -356,6 +412,8 @@ mod tests {
                         show_right_only: false,
                         show_hidden: true,
                         tree_mode: false,
+                        sort_column: CompareSortColumn::LeftModified,
+                        sort_direction: SortDirection::Descending,
                     }),
                 },
             ],

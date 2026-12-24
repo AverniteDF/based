@@ -270,7 +270,7 @@ impl FolderComparePage {
             tree_mode: Cell::new(initial_view.tree_mode),
             alt_held: Cell::new(false),
             timestamp_cells: Rc::new(RefCell::new(Vec::new())),
-            sort: Cell::new((CompareSortColumn::Status, SortDirection::Ascending)),
+            sort: Cell::new((initial_view.sort_column, initial_view.sort_direction)),
             arrow_spacer,
             location_header,
             header_controls: header_controls.clone(),
@@ -515,12 +515,15 @@ impl FolderComparePage {
 
     pub(crate) fn view_state(&self) -> FolderCompareViewState {
         let filters = self.filters.get();
+        let (sort_column, sort_direction) = self.sort.get();
         FolderCompareViewState {
             show_identical: filters.show_identical,
             show_left_only: filters.show_left_only,
             show_right_only: filters.show_right_only,
             show_hidden: self.show_hidden.get(),
             tree_mode: self.tree_mode.get(),
+            sort_column,
+            sort_direction,
         }
     }
 
