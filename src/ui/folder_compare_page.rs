@@ -76,6 +76,14 @@ impl Filters {
             | CompareStatus::Unreadable => self.show_issues,
         }
     }
+
+    fn all_status_shown(self) -> bool {
+        self.show_identical
+            && self.show_different
+            && self.show_left_only
+            && self.show_right_only
+            && self.show_issues
+    }
 }
 
 type TimestampCell = (glib::WeakRef<gtk::ListItem>, gtk::Label, gtk::Label);
@@ -86,6 +94,7 @@ pub(crate) struct FolderComparePage {
     left_entry: gtk::Entry,
     right_entry: gtk::Entry,
     refresh_button: gtk::Button,
+    filter_button: gtk::MenuButton,
     copy_left_btn: gtk::Button,
     copy_right_btn: gtk::Button,
     stale: Cell<bool>,
@@ -101,6 +110,7 @@ pub(crate) struct FolderComparePage {
     scroller: gtk::ScrolledWindow,
     list_stack: gtk::Stack,
     empty_label: gtk::Label,
+    reset_filters_btn: gtk::Button,
     list_view: gtk::ListView,
     store: gio::ListStore,
     selection: gtk::SingleSelection,
@@ -281,18 +291,29 @@ impl FolderComparePage {
         list_view.set_single_click_activate(false);
         scroller.set_child(Some(&list_view));
 
+        let empty_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        empty_box.set_halign(gtk::Align::Center);
+        empty_box.set_valign(gtk::Align::Center);
+        empty_box.set_margin_top(24);
+        empty_box.set_margin_bottom(24);
+
         let empty_label = gtk::Label::new(Some("No matching items"));
         empty_label.add_css_class("dim-label");
         empty_label.set_halign(gtk::Align::Center);
-        empty_label.set_valign(gtk::Align::Center);
-        empty_label.set_margin_top(24);
-        empty_label.set_margin_bottom(24);
+
+        let reset_filters_btn = gtk::Button::with_label("Reset filters");
+        reset_filters_btn.set_halign(gtk::Align::Center);
+        reset_filters_btn.set_cursor_from_name(Some("pointer"));
+        reset_filters_btn.set_visible(false);
+
+        empty_box.append(&empty_label);
+        empty_box.append(&reset_filters_btn);
 
         let list_stack = gtk::Stack::new();
         list_stack.set_hexpand(true);
         list_stack.set_vexpand(true);
         list_stack.add_named(&scroller, Some("list"));
-        list_stack.add_named(&empty_label, Some("empty"));
+        list_stack.add_named(&empty_box, Some("empty"));
         list_stack.set_visible_child_name("list");
 
         root.append(&path_bar);
@@ -308,6 +329,7 @@ impl FolderComparePage {
             left_entry,
             right_entry,
             refresh_button: refresh_button.clone(),
+            filter_button: filter_button.clone(),
             copy_left_btn: copy_left_btn.clone(),
             copy_right_btn: copy_right_btn.clone(),
             stale: Cell::new(false),
@@ -323,6 +345,7 @@ impl FolderComparePage {
             scroller,
             list_stack,
             empty_label,
+            reset_filters_btn: reset_filters_btn.clone(),
             list_view,
             store,
             selection,
@@ -343,6 +366,7 @@ impl FolderComparePage {
             on_event: on_event.clone(),
         });
         this.update_header_state();
+        this.update_filter_indicator();
 
         // Build and attach the reusable row factory once.
         let factory = gtk::SignalListItemFactory::new();
@@ -446,67 +470,57 @@ impl FolderComparePage {
         }
 
         // Wire filter popover toggle rows
+        let wire_status_filter =
+            |btn: &gtk::Button, check: &gtk::Image, toggle: fn(&mut Filters) -> bool| {
+                let weak = Rc::downgrade(&this);
+                let check = check.clone();
+                btn.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        let mut f = this.filters.get();
+                        let active = toggle(&mut f);
+                        this.filters.set(f);
+                        check.set_opacity(if active { 1.0 } else { 0.0 });
+                        this.update_filter_indicator();
+                        this.rebuild_rows();
+                    }
+                });
+            };
+        wire_status_filter(&identical_btn, &identical_check, |f| {
+            f.show_identical = !f.show_identical;
+            f.show_identical
+        });
+        wire_status_filter(&different_btn, &different_check, |f| {
+            f.show_different = !f.show_different;
+            f.show_different
+        });
+        wire_status_filter(&left_only_btn, &left_only_check, |f| {
+            f.show_left_only = !f.show_left_only;
+            f.show_left_only
+        });
+        wire_status_filter(&right_only_btn, &right_only_check, |f| {
+            f.show_right_only = !f.show_right_only;
+            f.show_right_only
+        });
+        wire_status_filter(&issues_btn, &issues_check, |f| {
+            f.show_issues = !f.show_issues;
+            f.show_issues
+        });
         {
             let weak = Rc::downgrade(&this);
-            let check = identical_check.clone();
-            identical_btn.connect_clicked(move |_| {
+            let checks = [
+                identical_check.clone(),
+                different_check.clone(),
+                left_only_check.clone(),
+                right_only_check.clone(),
+                issues_check.clone(),
+            ];
+            reset_filters_btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    let mut f = this.filters.get();
-                    f.show_identical = !f.show_identical;
-                    this.filters.set(f);
-                    check.set_opacity(if f.show_identical { 1.0 } else { 0.0 });
-                    this.rebuild_rows();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(&this);
-            let check = different_check.clone();
-            different_btn.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    let mut f = this.filters.get();
-                    f.show_different = !f.show_different;
-                    this.filters.set(f);
-                    check.set_opacity(if f.show_different { 1.0 } else { 0.0 });
-                    this.rebuild_rows();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(&this);
-            let check = left_only_check.clone();
-            left_only_btn.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    let mut f = this.filters.get();
-                    f.show_left_only = !f.show_left_only;
-                    this.filters.set(f);
-                    check.set_opacity(if f.show_left_only { 1.0 } else { 0.0 });
-                    this.rebuild_rows();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(&this);
-            let check = right_only_check.clone();
-            right_only_btn.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    let mut f = this.filters.get();
-                    f.show_right_only = !f.show_right_only;
-                    this.filters.set(f);
-                    check.set_opacity(if f.show_right_only { 1.0 } else { 0.0 });
-                    this.rebuild_rows();
-                }
-            });
-        }
-        {
-            let weak = Rc::downgrade(&this);
-            let check = issues_check.clone();
-            issues_btn.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    let mut f = this.filters.get();
-                    f.show_issues = !f.show_issues;
-                    this.filters.set(f);
-                    check.set_opacity(if f.show_issues { 1.0 } else { 0.0 });
+                    this.filters.set(Filters::default());
+                    for check in &checks {
+                        check.set_opacity(1.0);
+                    }
+                    this.update_filter_indicator();
                     this.rebuild_rows();
                 }
             });
@@ -630,6 +644,7 @@ impl FolderComparePage {
             });
         }
         let focus_ctrl = gtk::EventControllerFocus::new();
+        focus_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
             let weak = Rc::downgrade(&this);
             focus_ctrl.connect_enter(move |_| {
@@ -800,6 +815,7 @@ impl FolderComparePage {
             self.list_view
                 .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
         }
+        self.update_copy_buttons();
     }
 
     #[cfg(test)]
@@ -990,6 +1006,7 @@ impl FolderComparePage {
             } else {
                 "Folders are empty"
             });
+            self.reset_filters_btn.set_visible(any_total);
             self.list_stack.set_visible_child_name("empty");
         } else {
             self.list_stack.set_visible_child_name("list");
@@ -1002,6 +1019,14 @@ impl FolderComparePage {
             }
         }
         self.update_copy_buttons();
+    }
+
+    fn update_filter_indicator(&self) {
+        if self.filters.get().all_status_shown() {
+            self.filter_button.remove_css_class("warning");
+        } else {
+            self.filter_button.add_css_class("warning");
+        }
     }
 
     fn update_copy_buttons(&self) {

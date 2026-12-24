@@ -251,9 +251,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   scan, path bar with **Swap Sides** and **Refresh**, an eye icon menu button
   opening a popover with **Identical**, **Different**, **Left Only**, **Right
   Only**, **Issues** (covering **Type mismatch**, **Binary differs**, **Too
-  large**, and **Unreadable**), and **Hidden** checkmark toggle rows (when no
-  rows match the active filters, **No matching items** is shown; when both
-  folders are empty, **Folders are empty**), a linked copy
+  large**, and **Unreadable**), and **Hidden** checkmark toggle rows (the eye
+  button tints yellow when any status filter is unchecked; when no rows match
+  the active filters, **No matching items** appears with a **Reset filters**
+  button; when both folders are empty, **Folders are empty**), a linked copy
   split button (`<` / `>`, matching **Alt+Left** / **Alt+Right**, with each
   side disabled when the list is unfocused or the action does not apply),
   summary counts

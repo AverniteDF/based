@@ -15860,7 +15860,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     let filter_popover = filter_menu_btn
         .popover()
         .expect("filter menu button should have a popover");
-    let mut filter_row_labels = Vec::new();
+    let mut filter_rows = Vec::new();
     let mut pstack: Vec<gtk::Widget> = vec![filter_popover.child().unwrap()];
     while let Some(w) = pstack.pop() {
         if let Some(btn) = w.downcast_ref::<gtk::Button>()
@@ -15870,7 +15870,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
                 .and_then(|c| c.last_child())
                 .and_downcast::<gtk::Label>()
         {
-            filter_row_labels.push(lbl.text().to_string());
+            filter_rows.push((lbl.text().to_string(), btn.clone()));
         }
         let mut c = w.last_child();
         while let Some(prev) = c {
@@ -15878,6 +15878,7 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
             pstack.push(prev);
         }
     }
+    let filter_row_labels: Vec<&str> = filter_rows.iter().map(|(l, _)| l.as_str()).collect();
     assert_eq!(
         filter_row_labels,
         vec![
@@ -15889,6 +15890,42 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
             "Hidden"
         ]
     );
+    // Toggling all 5 status filters off shows the active-filter cue and empty-state Reset button.
+    assert!(!filter_menu_btn.has_css_class("warning"));
+    for (label, btn) in &filter_rows {
+        if label != "Hidden" {
+            btn.emit_clicked();
+        }
+    }
+    assert!(filter_menu_btn.has_css_class("warning"));
+    let reset_btn = {
+        let mut found = None;
+        let mut s: Vec<gtk::Widget> = vec![page.root.clone().upcast()];
+        while let Some(w) = s.pop() {
+            if let Some(btn) = w.downcast_ref::<gtk::Button>()
+                && btn.label().as_deref() == Some("Reset filters")
+            {
+                found = Some(btn.clone());
+                break;
+            }
+            let mut c = w.first_child();
+            while let Some(next) = c {
+                c = next.next_sibling();
+                s.push(next);
+            }
+        }
+        found.expect("Reset filters button should exist")
+    };
+    let list_stack = reset_btn
+        .parent()
+        .and_then(|b| b.parent())
+        .and_downcast::<gtk::Stack>()
+        .expect("empty state should live inside the overview Stack");
+    assert_eq!(list_stack.visible_child_name().as_deref(), Some("empty"));
+    assert!(reset_btn.is_visible());
+    reset_btn.emit_clicked();
+    assert!(!filter_menu_btn.has_css_class("warning"));
+    assert_eq!(list_stack.visible_child_name().as_deref(), Some("list"));
     let (copy_left_btn, copy_right_btn) = linked_boxes
         .iter()
         .find_map(|b| {

@@ -42,8 +42,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Identical**, **Different**, **Left Only**, **Right Only**, **Issues**
   (covering **Type mismatch**, **Binary differs**, **Too large**, and
   **Unreadable**), and **Hidden** checkmark toggle rows with left-aligned
-  checkmarks, show **No matching items** / **Folders are empty** when the table
-  has no rows, add a linked **Copy to Left** / **Copy to Right** split
+  checkmarks, tint the eye button yellow while any status filter is off, show
+  **No matching items** (with a **Reset filters** button) / **Folders are
+  empty** when the table has no rows, add a linked **Copy to Left** / **Copy to
+  Right** split
   button beside it (each side independently disabled when the list is unfocused
   or not actionable for the selected row), rename **Type differs** to **Type
   mismatch**, spell out `N left only` / `N right only` / `N type mismatch` /
