@@ -49,9 +49,15 @@ src/
                         Places discovery, navigation history and persisted prefs
     find_in_files.rs    optionally recursive UTF-8 literal search with glob filters,
                         cancellable matching and bounded hit previews
-    folder_compare.rs   GTK-free recursive folder comparison scanner, symlink
+    folder_compare/
+      mod.rs            GTK-free recursive folder comparison scanner, symlink
                         and cycle rules, nested-root exclusion, roll-ups,
-                        staleness snapshot check, and pair refresh/swap
+                        staleness snapshot check, pair refresh/swap, and
+                        public re-exports
+      summary.rs        row summary cards, recursive folder counting, and
+                        side-action eligibility helpers
+      replace.rs        safe one-sided copying and transactional file ↔ folder
+                        replacement
     review_target.rs    ReviewTarget::{Baseline, FilePair} commit/swap rules
                         and parameterized DiffPage toolbar wording
     indent.rs           per-line space/tab indentation edits:
