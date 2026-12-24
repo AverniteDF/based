@@ -722,7 +722,8 @@ impl FolderComparePage {
             SortDirection::Descending => "▼",
         };
         for (column, title, btn, label) in self.header_controls.iter() {
-            btn.set_sensitive(!is_tree);
+            btn.set_can_target(!is_tree);
+            btn.set_focusable(!is_tree);
             if !is_tree && *column == sort_col {
                 label.set_text(&format!("{title} {arrow}"));
                 label.remove_css_class("dim-label");
