@@ -679,6 +679,13 @@ impl FolderComparePage {
                 let Some(this) = weak.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
+                let tab = keyval == gdk::Key::Tab || keyval == gdk::Key::ISO_Left_Tab;
+                let shift_tab = modifiers == gdk::ModifierType::SHIFT_MASK && tab;
+                if tab && (modifiers.is_empty() || shift_tab) {
+                    let forward = modifiers.is_empty() && keyval == gdk::Key::Tab;
+                    this.leave_list_focus(forward);
+                    return glib::Propagation::Stop;
+                }
                 let alt_only = modifiers.contains(gdk::ModifierType::ALT_MASK)
                     && !modifiers.contains(gdk::ModifierType::CONTROL_MASK)
                     && !modifiers.contains(gdk::ModifierType::SUPER_MASK);
@@ -816,7 +823,13 @@ impl FolderComparePage {
                         .and_downcast::<gtk::Window>()
                         .is_some_and(|w| w.property::<bool>("focus-visible"));
                     this.list_has_visible_focus.set(visible_focus);
-                    this.sync_row_focus_classes();
+                    if this.focused_index().is_none()
+                        && let Some(first) =
+                            this.rows.borrow().first().map(|r| r.node.rel_path.clone())
+                    {
+                        this.sel_state.borrow_mut().set_focused(Some(first));
+                    }
+                    this.sync_row_focus_classes_with_focus(true);
                     this.update_copy_buttons_with_focus(true);
                 }
             });
@@ -826,7 +839,7 @@ impl FolderComparePage {
             focus_ctrl.connect_leave(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.list_has_visible_focus.set(false);
-                    this.sync_row_focus_classes();
+                    this.sync_row_focus_classes_with_focus(false);
                     this.update_copy_buttons_with_focus(false);
                 }
             });
@@ -1081,12 +1094,29 @@ impl FolderComparePage {
         self.update_copy_buttons();
     }
 
+    fn leave_list_focus(&self, forward: bool) {
+        if forward {
+            self.left_entry.grab_focus();
+        } else if let Some((_, _, last_header, _)) = self.header_controls.last() {
+            last_header.grab_focus();
+        } else {
+            self.refresh_button.grab_focus();
+        }
+        if let Some(window) = self.list_view.root().and_downcast::<gtk::Window>() {
+            window.set_focus_visible(true);
+        }
+    }
+
     fn sync_row_focus_classes(&self) {
         let has_list_focus = self
             .list_view
             .root()
             .and_then(|r| r.focus())
             .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
+        self.sync_row_focus_classes_with_focus(has_list_focus);
+    }
+
+    fn sync_row_focus_classes_with_focus(&self, has_list_focus: bool) {
         let focused_idx = if has_list_focus {
             self.focused_index().map(|i| i as u32)
         } else {

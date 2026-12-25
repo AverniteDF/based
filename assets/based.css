@@ -584,15 +584,12 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
 
 listview.navigation-sidebar.compare-list > row.compare-row-focused {
     background-color: alpha(currentColor, 0.10);
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
+    outline-offset: -2px;
 }
 
 listview.navigation-sidebar.compare-list.compare-multi-select > row:selected {
     background-color: color-mix(in srgb, var(--accent-color) 20%, transparent);
-}
-
-listview.navigation-sidebar.compare-list.compare-multi-select > row.compare-row-focused {
-    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
-    outline-offset: -2px;
 }
 
 .explorer-cut-row {
