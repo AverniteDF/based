@@ -775,7 +775,12 @@ impl FolderComparePage {
                             let prev_multi = this.multi_select_mode.get();
                             {
                                 let mut sel = this.sel_state.borrow_mut();
-                                sel.toggle_focused();
+                                let sole_selected_focused = !prev_multi
+                                    && sel.len() == 1
+                                    && sel.focused().is_some_and(|f| sel.is_selected(f));
+                                if !sole_selected_focused {
+                                    sel.toggle_focused();
+                                }
                                 this.multi_select_mode
                                     .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
                             }

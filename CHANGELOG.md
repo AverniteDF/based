@@ -12,10 +12,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Folder Compare overview tabs now support multi-selection (plain,
   **Ctrl**-click, **Shift**-click, **Ctrl+Shift**-click, **Shift+Up/Down**,
   **Space**, **Ctrl+A**, and **Escape**) with independent keyboard focus, a
-  matching blue inset outline scheme when 2+ rows are selected (keeping
-  selected-row shading), and sequential batch **Copy** / **Overwrite** actions
-  with one aggregate confirmation, **Copying M of N…** progress, collected
-  failure reporting, and a single rescan when the batch finishes.
+  `2px` blue inset outline on the focused row, bluish shading on selected rows
+  in multi-select (persisting when unfocused), `Tab` / `Shift+Tab` navigation
+  out of the list, and sequential batch **Copy** / **Overwrite** actions with
+  one aggregate confirmation, **Copying M of N…** progress, collected failure
+  reporting, and a single rescan when the batch finishes.
 - Folder Compare **Binary differs** rows now open in the read-only two-pane
   summary view (with a `Binary or non-UTF-8 file` note and **Overwrite Left
   Side** / **Overwrite Right Side**), and file-symlink summary cards now show
