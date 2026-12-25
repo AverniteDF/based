@@ -326,7 +326,7 @@ impl AppWindow {
         }
         tab.last_spell_nav_forward.set(forward);
         let buffer = &tab.editor_buffer;
-        let menu_visible = tab.editor_spelling_menu.is_visible();
+        let menu_visible = tab.is_spelling_menu_visible();
         // While the Spelling popover owns focus, the editor selection can be
         // dropped; step from the word the popover is showing rather than from
         // a cursor left at that word's start.
@@ -506,34 +506,38 @@ impl AppWindow {
         tab.editor_view.grab_focus();
     }
 
+    pub(super) fn connect_spelling_menu_keys(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        popover: &gtk::PopoverMenu,
+    ) {
+        // Allow F12 / Shift+F12 / Ctrl+F12 to keep working while the
+        // standalone Spelling popover is open, reusing the popover on step.
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(this);
+        let weak_tab = Rc::downgrade(tab);
+        key_controller.connect_key_pressed(move |_, key, _, state| {
+            if let Some(action) = f12_action(key, state) {
+                if let Some(this) = weak.upgrade() {
+                    if action == F12Action::EditPersonalDictionary
+                        && let Some(tab) = weak_tab.upgrade()
+                    {
+                        tab.hide_spelling_menu();
+                    }
+                    this.dispatch_f12_action(action);
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        popover.add_controller(key_controller);
+    }
+
     /// Connect per-tab editing signals (insert filter, undo/redo, Tab key,
     /// read-only feedback). Called when each `DocumentTab` is created.
     pub(super) fn connect_tab_editing(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         Self::connect_read_only_feedback(this, tab);
-
-        // Allow F12 / Shift+F12 / Ctrl+F12 to keep working while the
-        // standalone Spelling popover is open, reusing the popover on step.
-        {
-            let key_controller = gtk::EventControllerKey::new();
-            key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let weak = Rc::downgrade(this);
-            let weak_tab = Rc::downgrade(tab);
-            key_controller.connect_key_pressed(move |_, key, _, state| {
-                if let Some(action) = f12_action(key, state) {
-                    if let Some(this) = weak.upgrade() {
-                        if action == F12Action::EditPersonalDictionary
-                            && let Some(tab) = weak_tab.upgrade()
-                        {
-                            tab.hide_spelling_menu();
-                        }
-                        this.dispatch_f12_action(action);
-                    }
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            });
-            tab.editor_spelling_menu.add_controller(key_controller);
-        }
 
         // Keep inserted line endings consistent with the document, and record
         // indentation inserted during an auto-indented Enter so an immediate
@@ -1255,14 +1259,7 @@ impl AppWindow {
             self.set_action_enabled(name, enabled);
         }
         let width = self.wrap_max_width.get();
-        for row in [
-            &tab.wrap_width_row,
-            &tab.format_wrap_width_row,
-            &tab.wrap_menu_width_row,
-        ] {
-            row.set_width(width);
-            row.root.set_sensitive(can_change_case);
-        }
+        tab.sync_wrap_width_rows(width, can_change_case);
     }
 
     pub(super) fn apply_wrap_from_row(

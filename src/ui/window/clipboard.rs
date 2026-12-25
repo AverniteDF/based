@@ -140,49 +140,26 @@ impl AppWindow {
     }
 
     pub(super) fn copy_tab_file_name(self: &Rc<Self>) {
-        if let Some(tab) = self
-            .tab_popover_tab_id
-            .get()
-            .and_then(|id| self.tab_by_id(id))
-        {
-            self.copy_file_name_for(&tab);
-        }
-    }
-
-    pub(super) fn copy_tab_full_path(self: &Rc<Self>) {
-        if let Some(tab) = self
-            .tab_popover_tab_id
-            .get()
-            .and_then(|id| self.tab_by_id(id))
-        {
-            self.copy_full_path_for(&tab);
-        }
-    }
-
-    fn copy_file_name_for(self: &Rc<Self>, tab: &DocumentTab) {
-        let name = tab
-            .doc
-            .borrow()
-            .path()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned());
-        let Some(name) = name else {
+        let Some(path) = self.tab_menu_path() else {
+            return;
+        };
+        let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
             return;
         };
         self.window.clipboard().set_text(&name);
         self.flash_copy_button();
     }
 
-    fn copy_full_path_for(self: &Rc<Self>, tab: &DocumentTab) {
-        let path = tab
-            .doc
-            .borrow()
-            .path()
-            .map(|path| path.display().to_string());
-        let Some(path) = path else {
+    pub(super) fn copy_tab_full_path(self: &Rc<Self>) {
+        let Some(path) = self.tab_menu_path() else {
             return;
         };
-        self.window.clipboard().set_text(&path);
+        self.window
+            .clipboard()
+            .set_text(&path.display().to_string());
         self.flash_copy_button();
     }
 

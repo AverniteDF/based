@@ -105,6 +105,7 @@ pub(crate) struct ExplorerPanel {
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
+    listing_pending: Cell<bool>,
     shown: Cell<bool>,
     show_hidden: Cell<bool>,
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
@@ -451,6 +452,7 @@ impl ExplorerPanel {
             scroller: scroller.clone(),
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
+            listing_pending: Cell::new(false),
             shown: Cell::new(false),
             show_hidden: Cell::new(false),
             selection,
@@ -727,6 +729,11 @@ impl ExplorerPanel {
         self.root_folder.borrow().is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_listing_pending(&self) -> bool {
+        self.listing_pending.get()
+    }
+
     pub(crate) fn set_shown(&self, shown: bool) {
         self.shown.set(shown);
         self.root.set_visible(shown);
@@ -840,7 +847,9 @@ impl ExplorerPanel {
         } else {
             "Show Hidden Files"
         }));
-        if self.show_hidden.replace(show) != show {
+        if self.show_hidden.replace(show) != show
+            && (self.shown.get() || !self.listing_pending.get())
+        {
             self.refresh();
         }
     }
@@ -849,27 +858,65 @@ impl ExplorerPanel {
         self.load_folder(dir, record_recent)
     }
 
-    pub(crate) fn restore_folder(&self, dir: &Path) -> Result<(), String> {
-        self.load_folder(dir, false)
+    pub(crate) fn restore_folder(&self, dir: &Path, list_immediately: bool) -> Result<(), String> {
+        if list_immediately {
+            return self.load_folder(dir, false);
+        }
+        let canonical =
+            std::fs::canonicalize(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+        let meta = std::fs::metadata(&canonical)
+            .map_err(|err| format!("{}: {err}", canonical.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("{}: not a directory", canonical.display()));
+        }
+        self.apply_root_header(&canonical);
+        *self.tree_model.borrow_mut() = None;
+        *self.selection.borrow_mut() = None;
+        self.list_view.set_model(None::<&gtk::SelectionModel>);
+        self.last_listing.borrow_mut().clear();
+        self.listing_pending.set(true);
+        Ok(())
     }
 
-    fn load_folder(&self, dir: &Path, record_recent: bool) -> Result<(), String> {
-        let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-        let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
+    /// Perform the deferred initial directory listing if one is pending.
+    pub(crate) fn ensure_listed(&self) -> Result<(), String> {
+        if !self.listing_pending.get() {
+            return Ok(());
+        }
+        let Some(root) = self.root_folder.borrow().clone() else {
+            self.listing_pending.set(false);
+            return Ok(());
+        };
+        let listing = explorer::list_directory(&root, self.show_hidden.get())?;
+        self.listing_pending.set(false);
+        self.install_tree_model(listing.entries.clone());
+        *self.last_listing.borrow_mut() = vec![(root, listing.entries)];
+        self.sync_active_file_styles();
+        Ok(())
+    }
 
-        let folder_name = explorer::folder_display_name(&canonical);
+    fn apply_root_header(&self, canonical: &Path) {
+        let folder_name = explorer::folder_display_name(canonical);
         let button_text = if folder_name.ends_with('/') {
             folder_name
         } else {
             format!("{folder_name}/")
         };
         self.folder_label.set_text(&button_text);
-        let previous = self.root_folder.replace(Some(canonical.clone()));
-        if previous.as_deref() != Some(&canonical) {
+        let previous = self.root_folder.replace(Some(canonical.to_path_buf()));
+        if previous.as_deref() != Some(canonical) {
             self.diff_refresh.open_on_completion.set(false);
             self.diffs_popover.popdown();
             self.apply_diff_status(FolderBaselineStatus::default());
         }
+    }
+
+    fn load_folder(&self, dir: &Path, record_recent: bool) -> Result<(), String> {
+        let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
+
+        self.apply_root_header(&canonical);
+        self.listing_pending.set(false);
         if record_recent
             && self.recent_folders_enabled.get()
             && !self.trash_store.is_inside_trash(&canonical)
@@ -2064,12 +2111,16 @@ impl ExplorerPanel {
         selected: &HashSet<PathBuf>,
         was_check_mode: bool,
     ) {
+        if self.listing_pending.get() && !self.shown.get() {
+            return;
+        }
         self.item_popover.popdown();
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
         };
         let show_hidden = self.show_hidden.get();
         if let Ok(listing) = explorer::list_directory(&root, show_hidden) {
+            self.listing_pending.set(false);
             self.install_tree_model(listing.entries);
             self.restore_expanded_directories(expanded);
             self.restore_selection_by_paths(selected, was_check_mode);
@@ -2081,6 +2132,13 @@ impl ExplorerPanel {
     }
 
     fn poll_changes(&self) {
+        if self.listing_pending.get() {
+            if self.shown.get() {
+                let _ = self.ensure_listed();
+                self.refresh_diffs();
+            }
+            return;
+        }
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
         };

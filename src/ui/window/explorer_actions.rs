@@ -601,6 +601,14 @@ impl AppWindow {
                 .collect(),
             MoveKind::Symlink => Vec::new(),
         };
+        let shells = match plan.kind {
+            MoveKind::Directory => self.shells_under_dir(&plan.source),
+            MoveKind::File => self
+                .shell_for_canonical_path(&plan.source)
+                .into_iter()
+                .collect(),
+            MoveKind::Symlink => Vec::new(),
+        };
         if tabs
             .iter()
             .any(|tab| tab.diff_active() || tab.has_accepted_diff())
@@ -611,12 +619,18 @@ impl AppWindow {
                 RenameError::ReviewingFile
             });
         }
-        // An open draft can own a destination even after its file goes missing.
+        // An open draft or dormant restored tab can own a destination even
+        // after its file goes missing.
         let destination_open = match plan.kind {
-            MoveKind::Directory => !self.tabs_under_dir(&plan.destination).is_empty(),
-            MoveKind::File | MoveKind::Symlink => {
-                self.tab_for_canonical_path(&plan.destination).is_some()
+            MoveKind::Directory => {
+                !self.tabs_under_dir(&plan.destination).is_empty()
+                    || !self.shells_under_dir(&plan.destination).is_empty()
             }
+            MoveKind::File | MoveKind::Symlink => self
+                .workspace
+                .borrow()
+                .tab_for_path(&plan.destination)
+                .is_some(),
         };
         if destination_open {
             return Err(RenameError::OpenDestination);
@@ -650,7 +664,19 @@ impl AppWindow {
                 .borrow_mut()
                 .retarget_path(destination, outcome.copied.as_ref());
         }
-        self.sync_tab_paths(&tabs);
+        for shell in &shells {
+            let path = shell.canonical_path().expect("a moved shell has a path");
+            let destination = if plan.kind == MoveKind::Directory {
+                plan.destination.join(
+                    path.strip_prefix(&plan.source)
+                        .expect("a shell under the moved folder"),
+                )
+            } else {
+                plan.destination.clone()
+            };
+            shell.retarget_file_path(destination);
+        }
+        self.sync_tab_and_shell_paths(&tabs, &shells);
         for tab in tabs {
             if record_recent && plan.kind == MoveKind::File {
                 self.record_recent_path(&plan.destination);
@@ -658,6 +684,12 @@ impl AppWindow {
             tab.invalidate_baseline_cache();
             tab.refresh_baseline_differs(&self.store);
             self.reconcile_tab_chrome(&tab);
+        }
+        if !shells.is_empty() {
+            if record_recent && plan.kind == MoveKind::File {
+                self.record_recent_path(&plan.destination);
+            }
+            self.sort_tabs_if_enabled();
         }
         if plan.kind == MoveKind::Directory {
             self.explorer
@@ -813,6 +845,18 @@ impl AppWindow {
                 }
             }
         }
+        let affected_shells = if let Some(canon) = canonical.as_deref() {
+            if is_dir {
+                self.shells_under_dir(canon)
+            } else {
+                self.shell_for_canonical_path(canon).into_iter().collect()
+            }
+        } else {
+            Vec::new()
+        };
+        for shell in affected_shells {
+            self.close_page_immediately(&shell.page);
+        }
         for tab in affected_tabs {
             if !tab.flags.dirty.get() {
                 self.close_tab_immediately(&tab);
@@ -880,6 +924,19 @@ impl AppWindow {
             .iter()
             .filter(|tab| {
                 tab.canonical_path()
+                    .is_some_and(|path| path.starts_with(canonical_dir))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn shells_under_dir(&self, canonical_dir: &Path) -> Vec<Rc<super::tab::TabShell>> {
+        self.shells
+            .borrow()
+            .values()
+            .filter(|shell| {
+                shell
+                    .canonical_path()
                     .is_some_and(|path| path.starts_with(canonical_dir))
             })
             .cloned()

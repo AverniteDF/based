@@ -360,8 +360,11 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   Compare Files and Folder Compare tabs (including each Folder Compare tab's
   **Identical** / **Different** / **Left Only** / **Right Only** / **Issues** /
   **Hidden** toggle
-  states and sort column and direction) are restored on relaunch (skipping any
-  pair whose paths are no longer available). **Create Baselines…** opens the modal **Create
+  states and sort column and direction) are restored on relaunch without
+  altering recent comparison history; inactive comparison tabs defer reading
+  files, folder scanning, and stale-folder checks until you select them
+  (skipping any pair whose paths are no longer available and counting them
+  toward the session-restore warning). **Create Baselines…** opens the modal **Create
   Baselines** dialog, which scans the selected folders recursively in the
   background (**Scanning files…**, updating once per second with the count of
   scanned files on longer scans) and presents a checkbox tree of every
@@ -1240,14 +1243,21 @@ together. It is disabled when the settings are already at their defaults.
 **Close** dismisses Manage App.
 
 - **Remember session state** (on by default): after a completed quit, reopen
-  files and scratchpads in tab order, restore each tab's **Read Only**,
-  **Word Wrap**, and **Markdown Preview** state, and select the previously
-  active tab if it is available. It also restores the Folder Sidebar's folder,
-  whether it was open or collapsed, and its width. Files reopen from disk.
-  Untitled drafts, undo history, Diff Mode state, expanded sidebar branches,
-  and sidebar selection are not restored. Unavailable items are skipped; if no
-  saved tab can be reopened, Based starts with a fresh Untitled tab. A file
-  opened from the command line or file manager takes focus when it opens, and a
+  files, scratchpads, and comparisons in tab order, restore each tab's **Read
+  Only**, **Word Wrap**, and **Markdown Preview** state, and select the
+  previously active tab if it is available. It also restores the Folder
+  Sidebar's folder, whether it was open or collapsed, and its width. Files
+  reopen from disk; inactive restored tabs (including Markdown previews and
+  comparisons) defer loading their contents, rendering, and folder scans until
+  you select them, and a collapsed Folder Sidebar defers listing its folder
+  until you show it. Restoring comparisons does not modify recent comparison
+  history. Untitled drafts, undo history, Diff Mode state, expanded sidebar
+  branches, and sidebar selection are not restored. Unavailable or invalid
+  items are skipped and counted in the session-restore warning; if an inactive
+  restored tab later fails to open when selected, Based reports the error and
+  removes that tab. If no saved tab can be reopened, Based starts with a fresh
+  Untitled tab. A file opened from the command line or file manager takes focus
+  when it opens (leaving the saved active tab unloaded until selected), and a
   folder opened from the command line or file manager takes precedence over the
   remembered folder.
 - **Remember recent files and folders** (on by default): list recently opened

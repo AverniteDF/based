@@ -55,7 +55,43 @@ impl AppWindow {
         row
     }
 
+    pub(super) fn materialize_scratchpad_shell(
+        self: &Rc<Self>,
+        shell: Rc<super::tab::TabShell>,
+        pad: Scratchpad,
+        view: crate::core::session_layout::TabViewState,
+    ) -> Result<Rc<DocumentTab>, (String, String)> {
+        let text = pad
+            .load(&self.scratchpad_root)
+            .map_err(|err| {
+                (
+                    "Could not open scratchpad".to_string(),
+                    format!("{}: {err}", pad.name()),
+                )
+            })?
+            .unwrap_or_default();
+        self.shells.borrow_mut().remove(&shell.page);
+        let tab = self.attach_live_tab_to_shell(&shell);
+        tab.scratchpad.set(Some(pad));
+        tab.page().set_icon(Some(&swatch_icon(pad)));
+        tab.set_editor_text(&text);
+        tab.doc.borrow_mut().record_saved_text(text);
+        tab.reset_cursor_to_top();
+        self.set_word_wrap_for(&tab, view.word_wrap);
+        self.set_read_only_for(&tab, view.read_only);
+        self.set_tab_widget_tooltip_enabled(&tab, false);
+        Ok(tab)
+    }
+
     pub(super) fn open_scratchpad(self: &Rc<Self>, pad: Scratchpad) {
+        if let Some(shell) = self.shell_for_scratchpad(pad) {
+            self.tab_view.set_selected_page(&shell.page);
+            if let Some(tab) = self.tab_by_id(shell.id) {
+                self.sync_active_tab_chrome();
+                tab.editor_view.grab_focus();
+            }
+            return;
+        }
         match self.load_scratchpad(pad) {
             Ok(tab) => {
                 self.tab_view.set_selected_page(tab.page());

@@ -77,6 +77,7 @@ impl RecentComparisons {
     }
 
     /// Keep no recent state instead of touching the real file.
+    #[cfg(test)]
     pub fn disabled() -> Self {
         Self { path: None }
     }

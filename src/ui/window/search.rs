@@ -305,7 +305,7 @@ impl AppWindow {
             {
                 revealer.connect_child_revealed_notify(move |_| {
                     if let Some(tab) = weak_tab.upgrade()
-                        && tab.editor_spelling_menu.is_visible()
+                        && tab.is_spelling_menu_visible()
                     {
                         tab.sync_spelling_menu_anchor();
                     }

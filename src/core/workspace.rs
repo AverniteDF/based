@@ -62,6 +62,43 @@ impl TabWorkspace {
         });
     }
 
+    /// Reserve a new tab entry owning canonical `path`. If another tab already
+    /// owns `path`, leaves the workspace unchanged and returns `Err(owner_id)`.
+    pub fn try_insert_with_path(&mut self, id: TabId, path: PathBuf) -> Result<(), TabId> {
+        if let Some(&owner) = self.by_path.get(&path) {
+            return Err(owner);
+        }
+        self.by_path.insert(path.clone(), id);
+        self.entries.push(TabEntry {
+            id,
+            path: Some(path),
+            pair: None,
+        });
+        Ok(())
+    }
+
+    /// Reserve a new compare tab entry owning the unordered canonical pair
+    /// `{left, right}`. If another tab already owns that pair, leaves the
+    /// workspace unchanged and returns `Err(owner_id)`.
+    pub fn try_insert_with_pair(
+        &mut self,
+        id: TabId,
+        left: PathBuf,
+        right: PathBuf,
+    ) -> Result<(), TabId> {
+        let key = canonical_pair_key(&left, &right);
+        if let Some(&owner) = self.by_pair.get(&key) {
+            return Err(owner);
+        }
+        self.by_pair.insert(key.clone(), id);
+        self.entries.push(TabEntry {
+            id,
+            path: None,
+            pair: Some(key),
+        });
+        Ok(())
+    }
+
     /// Remove a closed tab, clearing its canonical path and pair ownership and
     /// clearing `active` if it was the active tab.
     pub fn remove(&mut self, id: TabId) -> Option<TabEntry> {
@@ -532,5 +569,41 @@ mod tests {
         // Removing the compare tab frees the pair.
         ws.remove(2);
         assert_eq!(ws.tab_for_pair(&a, &b), None);
+    }
+
+    #[test]
+    fn checked_insert_reservations_reject_duplicates_without_mutating_workspace() {
+        let mut ws = TabWorkspace::new();
+        let a = PathBuf::from("/notes/a.md");
+        let b = PathBuf::from("/notes/b.md");
+
+        assert_eq!(ws.try_insert_with_path(10, a.clone()), Ok(()));
+        assert_eq!(ws.tab_for_path(&a), Some(10));
+        assert_eq!(ws.len(), 1);
+
+        // Duplicate path reservation fails without inserting an entry.
+        assert_eq!(ws.try_insert_with_path(11, a.clone()), Err(10));
+        assert_eq!(ws.tab_for_path(&a), Some(10));
+        assert_eq!(ws.len(), 1);
+
+        // Pair reservation is independent of single-file path ownership and
+        // rejects reversed duplicates without mutating the workspace.
+        assert_eq!(ws.try_insert_with_pair(12, a.clone(), b.clone()), Ok(()));
+        assert_eq!(ws.tab_for_pair(&a, &b), Some(12));
+        assert_eq!(ws.tab_for_pair(&b, &a), Some(12));
+        assert_eq!(ws.len(), 2);
+
+        assert_eq!(ws.try_insert_with_pair(13, b.clone(), a.clone()), Err(12));
+        assert_eq!(ws.tab_for_pair(&a, &b), Some(12));
+        assert_eq!(ws.len(), 2);
+
+        // Removing frees ownership so a later reservation succeeds.
+        assert!(ws.remove(10).is_some());
+        assert_eq!(ws.try_insert_with_path(14, a.clone()), Ok(()));
+        assert_eq!(ws.tab_for_path(&a), Some(14));
+
+        assert!(ws.remove(12).is_some());
+        assert_eq!(ws.try_insert_with_pair(15, b.clone(), a.clone()), Ok(()));
+        assert_eq!(ws.tab_for_pair(&a, &b), Some(15));
     }
 }

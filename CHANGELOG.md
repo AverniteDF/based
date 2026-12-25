@@ -7,6 +7,21 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Restoring a saved session now keeps inactive tabs (files, scratchpads,
+  Markdown previews, and file/folder comparisons) as lightweight shells until
+  selected, defers listing a collapsed restored Folder Sidebar until it is
+  shown, and builds per-tab editor popup menus on first use to keep startup
+  fast with many tabs.
+
+### Fixed
+
+- Restoring a saved Compare Files or Folder Compare tab no longer rewrites
+  recent comparison history, and unavailable or invalid comparison entries now
+  count quietly toward the session-restore warning instead of interrupting
+  launch with error dialogs.
+
 ## [1.8.0] - 2026-12-24
 
 ### Added

@@ -159,22 +159,48 @@ impl AppWindow {
         }
     }
 
-    /// Restore a file quietly.
-    pub(super) fn restore_file_tab(self: &Rc<Self>, path: &Path) -> Option<Rc<DocumentTab>> {
-        let document = Document::open(path).ok()?;
-        let canonical = document.path()?;
-        if self.is_scratchpad_storage(canonical) {
-            return None;
+    /// Materialize a dormant restored file shell into a live [`DocumentTab`],
+    /// validating and reading the file before constructing editor widgets so
+    /// a failure never leaves an empty untitled buffer.
+    pub(super) fn materialize_file_shell(
+        self: &Rc<Self>,
+        shell: Rc<super::tab::TabShell>,
+        canonical: &Path,
+        view: crate::core::session_layout::TabViewState,
+    ) -> Result<Rc<DocumentTab>, (String, String)> {
+        let document = Document::open(canonical)
+            .map_err(|err| ("Could not open file".to_string(), err.open_message()))?;
+        if document
+            .path()
+            .is_some_and(|path| self.is_scratchpad_storage(path))
+        {
+            return Err((
+                "Could not open file".to_string(),
+                "Open scratchpads from the Open File menu.".to_string(),
+            ));
         }
-        if let Some(tab) = self.tab_for_canonical_path(canonical) {
-            return Some(tab);
+        let new_canonical = document.path().map(Path::to_path_buf);
+        if new_canonical.as_deref() != Some(canonical)
+            && self
+                .workspace
+                .borrow_mut()
+                .set_path(shell.id, new_canonical)
+                .is_err()
+        {
+            return Err((
+                "Could not open file".to_string(),
+                "That file is already open in another tab.".to_string(),
+            ));
         }
-        let tab = match self.try_active_tab() {
-            Some(tab) if tab.is_empty_untitled() => tab,
-            _ => self.create_tab_with_key(|id| super::tab::TabSortKey::for_path(canonical, id)),
-        };
+        self.shells.borrow_mut().remove(&shell.page);
+        let tab = self.attach_live_tab_to_shell(&shell);
         self.load_document_into(&tab, document);
-        Some(tab)
+        self.set_word_wrap_for(&tab, view.word_wrap);
+        self.set_read_only_for(&tab, view.read_only);
+        if view.markdown_preview {
+            self.enter_markdown_preview_for(&tab);
+        }
+        Ok(tab)
     }
 
     /// Open `path` in a tab: focus its existing tab if already open (reloading
@@ -264,6 +290,16 @@ impl AppWindow {
                         self.tab_view.set_selected_page(existing.page());
                         if existing.doc.borrow().path().is_some() {
                             on_loaded(self, &existing);
+                        }
+                        return;
+                    }
+                    if let Some(shell) = self.shell_by_id(id) {
+                        self.record_recent_path(&canonical);
+                        self.tab_view.set_selected_page(&shell.page);
+                        if let Some(live) = self.tab_by_id(id)
+                            && live.doc.borrow().path().is_some()
+                        {
+                            on_loaded(self, &live);
                         }
                         return;
                     }
@@ -692,8 +728,11 @@ impl AppWindow {
             );
             return;
         }
-        if let Some(owner) = self.tab_for_canonical_path(canonical)
-            && !Rc::ptr_eq(&owner, tab)
+        if self
+            .workspace
+            .borrow()
+            .tab_for_path(canonical)
+            .is_some_and(|owner_id| owner_id != tab.id)
         {
             self.show_error(
                 "Could not save",
@@ -1135,10 +1174,14 @@ impl AppWindow {
     }
 
     pub(super) fn close_tab_immediately(&self, tab: &DocumentTab) {
+        self.close_page_immediately(tab.page());
+    }
+
+    pub(super) fn close_page_immediately(&self, page: &adw::TabPage) {
         let mut close_state = self.close_state.get();
         let prev = close_state.replace_force_closing_tab(true);
         self.close_state.set(close_state);
-        self.tab_view.close_page(tab.page());
+        self.tab_view.close_page(page);
         let mut close_state = self.close_state.get();
         close_state.replace_force_closing_tab(prev);
         self.close_state.set(close_state);

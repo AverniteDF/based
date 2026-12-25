@@ -30,7 +30,7 @@ use super::{
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn test_dir() -> PathBuf {
+pub(super) fn test_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "based-ui-{}-{}",
         std::process::id(),
@@ -337,6 +337,7 @@ fn tab_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     tab_open_and_new_scenario(app, dir, store);
     scratchpad_scenario(app, dir, store);
     behavior_session_scenario(app, dir, store);
+    super::session_restore_tests::session_restore_and_shells_scenario(app, dir, store);
     recent_toggle_scenario(app, dir, store);
 }
 
@@ -1918,15 +1919,12 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     );
     assert!(!process_tab.can_clear_process_output());
     process_tab.popup_context_menu(None);
-    wait_for(|| process_tab.editor_context_menu.is_visible());
-    assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
-    );
-    assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear").is_none()
-    );
-    process_tab.editor_context_menu.popdown();
-    wait_for(|| !process_tab.editor_context_menu.is_visible());
+    let ctx_menu = process_tab.ensure_context_menu().popover.clone();
+    wait_for(|| ctx_menu.is_visible());
+    assert!(context_menu_model_button(ctx_menu.upcast_ref(), "Copy").is_some());
+    assert!(context_menu_model_button(ctx_menu.upcast_ref(), "Clear").is_none());
+    ctx_menu.popdown();
+    wait_for(|| !ctx_menu.is_visible());
     let process_text = process_tab.current_text();
     assert!(process_text.contains("hi"));
     assert!(process_text.contains("err-line"));
@@ -1990,18 +1988,13 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     assert!(process_tab.can_clear_process_output());
     assert!(!process_tab.markdown_eligible());
     process_tab.popup_context_menu(None);
-    wait_for(|| process_tab.editor_context_menu.is_visible());
-    assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Copy").is_some()
-    );
-    assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Clear").is_some()
-    );
-    assert!(
-        context_menu_model_button(process_tab.editor_context_menu.upcast_ref(), "Paste").is_none()
-    );
-    process_tab.editor_context_menu.popdown();
-    wait_for(|| !process_tab.editor_context_menu.is_visible());
+    let ctx_menu = process_tab.ensure_context_menu().popover.clone();
+    wait_for(|| ctx_menu.is_visible());
+    assert!(context_menu_model_button(ctx_menu.upcast_ref(), "Copy").is_some());
+    assert!(context_menu_model_button(ctx_menu.upcast_ref(), "Clear").is_some());
+    assert!(context_menu_model_button(ctx_menu.upcast_ref(), "Paste").is_none());
+    ctx_menu.popdown();
+    wait_for(|| !ctx_menu.is_visible());
     wait_for(|| !process_tab.is_process_running());
 
     // An `output = stderr` script runs in the background without opening a tab.
@@ -2232,7 +2225,7 @@ fn selected_text(buffer: &gtk::TextBuffer) -> Option<String> {
     Some(buffer.text(&start, &end, true).to_string())
 }
 
-fn assert_toast(window: &AppWindow, kind: ToastKind, text: &str) {
+pub(super) fn assert_toast(window: &AppWindow, kind: ToastKind, text: &str) {
     let toast = window.last_toast.borrow().as_ref().unwrap().clone();
     assert_eq!(
         toast.title().as_deref(),
@@ -2941,7 +2934,7 @@ fn app_data_stack(dialog: &adw::Dialog) -> gtk::Stack {
         .unwrap()
 }
 
-fn find_response_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+pub(super) fn find_response_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
     if let Some(button) = widget.downcast_ref::<gtk::Button>() {
         let matches = button.label().as_deref() == Some(label)
             || button
@@ -3042,7 +3035,7 @@ fn gobject_cycles_scenario() {
 }
 
 #[track_caller]
-fn wait_for(condition: impl Fn() -> bool) {
+pub(super) fn wait_for(condition: impl Fn() -> bool) {
     use std::time::{Duration, Instant};
 
     let context = gtk::glib::MainContext::default();
@@ -3069,7 +3062,9 @@ fn editor_context_menu(view: &sourceview5::View) -> Option<gtk::PopoverMenu> {
     let mut child = page.first_child();
     while let Some(widget) = child {
         let next = widget.next_sibling();
-        if let Ok(popover) = widget.downcast::<gtk::PopoverMenu>() {
+        if let Ok(popover) = widget.downcast::<gtk::PopoverMenu>()
+            && popover.widget_name() == "based-editor-context-menu"
+        {
             return Some(popover);
         }
         child = next;
@@ -3384,11 +3379,12 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
     window.alt_keys.set((true, false));
     tab.status.set_alt_held(true);
     assert!(press_alt_f());
-    wait_for(|| tab.editor_format_menu.is_mapped());
+    let format_menu = tab.editor_format_menu.get().unwrap().popover.clone();
+    wait_for(|| format_menu.is_mapped());
     assert_eq!(window.alt_keys.get(), (false, false));
-    assert!(tab.editor_format_menu.has_css_class("based-menu-popover"));
+    assert!(format_menu.has_css_class("based-menu-popover"));
     assert!(window.window.gets_focus_visible());
-    let standalone_items = crate::ui::enabled_popover_menu_items(&tab.editor_format_menu);
+    let standalone_items = crate::ui::enabled_popover_menu_items(&format_menu);
     let standalone_labels: Vec<Option<String>> = standalone_items
         .iter()
         .map(|w| w.property::<Option<String>>("text"))
@@ -3399,7 +3395,7 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
         Some("Edit Indentation")
     );
     assert!(standalone_items[0].is_focus());
-    tab.editor_format_menu.popdown();
+    format_menu.popdown();
     window.open_button.grab_focus();
     assert!(!editor_focused());
     wait_for(editor_focused);
@@ -3420,12 +3416,12 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
             format_shortcut
                 .emit_by_name::<bool>("key-pressed", &[&key, &0u32, &gdk::ModifierType::ALT_MASK],)
         );
-        wait_for(|| tab.editor_insert_menu.is_mapped());
+        let insert_menu = tab.editor_insert_menu.get().unwrap().clone();
+        wait_for(|| insert_menu.is_mapped());
         assert_eq!(window.alt_keys.get(), (false, false));
-        assert!(tab.editor_insert_menu.has_css_class("based-menu-popover"));
+        assert!(insert_menu.has_css_class("based-menu-popover"));
         assert!(window.window.gets_focus_visible());
-        let standalone_insert_items =
-            crate::ui::enabled_popover_menu_items(&tab.editor_insert_menu);
+        let standalone_insert_items = crate::ui::enabled_popover_menu_items(&insert_menu);
         let standalone_insert_labels: Vec<Option<String>> = standalone_insert_items
             .iter()
             .map(|w| w.property::<Option<String>>("text"))
@@ -3436,7 +3432,7 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
             Some("Emoji")
         );
         assert!(standalone_insert_items[0].is_focus());
-        tab.editor_insert_menu.popdown();
+        insert_menu.popdown();
         window.open_button.grab_focus();
         assert!(!editor_focused());
         wait_for(editor_focused);
@@ -3459,23 +3455,27 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
 
     tab.editor_buffer.set_text("hello   \n");
     assert!(press_alt(gdk::Key::Delete));
-    wait_for(|| tab.editor_trim_menu.is_mapped());
-    tab.editor_trim_menu.popdown();
+    let trim_menu = tab.editor_trim_menu.get().unwrap().clone();
+    wait_for(|| trim_menu.is_mapped());
+    trim_menu.popdown();
     wait_for(editor_focused);
     assert!(press_alt(gdk::Key::BackSpace));
     assert_eq!(window.current_text(), "hello\n");
-    assert!(!tab.editor_trim_menu.is_mapped());
+    assert!(!trim_menu.is_mapped());
     assert!(press_alt(gdk::Key::c));
-    wait_for(|| tab.editor_change_case_menu.is_mapped());
-    tab.editor_change_case_menu.popdown();
+    let change_case_menu = tab.editor_change_case_menu.get().unwrap().clone();
+    wait_for(|| change_case_menu.is_mapped());
+    change_case_menu.popdown();
     wait_for(editor_focused);
     assert!(press_alt(gdk::Key::Return));
-    wait_for(|| tab.editor_wrap_menu.is_mapped());
-    tab.editor_wrap_menu.popdown();
+    let wrap_menu = tab.editor_wrap_menu.get().unwrap().popover.clone();
+    wait_for(|| wrap_menu.is_mapped());
+    wrap_menu.popdown();
     wait_for(editor_focused);
     assert!(press_alt(gdk::Key::s));
-    wait_for(|| tab.editor_sort_menu.is_mapped());
-    tab.editor_sort_menu.popdown();
+    let sort_menu = tab.editor_sort_menu.get().unwrap().clone();
+    wait_for(|| sort_menu.is_mapped());
+    sort_menu.popdown();
     wait_for(editor_focused);
 
     // Alt+I and Alt+F are ignored in read-only mode (where `win.insert-menu`
@@ -3497,16 +3497,16 @@ fn context_menu_focus_scenario(app: &adw::Application, dir: &Path, store: &Basel
     assert!(!press_alt_i());
     assert!(!press_alt_f());
     while gtk::glib::MainContext::default().iteration(false) {}
-    assert!(!tab.editor_insert_menu.is_mapped());
-    assert!(!tab.editor_format_menu.is_mapped());
+    assert!(!tab.editor_insert_menu.get().unwrap().is_mapped());
+    assert!(!format_menu.is_mapped());
     window.set_read_only(false);
     window.open_button.grab_focus();
     assert!(!editor_focused());
     assert!(!press_alt_i());
     assert!(!press_alt_f());
     while gtk::glib::MainContext::default().iteration(false) {}
-    assert!(!tab.editor_insert_menu.is_mapped());
-    assert!(!tab.editor_format_menu.is_mapped());
+    assert!(!tab.editor_insert_menu.get().unwrap().is_mapped());
+    assert!(!format_menu.is_mapped());
     tab.editor_view.grab_focus();
     wait_for(editor_focused);
 
@@ -3984,34 +3984,42 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &BaselineStore) {
     open_editor_context_menu(&window);
     assert!(wrap_menu.is_enabled());
     assert!(unwrap_action.is_enabled());
-    assert_eq!(window.active_tab().wrap_width_row.width(), 80);
+    let active_tab = window.active_tab();
+    let ctx_wrap_row = &active_tab.editor_context_menu.get().unwrap().wrap_width_row;
+    assert_eq!(ctx_wrap_row.width(), 80);
 
     // Stepping or setting the width does not wrap until applied.
-    window.active_tab().wrap_width_row.step(-1);
+    ctx_wrap_row.step(-1);
     pump();
-    assert_eq!(window.active_tab().wrap_width_row.width(), 79);
+    assert_eq!(ctx_wrap_row.width(), 79);
     assert_eq!(window.current_text(), sample);
 
     // Clicking the width button focuses it without wrapping.
-    window
-        .active_tab()
-        .wrap_width_row
-        .value_button
-        .emit_clicked();
+    ctx_wrap_row.value_button.emit_clicked();
     pump();
     assert_eq!(window.current_text(), sample);
 
     // Valid width wraps, remembers 12 for the session, and undoes as one step.
     let tab = window.active_tab();
-    tab.wrap_width_row.set_width(12);
-    window.apply_wrap_from_row(&tab.wrap_width_row, &tab.editor_context_menu);
+    let ctx_menu = tab.editor_context_menu.get().unwrap();
+    ctx_menu.wrap_width_row.set_width(12);
+    window.apply_wrap_from_row(&ctx_menu.wrap_width_row, &ctx_menu.popover);
     pump();
     assert_eq!(
         window.current_text(),
         "  one two\n  three four\n  five\n\nalpha beta\ngamma delta\n"
     );
     open_editor_context_menu(&window);
-    assert_eq!(window.active_tab().wrap_width_row.width(), 12);
+    assert_eq!(
+        window
+            .active_tab()
+            .editor_context_menu
+            .get()
+            .unwrap()
+            .wrap_width_row
+            .width(),
+        12
+    );
     close_editor_context_menu(&window);
 
     // Unwrap joins paragraphs back together, preserving indentation & blank lines.
@@ -4041,7 +4049,8 @@ fn trim_whitespace_scenario(app: &adw::Application, store: &BaselineStore) {
     buffer.select_range(&line2_start, &line2_mid);
     open_editor_context_menu(&window);
     let tab = window.active_tab();
-    window.apply_wrap_from_row(&tab.wrap_width_row, &tab.editor_context_menu);
+    let ctx_menu = tab.editor_context_menu.get().unwrap();
+    window.apply_wrap_from_row(&ctx_menu.wrap_width_row, &ctx_menu.popover);
     pump();
     assert_eq!(
         window.current_text(),
@@ -4205,9 +4214,10 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .activate(None);
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "teh");
-    wait_for(|| tab.editor_spelling_menu.is_visible());
+    let spelling_menu = tab.editor_spelling_menu.get().unwrap().clone();
+    wait_for(|| spelling_menu.is_visible());
     assert!(
-        context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "the").is_some(),
+        context_menu_model_button(spelling_menu.upcast_ref(), "the").is_some(),
         "standalone Spelling popover should show suggestions for teh"
     );
     fn has_spelling_add_button(widget: &gtk::Widget) -> bool {
@@ -4227,12 +4237,12 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         false
     }
     assert!(
-        has_spelling_add_button(tab.editor_spelling_menu.upcast_ref()),
+        has_spelling_add_button(spelling_menu.upcast_ref()),
         "standalone Spelling popover should show + (Add) button beside the current word"
     );
     // The current-word label is non-focusable, and initial focus lands on
     // the top suggestion rather than the word itself or the `+` button.
-    let first_spelling_item = crate::ui::enabled_popover_menu_items(&tab.editor_spelling_menu)
+    let first_spelling_item = crate::ui::enabled_popover_menu_items(&spelling_menu)
         .into_iter()
         .find(|item| item.css_name() == "modelbutton")
         .expect("first suggestion item in Spelling popover");
@@ -4246,7 +4256,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     while main_context.pending() {
         main_context.iteration(false);
     }
-    let before_visible = tab.editor_spelling_menu.is_visible();
+    let before_visible = spelling_menu.is_visible();
     assert!(
         before_visible,
         "Spelling popover closed before advancing from teh"
@@ -4267,13 +4277,11 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         "selection=({}, {}), before_visible={before_visible}, after_visible={}, target={:?}",
         start.offset(),
         end.offset(),
-        tab.editor_spelling_menu.is_visible(),
+        spelling_menu.is_visible(),
         tab.spelling_target.borrow(),
     );
-    assert!(tab.editor_spelling_menu.is_visible());
-    wait_for(|| {
-        context_menu_model_button(tab.editor_spelling_menu.upcast_ref(), "receive").is_some()
-    });
+    assert!(spelling_menu.is_visible());
+    wait_for(|| context_menu_model_button(spelling_menu.upcast_ref(), "receive").is_some());
     // Wraps past skipped URL/identifier tokens back to "teh".
     window
         .window
@@ -4283,7 +4291,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "teh");
     // Previous wraps back to "recieve".
-    let before_visible = tab.editor_spelling_menu.is_visible();
+    let before_visible = spelling_menu.is_visible();
     window
         .window
         .lookup_action("previous-misspelled-word")
@@ -4296,11 +4304,11 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         "selection=({}, {}), before_visible={before_visible}, after_visible={}, target={:?}",
         start.offset(),
         end.offset(),
-        tab.editor_spelling_menu.is_visible(),
+        spelling_menu.is_visible(),
         tab.spelling_target.borrow(),
     );
     tab.hide_spelling_menu();
-    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| !spelling_menu.is_visible());
     wait_for(|| tab.editor_view.is_focus());
     // With a misspelled word already selected and the popover hidden, F12
     // opens the popover for that selection instead of advancing.
@@ -4309,7 +4317,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .lookup_action("next-misspelled-word")
         .unwrap()
         .activate(None);
-    wait_for(|| tab.editor_spelling_menu.is_visible());
+    wait_for(|| spelling_menu.is_visible());
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "recieve");
     assert_eq!(
@@ -4328,7 +4336,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
     let (start, end) = buffer.selection_bounds().unwrap();
     assert_eq!(buffer.text(&start, &end, false), "teh");
     tab.hide_spelling_menu();
-    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| !spelling_menu.is_visible());
 
     // Focus moving into the Spelling popover can drop the editor selection;
     // accepting a suggestion still replaces the stored target word, records
@@ -4346,14 +4354,14 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .lookup_action("next-misspelled-word")
         .unwrap()
         .activate(None);
-    wait_for(|| tab.editor_spelling_menu.is_visible());
+    wait_for(|| spelling_menu.is_visible());
     buffer.place_cursor(&buffer.iter_at_offset(3));
     window
         .window
         .lookup_action("spelling-suggestion")
         .unwrap()
         .activate(Some(&"the".to_variant()));
-    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| !spelling_menu.is_visible());
     assert_eq!(window.current_text(), "the word");
     assert_eq!(tab.editor_history_availability(), (true, false));
     undo_editor(&window);
@@ -4380,9 +4388,9 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .lookup_action("next-misspelled-word")
         .unwrap()
         .activate(None);
-    wait_for(|| tab.editor_spelling_menu.is_visible());
+    wait_for(|| spelling_menu.is_visible());
     tab.hide_spelling_menu();
-    wait_for(|| !tab.editor_spelling_menu.is_visible());
+    wait_for(|| !spelling_menu.is_visible());
     wait_for(|| tab.editor_view.is_focus());
     buffer.place_cursor(&buffer.start_iter());
     assert_eq!(window.current_text(), "Nanzen-ji's");
@@ -4398,7 +4406,7 @@ fn spelling_scenario(app: &adw::Application, store: &BaselineStore) {
         .unwrap()
         .activate(None);
     assert!(buffer.selection_bounds().is_none());
-    assert!(!tab.editor_spelling_menu.is_visible());
+    assert!(!spelling_menu.is_visible());
     window.set_read_only(false);
 
     // Switching spelling off removes the submenu again and disables F12 navigation.
@@ -4475,13 +4483,13 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
             .lookup_action("next-misspelled-word")
             .unwrap()
             .activate(None);
-        wait_for(|| second.editor_spelling_menu.is_visible());
-        wait_for(|| second.editor_spelling_menu.width() > 0);
+        wait_for(|| second.is_spelling_menu_visible());
+        wait_for(|| second.editor_spelling_menu.get().unwrap().width() > 0);
         wait_for(scrollbar_thin);
     };
     let close_spelling = || {
-        second.editor_spelling_menu.popdown();
-        wait_for(|| !second.editor_spelling_menu.is_visible());
+        second.hide_spelling_menu();
+        wait_for(|| !second.is_spelling_menu_visible());
         window.alt_keys.set((false, false));
         window.update_tab_history_overlay_visibility();
         wait_for(scrollbar_restored);
@@ -4492,7 +4500,7 @@ fn editor_top_right_alignment_scenario(app: &adw::Application, store: &BaselineS
         wait_for(|| window.tab_history_overlay.revealer.reveals_child());
         let bounds = || {
             (
-                popover_visible_rect(&second.editor_spelling_menu, &window.window),
+                popover_visible_rect(second.editor_spelling_menu.get().unwrap(), &window.window),
                 window
                     .tab_history_overlay
                     .revealer
@@ -7283,18 +7291,25 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     std::fs::remove_file(&missing).unwrap();
     let reopened = make_window();
     reopened.restore_session(false);
+    reopened.materialize_selected();
     reopened.window.present();
     assert_eq!(reopened.tab_view.n_pages(), 4);
-    let restored_md = reopened.tab_for_open_path(&notes_md).unwrap();
-    assert!(restored_md.flags.read_only.get());
-    assert!(!restored_md.word_wrap.get());
-    assert!(restored_md.markdown_active());
+    assert_eq!(reopened.tabs.borrow().len(), 1);
+    assert_eq!(reopened.shells.borrow().len(), 3);
     assert_eq!(
         reopened.active_tab().scratchpad.get(),
         Some(Scratchpad::Blue)
     );
     assert_eq!(reopened.active_tab().current_text(), "notes\twith tabs");
     assert!(reopened.active_tab().editor_view.is_editable());
+    let md_shell = reopened.shell_for_canonical_path(&notes_md).unwrap();
+    reopened.tab_view.set_selected_page(&md_shell.page);
+    let restored_md = reopened.tab_for_open_path(&notes_md).unwrap();
+    assert!(restored_md.flags.read_only.get());
+    assert!(!restored_md.word_wrap.get());
+    assert!(restored_md.markdown_active());
+    let tabs_shell = reopened.shell_for_canonical_path(&with_tabs).unwrap();
+    reopened.tab_view.set_selected_page(&tabs_shell.page);
     let restored_tab = reopened.tab_for_open_path(&with_tabs).unwrap();
     assert!(restored_tab.editor_view.is_editable());
     assert!(!restored_tab.editor_view.is_insert_spaces_instead_of_tabs());
@@ -7310,6 +7325,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
     assert_eq!(restored_tab.current_text(), "target:\n\tliteral\ttab\n");
     assert_eq!(reopened.explorer.root_folder(), Some(folder));
     assert!(!reopened.explorer.root.is_visible());
+    assert!(reopened.explorer.is_listing_pending());
     assert_eq!(reopened.paned.position(), 312);
     assert_eq!(
         reopened.behavior.borrow().clone().scratchpad_autosave,
@@ -7331,6 +7347,7 @@ fn behavior_session_scenario(app: &adw::Application, dir: &Path, store: &Baselin
 
     let explicit_folder = make_window();
     explicit_folder.restore_session(true);
+    explicit_folder.materialize_selected();
     assert!(explicit_folder.explorer.root_folder().is_none());
     assert_eq!(explicit_folder.paned.position(), 312);
     explicit_folder

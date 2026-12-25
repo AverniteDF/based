@@ -1,16 +1,19 @@
 //! Apply Behavior preferences and remember the layout of a completed session.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use sourceview5::prelude::*;
 
+use crate::core::MAX_OPEN_BYTES;
 use crate::core::behavior::Behavior;
 use crate::core::indent::IndentStyle;
 use crate::core::session_layout::{SessionLayout, SessionTab, SidebarLayout, TabViewState};
 use crate::ui::toast::ToastKind;
 
+use super::tab::{ShellKind, TabEntryRef, next_tab_id};
 use super::{AppWindow, DocumentTab};
 
 pub(super) struct QuittingSession {
@@ -134,6 +137,92 @@ impl AppWindow {
         Ok(())
     }
 
+    /// Validate a saved session entry cheaply (metadata and workspace
+    /// reservation only — never reading document contents) and insert a
+    /// dormant shell.
+    fn restore_session_shell(&self, identity: SessionTab) -> Option<adw::TabPage> {
+        match identity {
+            SessionTab::File { path, view } => {
+                let canonical = fs::canonicalize(&path).ok()?;
+                let meta = fs::metadata(&canonical).ok()?;
+                if !meta.is_file() || meta.len() > MAX_OPEN_BYTES {
+                    return None;
+                }
+                if self.is_scratchpad_storage(&canonical) {
+                    return None;
+                }
+                let id = next_tab_id();
+                self.workspace
+                    .borrow_mut()
+                    .try_insert_with_path(id, canonical.clone())
+                    .ok()?;
+                let shell = self.insert_shell(id, ShellKind::File { canonical, view });
+                Some(shell.page.clone())
+            }
+            SessionTab::Scratchpad { pad, view } => {
+                if self
+                    .tabs
+                    .borrow()
+                    .iter()
+                    .any(|t| t.scratchpad.get() == Some(pad))
+                    || self.shell_for_scratchpad(pad).is_some()
+                {
+                    return None;
+                }
+                let id = next_tab_id();
+                self.workspace.borrow_mut().insert(id, None);
+                let shell = self.insert_shell(
+                    id,
+                    ShellKind::Scratchpad {
+                        pad,
+                        view: TabViewState {
+                            markdown_preview: false,
+                            ..view
+                        },
+                    },
+                );
+                Some(shell.page.clone())
+            }
+            SessionTab::Compare {
+                left,
+                right,
+                folder_view,
+            } => {
+                let left_canonical = fs::canonicalize(&left).ok()?;
+                let right_canonical = fs::canonicalize(&right).ok()?;
+                if left_canonical == right_canonical {
+                    return None;
+                }
+                let left_meta = fs::metadata(&left_canonical).ok()?;
+                let right_meta = fs::metadata(&right_canonical).ok()?;
+                let kind = if left_meta.is_dir() && right_meta.is_dir() {
+                    ShellKind::CompareFolder {
+                        left: left_canonical.clone(),
+                        right: right_canonical.clone(),
+                        folder_view: folder_view.unwrap_or_default(),
+                    }
+                } else if left_meta.is_file() && right_meta.is_file() {
+                    if left_meta.len() > MAX_OPEN_BYTES || right_meta.len() > MAX_OPEN_BYTES {
+                        return None;
+                    }
+                    ShellKind::CompareFile {
+                        left: left_canonical.clone(),
+                        right: right_canonical.clone(),
+                    }
+                } else {
+                    return None;
+                };
+                let id = next_tab_id();
+                self.workspace
+                    .borrow_mut()
+                    .try_insert_with_pair(id, left_canonical, right_canonical)
+                    .ok()?;
+                let shell = self.insert_shell(id, kind);
+                Some(shell.page.clone())
+            }
+        }
+    }
+
     pub(super) fn restore_session(self: &Rc<Self>, explicit_folder: bool) {
         let settings = self.behavior.borrow().clone();
         let Some(dir) = &self.behavior_dir else {
@@ -153,48 +242,47 @@ impl AppWindow {
             }
         };
 
+        let initial_empty = if self.tab_view.n_pages() == 1 {
+            self.try_active_tab().filter(|t| t.is_empty_untitled())
+        } else {
+            None
+        };
+
         let mut skipped = 0;
         let mut first = None;
         let mut active = None;
+        self.restoring_session.set(true);
+        self.suppress_auto_materialize.set(true);
         for (index, identity) in layout.tabs.into_iter().enumerate() {
-            let (tab, view) = match identity {
-                SessionTab::File { path, view } => (self.restore_file_tab(&path), Some(view)),
-                SessionTab::Scratchpad { pad, view } => {
-                    (self.load_scratchpad(pad).ok(), Some(view))
-                }
-                SessionTab::Compare {
-                    left,
-                    right,
-                    folder_view,
-                } => (self.restore_compare_tab(&left, &right, folder_view), None),
-            };
-            if let Some(tab) = tab {
-                if let Some(view) = view {
-                    self.set_word_wrap_for(&tab, view.word_wrap);
-                    self.set_read_only_for(&tab, view.read_only);
-                    if view.markdown_preview {
-                        self.enter_markdown_preview_for(&tab);
-                    }
-                }
-                let page = tab.page();
+            if let Some(page) = self.restore_session_shell(identity) {
                 first.get_or_insert_with(|| page.clone());
                 if layout.active == Some(index) {
-                    active = Some(page.clone());
+                    active = Some(page);
                 }
             } else {
                 skipped += 1;
             }
         }
+        if first.is_some()
+            && let Some(empty) = initial_empty
+        {
+            self.close_page_immediately(empty.page());
+        }
         self.sort_tabs_if_enabled();
         if let Some(page) = active.or(first) {
             self.tab_view.set_selected_page(&page);
-            self.sync_active_tab_chrome();
         }
+        self.suppress_auto_materialize.set(false);
+        self.restoring_session.set(false);
         self.reset_tab_history_to_active();
         if let Some(sidebar) = layout.sidebar {
             self.paned.set_position(sidebar.width);
             if !explicit_folder {
-                if self.explorer.restore_folder(&sidebar.folder).is_ok() {
+                if self
+                    .explorer
+                    .restore_folder(&sidebar.folder, sidebar.visible)
+                    .is_ok()
+                {
                     self.set_explorer_visible(sidebar.visible);
                 } else {
                     skipped += 1;
@@ -218,9 +306,12 @@ impl AppWindow {
         }
         let settings = self.behavior.borrow().clone();
         let tabs = if settings.remember_session {
-            self.ordered_tabs()
+            self.ordered_tab_entries()
                 .iter()
-                .map(|tab| (tab.id, tab_identity(tab)))
+                .map(|entry| match entry {
+                    TabEntryRef::Live(tab) => (tab.id, tab_identity(tab)),
+                    TabEntryRef::Shell(shell) => (shell.id, Some(shell.session_tab())),
+                })
                 .collect()
         } else {
             Vec::new()
@@ -236,7 +327,7 @@ impl AppWindow {
         };
         *self.quitting_session.borrow_mut() = Some(QuittingSession {
             tabs,
-            active_id: self.try_active_tab().map(|tab| tab.id),
+            active_id: self.active_tab_entry_id(),
             sidebar,
         });
     }

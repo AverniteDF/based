@@ -35,6 +35,8 @@ mod scratchpad_actions;
 pub(crate) use self::scratchpad_actions::swatch_icon;
 mod script_actions;
 mod search;
+#[cfg(test)]
+mod session_restore_tests;
 mod status;
 mod tab;
 mod tab_history;
@@ -44,6 +46,7 @@ mod tests;
 mod theme_keys;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
@@ -67,7 +70,7 @@ use crate::ui::find_in_files_dialog::{self, SearchJump};
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
 
-use self::tab::{DocumentTab, TabSortKey};
+use self::tab::{DocumentTab, ShellKind, TabEntryRef, TabShell, TabSortKey};
 
 const REVIEW_LABEL: &str = "Review Changes (F5)";
 const CREATE_LABEL: &str = "Create Baseline";
@@ -170,8 +173,11 @@ pub struct AppWindow {
     tab_popover_tab_id: Cell<Option<u64>>,
     tab_switcher: RefCell<Option<gtk::Box>>,
     tabs: RefCell<Vec<Rc<DocumentTab>>>,
+    shells: RefCell<HashMap<adw::TabPage, Rc<TabShell>>>,
     workspace: RefCell<TabWorkspace>,
     sorting_tabs: Cell<bool>,
+    restoring_session: Cell<bool>,
+    suppress_auto_materialize: Cell<bool>,
     tab_history: RefCell<crate::core::tab_history::TabHistory>,
     navigating_tab_history: Cell<bool>,
     edit_history: Rc<RefCell<crate::core::edit_history::HistoryPool>>,
@@ -304,6 +310,8 @@ impl AppWindow {
         )
     }
 
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn with_parts(
         app: &adw::Application,
         store: BaselineStore,
@@ -312,6 +320,35 @@ impl AppWindow {
         recent: RecentDocuments,
         scratchpad_root: PathBuf,
         behavior_dir: Option<PathBuf>,
+    ) -> Rc<Self> {
+        Self::with_parts_with_initial(
+            app,
+            store,
+            trash_store,
+            persist_settings,
+            recent,
+            if persist_settings {
+                RecentComparisons::default()
+            } else {
+                RecentComparisons::disabled()
+            },
+            scratchpad_root,
+            behavior_dir,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_parts_with_initial(
+        app: &adw::Application,
+        store: BaselineStore,
+        trash_store: TrashStore,
+        persist_settings: bool,
+        recent: RecentDocuments,
+        recent_comparisons: RecentComparisons,
+        scratchpad_root: PathBuf,
+        behavior_dir: Option<PathBuf>,
+        create_initial_tab: bool,
     ) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -413,11 +450,6 @@ impl AppWindow {
             RecentDocuments::default_folders()
         } else {
             RecentDocuments::disabled()
-        };
-        let recent_comparisons = if persist_settings {
-            RecentComparisons::default()
-        } else {
-            RecentComparisons::disabled()
         };
         let explorer = {
             let open_owner = explorer_owner.clone();
@@ -554,8 +586,11 @@ impl AppWindow {
             tab_popover_tab_id: Cell::new(None),
             tab_switcher: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
+            shells: RefCell::new(HashMap::new()),
             workspace: RefCell::new(TabWorkspace::new()),
             sorting_tabs: Cell::new(false),
+            restoring_session: Cell::new(false),
+            suppress_auto_materialize: Cell::new(false),
             tab_history: RefCell::new(crate::core::tab_history::TabHistory::new()),
             navigating_tab_history: Cell::new(false),
             edit_history: Rc::default(),
@@ -632,10 +667,12 @@ impl AppWindow {
         popovers.push(this.tab_popover.clone().upcast::<gtk::Popover>());
         Self::connect_transient_focus(&this, popovers);
 
-        let initial = this.create_tab();
-        this.tab_view.set_selected_page(initial.page());
-        this.record_tab_visit(initial.id);
-        this.sync_active_tab_chrome();
+        if create_initial_tab {
+            let initial = this.create_tab();
+            this.tab_view.set_selected_page(initial.page());
+            this.record_tab_visit(initial.id);
+            this.sync_active_tab_chrome();
+        }
 
         WINDOW.with_borrow_mut(|slot| *slot = Some(this.clone()));
         this
@@ -661,7 +698,7 @@ impl AppWindow {
         );
         let position = if self.behavior.borrow().clone().sort_tabs_alphabetically {
             let key = make_key(tab.id);
-            let ordered = self.ordered_tabs();
+            let ordered = self.ordered_tab_entries();
             ordered
                 .iter()
                 .position(|existing| key < existing.sort_key())
@@ -680,6 +717,47 @@ impl AppWindow {
             }
         }
 
+        self.connect_tab_signals(&tab);
+        tab.update_tab_page();
+        self.update_status_for(&tab);
+        if !self.restoring_session.get() {
+            self.refresh_pinned_scripts_for(&tab);
+        }
+        tab
+    }
+
+    /// Insert a dormant restored tab shell at the end of `tab_view` (the
+    /// caller has already reserved `id` in `self.workspace`).
+    fn insert_shell(&self, id: u64, kind: ShellKind) -> Rc<TabShell> {
+        let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        host.set_hexpand(true);
+        host.set_vexpand(true);
+        let page = self.tab_view.insert(&host, self.tab_view.n_pages());
+        let shell = Rc::new(TabShell {
+            id,
+            page: page.clone(),
+            host,
+            kind: RefCell::new(kind),
+        });
+        shell.apply_tab_page();
+        self.set_page_tooltip_enabled(&page, shell.scratchpad().is_some(), true);
+        self.sync_shell_tab_widget_classes(&shell);
+        self.shells.borrow_mut().insert(page, shell.clone());
+        shell
+    }
+
+    /// Construct a live [`DocumentTab`] using a dormant shell's existing ID,
+    /// `adw::TabPage`, placeholder container, and workspace entry.
+    fn attach_live_tab_to_shell(self: &Rc<Self>, shell: &TabShell) -> Rc<DocumentTab> {
+        let tab = DocumentTab::new_with_id(
+            shell.id,
+            self.edit_history.clone(),
+            self.behavior.borrow().clone(),
+            self.spelling.clone(),
+        );
+        shell.host.append(&tab.stack);
+        tab.set_page(shell.page.clone());
+        self.tabs.borrow_mut().push(tab.clone());
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
         self.update_status_for(&tab);
@@ -757,20 +835,13 @@ impl AppWindow {
             scripts_btn.add_controller(right_click);
         }
 
+        tab.set_window(Rc::downgrade(self));
         Self::connect_tab_editing(self, tab);
         Self::connect_process_bar_signals(self, tab);
         history::connect(tab);
         Self::connect_tab_search(self, tab);
         Self::connect_tab_copy_signals(self, tab);
         Self::watch_editor_context_menu(self, tab);
-        {
-            let weak = Rc::downgrade(self);
-            tab.editor_spelling_menu.connect_visible_notify(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.sync_editor_scrollbar();
-                }
-            });
-        }
         for popover in tab.status.popovers() {
             Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
         }
@@ -836,6 +907,10 @@ impl AppWindow {
                     }
                     return glib::Propagation::Stop;
                 }
+                if this.shell_for_page(page).is_some() {
+                    tab_view.close_page_finish(page, true);
+                    return glib::Propagation::Stop;
+                }
                 let Some(tab) = this.tab_for_page(page) else {
                     tab_view.close_page_finish(page, true);
                     return glib::Propagation::Stop;
@@ -861,15 +936,21 @@ impl AppWindow {
                             .position(|tab| tab.page() == page)
                             .map(|index| tabs.remove(index))
                     };
+                    let mut removed_id = None;
                     if let Some(tab) = &removed {
+                        removed_id = Some(tab.id);
                         this.workspace.borrow_mut().remove(tab.id);
                         tab.cancel_scratchpad_save();
                         tab.history.clear(tab.id);
                         this.remove_tab_from_history(tab.id);
                         this.remember_detached_tab(tab);
+                    } else if let Some(shell) = this.shells.borrow_mut().remove(page) {
+                        removed_id = Some(shell.id);
+                        this.workspace.borrow_mut().remove(shell.id);
+                        this.remove_tab_from_history(shell.id);
                     }
-                    if let Some(removed_tab) = &removed
-                        && this.tab_popover_tab_id.get() == Some(removed_tab.id)
+                    if let Some(id) = removed_id
+                        && this.tab_popover_tab_id.get() == Some(id)
                     {
                         this.tab_popover_tab_id.set(None);
                         if this.tab_popover.is_visible() {
@@ -880,7 +961,10 @@ impl AppWindow {
                     // clean up cleanly.
                     drop(removed);
 
-                    if tab_view.n_pages() == 0 && this.close_state.get().should_keep_sole_tab() {
+                    if tab_view.n_pages() == 0
+                        && this.close_state.get().should_keep_sole_tab()
+                        && !this.suppress_auto_materialize.get()
+                    {
                         let fresh = this.create_tab();
                         tab_view.set_selected_page(fresh.page());
                         this.on_selected_page_changed();
@@ -902,7 +986,114 @@ impl AppWindow {
         Self::connect_theme_keys(this);
     }
 
+    /// Single choke point that ensures the currently selected page is a live
+    /// tab before the window is presented (or after a selection change).
+    pub(super) fn materialize_selected(self: &Rc<Self>) {
+        let Some(page) = self.tab_view.selected_page() else {
+            return;
+        };
+        if self.shell_for_page(&page).is_none() {
+            return;
+        }
+        self.on_selected_page_changed();
+    }
+
+    fn materialize_shell_entry(
+        self: &Rc<Self>,
+        shell: Rc<TabShell>,
+    ) -> Result<Rc<DocumentTab>, (String, String)> {
+        let kind = shell.kind.borrow().clone();
+        match kind {
+            ShellKind::File { canonical, view } => {
+                self.materialize_file_shell(shell, &canonical, view)
+            }
+            ShellKind::Scratchpad { pad, view } => {
+                self.materialize_scratchpad_shell(shell, pad, view)
+            }
+            ShellKind::CompareFile { left, right } => {
+                self.materialize_compare_file_shell(shell, &left, &right)
+            }
+            ShellKind::CompareFolder {
+                left,
+                right,
+                folder_view,
+            } => self.materialize_compare_folder_shell(shell, &left, &right, folder_view),
+        }
+    }
+
+    /// Materialize the currently selected page if it is a dormant shell. On
+    /// failure, removes the failing shell, prefers selecting the nearest live
+    /// tab (or otherwise the nearest remaining tab, falling back to an empty
+    /// untitled tab if none remain), and returns every failure incurred during
+    /// this action so the caller can report them in a single dialog.
+    fn materialize_selected_or_fallback(self: &Rc<Self>) -> Vec<(String, String)> {
+        let prev_suppress = self.suppress_auto_materialize.replace(true);
+        let mut failures = Vec::new();
+        loop {
+            let Some(page) = self.tab_view.selected_page() else {
+                break;
+            };
+            let Some(shell) = self.shell_for_page(&page) else {
+                break;
+            };
+            let failed_pos = self.tab_view.page_position(&page);
+            match self.materialize_shell_entry(shell) {
+                Ok(_tab) => break,
+                Err(err) => {
+                    failures.push(err);
+                    self.close_page_immediately(&page);
+                    // Prefer selecting the nearest live tab so we do not
+                    // cascade into adjacent failing shells.
+                    let nearest_live = self
+                        .tabs
+                        .borrow()
+                        .iter()
+                        .min_by_key(|tab| {
+                            (self.tab_view.page_position(tab.page()) - failed_pos).abs()
+                        })
+                        .cloned();
+                    if let Some(live) = nearest_live {
+                        self.tab_view.set_selected_page(live.page());
+                        break;
+                    }
+                    let count = self.tab_view.n_pages();
+                    if count > 0 {
+                        let next_pos = failed_pos.clamp(0, count - 1);
+                        let next_page = self.tab_view.nth_page(next_pos);
+                        self.tab_view.set_selected_page(&next_page);
+                    } else {
+                        let fresh = self.create_tab();
+                        self.tab_view.set_selected_page(fresh.page());
+                        break;
+                    }
+                }
+            }
+        }
+        self.suppress_auto_materialize.set(prev_suppress);
+        failures
+    }
+
+    fn report_materialization_failures(&self, failures: &[(String, String)]) {
+        match failures {
+            [] => {}
+            [(heading, detail)] => self.show_error(heading, detail),
+            many => {
+                let body = many
+                    .iter()
+                    .map(|(heading, detail)| format!("{heading}: {detail}"))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                self.show_error("Could not open tabs", &body);
+            }
+        }
+    }
+
     fn on_selected_page_changed(self: &Rc<Self>) {
+        if self.suppress_auto_materialize.get() {
+            return;
+        }
+        let failures = self.materialize_selected_or_fallback();
+
         let prev_id = self.workspace.borrow().active_id().unwrap_or(0);
         if let Some(prev) = self.tab_by_id(prev_id) {
             prev.status_state.cancel_timer();
@@ -921,6 +1112,7 @@ impl AppWindow {
         let Some(tab) = self.try_active_tab() else {
             self.workspace.borrow_mut().set_active(None);
             self.update_tab_history_ui();
+            self.report_materialization_failures(&failures);
             return;
         };
         let (alt_left, alt_right) = self.alt_keys.get();
@@ -957,17 +1149,18 @@ impl AppWindow {
             }
         }
         self.restore_content_focus();
+        self.report_materialization_failures(&failures);
     }
 
     /// Keep the active tab's vertical scrollbar thin while the F12 Spelling
     /// popover or the Alt-revealed Back/Forward overlay occupies the top-right
     /// corner, and restore every other tab's scrollbar.
-    fn sync_editor_scrollbar(&self) {
+    pub(super) fn sync_editor_scrollbar(&self) {
         let active = self.try_active_tab();
         let thin = self.tab_history_overlay.revealer.reveals_child()
             || active
                 .as_ref()
-                .is_some_and(|tab| tab.editor_spelling_menu.is_visible());
+                .is_some_and(|tab| tab.is_spelling_menu_visible());
         for tab in self.tabs.borrow().iter() {
             let thin = thin && active.as_ref().is_some_and(|active| active.id == tab.id);
             tab.set_editor_scrollbar_thin(thin);
@@ -1014,13 +1207,17 @@ impl AppWindow {
         }
     }
 
-    /// Atomically synchronize canonical paths for multiple tabs (such as a
-    /// directory rename) with their `Document`s.
-    fn sync_tab_paths(&self, tabs: &[Rc<DocumentTab>]) {
-        let updates: Vec<(u64, Option<PathBuf>)> = tabs
-            .iter()
-            .map(|tab| (tab.id, tab.doc.borrow().path().map(Path::to_path_buf)))
-            .collect();
+    /// Atomically synchronize canonical paths for multiple tabs and dormant
+    /// shells (such as a directory rename).
+    fn sync_tab_and_shell_paths(&self, tabs: &[Rc<DocumentTab>], shells: &[Rc<TabShell>]) {
+        let mut updates: Vec<(u64, Option<PathBuf>)> =
+            Vec::with_capacity(tabs.len() + shells.len());
+        for tab in tabs {
+            updates.push((tab.id, tab.doc.borrow().path().map(Path::to_path_buf)));
+        }
+        for shell in shells {
+            updates.push((shell.id, shell.canonical_path()));
+        }
         if let Err(owner) = self.workspace.borrow_mut().set_paths(&updates) {
             panic!("canonical path batch update conflicted with existing owner tab {owner}");
         }
@@ -1106,12 +1303,24 @@ impl AppWindow {
     }
 
     fn try_active_tab(&self) -> Option<Rc<DocumentTab>> {
-        if let Some(page) = self.tab_view.selected_page()
-            && let Some(tab) = self.tab_for_page(&page)
-        {
-            return Some(tab);
+        if let Some(page) = self.tab_view.selected_page() {
+            if let Some(tab) = self.tab_for_page(&page) {
+                return Some(tab);
+            }
+            if self.shell_for_page(&page).is_some() {
+                return None;
+            }
         }
         self.tabs.borrow().first().cloned()
+    }
+
+    fn active_tab_entry_id(&self) -> Option<u64> {
+        if let Some(page) = self.tab_view.selected_page()
+            && let Some(entry) = self.tab_entry_for_page(&page)
+        {
+            return Some(entry.id());
+        }
+        self.try_active_tab().map(|tab| tab.id)
     }
 
     fn active_tab(&self) -> Rc<DocumentTab> {
@@ -1136,7 +1345,51 @@ impl AppWindow {
             .cloned()
     }
 
-    /// Return all open tabs in their current visual order inside `TabView`.
+    fn shell_for_page(&self, page: &adw::TabPage) -> Option<Rc<TabShell>> {
+        self.shells.borrow().get(page).cloned()
+    }
+
+    fn shell_by_id(&self, id: u64) -> Option<Rc<TabShell>> {
+        self.shells
+            .borrow()
+            .values()
+            .find(|shell| shell.id == id)
+            .cloned()
+    }
+
+    fn shell_for_canonical_path(&self, canonical: &Path) -> Option<Rc<TabShell>> {
+        let id = self.workspace.borrow().tab_for_path(canonical)?;
+        self.shell_by_id(id)
+    }
+
+    fn shell_for_scratchpad(
+        &self,
+        pad: crate::core::scratchpads::Scratchpad,
+    ) -> Option<Rc<TabShell>> {
+        self.shells
+            .borrow()
+            .values()
+            .find(|shell| shell.scratchpad() == Some(pad))
+            .cloned()
+    }
+
+    fn tab_entry_for_page(&self, page: &adw::TabPage) -> Option<TabEntryRef> {
+        if let Some(tab) = self.tab_for_page(page) {
+            Some(TabEntryRef::Live(tab))
+        } else {
+            self.shell_for_page(page).map(TabEntryRef::Shell)
+        }
+    }
+
+    fn tab_entry_by_id(&self, id: u64) -> Option<TabEntryRef> {
+        if let Some(tab) = self.tab_by_id(id) {
+            Some(TabEntryRef::Live(tab))
+        } else {
+            self.shell_by_id(id).map(TabEntryRef::Shell)
+        }
+    }
+
+    /// Return all open live tabs in their current visual order inside `TabView`.
     fn ordered_tabs(&self) -> Vec<Rc<DocumentTab>> {
         let count = self.tab_view.n_pages();
         let mut out = Vec::with_capacity(count.max(0) as usize);
@@ -1144,6 +1397,20 @@ impl AppWindow {
             let page = self.tab_view.nth_page(index);
             if let Some(tab) = self.tab_for_page(&page) {
                 out.push(tab);
+            }
+        }
+        out
+    }
+
+    /// Return all open tab entries (both live tabs and dormant shells) in
+    /// their current visual order inside `TabView`.
+    fn ordered_tab_entries(&self) -> Vec<TabEntryRef> {
+        let count = self.tab_view.n_pages();
+        let mut out = Vec::with_capacity(count.max(0) as usize);
+        for index in 0..count {
+            let page = self.tab_view.nth_page(index);
+            if let Some(entry) = self.tab_entry_for_page(&page) {
+                out.push(entry);
             }
         }
         out
@@ -1166,13 +1433,13 @@ impl AppWindow {
         if self.tab_view.n_pages() <= 1 {
             return;
         }
-        let mut desired = self.ordered_tabs();
-        desired.sort_by_key(|tab| tab.sort_key());
+        let mut desired = self.ordered_tab_entries();
+        desired.sort_by_key(|entry| entry.sort_key());
         self.sorting_tabs.set(true);
-        for (index, tab) in desired.iter().enumerate() {
+        for (index, entry) in desired.iter().enumerate() {
             let target = index as i32;
-            if self.tab_view.page_position(tab.page()) != target {
-                self.tab_view.reorder_page(tab.page(), target);
+            if self.tab_view.page_position(entry.page()) != target {
+                self.tab_view.reorder_page(entry.page(), target);
             }
         }
         self.sorting_tabs.set(false);
@@ -1297,6 +1564,10 @@ impl AppWindow {
 
     pub(super) fn set_explorer_visible(&self, visible: bool) {
         if visible && !self.explorer.has_folder() {
+            return;
+        }
+        if visible && let Err(err) = self.explorer.ensure_listed() {
+            self.show_error("Could not open folder", &err);
             return;
         }
         if !visible {
@@ -1748,7 +2019,7 @@ impl AppWindow {
                 let (Some(this), Some(page)) = (weak.upgrade(), page_weak.upgrade()) else {
                     return;
                 };
-                if this.tab_for_page(&page).is_none() {
+                if this.tab_entry_for_page(&page).is_none() {
                     return;
                 }
                 if this.tab_view.selected_page().as_ref() != Some(&page) {
@@ -1795,13 +2066,18 @@ impl AppWindow {
         let Some(page) = tab_page_at(&self.tab_bar, x, y) else {
             return false;
         };
-        let Some(tab) = self.tab_for_page(&page) else {
+        let Some(entry) = self.tab_entry_for_page(&page) else {
             return false;
         };
-        self.open_tab_menu_for(&tab, x, y)
+        self.open_tab_menu_for_entry(&entry, x, y)
     }
 
+    #[cfg(test)]
     fn open_tab_menu_for(self: &Rc<Self>, tab: &Rc<DocumentTab>, x: f64, y: f64) -> bool {
+        self.open_tab_menu_for_entry(&TabEntryRef::Live(tab.clone()), x, y)
+    }
+
+    fn open_tab_menu_for_entry(self: &Rc<Self>, entry: &TabEntryRef, x: f64, y: f64) -> bool {
         let (ax, ay) = self
             .tab_bar
             .compute_point(
@@ -1810,7 +2086,7 @@ impl AppWindow {
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((x as i32, y as i32));
-        self.open_tab_menu_for_rect(tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
+        self.open_tab_menu_for_rect(entry, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
     }
 
     pub(super) fn open_active_tab_menu_at_title_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
@@ -1825,7 +2101,11 @@ impl AppWindow {
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((x as i32, y as i32));
-        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), false)
+        self.open_tab_menu_for_rect(
+            &TabEntryRef::Live(tab),
+            gtk::gdk::Rectangle::new(ax, ay, 1, 1),
+            false,
+        )
     }
 
     pub(super) fn open_active_tab_menu_at_view_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
@@ -1843,7 +2123,11 @@ impl AppWindow {
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((x as i32, y as i32));
-        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+        self.open_tab_menu_for_rect(
+            &TabEntryRef::Live(tab),
+            gtk::gdk::Rectangle::new(ax, ay, 1, 1),
+            true,
+        )
     }
 
     fn focused_content_view(&self) -> Option<sourceview5::View> {
@@ -1892,17 +2176,22 @@ impl AppWindow {
             )
             .map(|p| (p.x().round() as i32, p.y().round() as i32))
             .unwrap_or((cx, cy));
-        self.open_tab_menu_for_rect(&tab, gtk::gdk::Rectangle::new(ax, ay, 1, 1), true)
+        self.open_tab_menu_for_rect(
+            &TabEntryRef::Live(tab),
+            gtk::gdk::Rectangle::new(ax, ay, 1, 1),
+            true,
+        )
     }
 
     fn open_tab_menu_for_rect(
         self: &Rc<Self>,
-        tab: &Rc<DocumentTab>,
+        entry: &TabEntryRef,
         rect: gtk::gdk::Rectangle,
         pointer_corner: bool,
     ) -> bool {
-        let has_path = tab.doc.borrow().path().is_some();
-        let close_label = self.close_other_saved_tabs_label(tab.id);
+        let entry_id = entry.id();
+        let has_path = entry.canonical_path().is_some();
+        let close_label = self.close_other_saved_tabs_label(entry_id);
         let show_switcher = self.tab_bar.is_overflowing();
         if !has_path && close_label.is_none() && !show_switcher {
             return false;
@@ -1910,18 +2199,18 @@ impl AppWindow {
         let prev_id = self.tab_popover_tab_id.get();
         if self.tab_popover.is_visible() {
             self.tab_popover.popdown();
-            if prev_id == Some(tab.id) {
+            if prev_id == Some(entry_id) {
                 return true;
             }
         }
         if let Some(prev_id) = prev_id
-            && prev_id != tab.id
-            && let Some(prev) = self.tab_by_id(prev_id)
+            && prev_id != entry_id
+            && let Some(prev) = self.tab_entry_by_id(prev_id)
         {
-            self.set_tab_widget_tooltip_enabled(&prev, true);
+            self.set_page_tooltip_enabled(prev.page(), prev.scratchpad().is_some(), true);
         }
         self.clear_alt_held_ui();
-        self.tab_popover_tab_id.set(Some(tab.id));
+        self.tab_popover_tab_id.set(Some(entry_id));
         self.set_action_enabled("close-other-saved-tabs", close_label.is_some());
         let show_open_folder = self.update_tab_folder_action();
         if let Some(old_switcher) = self.tab_switcher.take() {
@@ -1953,13 +2242,12 @@ impl AppWindow {
     fn close_other_saved_tabs_label(&self, keep_id: u64) -> Option<&'static str> {
         let mut can_close = false;
         let mut skips_pending_review = false;
-        for tab in self
-            .tabs
-            .borrow()
-            .iter()
-            .filter(|tab| tab.id != keep_id && tab.is_clean_saved_tab())
+        for entry in self
+            .ordered_tab_entries()
+            .into_iter()
+            .filter(|entry| entry.id() != keep_id && entry.is_clean_saved_tab())
         {
-            if tab.has_accepted_diff() {
+            if entry.has_accepted_diff() {
                 skips_pending_review = true;
             } else {
                 can_close = true;
@@ -1972,8 +2260,8 @@ impl AppWindow {
     }
 
     fn tab_menu_path(&self) -> Option<PathBuf> {
-        let tab = self.tab_by_id(self.tab_popover_tab_id.get()?)?;
-        tab.canonical_path()
+        let entry = self.tab_entry_by_id(self.tab_popover_tab_id.get()?)?;
+        entry.canonical_path()
     }
 
     fn tab_menu_folder(&self) -> Option<PathBuf> {
@@ -2027,33 +2315,35 @@ impl AppWindow {
         let Some(keep_id) = self
             .tab_popover_tab_id
             .get()
-            .or_else(|| self.try_active_tab().map(|t| t.id))
+            .or_else(|| self.active_tab_entry_id())
         else {
             return;
         };
-        let active_id = self.try_active_tab().map(|t| t.id);
-        let to_close: Vec<Rc<DocumentTab>> = self
-            .tabs
-            .borrow()
-            .iter()
-            .filter(|tab| tab.id != keep_id && tab.can_close_as_saved_tab())
-            .cloned()
+        let active_id = self.active_tab_entry_id();
+        let to_close: Vec<TabEntryRef> = self
+            .ordered_tab_entries()
+            .into_iter()
+            .filter(|entry| entry.id() != keep_id && entry.can_close_as_saved_tab())
             .collect();
-        let active_will_close = active_id.is_some_and(|id| to_close.iter().any(|t| t.id == id));
-        for tab in to_close {
-            self.close_tab_immediately(&tab);
+        let active_will_close = active_id.is_some_and(|id| to_close.iter().any(|e| e.id() == id));
+        // Close non-active entries first without switching focus, and suppress
+        // intermediate materialization until we explicitly select `keep_id`.
+        let prev_suppress = self.suppress_auto_materialize.replace(active_will_close);
+        for entry in to_close {
+            self.close_page_immediately(entry.page());
         }
-        if active_will_close && let Some(keep_tab) = self.tab_by_id(keep_id) {
-            self.tab_view.set_selected_page(keep_tab.page());
+        self.suppress_auto_materialize.set(prev_suppress);
+        if active_will_close && let Some(keep_entry) = self.tab_entry_by_id(keep_id) {
+            self.tab_view.set_selected_page(keep_entry.page());
         }
     }
 
     fn sync_tab_popover_tooltip(&self) {
         let enabled = !self.tab_popover.is_visible();
         if let Some(id) = self.tab_popover_tab_id.get()
-            && let Some(tab) = self.tab_by_id(id)
+            && let Some(entry) = self.tab_entry_by_id(id)
         {
-            self.set_tab_widget_tooltip_enabled(&tab, enabled);
+            self.set_page_tooltip_enabled(entry.page(), entry.scratchpad().is_some(), enabled);
         }
     }
 
@@ -2061,9 +2351,25 @@ impl AppWindow {
     /// `AdwTabPage::tooltip`, because `AdwTab` falls back to showing the tab
     /// title as a tooltip whenever `AdwTabPage::tooltip` is empty.
     fn set_tab_widget_tooltip_enabled(&self, tab: &DocumentTab, enabled: bool) {
+        self.set_page_tooltip_enabled(tab.page(), tab.scratchpad.get().is_some(), enabled);
+    }
+
+    fn set_page_tooltip_enabled(&self, page: &adw::TabPage, is_scratchpad: bool, enabled: bool) {
         let root = self.tab_bar.clone().upcast::<gtk::Widget>();
-        if let Some(widget) = find_tab_widget(&root, tab.page()) {
-            widget.set_has_tooltip(enabled && tab.scratchpad.get().is_none());
+        if let Some(widget) = find_tab_widget(&root, page) {
+            widget.set_has_tooltip(enabled && !is_scratchpad);
+        }
+    }
+
+    fn sync_shell_tab_widget_classes(&self, shell: &TabShell) {
+        let root = self.tab_bar.clone().upcast::<gtk::Widget>();
+        if let Some(widget) = find_tab_widget(&root, &shell.page) {
+            widget.remove_css_class("based-process-tab");
+            if shell.is_read_only_file() {
+                widget.add_css_class("based-read-only-tab");
+            } else {
+                widget.remove_css_class("based-read-only-tab");
+            }
         }
     }
 
@@ -3258,26 +3564,45 @@ impl AppWindow {
     /// Open a Find in Files match: focus the existing tab or open a new tab,
     /// then jump to the match when the target editor is available.
     pub(super) fn open_search_match(self: &Rc<Self>, path: &Path, jump: SearchJump) -> bool {
-        if let Ok(canonical) = path.canonicalize()
-            && let Some(target) = self.tab_for_canonical_path(&canonical)
-        {
-            self.tab_view.set_selected_page(target.page());
-            self.window.present();
-            if target.doc.borrow().path() != Some(canonical.as_path()) {
+        if let Ok(canonical) = path.canonicalize() {
+            if let Some(shell) = self.shell_for_canonical_path(&canonical) {
+                self.tab_view.set_selected_page(&shell.page);
+                self.window.present();
+                if let Some(target) = self.tab_for_canonical_path(&canonical) {
+                    if target.diff_active() {
+                        self.toast(
+                            ToastKind::Info,
+                            "Leave Diff Mode to jump to the search match",
+                        );
+                        return false;
+                    }
+                    let jumped = self.finish_search_jump_for(&target, jump);
+                    if jumped {
+                        target.editor_view.grab_focus();
+                    }
+                    return jumped;
+                }
                 return false;
             }
-            if target.diff_active() {
-                self.toast(
-                    ToastKind::Info,
-                    "Leave Diff Mode to jump to the search match",
-                );
-                return false;
+            if let Some(target) = self.tab_for_canonical_path(&canonical) {
+                self.tab_view.set_selected_page(target.page());
+                self.window.present();
+                if target.doc.borrow().path() != Some(canonical.as_path()) {
+                    return false;
+                }
+                if target.diff_active() {
+                    self.toast(
+                        ToastKind::Info,
+                        "Leave Diff Mode to jump to the search match",
+                    );
+                    return false;
+                }
+                let jumped = self.finish_search_jump_for(&target, jump);
+                if jumped {
+                    target.editor_view.grab_focus();
+                }
+                return jumped;
             }
-            let jumped = self.finish_search_jump_for(&target, jump);
-            if jumped {
-                target.editor_view.grab_focus();
-            }
-            return jumped;
         }
         self.open_path_in_tab_then(path, false, move |this, tab| {
             this.finish_search_jump_for(tab, jump);
@@ -3789,22 +4114,31 @@ fn ensure_window(app: &adw::Application, explicit_folder: bool) -> Rc<AppWindow>
         return existing;
     }
     let data_dir = crate::core::fsutil::data_home().join("based");
-    let window = AppWindow::with_parts(
+    let window = AppWindow::with_parts_with_initial(
         app,
         BaselineStore::default(),
         TrashStore::default(),
         true,
         RecentDocuments::default(),
+        RecentComparisons::default(),
         data_dir.join("scratchpads"),
         Some(data_dir),
+        false,
     );
     window.restore_session(explicit_folder);
+    if window.tab_view.n_pages() == 0 {
+        let initial = window.create_tab();
+        window.tab_view.set_selected_page(initial.page());
+        window.record_tab_visit(initial.id);
+        window.sync_active_tab_chrome();
+    }
     window
 }
 
 /// Present the existing window, or create it with one empty untitled tab.
 pub fn activate_window(app: &adw::Application) {
     let window = ensure_window(app, false);
+    window.materialize_selected();
     window.window.present();
     window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();
@@ -3822,6 +4156,7 @@ pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
             window.open_path_in_tab(path, false);
         }
     }
+    window.materialize_selected();
     window.window.present();
     window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();

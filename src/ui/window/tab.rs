@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -26,6 +26,7 @@ use crate::core::review_target::ReviewTarget;
 use crate::core::scratchpads::Scratchpad;
 use crate::core::scripts::CancelHandle;
 use crate::core::session::DiffSession;
+use crate::core::session_layout::{FolderCompareViewState, SessionTab, TabViewState};
 use crate::core::textstats;
 use crate::ui::diff_page::DiffPage;
 use crate::ui::folder_compare_page::FolderComparePage;
@@ -37,12 +38,271 @@ use crate::ui::run_script_dialog::StreamingScriptLaunch;
 use crate::ui::status_bar::{EditMode, PROCESS_LOG_ICON_NAME, ProcessLogSeverity, StatusBar};
 use crate::ui::theme;
 
-use super::{flags, history, menus, search, status};
+use super::{AppWindow, flags, history, menus, search, status};
 
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
-fn next_tab_id() -> u64 {
+pub(super) fn next_tab_id() -> u64 {
     NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Source identity and saved view state for a dormant restored tab shell.
+#[derive(Clone, Debug)]
+pub(super) enum ShellKind {
+    File {
+        canonical: PathBuf,
+        view: TabViewState,
+    },
+    Scratchpad {
+        pad: Scratchpad,
+        view: TabViewState,
+    },
+    CompareFile {
+        left: PathBuf,
+        right: PathBuf,
+    },
+    CompareFolder {
+        left: PathBuf,
+        right: PathBuf,
+        folder_view: FolderCompareViewState,
+    },
+}
+
+fn compare_pair_display_name(left: &Path, right: &Path) -> String {
+    let left_name = left
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| left.display().to_string());
+    let right_name = right
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| right.display().to_string());
+    format!("{left_name} | {right_name}")
+}
+
+fn compare_pair_tooltip(left: &Path, right: &Path) -> String {
+    format!("{}\n{}", left.display(), right.display())
+}
+
+/// A dormant restored tab whose editor or comparison page has not been built
+/// yet. It owns only an empty placeholder container (`host`) inside its
+/// `adw::TabPage`, plus enough identity and view metadata to sort, render tab
+/// chrome, enforce workspace uniqueness, and save the session without reading
+/// document contents.
+pub(super) struct TabShell {
+    pub(super) id: u64,
+    pub(super) page: adw::TabPage,
+    pub(super) host: gtk::Box,
+    pub(super) kind: RefCell<ShellKind>,
+}
+
+impl TabShell {
+    pub(super) fn canonical_path(&self) -> Option<PathBuf> {
+        match &*self.kind.borrow() {
+            ShellKind::File { canonical, .. } => Some(canonical.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn scratchpad(&self) -> Option<Scratchpad> {
+        match &*self.kind.borrow() {
+            ShellKind::Scratchpad { pad, .. } => Some(*pad),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_clean_saved_tab(&self) -> bool {
+        matches!(*self.kind.borrow(), ShellKind::File { .. })
+    }
+
+    pub(super) fn is_read_only_file(&self) -> bool {
+        matches!(
+            *self.kind.borrow(),
+            ShellKind::File {
+                view: TabViewState {
+                    read_only: true,
+                    ..
+                },
+                ..
+            }
+        )
+    }
+
+    pub(super) fn display_name(&self) -> String {
+        match &*self.kind.borrow() {
+            ShellKind::File { canonical, .. } => canonical
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Untitled".to_string()),
+            ShellKind::Scratchpad { pad, .. } => pad.name().to_string(),
+            ShellKind::CompareFile { left, right }
+            | ShellKind::CompareFolder { left, right, .. } => {
+                compare_pair_display_name(left, right)
+            }
+        }
+    }
+
+    pub(super) fn sort_key(&self) -> TabSortKey {
+        match &*self.kind.borrow() {
+            ShellKind::File { canonical, .. } => TabSortKey::for_path(canonical, self.id),
+            ShellKind::Scratchpad { pad, .. } => TabSortKey::Scratchpad(*pad),
+            ShellKind::CompareFile { left, right }
+            | ShellKind::CompareFolder { left, right, .. } => {
+                TabSortKey::for_name(&compare_pair_display_name(left, right), self.id)
+            }
+        }
+    }
+
+    pub(super) fn session_tab(&self) -> SessionTab {
+        match &*self.kind.borrow() {
+            ShellKind::File { canonical, view } => SessionTab::File {
+                path: canonical.clone(),
+                view: *view,
+            },
+            ShellKind::Scratchpad { pad, view } => SessionTab::Scratchpad {
+                pad: *pad,
+                view: TabViewState {
+                    markdown_preview: false,
+                    ..*view
+                },
+            },
+            ShellKind::CompareFile { left, right } => SessionTab::Compare {
+                left: left.clone(),
+                right: right.clone(),
+                folder_view: None,
+            },
+            ShellKind::CompareFolder {
+                left,
+                right,
+                folder_view,
+            } => SessionTab::Compare {
+                left: left.clone(),
+                right: right.clone(),
+                folder_view: Some(*folder_view),
+            },
+        }
+    }
+
+    /// Update the dormant tab's `adw::TabPage` title, icon, and tooltip to
+    /// match what its materialized `DocumentTab` would show.
+    pub(super) fn apply_tab_page(&self) {
+        match &*self.kind.borrow() {
+            ShellKind::File { canonical, view } => {
+                if view.read_only {
+                    self.page
+                        .set_icon(Some(&gio::ThemedIcon::new(READ_ONLY_ICON_NAME)));
+                } else {
+                    self.page.set_icon(None::<&gio::Icon>);
+                }
+                let name = canonical
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Untitled".to_string());
+                self.page.set_title(&name);
+                self.page.set_tooltip(&canonical.display().to_string());
+            }
+            ShellKind::Scratchpad { pad, .. } => {
+                self.page.set_icon(Some(&super::swatch_icon(*pad)));
+                self.page.set_title("");
+                self.page.set_tooltip("");
+            }
+            ShellKind::CompareFile { left, right } => {
+                self.page
+                    .set_icon(Some(&gio::ThemedIcon::new("text-x-generic-symbolic")));
+                self.page
+                    .set_title(&format!("⇄  {}", compare_pair_display_name(left, right)));
+                self.page.set_tooltip(&compare_pair_tooltip(left, right));
+            }
+            ShellKind::CompareFolder { left, right, .. } => {
+                self.page
+                    .set_icon(Some(&gio::ThemedIcon::new("folder-symbolic")));
+                self.page.set_title(&compare_pair_display_name(left, right));
+                self.page.set_tooltip(&compare_pair_tooltip(left, right));
+            }
+        }
+    }
+
+    /// Retarget a dormant file shell after a sidebar move/rename without
+    /// materializing it.
+    pub(super) fn retarget_file_path(&self, new_canonical: PathBuf) {
+        if let ShellKind::File { canonical, .. } = &mut *self.kind.borrow_mut() {
+            *canonical = new_canonical;
+        }
+        self.apply_tab_page();
+    }
+}
+
+/// Uniform handle to either a live [`DocumentTab`] or a dormant [`TabShell`]
+/// for tab-strip operations that must not materialize unrelated tabs.
+#[derive(Clone)]
+pub(super) enum TabEntryRef {
+    Live(Rc<DocumentTab>),
+    Shell(Rc<TabShell>),
+}
+
+impl TabEntryRef {
+    pub(super) fn id(&self) -> u64 {
+        match self {
+            Self::Live(tab) => tab.id,
+            Self::Shell(shell) => shell.id,
+        }
+    }
+
+    pub(super) fn page(&self) -> &adw::TabPage {
+        match self {
+            Self::Live(tab) => tab.page(),
+            Self::Shell(shell) => &shell.page,
+        }
+    }
+
+    pub(super) fn canonical_path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Live(tab) => tab.canonical_path(),
+            Self::Shell(shell) => shell.canonical_path(),
+        }
+    }
+
+    pub(super) fn scratchpad(&self) -> Option<Scratchpad> {
+        match self {
+            Self::Live(tab) => tab.scratchpad.get(),
+            Self::Shell(shell) => shell.scratchpad(),
+        }
+    }
+
+    pub(super) fn display_name(&self) -> String {
+        match self {
+            Self::Live(tab) => tab.display_name(),
+            Self::Shell(shell) => shell.display_name(),
+        }
+    }
+
+    pub(super) fn sort_key(&self) -> TabSortKey {
+        match self {
+            Self::Live(tab) => tab.sort_key(),
+            Self::Shell(shell) => shell.sort_key(),
+        }
+    }
+
+    pub(super) fn is_clean_saved_tab(&self) -> bool {
+        match self {
+            Self::Live(tab) => tab.is_clean_saved_tab(),
+            Self::Shell(shell) => shell.is_clean_saved_tab(),
+        }
+    }
+
+    pub(super) fn can_close_as_saved_tab(&self) -> bool {
+        match self {
+            Self::Live(tab) => tab.can_close_as_saved_tab(),
+            Self::Shell(shell) => shell.is_clean_saved_tab(),
+        }
+    }
+
+    pub(super) fn has_accepted_diff(&self) -> bool {
+        match self {
+            Self::Live(tab) => tab.has_accepted_diff(),
+            Self::Shell(_) => false,
+        }
+    }
 }
 
 /// Symbolic padlock shown for a read-only document in its tab and in the
@@ -358,8 +618,24 @@ impl CompareTabState {
     }
 }
 
+pub(super) struct ContextMenuWidgets {
+    pub(super) popover: gtk::PopoverMenu,
+    pub(super) wrap_width_row: menus::WrapWidthRow,
+}
+
+pub(super) struct FormatMenuWidgets {
+    pub(super) popover: gtk::PopoverMenu,
+    pub(super) wrap_width_row: menus::WrapWidthRow,
+}
+
+pub(super) struct WrapMenuWidgets {
+    pub(super) popover: gtk::PopoverMenu,
+    pub(super) wrap_width_row: menus::WrapWidthRow,
+}
+
 pub(super) struct DocumentTab {
     pub(super) id: u64,
+    window: OnceCell<Weak<AppWindow>>,
     page: OnceCell<adw::TabPage>,
     pub(super) stack: gtk::Stack,
     pub(super) editor_page: gtk::Box,
@@ -371,25 +647,23 @@ pub(super) struct DocumentTab {
     /// Lazily instantiated read-only `Log` view for `output = stdout` tabs.
     pub(super) process_log: RefCell<Option<Rc<ProcessLogView>>>,
     pub(super) _editor_line_numbers: Rc<LineNumberRenderer>,
-    /// Custom right-click context menu parented to `editor_page`.
-    pub(super) editor_context_menu: gtk::PopoverMenu,
-    pub(super) wrap_width_row: menus::WrapWidthRow,
-    /// Standalone Insert menu parented to `editor_page` (`Alt+I`).
-    pub(super) editor_insert_menu: gtk::PopoverMenu,
-    /// Standalone Format menu parented to `editor_page` (`Alt+F`).
-    pub(super) editor_format_menu: gtk::PopoverMenu,
-    pub(super) format_wrap_width_row: menus::WrapWidthRow,
-    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del`).
-    pub(super) editor_trim_menu: gtk::PopoverMenu,
-    /// Standalone Change Case menu parented to `editor_page` (`Alt+C`).
-    pub(super) editor_change_case_menu: gtk::PopoverMenu,
-    /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`).
-    pub(super) editor_wrap_menu: gtk::PopoverMenu,
-    pub(super) wrap_menu_width_row: menus::WrapWidthRow,
-    /// Standalone Sort menu parented to `editor_page` (`Alt+S`).
-    pub(super) editor_sort_menu: gtk::PopoverMenu,
-    /// Standalone top-right Spelling menu reused across `F12` / `Shift+F12`.
-    pub(super) editor_spelling_menu: gtk::PopoverMenu,
+    lazy_popovers: Rc<RefCell<Vec<gtk::PopoverMenu>>>,
+    /// Custom right-click context menu parented to `editor_page`, built on first use.
+    pub(super) editor_context_menu: OnceCell<ContextMenuWidgets>,
+    /// Standalone Insert menu parented to `editor_page` (`Alt+I`), built on first use.
+    pub(super) editor_insert_menu: OnceCell<gtk::PopoverMenu>,
+    /// Standalone Format menu parented to `editor_page` (`Alt+F`), built on first use.
+    pub(super) editor_format_menu: OnceCell<FormatMenuWidgets>,
+    /// Standalone Trim Whitespace menu parented to `editor_page` (`Alt+Del`), built on first use.
+    pub(super) editor_trim_menu: OnceCell<gtk::PopoverMenu>,
+    /// Standalone Change Case menu parented to `editor_page` (`Alt+C`), built on first use.
+    pub(super) editor_change_case_menu: OnceCell<gtk::PopoverMenu>,
+    /// Standalone Wrap Lines menu parented to `editor_page` (`Alt+Enter`), built on first use.
+    pub(super) editor_wrap_menu: OnceCell<WrapMenuWidgets>,
+    /// Standalone Sort menu parented to `editor_page` (`Alt+S`), built on first use.
+    pub(super) editor_sort_menu: OnceCell<gtk::PopoverMenu>,
+    /// Standalone top-right Spelling menu reused across `F12` / `Shift+F12`, built on first use.
+    pub(super) editor_spelling_menu: OnceCell<gtk::PopoverMenu>,
     spelling_menu_state: RefCell<(String, Vec<String>)>,
     /// Direction of the most recent `F12` (`true`) / `Shift+F12` (`false`) step.
     pub(super) last_spell_nav_forward: Cell<bool>,
@@ -441,6 +715,15 @@ pub(super) struct DocumentTab {
 
 impl DocumentTab {
     pub(super) fn new(
+        pool: Rc<RefCell<HistoryPool>>,
+        behavior: Behavior,
+        speller: Rc<RefCell<crate::ui::spelling::Speller>>,
+    ) -> Rc<Self> {
+        Self::new_with_id(next_tab_id(), pool, behavior, speller)
+    }
+
+    pub(super) fn new_with_id(
+        id: u64,
         pool: Rc<RefCell<HistoryPool>>,
         behavior: Behavior,
         speller: Rc<RefCell<crate::ui::spelling::Speller>>,
@@ -524,137 +807,11 @@ impl DocumentTab {
             editor_context_actions.add_action(&action);
         }
 
-        let editor_context_menu =
-            gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
-        let wrap_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
-        editor_context_menu.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-        menus::decorate_context_submenu_headers(&editor_context_menu);
-        editor_context_menu.insert_action_group("ctx", Some(&editor_context_actions));
-        editor_context_menu.set_has_arrow(false);
-        editor_context_menu.set_halign(gtk::Align::Start);
-        editor_context_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(
-            &editor_context_menu,
-            Some("based-editor-menu-keys"),
-        );
-
-        let editor_insert_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
-            &menus::build_insert_menu(),
-        )));
-        editor_insert_menu.add_child(
-            &menus::build_standalone_header("Insert"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        editor_insert_menu.insert_action_group("ctx", Some(&editor_context_actions));
-        editor_insert_menu.set_has_arrow(false);
-        editor_insert_menu.set_halign(gtk::Align::Start);
-        editor_insert_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(
-            &editor_insert_menu,
-            Some("based-insert-menu-keys"),
-        );
-
-        let editor_format_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
-            &menus::build_format_menu(false),
-        )));
-        editor_format_menu.add_child(
-            &menus::build_standalone_header("Format"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        let format_wrap_width_row =
-            menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
-        editor_format_menu.add_child(&format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-        menus::decorate_context_submenu_headers(&editor_format_menu);
-        editor_format_menu.set_has_arrow(false);
-        editor_format_menu.set_halign(gtk::Align::Start);
-        editor_format_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(
-            &editor_format_menu,
-            Some("based-format-menu-keys"),
-        );
-
-        let editor_trim_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
-            &menus::build_trim_whitespace_menu(),
-        )));
-        editor_trim_menu.add_child(
-            &menus::build_standalone_header("Trim Whitespace"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        editor_trim_menu.set_has_arrow(false);
-        editor_trim_menu.set_halign(gtk::Align::Start);
-        editor_trim_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(&editor_trim_menu, Some("based-trim-menu-keys"));
-
-        let editor_change_case_menu = gtk::PopoverMenu::from_model(Some(
-            &menus::build_standalone_menu(&menus::build_change_case_menu()),
-        ));
-        editor_change_case_menu.add_child(
-            &menus::build_standalone_header("Change Case"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        editor_change_case_menu.set_has_arrow(false);
-        editor_change_case_menu.set_halign(gtk::Align::Start);
-        editor_change_case_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(
-            &editor_change_case_menu,
-            Some("based-change-case-menu-keys"),
-        );
-
-        let editor_wrap_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
-            &menus::build_wrap_lines_menu(),
-        )));
-        editor_wrap_menu.add_child(
-            &menus::build_standalone_header("Wrap Lines"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        let wrap_menu_width_row = menus::build_wrap_width_row(crate::core::wrap::DEFAULT_MAX_WIDTH);
-        editor_wrap_menu.add_child(&wrap_menu_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-        editor_wrap_menu.set_has_arrow(false);
-        editor_wrap_menu.set_halign(gtk::Align::Start);
-        editor_wrap_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(&editor_wrap_menu, Some("based-wrap-menu-keys"));
-
-        let editor_sort_menu = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
-            &menus::build_sort_menu(),
-        )));
-        editor_sort_menu.add_child(
-            &menus::build_standalone_header("Sort"),
-            menus::STANDALONE_HEADER_ID,
-        );
-        editor_sort_menu.set_has_arrow(false);
-        editor_sort_menu.set_halign(gtk::Align::Start);
-        editor_sort_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(&editor_sort_menu, Some("based-sort-menu-keys"));
-
-        let editor_spelling_menu =
-            gtk::PopoverMenu::from_model(Some(&menus::build_spelling_menu(&[])));
-        editor_spelling_menu.add_child(
-            &menus::build_standalone_spelling_header(),
-            menus::STANDALONE_HEADER_ID,
-        );
-        editor_spelling_menu
-            .add_child(&menus::build_spelling_word_row(""), menus::SPELLING_WORD_ID);
-        editor_spelling_menu.set_has_arrow(false);
-        editor_spelling_menu.set_halign(gtk::Align::End);
-        editor_spelling_menu.set_parent(&editor_page);
-        crate::ui::install_popover_menu_navigation(
-            &editor_spelling_menu,
-            Some("based-spelling-menu-keys"),
-        );
-
+        let lazy_popovers: Rc<RefCell<Vec<gtk::PopoverMenu>>> = Rc::new(RefCell::new(Vec::new()));
         {
-            let popovers = [
-                editor_context_menu.clone(),
-                editor_insert_menu.clone(),
-                editor_format_menu.clone(),
-                editor_trim_menu.clone(),
-                editor_change_case_menu.clone(),
-                editor_wrap_menu.clone(),
-                editor_sort_menu.clone(),
-                editor_spelling_menu.clone(),
-            ];
+            let popovers = lazy_popovers.clone();
             editor_page.connect_destroy(move |_| {
-                for popover in &popovers {
+                for popover in popovers.borrow_mut().drain(..) {
                     if popover.parent().is_some() {
                         popover.unparent();
                     }
@@ -673,7 +830,8 @@ impl DocumentTab {
         last_copy_view.set(Some(&editor_view));
 
         Rc::new(Self {
-            id: next_tab_id(),
+            id,
+            window: OnceCell::new(),
             page: OnceCell::new(),
             stack,
             editor_page,
@@ -684,17 +842,15 @@ impl DocumentTab {
             process: RefCell::new(None),
             process_log: RefCell::new(None),
             _editor_line_numbers: editor_line_numbers,
-            editor_context_menu,
-            wrap_width_row,
-            editor_insert_menu,
-            editor_format_menu,
-            format_wrap_width_row,
-            editor_trim_menu,
-            editor_change_case_menu,
-            editor_wrap_menu,
-            wrap_menu_width_row,
-            editor_sort_menu,
-            editor_spelling_menu,
+            lazy_popovers,
+            editor_context_menu: OnceCell::new(),
+            editor_insert_menu: OnceCell::new(),
+            editor_format_menu: OnceCell::new(),
+            editor_trim_menu: OnceCell::new(),
+            editor_change_case_menu: OnceCell::new(),
+            editor_wrap_menu: OnceCell::new(),
+            editor_sort_menu: OnceCell::new(),
+            editor_spelling_menu: OnceCell::new(),
             spelling_menu_state: RefCell::new((String::new(), Vec::new())),
             last_spell_nav_forward: Cell::new(true),
             pending_auto_indent: Cell::new(None),
@@ -727,6 +883,238 @@ impl DocumentTab {
             compare: RefCell::new(None),
             last_copy_view,
         })
+    }
+
+    pub(super) fn set_window(&self, window: Weak<AppWindow>) {
+        let _ = self.window.set(window);
+    }
+
+    fn window(&self) -> Option<Rc<AppWindow>> {
+        self.window.get().and_then(Weak::upgrade)
+    }
+
+    fn register_lazy_popover(&self, popover: &gtk::PopoverMenu) {
+        popover.set_parent(&self.editor_page);
+        self.lazy_popovers.borrow_mut().push(popover.clone());
+    }
+
+    pub(super) fn ensure_context_menu(self: &Rc<Self>) -> &ContextMenuWidgets {
+        self.editor_context_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_context_menu(false)));
+            popover.set_widget_name("based-editor-context-menu");
+            let width = self
+                .window()
+                .map_or(crate::core::wrap::DEFAULT_MAX_WIDTH, |w| {
+                    w.wrap_max_width.get()
+                });
+            let wrap_width_row = menus::build_wrap_width_row(width);
+            popover.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&popover);
+            popover.insert_action_group("ctx", Some(&self.editor_context_actions));
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-editor-menu-keys"));
+            let widgets = ContextMenuWidgets {
+                popover,
+                wrap_width_row,
+            };
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_context_menu(&window, self, &widgets);
+            }
+            widgets
+        })
+    }
+
+    pub(super) fn ensure_insert_menu(self: &Rc<Self>) -> &gtk::PopoverMenu {
+        self.editor_insert_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_insert_menu(),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Insert"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            popover.insert_action_group("ctx", Some(&self.editor_context_actions));
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-insert-menu-keys"));
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_insert_menu(&window, self, &popover);
+            }
+            popover
+        })
+    }
+
+    pub(super) fn ensure_format_menu(self: &Rc<Self>) -> &FormatMenuWidgets {
+        self.editor_format_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_format_menu(false),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Format"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            let width = self
+                .window()
+                .map_or(crate::core::wrap::DEFAULT_MAX_WIDTH, |w| {
+                    w.wrap_max_width.get()
+                });
+            let wrap_width_row = menus::build_wrap_width_row(width);
+            popover.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&popover);
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-format-menu-keys"));
+            let widgets = FormatMenuWidgets {
+                popover,
+                wrap_width_row,
+            };
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_format_menu(&window, self, &widgets);
+            }
+            widgets
+        })
+    }
+
+    pub(super) fn ensure_trim_menu(self: &Rc<Self>) -> &gtk::PopoverMenu {
+        self.editor_trim_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_trim_whitespace_menu(),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Trim Whitespace"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-trim-menu-keys"));
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_submenu(&window, &popover, None);
+            }
+            popover
+        })
+    }
+
+    pub(super) fn ensure_change_case_menu(self: &Rc<Self>) -> &gtk::PopoverMenu {
+        self.editor_change_case_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_change_case_menu(),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Change Case"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(
+                &popover,
+                Some("based-change-case-menu-keys"),
+            );
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_submenu(&window, &popover, None);
+            }
+            popover
+        })
+    }
+
+    pub(super) fn ensure_wrap_menu(self: &Rc<Self>) -> &WrapMenuWidgets {
+        self.editor_wrap_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_wrap_lines_menu(),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Wrap Lines"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            let width = self
+                .window()
+                .map_or(crate::core::wrap::DEFAULT_MAX_WIDTH, |w| {
+                    w.wrap_max_width.get()
+                });
+            let wrap_width_row = menus::build_wrap_width_row(width);
+            popover.add_child(&wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-wrap-menu-keys"));
+            let widgets = WrapMenuWidgets {
+                popover,
+                wrap_width_row,
+            };
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_submenu(
+                    &window,
+                    &widgets.popover,
+                    Some(&widgets.wrap_width_row),
+                );
+            }
+            widgets
+        })
+    }
+
+    pub(super) fn ensure_sort_menu(self: &Rc<Self>) -> &gtk::PopoverMenu {
+        self.editor_sort_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_standalone_menu(
+                &menus::build_sort_menu(),
+            )));
+            popover.add_child(
+                &menus::build_standalone_header("Sort"),
+                menus::STANDALONE_HEADER_ID,
+            );
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-sort-menu-keys"));
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_submenu(&window, &popover, None);
+            }
+            popover
+        })
+    }
+
+    pub(super) fn ensure_spelling_menu(self: &Rc<Self>) -> &gtk::PopoverMenu {
+        self.editor_spelling_menu.get_or_init(|| {
+            let popover = gtk::PopoverMenu::from_model(Some(&menus::build_spelling_menu(&[])));
+            popover.add_child(
+                &menus::build_standalone_spelling_header(),
+                menus::STANDALONE_HEADER_ID,
+            );
+            popover.add_child(&menus::build_spelling_word_row(""), menus::SPELLING_WORD_ID);
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::End);
+            self.register_lazy_popover(&popover);
+            crate::ui::install_popover_menu_navigation(&popover, Some("based-spelling-menu-keys"));
+            if let Some(window) = self.window() {
+                AppWindow::wire_editor_spelling_menu(&window, self, &popover);
+            }
+            popover
+        })
+    }
+
+    pub(super) fn is_spelling_menu_visible(&self) -> bool {
+        self.editor_spelling_menu
+            .get()
+            .is_some_and(WidgetExt::is_visible)
+    }
+
+    pub(super) fn sync_wrap_width_rows(&self, width: u32, sensitive: bool) {
+        if let Some(menu) = self.editor_context_menu.get() {
+            menu.wrap_width_row.set_width(width);
+            menu.wrap_width_row.root.set_sensitive(sensitive);
+        }
+        if let Some(menu) = self.editor_format_menu.get() {
+            menu.wrap_width_row.set_width(width);
+            menu.wrap_width_row.root.set_sensitive(sensitive);
+        }
+        if let Some(menu) = self.editor_wrap_menu.get() {
+            menu.wrap_width_row.set_width(width);
+            menu.wrap_width_row.root.set_sensitive(sensitive);
+        }
     }
 
     pub(super) fn set_page(&self, page: adw::TabPage) {
@@ -1394,21 +1782,23 @@ impl DocumentTab {
     /// Update the standalone Format menu's **Edit Indentation** submenu for
     /// the current selection.
     pub(super) fn sync_format_menu(&self) {
+        let Some(menu) = self.editor_format_menu.get() else {
+            return;
+        };
         let multiline = self.has_multiline_selection();
         if self.format_menu_multiline.replace(multiline) != multiline {
-            self.editor_format_menu
-                .remove_child(&self.format_wrap_width_row.root);
-            self.editor_format_menu
+            menu.popover.remove_child(&menu.wrap_width_row.root);
+            menu.popover
                 .set_menu_model(Some(&menus::build_standalone_menu(
                     &menus::build_format_menu(multiline),
                 )));
-            self.editor_format_menu.add_child(
+            menu.popover.add_child(
                 &menus::build_standalone_header("Format"),
                 menus::STANDALONE_HEADER_ID,
             );
-            self.editor_format_menu
-                .add_child(&self.format_wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-            menus::decorate_context_submenu_headers(&self.editor_format_menu);
+            menu.popover
+                .add_child(&menu.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&menu.popover);
         }
     }
 
@@ -1420,9 +1810,11 @@ impl DocumentTab {
         mode: ContextMenuMode,
         spelling_suggestions: &[String],
     ) {
+        let Some(menu) = self.editor_context_menu.get() else {
+            return;
+        };
         if previous.is_editor() {
-            self.editor_context_menu
-                .remove_child(&self.wrap_width_row.root);
+            menu.popover.remove_child(&menu.wrap_width_row.root);
         }
         let model =
             match mode {
@@ -1437,11 +1829,11 @@ impl DocumentTab {
                     ("Clear", "ctx.clear", Some("<Control>Delete")),
                 )),
             };
-        self.editor_context_menu.set_menu_model(Some(&model));
+        menu.popover.set_menu_model(Some(&model));
         if mode.is_editor() {
-            self.editor_context_menu
-                .add_child(&self.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
-            menus::decorate_context_submenu_headers(&self.editor_context_menu);
+            menu.popover
+                .add_child(&menu.wrap_width_row.root, menus::WRAP_MAX_WIDTH_ID);
+            menus::decorate_context_submenu_headers(&menu.popover);
         }
         self.context_menu_spelling
             .replace(spelling_suggestions.to_vec());
@@ -1521,28 +1913,31 @@ impl DocumentTab {
 
     /// Open the custom editor context menu at `editor_view` pointer coordinates
     /// `at`, or at the current caret location when triggered from the keyboard.
-    pub(super) fn popup_context_menu(&self, at: Option<(f64, f64)>) {
+    pub(super) fn popup_context_menu(self: &Rc<Self>, at: Option<(f64, f64)>) {
+        let popover = self.ensure_context_menu().popover.clone();
         self.sync_context_menu_actions();
         self.refresh_spelling_menu();
         let rect = self.editor_menu_anchor_rect(at);
-        self.editor_context_menu.set_pointing_to(Some(&rect));
-        crate::ui::popup_menu_popover(&self.editor_context_menu, None);
+        popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&popover, None);
     }
 
     /// Open the standalone Insert menu (`Alt+I`) at the current caret location.
-    pub(super) fn popup_insert_menu(&self) {
+    pub(super) fn popup_insert_menu(self: &Rc<Self>) {
+        let popover = self.ensure_insert_menu().clone();
         self.sync_context_menu_actions();
         let rect = self.editor_menu_anchor_rect(None);
-        self.editor_insert_menu.set_pointing_to(Some(&rect));
-        crate::ui::popup_menu_popover(&self.editor_insert_menu, None);
+        popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&popover, None);
     }
 
     /// Open the standalone Format menu (`Alt+F`) at the current caret location.
-    pub(super) fn popup_format_menu(&self) {
+    pub(super) fn popup_format_menu(self: &Rc<Self>) {
+        let popover = self.ensure_format_menu().popover.clone();
         self.sync_format_menu();
         let rect = self.editor_menu_anchor_rect(None);
-        self.editor_format_menu.set_pointing_to(Some(&rect));
-        crate::ui::popup_menu_popover(&self.editor_format_menu, None);
+        popover.set_pointing_to(Some(&rect));
+        crate::ui::popup_menu_popover(&popover, None);
     }
 
     /// Open a standalone submenu popover (`Trim Whitespace`, `Change Case`, or
@@ -1556,16 +1951,17 @@ impl DocumentTab {
     /// Show or update the standalone **Spelling** popover in the top-right
     /// corner of `editor_page`, reusing the visible popover to avoid flicker
     /// when stepping with `F12` / `Shift+F12`.
-    pub(super) fn show_spelling_menu(&self, word: &str, suggestions: &[String]) {
+    pub(super) fn show_spelling_menu(self: &Rc<Self>, word: &str, suggestions: &[String]) {
+        let popover = self.ensure_spelling_menu().clone();
         let mut state = self.spelling_menu_state.borrow_mut();
         if state.0 != word || state.1 != suggestions {
             let model = menus::build_spelling_menu(suggestions);
-            self.editor_spelling_menu.set_menu_model(Some(&model));
-            self.editor_spelling_menu.add_child(
+            popover.set_menu_model(Some(&model));
+            popover.add_child(
                 &menus::build_standalone_spelling_header(),
                 menus::STANDALONE_HEADER_ID,
             );
-            self.editor_spelling_menu.add_child(
+            popover.add_child(
                 &menus::build_spelling_word_row(word),
                 menus::SPELLING_WORD_ID,
             );
@@ -1575,14 +1971,14 @@ impl DocumentTab {
         }
         drop(state);
         self.sync_spelling_menu_anchor();
-        if self.editor_spelling_menu.is_visible() {
-            focus_first_spelling_item(&self.editor_spelling_menu);
+        if popover.is_visible() {
+            focus_first_spelling_item(&popover);
         } else {
-            let initial_target = crate::ui::enabled_popover_menu_items(&self.editor_spelling_menu)
+            let initial_target = crate::ui::enabled_popover_menu_items(&popover)
                 .into_iter()
                 .find(|item| item.css_name() == "modelbutton");
-            crate::ui::popup_menu_popover(&self.editor_spelling_menu, initial_target.as_ref());
-            let weak = self.editor_spelling_menu.downgrade();
+            crate::ui::popup_menu_popover(&popover, initial_target.as_ref());
+            let weak = popover.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(popover) = weak.upgrade()
                     && popover.is_visible()
@@ -1597,6 +1993,9 @@ impl DocumentTab {
     /// keeping it aligned with the Alt-revealed Back/Forward overlay as the
     /// search bar height changes.
     pub(super) fn sync_spelling_menu_anchor(&self) {
+        let Some(popover) = self.editor_spelling_menu.get() else {
+            return;
+        };
         // With `halign = End` and the default `Bottom` position, GTK aligns
         // the popover surface's top-right (including its 1 px shadow margin)
         // to the bottom-right of this 1x1 rect, so the visible top-right lands
@@ -1609,7 +2008,7 @@ impl DocumentTab {
             1,
             1,
         );
-        self.editor_spelling_menu.set_pointing_to(Some(&rect));
+        popover.set_pointing_to(Some(&rect));
     }
 
     /// Keep the vertical scrollbars of this tab's editor, process log, and
@@ -1644,8 +2043,10 @@ impl DocumentTab {
 
     /// Close the standalone **Spelling** popover if it is currently visible.
     pub(super) fn hide_spelling_menu(&self) {
-        if self.editor_spelling_menu.is_visible() {
-            self.editor_spelling_menu.popdown();
+        if let Some(popover) = self.editor_spelling_menu.get()
+            && popover.is_visible()
+        {
+            popover.popdown();
         }
     }
 }

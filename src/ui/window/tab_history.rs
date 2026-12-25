@@ -161,7 +161,11 @@ impl AppWindow {
     }
 
     fn is_tab_history_eligible(&self, tab_id: u64) -> bool {
-        self.tab_by_id(tab_id).is_some_and(|tab| !tab.diff_active())
+        match self.tab_entry_by_id(tab_id) {
+            Some(super::tab::TabEntryRef::Live(tab)) => !tab.diff_active(),
+            Some(super::tab::TabEntryRef::Shell(_)) => true,
+            None => false,
+        }
     }
 
     fn tab_history_targets(&self) -> (Option<u64>, Option<u64>) {
@@ -192,7 +196,7 @@ impl AppWindow {
 
     /// Reset history so the currently active tab is the sole visit.
     pub(super) fn reset_tab_history_to_active(&self) {
-        let active_id = self.try_active_tab().map(|tab| tab.id);
+        let active_id = self.active_tab_entry_id();
         self.tab_history.borrow_mut().reset(active_id);
         self.update_tab_history_ui();
     }
@@ -225,7 +229,7 @@ impl AppWindow {
         let Some(target_id) = target_id else {
             return false;
         };
-        let Some(target) = self.tab_by_id(target_id) else {
+        let Some(target) = self.tab_entry_by_id(target_id) else {
             self.update_tab_history_ui();
             return false;
         };

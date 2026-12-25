@@ -13,19 +13,18 @@ use crate::ui::toast::ToastKind;
 use super::AppWindow;
 use super::menus::display_directory;
 use super::scratchpad_actions::swatch_button;
-use super::tab::DocumentTab;
 
 impl AppWindow {
     pub(super) fn build_tab_switcher(self: &Rc<Self>) -> gtk::Box {
         let active = self.tab_view.selected_page();
         let mut documents = Vec::new();
         let mut scratchpads = Vec::new();
-        for tab in self.ordered_tabs() {
-            let is_active = active.as_ref() == Some(tab.page());
-            if let Some(pad) = tab.scratchpad.get() {
-                scratchpads.push((pad, tab.id, is_active));
+        for entry in self.ordered_tab_entries() {
+            let is_active = active.as_ref() == Some(entry.page());
+            if let Some(pad) = entry.scratchpad() {
+                scratchpads.push((pad, entry.id(), is_active));
             } else {
-                documents.push((glib::casefold(tab.display_name()), tab, is_active));
+                documents.push((glib::casefold(entry.display_name()), entry, is_active));
             }
         }
         // Stable sorting keeps the tab-bar order for equal names.
@@ -36,10 +35,10 @@ impl AppWindow {
             let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
             let home = glib::home_dir();
             for group in documents.chunk_by(|a, b| a.0 == b.0) {
-                for (index, (_, tab, is_active)) in group.iter().enumerate() {
+                for (index, (_, entry, is_active)) in group.iter().enumerate() {
                     let duplicate = (group.len() > 1).then_some(index + 1);
-                    let path = tab.canonical_path();
-                    let button = document_button(tab, path.as_deref(), duplicate, &home);
+                    let path = entry.canonical_path();
+                    let button = document_button(entry.page(), path.as_deref(), duplicate, &home);
                     if let Some(path) = path {
                         let weak = Rc::downgrade(self);
                         crate::ui::attach_right_click_copy_full_path(&button, path, move || {
@@ -49,7 +48,7 @@ impl AppWindow {
                             }
                         });
                     }
-                    configure_tab_button(&button, tab.id, *is_active);
+                    configure_tab_button(&button, entry.id(), *is_active);
                     list.append(&button);
                 }
             }
@@ -92,11 +91,11 @@ impl AppWindow {
 
     pub(super) fn select_tab_from_menu(&self, id: u64) {
         self.tab_popover.popdown();
-        if let Some(tab) = self.tab_by_id(id) {
-            if self.tab_view.selected_page().as_ref() == Some(tab.page()) {
+        if let Some(entry) = self.tab_entry_by_id(id) {
+            if self.tab_view.selected_page().as_ref() == Some(entry.page()) {
                 self.scroll_active_tab_into_view(true);
             } else {
-                self.tab_view.set_selected_page(tab.page());
+                self.tab_view.set_selected_page(entry.page());
             }
         }
         self.restore_content_focus();
@@ -104,7 +103,7 @@ impl AppWindow {
 }
 
 fn document_button(
-    tab: &DocumentTab,
+    page: &adw::TabPage,
     path: Option<&Path>,
     duplicate: Option<usize>,
     home: &Path,
@@ -120,10 +119,7 @@ fn document_button(
     }
 
     let title = tab_label("");
-    let binding = tab
-        .page()
-        .bind_property("title", &title, "label")
-        .sync_create();
+    let binding = page.bind_property("title", &title, "label").sync_create();
     if let Some(suffix) = duplicate_suffix {
         binding
             .transform_to(move |_, value: String| Some(format!("{value}{suffix}")))
@@ -140,16 +136,14 @@ fn document_button(
         label.add_css_class("dim-label");
         content.append(&label);
         button.set_child(Some(&content));
-    } else if tab.page().icon().is_some() {
+    } else if page.icon().is_some() {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let icon = gtk::Image::new();
         icon.set_pixel_size(14);
-        tab.page()
-            .bind_property("icon", &icon, "gicon")
+        page.bind_property("icon", &icon, "gicon")
             .sync_create()
             .build();
-        tab.page()
-            .bind_property("icon", &icon, "visible")
+        page.bind_property("icon", &icon, "visible")
             .transform_to(|_, value: Option<gtk::gio::Icon>| Some(value.is_some()))
             .sync_create()
             .build();

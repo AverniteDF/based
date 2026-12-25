@@ -248,11 +248,30 @@ impl AppWindow {
             .workspace
             .borrow()
             .tab_for_pair(&left_canonical, &right_canonical);
-        if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
-            self.record_recent_comparison(CompareKind::Folder, &left_canonical, &right_canonical);
-            self.tab_view.set_selected_page(existing.page());
-            self.schedule_focus_compare_tab(&existing);
-            return Some(existing);
+        if let Some(id) = existing_id {
+            if let Some(existing) = self.tab_by_id(id) {
+                self.record_recent_comparison(
+                    CompareKind::Folder,
+                    &left_canonical,
+                    &right_canonical,
+                );
+                self.tab_view.set_selected_page(existing.page());
+                self.schedule_focus_compare_tab(&existing);
+                return Some(existing);
+            }
+            if let Some(shell) = self.shell_by_id(id) {
+                self.record_recent_comparison(
+                    CompareKind::Folder,
+                    &left_canonical,
+                    &right_canonical,
+                );
+                self.tab_view.set_selected_page(&shell.page);
+                if let Some(live) = self.tab_by_id(id) {
+                    self.schedule_focus_compare_tab(&live);
+                    return Some(live);
+                }
+                return None;
+            }
         }
 
         let tab = if let Some(empty) = self
@@ -1599,11 +1618,22 @@ impl AppWindow {
             .workspace
             .borrow()
             .tab_for_pair(&left_canonical, &right_canonical);
-        if let Some(existing) = existing_id.and_then(|id| self.tab_by_id(id)) {
-            self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
-            self.tab_view.set_selected_page(existing.page());
-            self.schedule_focus_compare_tab(&existing);
-            return Some(existing);
+        if let Some(id) = existing_id {
+            if let Some(existing) = self.tab_by_id(id) {
+                self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
+                self.tab_view.set_selected_page(existing.page());
+                self.schedule_focus_compare_tab(&existing);
+                return Some(existing);
+            }
+            if let Some(shell) = self.shell_by_id(id) {
+                self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
+                self.tab_view.set_selected_page(&shell.page);
+                if let Some(live) = self.tab_by_id(id) {
+                    self.schedule_focus_compare_tab(&live);
+                    return Some(live);
+                }
+                return None;
+            }
         }
 
         let (left_text, left_mtime, left_version) =
@@ -2185,23 +2215,178 @@ impl AppWindow {
         self.reconcile_tab_chrome(tab);
     }
 
-    /// Restore a saved compare tab silently without surfacing error dialogs if
-    /// either root is missing or invalid.
-    pub(super) fn restore_compare_tab(
+    /// Materialize a dormant restored file-comparison shell without recording
+    /// recent comparison history.
+    pub(super) fn materialize_compare_file_shell(
         self: &Rc<Self>,
+        shell: Rc<super::tab::TabShell>,
         left: &Path,
         right: &Path,
-        folder_view: Option<FolderCompareViewState>,
-    ) -> Option<Rc<DocumentTab>> {
-        let left_meta = fs::metadata(left).ok()?;
-        let right_meta = fs::metadata(right).ok()?;
-        if left_meta.is_dir() && right_meta.is_dir() {
-            self.open_folder_pair_compare_with_view(left, right, folder_view.unwrap_or_default())
-        } else if left_meta.is_file() && right_meta.is_file() {
-            self.open_file_pair_compare(left, right)
-        } else {
-            None
+    ) -> Result<Rc<DocumentTab>, (String, String)> {
+        let left_canonical = fs::canonicalize(left)
+            .map_err(|err| ("Could not open left file".to_string(), err.to_string()))?;
+        let right_canonical = fs::canonicalize(right)
+            .map_err(|err| ("Could not open right file".to_string(), err.to_string()))?;
+        if left_canonical == right_canonical {
+            return Err((
+                "Could not compare files".to_string(),
+                "Cannot compare a file with itself.".to_string(),
+            ));
         }
+        let (left_text, left_mtime, left_version) =
+            fsutil::read_utf8_limited_with_meta(&left_canonical, MAX_OPEN_BYTES)
+                .map_err(|err| ("Could not read left file".to_string(), err.to_string()))?;
+        let (right_text, right_mtime, right_version) =
+            fsutil::read_utf8_limited_with_meta(&right_canonical, MAX_OPEN_BYTES)
+                .map_err(|err| ("Could not read right file".to_string(), err.to_string()))?;
+
+        if self
+            .workspace
+            .borrow_mut()
+            .set_pair(
+                shell.id,
+                Some((left_canonical.clone(), right_canonical.clone())),
+            )
+            .is_err()
+        {
+            return Err((
+                "Could not compare files".to_string(),
+                "That comparison is already open in another tab.".to_string(),
+            ));
+        }
+
+        self.shells.borrow_mut().remove(&shell.page);
+        let tab = self.attach_live_tab_to_shell(&shell);
+        let compare = self.build_compare_tab_state(
+            &tab,
+            left_canonical,
+            right_canonical,
+            Some(left_mtime),
+            Some(right_mtime),
+            left_text.clone(),
+            left_version,
+            right_version,
+            right_text.clone(),
+        );
+        tab.stack.add_named(&compare.stack, Some("compare"));
+        tab.stack.set_visible_child_name("compare");
+        *tab.compare.borrow_mut() = Some(compare.clone());
+
+        self.show_compare_review(&tab, &compare, right_text, left_text);
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(&tab);
+        self.schedule_focus_compare_tab(&tab);
+        Ok(tab)
+    }
+
+    /// Materialize a dormant restored folder-comparison shell without
+    /// recording recent comparison history; starts the background scan and
+    /// stale-check watcher now that the tab has been selected.
+    pub(super) fn materialize_compare_folder_shell(
+        self: &Rc<Self>,
+        shell: Rc<super::tab::TabShell>,
+        left: &Path,
+        right: &Path,
+        initial_view: FolderCompareViewState,
+    ) -> Result<Rc<DocumentTab>, (String, String)> {
+        let left_canonical = fs::canonicalize(left)
+            .map_err(|err| ("Could not open left folder".to_string(), err.to_string()))?;
+        let right_canonical = fs::canonicalize(right)
+            .map_err(|err| ("Could not open right folder".to_string(), err.to_string()))?;
+        if left_canonical == right_canonical {
+            return Err((
+                "Could not compare folders".to_string(),
+                "Cannot compare a folder with itself.".to_string(),
+            ));
+        }
+        let left_meta = fs::metadata(&left_canonical)
+            .map_err(|err| ("Could not open left folder".to_string(), err.to_string()))?;
+        let right_meta = fs::metadata(&right_canonical)
+            .map_err(|err| ("Could not open right folder".to_string(), err.to_string()))?;
+        if !left_meta.is_dir() {
+            return Err((
+                "Could not open left folder".to_string(),
+                format!("{}: not a directory", left_canonical.display()),
+            ));
+        }
+        if !right_meta.is_dir() {
+            return Err((
+                "Could not open right folder".to_string(),
+                format!("{}: not a directory", right_canonical.display()),
+            ));
+        }
+        if self
+            .workspace
+            .borrow_mut()
+            .set_pair(
+                shell.id,
+                Some((left_canonical.clone(), right_canonical.clone())),
+            )
+            .is_err()
+        {
+            return Err((
+                "Could not compare folders".to_string(),
+                "That comparison is already open in another tab.".to_string(),
+            ));
+        }
+
+        self.shells.borrow_mut().remove(&shell.page);
+        let tab = self.attach_live_tab_to_shell(&shell);
+
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::None);
+        stack.set_hexpand(true);
+        stack.set_vexpand(true);
+
+        let weak = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(&tab);
+        let folder_page = FolderComparePage::new(
+            &left_canonical,
+            &right_canonical,
+            initial_view,
+            move |event| {
+                let (Some(this), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
+                    return;
+                };
+                this.handle_folder_compare_event(&tab, event);
+            },
+        );
+        stack.add_named(&folder_page.root, Some("overview"));
+        stack.set_visible_child_name("overview");
+
+        let compare = Rc::new(CompareTabState {
+            left: RefCell::new(left_canonical),
+            right: RefCell::new(right_canonical),
+            left_mtime: Cell::new(None),
+            right_mtime: Cell::new(None),
+            original_left_text: RefCell::new(String::new()),
+            review_target: RefCell::new(None),
+            session: RefCell::new(None),
+            diff_page: RefCell::new(None),
+            summary_page: RefCell::new(None),
+            row_view: RefCell::new(None),
+            stack,
+            folder_page: RefCell::new(Some(folder_page)),
+            tree: RefCell::new(None),
+            active_rel_path: RefCell::new(None),
+            show_hidden: Cell::new(initial_view.show_hidden),
+            scan_cancel: RefCell::new(None),
+            count_cancel: RefCell::new(None),
+            copy_in_flight: RefCell::new(HashSet::new()),
+            next_batch_id: Cell::new(0),
+            active_batch: RefCell::new(None),
+            stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
+        });
+
+        tab.stack.add_named(&compare.stack, Some("compare"));
+        tab.stack.set_visible_child_name("compare");
+        *tab.compare.borrow_mut() = Some(compare.clone());
+        tab.update_tab_page();
+        self.reconcile_tab_chrome(&tab);
+        self.start_folder_scan(&tab, &compare);
+        self.start_folder_stale_watcher(&tab, &compare);
+        self.schedule_focus_compare_tab(&tab);
+        Ok(tab)
     }
 
     /// Commit accepted hunks in a `FilePair` review to the right-hand file.

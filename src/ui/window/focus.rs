@@ -309,28 +309,38 @@ impl AppWindow {
     /// Connect the editor's custom context menu and standalone Insert (`Alt+I`)
     /// / Format (`Alt+F`) menus for activation, dynamic action state updates,
     /// and focus restoration.
-    pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
+    pub(super) fn wire_editor_context_menu(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        menu: &super::tab::ContextMenuWidgets,
+    ) {
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
-        tab.editor_context_menu.connect_show(move |_| {
+        menu.popover.connect_show(move |popover| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_context_menu_actions();
-                super::menus::decorate_context_submenu_headers(&tab.editor_context_menu);
+                super::menus::decorate_context_submenu_headers(popover);
             }
             if let Some(this) = weak.upgrade() {
                 this.update_context_menu_actions();
             }
         });
-        Self::connect_wrap_width_row(this, &tab.wrap_width_row, &tab.editor_context_menu);
+        Self::connect_wrap_width_row(this, &menu.wrap_width_row, &menu.popover);
         Self::connect_popover_focus(
             this,
-            tab.editor_context_menu.upcast_ref(),
+            menu.popover.upcast_ref(),
             this.focus_action_chosen.clone(),
         );
+    }
 
+    pub(super) fn wire_editor_insert_menu(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        popover: &gtk::PopoverMenu,
+    ) {
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
-        tab.editor_insert_menu.connect_show(move |_| {
+        popover.connect_show(move |_| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_context_menu_actions();
             }
@@ -338,55 +348,68 @@ impl AppWindow {
                 this.update_context_menu_actions();
             }
         });
-        Self::connect_popover_focus(
-            this,
-            tab.editor_insert_menu.upcast_ref(),
-            this.focus_action_chosen.clone(),
-        );
+        Self::connect_popover_focus(this, popover.upcast_ref(), this.focus_action_chosen.clone());
+    }
 
+    pub(super) fn wire_editor_format_menu(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        menu: &super::tab::FormatMenuWidgets,
+    ) {
         let weak = Rc::downgrade(this);
         let weak_tab = Rc::downgrade(tab);
-        tab.editor_format_menu.connect_show(move |_| {
+        menu.popover.connect_show(move |popover| {
             if let Some(tab) = weak_tab.upgrade() {
                 tab.sync_format_menu();
-                super::menus::decorate_context_submenu_headers(&tab.editor_format_menu);
+                super::menus::decorate_context_submenu_headers(popover);
             }
             if let Some(this) = weak.upgrade() {
                 this.update_context_menu_actions();
             }
         });
-        Self::connect_wrap_width_row(this, &tab.format_wrap_width_row, &tab.editor_format_menu);
+        Self::connect_wrap_width_row(this, &menu.wrap_width_row, &menu.popover);
         Self::connect_popover_focus(
             this,
-            tab.editor_format_menu.upcast_ref(),
+            menu.popover.upcast_ref(),
             this.focus_action_chosen.clone(),
         );
+    }
 
-        for popover in [
-            &tab.editor_trim_menu,
-            &tab.editor_change_case_menu,
-            &tab.editor_wrap_menu,
-            &tab.editor_sort_menu,
-        ] {
-            let weak = Rc::downgrade(this);
-            popover.connect_show(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.update_context_menu_actions();
-                }
-            });
-            Self::connect_popover_focus(
-                this,
-                popover.upcast_ref(),
-                this.focus_action_chosen.clone(),
-            );
+    pub(super) fn wire_editor_submenu(
+        this: &Rc<Self>,
+        popover: &gtk::PopoverMenu,
+        wrap_width_row: Option<&super::menus::WrapWidthRow>,
+    ) {
+        let weak = Rc::downgrade(this);
+        popover.connect_show(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.update_context_menu_actions();
+            }
+        });
+        Self::connect_popover_focus(this, popover.upcast_ref(), this.focus_action_chosen.clone());
+        if let Some(row) = wrap_width_row {
+            Self::connect_wrap_width_row(this, row, popover);
         }
-        Self::connect_wrap_width_row(this, &tab.wrap_menu_width_row, &tab.editor_wrap_menu);
-        Self::connect_popover_focus(
-            this,
-            tab.editor_spelling_menu.upcast_ref(),
-            this.focus_action_chosen.clone(),
-        );
+    }
 
+    pub(super) fn wire_editor_spelling_menu(
+        this: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        popover: &gtk::PopoverMenu,
+    ) {
+        let weak = Rc::downgrade(this);
+        popover.connect_visible_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.sync_editor_scrollbar();
+            }
+        });
+        Self::connect_popover_focus(this, popover.upcast_ref(), this.focus_action_chosen.clone());
+        Self::connect_spelling_menu_keys(this, tab, popover);
+    }
+
+    /// Connect the editor's right-click gesture and standalone submenu keyboard
+    /// shortcuts. The popup menus themselves are built and wired on first use.
+    pub(super) fn watch_editor_context_menu(this: &Rc<Self>, tab: &Rc<DocumentTab>) {
         let right_click = gtk::GestureClick::new();
         right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
         right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -496,7 +519,8 @@ impl AppWindow {
                         return glib::Propagation::Proceed;
                     }
                     this.clear_alt_held_ui();
-                    tab.popup_editor_submenu(&tab.editor_trim_menu);
+                    let popover = tab.ensure_trim_menu().clone();
+                    tab.popup_editor_submenu(&popover);
                 }
                 SubmenuTarget::ChangeCase => {
                     this.update_context_menu_actions();
@@ -507,7 +531,8 @@ impl AppWindow {
                         return glib::Propagation::Proceed;
                     }
                     this.clear_alt_held_ui();
-                    tab.popup_editor_submenu(&tab.editor_change_case_menu);
+                    let popover = tab.ensure_change_case_menu().clone();
+                    tab.popup_editor_submenu(&popover);
                 }
                 SubmenuTarget::Wrap => {
                     this.update_context_menu_actions();
@@ -518,7 +543,8 @@ impl AppWindow {
                         return glib::Propagation::Proceed;
                     }
                     this.clear_alt_held_ui();
-                    tab.popup_editor_submenu(&tab.editor_wrap_menu);
+                    let popover = tab.ensure_wrap_menu().popover.clone();
+                    tab.popup_editor_submenu(&popover);
                 }
                 SubmenuTarget::Sort => {
                     this.update_context_menu_actions();
@@ -529,7 +555,8 @@ impl AppWindow {
                         return glib::Propagation::Proceed;
                     }
                     this.clear_alt_held_ui();
-                    tab.popup_editor_submenu(&tab.editor_sort_menu);
+                    let popover = tab.ensure_sort_menu().clone();
+                    tab.popup_editor_submenu(&popover);
                 }
             }
             glib::Propagation::Stop

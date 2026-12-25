@@ -1,0 +1,775 @@
+//! Display-dependent smoke tests for startup session restoration, dormant tab
+//! shells, lazy popup menus, and deferred hidden Explorer listing.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use sourceview5::prelude::*;
+
+use crate::core::baseline_store::BaselineStore;
+use crate::core::behavior::Behavior;
+use crate::core::folder_compare::CompareSortColumn;
+use crate::core::recent::RecentDocuments;
+use crate::core::recent_comparisons::{CompareKind, RecentComparisons};
+use crate::core::scratchpads::Scratchpad;
+use crate::core::session_layout::{
+    FolderCompareViewState, SessionLayout, SessionTab, SidebarLayout, TabViewState,
+};
+use crate::core::trash::{SortDirection, TrashStore};
+use crate::ui::toast::ToastKind;
+
+use super::AppWindow;
+use super::tests::{assert_toast, find_response_button, test_dir, wait_for};
+
+fn make_session_window(
+    app: &adw::Application,
+    store: &BaselineStore,
+    data_dir: &Path,
+    recent_cmp_path: Option<std::path::PathBuf>,
+    create_initial_tab: bool,
+) -> Rc<AppWindow> {
+    let recent_comparisons = match recent_cmp_path {
+        Some(path) => RecentComparisons::at(path),
+        None => RecentComparisons::disabled(),
+    };
+    AppWindow::with_parts_with_initial(
+        app,
+        store.clone(),
+        TrashStore::at(data_dir.join("trash")),
+        false,
+        RecentDocuments::disabled(),
+        recent_comparisons,
+        data_dir.join("scratchpads"),
+        Some(data_dir.to_path_buf()),
+        create_initial_tab,
+    )
+}
+
+fn dismiss_dialog(window: &AppWindow) {
+    wait_for(|| window.window.visible_dialog().is_some());
+    let dialog = window.window.visible_dialog().unwrap();
+    if let Some(ok) = find_response_button(dialog.upcast_ref(), "OK") {
+        ok.emit_clicked();
+    } else {
+        dialog.force_close();
+    }
+    wait_for(|| window.window.visible_dialog().is_none());
+}
+
+pub(super) fn session_restore_and_shells_scenario(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    lazy_popup_menus_case(app, store);
+    invalid_utf8_and_adjacent_failures_case(app, dir, store);
+    cli_launch_and_dormant_operations_case(app, dir, store);
+    alphabetical_sort_and_preferences_case(app, dir, store);
+    mixed_live_and_dormant_session_capture_case(app, dir, store);
+    dormant_comparisons_and_recent_history_case(app, dir, store);
+    deferred_hidden_explorer_case(app, dir, store);
+}
+
+fn lazy_popup_menus_case(app: &adw::Application, store: &BaselineStore) {
+    let window = AppWindow::with_store(app, store.clone());
+    let tab = window.active_tab();
+    assert!(tab.editor_context_menu.get().is_none());
+    assert!(tab.editor_insert_menu.get().is_none());
+    assert!(tab.editor_format_menu.get().is_none());
+    assert!(tab.editor_trim_menu.get().is_none());
+    assert!(tab.editor_change_case_menu.get().is_none());
+    assert!(tab.editor_wrap_menu.get().is_none());
+    assert!(tab.editor_sort_menu.get().is_none());
+    assert!(tab.editor_spelling_menu.get().is_none());
+    assert!(!tab.is_spelling_menu_visible());
+
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    tab.popup_context_menu(None);
+    assert!(tab.editor_context_menu.get().is_some());
+    assert!(tab.editor_format_menu.get().is_none());
+    let popover = tab.editor_context_menu.get().unwrap().popover.clone();
+    wait_for(|| popover.is_visible());
+    popover.popdown();
+    wait_for(|| !popover.is_visible());
+
+    window.window.destroy();
+}
+
+fn invalid_utf8_and_adjacent_failures_case(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    let work = dir.join("shell-failures");
+    std::fs::create_dir_all(&work).unwrap();
+    let good = work.join("good.txt");
+    let bad1 = work.join("bad1.txt");
+    let bad2 = work.join("bad2.txt");
+    let fallback_good = work.join("good2.txt");
+    std::fs::write(&good, "hello good\n").unwrap();
+    std::fs::write(&bad1, [0xff, 0xfe, 0xfd]).unwrap();
+    std::fs::write(&bad2, [0x80, 0x81, 0x82]).unwrap();
+    std::fs::write(&fallback_good, "fallback good\n").unwrap();
+    let good = good.canonicalize().unwrap();
+    let bad1 = bad1.canonicalize().unwrap();
+    let bad2 = bad2.canonicalize().unwrap();
+    let fallback_good = fallback_good.canonicalize().unwrap();
+
+    // Case 1: Inactive invalid-UTF-8 file passes metadata check and restores
+    // with no warning (proving contents were not read). Selecting it errors,
+    // removes the shell, selects the nearest live tab, and does not touch bad2.
+    let data1 = test_dir();
+    let layout1 = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: good.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: bad1.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: bad2.clone(),
+                view: TabViewState::default(),
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout1.save(&data1.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data1, None, false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    assert!(window.last_toast.borrow().is_none());
+    assert_eq!(window.tab_view.n_pages(), 3);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 2);
+    assert_eq!(window.active_tab().canonical_path(), Some(good.clone()));
+
+    let bad1_shell = window.shell_for_canonical_path(&bad1).unwrap();
+    window.tab_view.set_selected_page(&bad1_shell.page);
+    dismiss_dialog(&window);
+    assert_eq!(window.tab_view.n_pages(), 2);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 1);
+    assert_eq!(window.active_tab().canonical_path(), Some(good.clone()));
+    assert!(window.shell_for_canonical_path(&bad1).is_none());
+    assert!(window.workspace.borrow().tab_for_path(&bad1).is_none());
+    assert!(window.shell_for_canonical_path(&bad2).is_some());
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data1);
+
+    // Case 2: Two adjacent failing shells removed in one action when no live
+    // tab exists yet produce a single combined dialog and leave a live tab
+    // selected.
+    let data2 = test_dir();
+    let layout2 = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: bad1.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: bad2.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: fallback_good.clone(),
+                view: TabViewState::default(),
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout2.save(&data2.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data2, None, false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    let dialog = window.window.visible_dialog().unwrap();
+    let alert = dialog.clone().downcast::<adw::AlertDialog>().unwrap();
+    assert_eq!(alert.heading().as_deref(), Some("Could not open tabs"));
+    dismiss_dialog(&window);
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 0);
+    assert_eq!(
+        window.active_tab().canonical_path(),
+        Some(fallback_good.clone())
+    );
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data2);
+
+    // Case 3: When every remaining shell fails, falls back to an empty
+    // untitled live tab with a single combined error dialog.
+    let data3 = test_dir();
+    let layout3 = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: bad1.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: bad2.clone(),
+                view: TabViewState::default(),
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout3.save(&data3.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data3, None, false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    let dialog = window.window.visible_dialog().unwrap();
+    let alert = dialog.clone().downcast::<adw::AlertDialog>().unwrap();
+    assert_eq!(alert.heading().as_deref(), Some("Could not open tabs"));
+    dismiss_dialog(&window);
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert!(window.active_tab().is_empty_untitled());
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data3);
+}
+
+fn cli_launch_and_dormant_operations_case(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    let work = dir.join("shell-cli");
+    std::fs::create_dir_all(&work).unwrap();
+    let saved_md = work.join("saved.md");
+    let inactive_a = work.join("a.txt");
+    let inactive_b = work.join("b.txt");
+    let cli_file = work.join("cli.txt");
+    std::fs::write(&saved_md, "# Saved heading\n").unwrap();
+    std::fs::write(&inactive_a, "alpha\n").unwrap();
+    std::fs::write(&inactive_b, "beta\n").unwrap();
+    std::fs::write(&cli_file, "opened from cli\n").unwrap();
+    let saved_md = saved_md.canonicalize().unwrap();
+    let inactive_a = inactive_a.canonicalize().unwrap();
+    let inactive_b = inactive_b.canonicalize().unwrap();
+    let cli_file = cli_file.canonicalize().unwrap();
+
+    let data = test_dir();
+    Scratchpad::Green
+        .save(&data.join("scratchpads"), "", "green note")
+        .unwrap();
+    let layout = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: saved_md.clone(),
+                view: TabViewState {
+                    read_only: false,
+                    word_wrap: true,
+                    markdown_preview: true,
+                },
+            },
+            SessionTab::File {
+                path: inactive_a.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: inactive_b.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Scratchpad {
+                pad: Scratchpad::Green,
+                view: TabViewState::default(),
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout.save(&data.join("session")).unwrap();
+
+    // Simulate `open_paths` with a command-line file: saved active tab stays
+    // dormant because the CLI file replaces selection before materialize_selected.
+    let window = make_session_window(app, store, &data, None, false);
+    window.restore_session(false);
+    window.open_path_in_tab(&cli_file, false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    assert_eq!(window.tab_view.n_pages(), 5);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 4);
+    assert_eq!(window.active_tab().canonical_path(), Some(cli_file.clone()));
+    assert!(window.shell_for_canonical_path(&saved_md).is_some());
+
+    // Reordering a dormant shell does not materialize it.
+    let a_shell = window.shell_for_canonical_path(&inactive_a).unwrap();
+    window.tab_view.reorder_page(&a_shell.page, 0);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 4);
+
+    // Closing a non-active dormant shell does not materialize it or siblings.
+    let b_shell = window.shell_for_canonical_path(&inactive_b).unwrap();
+    window.tab_view.close_page(&b_shell.page);
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 3);
+    assert!(
+        window
+            .workspace
+            .borrow()
+            .tab_for_path(&inactive_b)
+            .is_none()
+    );
+
+    // Opening a path whose tab is dormant selects and materializes it instead
+    // of creating a duplicate.
+    let saved_id = window.shell_for_canonical_path(&saved_md).unwrap().id;
+    window.open_path_in_tab(&saved_md, false);
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert_eq!(window.tabs.borrow().len(), 2);
+    assert_eq!(window.shells.borrow().len(), 2);
+    assert_eq!(window.active_tab().id, saved_id);
+    assert!(window.active_tab().markdown_active());
+
+    // Opening a dormant scratchpad selects and materializes it without duplicating.
+    let green_id = window.shell_for_scratchpad(Scratchpad::Green).unwrap().id;
+    window.open_scratchpad(Scratchpad::Green);
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert_eq!(window.tabs.borrow().len(), 3);
+    assert_eq!(window.shells.borrow().len(), 1);
+    assert_eq!(window.active_tab().id, green_id);
+    assert_eq!(window.active_tab().current_text(), "green note");
+
+    // Close other saved tabs closes dormant file shells without materializing them.
+    window.close_other_saved_tabs();
+    assert_eq!(window.tab_view.n_pages(), 1);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 0);
+    assert_eq!(window.active_tab().id, green_id);
+
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+fn alphabetical_sort_and_preferences_case(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    let work = dir.join("shell-sort");
+    std::fs::create_dir_all(&work).unwrap();
+    let zeta = work.join("zeta.txt");
+    let alpha = work.join("alpha.txt");
+    let beta = work.join("beta.txt");
+    std::fs::write(&zeta, "\tzeta\n").unwrap();
+    std::fs::write(&alpha, "\talpha\n").unwrap();
+    std::fs::write(&beta, "\tbeta\n").unwrap();
+    let zeta = zeta.canonicalize().unwrap();
+    let alpha = alpha.canonicalize().unwrap();
+    let beta = beta.canonicalize().unwrap();
+
+    let data = test_dir();
+    Behavior {
+        sort_tabs_alphabetically: true,
+        tab_width: 2,
+        ..Behavior::default()
+    }
+    .save(&data.join("behavior"))
+    .unwrap();
+    let layout = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: zeta.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Scratchpad {
+                pad: Scratchpad::Blue,
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: beta.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Scratchpad {
+                pad: Scratchpad::Red,
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: alpha.clone(),
+                view: TabViewState::default(),
+            },
+        ],
+        active: Some(4), // alpha.txt
+        sidebar: None,
+    };
+    layout.save(&data.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data, None, false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    let names: Vec<String> = window
+        .ordered_tab_entries()
+        .iter()
+        .map(|entry| entry.display_name())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Red Tab", "Blue Tab", "alpha.txt", "beta.txt", "zeta.txt"]
+    );
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 4);
+
+    // Changing a window-wide preference does not materialize dormant shells,
+    // and a shell materialized later receives the new preference.
+    window
+        .apply_behavior(Behavior {
+            sort_tabs_alphabetically: true,
+            tab_width: 6,
+            ..Behavior::default()
+        })
+        .unwrap();
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 4);
+    assert_eq!(window.active_tab().editor_view.tab_width(), 6);
+
+    let beta_shell = window.shell_for_canonical_path(&beta).unwrap();
+    window.tab_view.set_selected_page(&beta_shell.page);
+    assert_eq!(window.active_tab().canonical_path(), Some(beta.clone()));
+    assert_eq!(window.active_tab().editor_view.tab_width(), 6);
+
+    // Order stays identical after materialization.
+    let names_after: Vec<String> = window
+        .ordered_tab_entries()
+        .iter()
+        .map(|entry| entry.display_name())
+        .collect();
+    assert_eq!(names_after, names);
+
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+fn mixed_live_and_dormant_session_capture_case(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    let work = dir.join("shell-capture");
+    std::fs::create_dir_all(&work).unwrap();
+    let f1 = work.join("one.txt");
+    let f2 = work.join("two.md");
+    let cmp_l = work.join("cmp_l.txt");
+    let cmp_r = work.join("cmp_r.txt");
+    let dir_l = work.join("dir_l");
+    let dir_r = work.join("dir_r");
+    std::fs::write(&f1, "one\n").unwrap();
+    std::fs::write(&f2, "# two\n").unwrap();
+    std::fs::write(&cmp_l, "left\n").unwrap();
+    std::fs::write(&cmp_r, "right\n").unwrap();
+    std::fs::create_dir_all(&dir_l).unwrap();
+    std::fs::create_dir_all(&dir_r).unwrap();
+    let f1 = f1.canonicalize().unwrap();
+    let f2 = f2.canonicalize().unwrap();
+    let cmp_l = cmp_l.canonicalize().unwrap();
+    let cmp_r = cmp_r.canonicalize().unwrap();
+    let dir_l = dir_l.canonicalize().unwrap();
+    let dir_r = dir_r.canonicalize().unwrap();
+
+    let custom_folder_view = FolderCompareViewState {
+        show_identical: false,
+        show_different: true,
+        show_left_only: false,
+        show_right_only: true,
+        show_issues: true,
+        show_hidden: true,
+        sort_column: CompareSortColumn::Name,
+        sort_direction: SortDirection::Descending,
+    };
+    let expected = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: f1.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::File {
+                path: f2.clone(),
+                view: TabViewState {
+                    read_only: true,
+                    word_wrap: false,
+                    markdown_preview: true,
+                },
+            },
+            SessionTab::Scratchpad {
+                pad: Scratchpad::Violet,
+                view: TabViewState {
+                    read_only: true,
+                    word_wrap: false,
+                    markdown_preview: false,
+                },
+            },
+            SessionTab::Compare {
+                left: cmp_l.clone(),
+                right: cmp_r.clone(),
+                folder_view: None,
+            },
+            SessionTab::Compare {
+                left: dir_l.clone(),
+                right: dir_r.clone(),
+                folder_view: Some(custom_folder_view),
+            },
+        ],
+        active: Some(0),
+        sidebar: Some(SidebarLayout {
+            folder: work.canonicalize().unwrap(),
+            visible: false,
+            width: 280,
+        }),
+    };
+
+    let data = test_dir();
+    expected.save(&data.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data, None, false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 4);
+
+    // Quit while 4 tabs are still dormant and verify the saved session matches
+    // the exact original layout in order, including every view state.
+    window.request_close_window();
+    wait_for(|| window.close_state.get().is_close_allowed());
+    let saved = SessionLayout::load(&data.join("session")).unwrap();
+    assert_eq!(saved, expected);
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+fn dormant_comparisons_and_recent_history_case(
+    app: &adw::Application,
+    dir: &Path,
+    store: &BaselineStore,
+) {
+    let work = dir.join("shell-compare");
+    std::fs::create_dir_all(&work).unwrap();
+    let doc = work.join("main.txt");
+    let cmp_l = work.join("left.txt");
+    let cmp_r = work.join("right.txt");
+    let dir_l = work.join("dleft");
+    let dir_r = work.join("dright");
+    let existing_l = work.join("existing_l.txt");
+    let existing_r = work.join("existing_r.txt");
+    let missing_l = work.join("missing_left.txt");
+    std::fs::write(&doc, "main\n").unwrap();
+    std::fs::write(&cmp_l, "hello left\n").unwrap();
+    std::fs::write(&cmp_r, "hello right\n").unwrap();
+    std::fs::write(&existing_l, "ex l\n").unwrap();
+    std::fs::write(&existing_r, "ex r\n").unwrap();
+    std::fs::create_dir_all(&dir_l).unwrap();
+    std::fs::create_dir_all(&dir_r).unwrap();
+    std::fs::write(dir_l.join("a.txt"), "1").unwrap();
+    std::fs::write(dir_r.join("a.txt"), "2").unwrap();
+    let doc = doc.canonicalize().unwrap();
+    let cmp_l = cmp_l.canonicalize().unwrap();
+    let cmp_r = cmp_r.canonicalize().unwrap();
+    let dir_l = dir_l.canonicalize().unwrap();
+    let dir_r = dir_r.canonicalize().unwrap();
+    let existing_l = existing_l.canonicalize().unwrap();
+    let existing_r = existing_r.canonicalize().unwrap();
+
+    let data = test_dir();
+    let recent_cmp_path = data.join("recent-comparisons");
+    let pre_recent = RecentComparisons::at(recent_cmp_path.clone());
+    pre_recent.record(CompareKind::File, &existing_l, &existing_r);
+    let before_recent = std::fs::read_to_string(&recent_cmp_path).unwrap();
+
+    let custom_view = FolderCompareViewState {
+        show_identical: false,
+        show_hidden: true,
+        ..FolderCompareViewState::default()
+    };
+    let layout = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: doc.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Compare {
+                left: cmp_l.clone(),
+                right: cmp_r.clone(),
+                folder_view: None,
+            },
+            SessionTab::Compare {
+                left: dir_l.clone(),
+                right: dir_r.clone(),
+                folder_view: Some(custom_view),
+            },
+            // Missing comparison must count quietly toward the restore warning
+            // instead of showing an error dialog.
+            SessionTab::Compare {
+                left: missing_l,
+                right: cmp_r.clone(),
+                folder_view: None,
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout.save(&data.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data, Some(recent_cmp_path.clone()), false);
+    window.restore_session(false);
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    // Quiet restore warning, no error dialog, comparisons remain dormant and
+    // recent-comparisons file is completely untouched.
+    assert!(window.window.visible_dialog().is_none());
+    assert_toast(
+        &window,
+        ToastKind::Warning,
+        "Could not restore 1 item from the previous session",
+    );
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(&recent_cmp_path).unwrap(),
+        before_recent
+    );
+
+    // Selecting the dormant folder comparison starts its scan, preserves its
+    // saved view state, and still does not touch recent-comparisons.
+    let folder_id = window
+        .workspace
+        .borrow()
+        .tab_for_pair(&dir_l, &dir_r)
+        .unwrap();
+    let folder_shell = window.shell_by_id(folder_id).unwrap();
+    window.tab_view.set_selected_page(&folder_shell.page);
+    let folder_tab = window.tab_by_id(folder_id).unwrap();
+    let compare = folder_tab.compare.borrow().clone().unwrap();
+    wait_for(|| compare.tree.borrow().is_some());
+    assert_eq!(
+        compare.folder_page.borrow().as_ref().unwrap().view_state(),
+        custom_view
+    );
+    assert_eq!(
+        std::fs::read_to_string(&recent_cmp_path).unwrap(),
+        before_recent
+    );
+
+    // Selecting the dormant file comparison materializes it without touching
+    // recent-comparisons.
+    let file_id = window
+        .workspace
+        .borrow()
+        .tab_for_pair(&cmp_l, &cmp_r)
+        .unwrap();
+    let file_shell = window.shell_by_id(file_id).unwrap();
+    window.tab_view.set_selected_page(&file_shell.page);
+    let file_tab = window.tab_by_id(file_id).unwrap();
+    assert!(file_tab.compare_review_active());
+    assert_eq!(
+        std::fs::read_to_string(&recent_cmp_path).unwrap(),
+        before_recent
+    );
+
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+fn deferred_hidden_explorer_case(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let folder = dir.join("hidden-explorer-dir");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("item.txt"), "hello").unwrap();
+    let folder = folder.canonicalize().unwrap();
+
+    // Hidden restored folder registers root without listing until shown.
+    let data1 = test_dir();
+    let layout1 = SessionLayout {
+        tabs: Vec::new(),
+        active: None,
+        sidebar: Some(SidebarLayout {
+            folder: folder.clone(),
+            visible: false,
+            width: 260,
+        }),
+    };
+    layout1.save(&data1.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data1, None, true);
+    window.restore_session(false);
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    assert!(window.explorer.has_folder());
+    assert_eq!(window.explorer.root_folder(), Some(folder.clone()));
+    assert!(!window.explorer.root.is_visible());
+    assert!(window.explorer.is_listing_pending());
+
+    // Showing it performs the deferred listing.
+    window.set_explorer_visible(true);
+    assert!(window.explorer.root.is_visible());
+    assert!(!window.explorer.is_listing_pending());
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data1);
+
+    // Visible restored folder lists immediately.
+    let data2 = test_dir();
+    let layout2 = SessionLayout {
+        tabs: Vec::new(),
+        active: None,
+        sidebar: Some(SidebarLayout {
+            folder: folder.clone(),
+            visible: true,
+            width: 260,
+        }),
+    };
+    layout2.save(&data2.join("session")).unwrap();
+    let window = make_session_window(app, store, &data2, None, true);
+    window.restore_session(false);
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    assert!(window.explorer.root.is_visible());
+    assert!(!window.explorer.is_listing_pending());
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data2);
+
+    // Missing hidden restored folder still counts as a restore failure.
+    let data3 = test_dir();
+    let missing_dir = dir.join("deleted-hidden-explorer-dir");
+    let layout3 = SessionLayout {
+        tabs: Vec::new(),
+        active: None,
+        sidebar: Some(SidebarLayout {
+            folder: missing_dir,
+            visible: false,
+            width: 260,
+        }),
+    };
+    layout3.save(&data3.join("session")).unwrap();
+    let window = make_session_window(app, store, &data3, None, true);
+    window.restore_session(false);
+    assert!(!window.explorer.has_folder());
+    assert_toast(
+        &window,
+        ToastKind::Warning,
+        "Could not restore 1 item from the previous session",
+    );
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data3);
+}
