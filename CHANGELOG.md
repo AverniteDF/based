@@ -51,6 +51,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Folder Compare overview summary counts (and **Folders are identical**) are
+  now rendered as compact outlined pills instead of dot-separated text.
 - Two-pane comparison headers (Diff Mode and the Folder Compare summary view)
   now show the full path as a tooltip whenever the displayed header path is
   shortened (for example, with `~`) or ellipsized, and each header has a thin

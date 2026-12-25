@@ -258,7 +258,7 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   button; when both folders are empty, **Folders are empty**), a linked copy
   split button (`<` / `>`, matching **Alt+Left** / **Alt+Right**, with each
   side disabled when the list is unfocused or the action does not apply),
-  summary counts
+  summary count pills
   (highlighting `N different` in yellow, error counts `N type mismatch` /
   `N binary` / `N too large` / `N unreadable` in red, and **Folders are
   identical** in green),

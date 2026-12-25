@@ -263,7 +263,7 @@ impl FolderComparePage {
         progress_box.append(&progress_label);
         progress_box.set_visible(false);
 
-        let summary_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let summary_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         summary_box.set_valign(gtk::Align::Center);
 
         filter_bar.append(&filter_button);
@@ -1359,17 +1359,14 @@ impl FolderComparePage {
 
         if parts.is_empty() {
             let label = gtk::Label::new(Some("Folders are identical"));
+            label.add_css_class("compare-summary-pill");
             label.add_css_class("success");
             self.summary_box.append(&label);
             return;
         }
-        for (idx, (text, class)) in parts.into_iter().enumerate() {
-            if idx > 0 {
-                let sep = gtk::Label::new(Some(" · "));
-                sep.add_css_class("dim-label");
-                self.summary_box.append(&sep);
-            }
+        for (text, class) in parts {
             let label = gtk::Label::new(Some(&text));
+            label.add_css_class("compare-summary-pill");
             label.add_css_class(class);
             self.summary_box.append(&label);
         }

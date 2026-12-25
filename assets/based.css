@@ -471,6 +471,14 @@ label.script-path-tag-pill.script-path-tag-unmatched {
     opacity: 1;
 }
 
+label.compare-summary-pill {
+    font-size: 0.85em;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid alpha(currentColor, 0.45);
+    background-color: alpha(currentColor, 0.08);
+}
+
 list.boxed-list > row.find-result-row:hover {
     background-color: alpha(currentColor, 0.05);
 }
