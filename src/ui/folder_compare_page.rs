@@ -655,6 +655,12 @@ impl FolderComparePage {
             btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.toggle_sort_column(column);
+                    let weak_idle = Rc::downgrade(&this);
+                    glib::idle_add_local_once(move || {
+                        if let Some(this) = weak_idle.upgrade() {
+                            this.sync_row_focus_classes();
+                        }
+                    });
                 }
             });
         }
