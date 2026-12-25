@@ -321,12 +321,36 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   single row).
   Overwriting an existing entry asks **Overwrite existing file?** or
   **Overwrite existing folder?** (**Cancel** / **Overwrite**);
-  **Alt+Shift+Left** and **Alt+Shift+Right** overwrite without asking. Copy and
+  **Alt+Shift+Left** and **Alt+Shift+Right** overwrite without asking. Multiple
+  rows can be selected independently of keyboard focus (plain click,
+  **Ctrl**-click to toggle, **Shift**-click or **Ctrl+Shift**-click for ranges,
+  **Up** / **Down** to move and select, **Shift+Up** / **Shift+Down** to extend,
+  **Space** to toggle the focused row, **Ctrl+A** to select all visible rows,
+  and **Escape** to clear selection while keeping focus). Selected rows retain
+  their background shading even when keyboard focus leaves the list. Normal
+  single-row selection shows background shading without a blue outline; when two
+  or more rows are selected, selected rows add a `1px` inset blue outline
+  (upgrading to `2px` when the row has keyboard focus), and the blue outline
+  remains when shrinking that multi-selection down to a single row (until a
+  plain click, plain **Up**/**Down**, or **Escape** exits multi-select). A
+  focused unselected row shows the `2px` inset blue outline while keyboard focus
+  is visible. **Alt+Left** / **Alt+Right**,
+  the linked copy split buttons, and the row menu act on every eligible selected
+  row sequentially in the background (with mixed selections skipping ineligible
+  rows, and outer selected folders subsuming contained selected entries). A
+  multi-row menu entry shows the planned count (e.g. **Copy 2 to Right**,
+  **Overwrite 3 on the Right…**, or **Copy 3 to Right…** when mixed). When any
+  item in a batch would overwrite an existing entry, one aggregate confirmation
+  (**Overwrite N entries on the right?** / **on the left**) covers the entire
+  batch (**Cancel** runs none; **Alt+Shift** bypasses confirmation). At most
+  one rescan runs after a batch finishes, failed items are collected and
+  reported together, and rows that still exist remain selected by path. Copy and
   replace operations run in the background, supporting regular files, file
   symlinks (copied as symlinks, never followed), and real folders (including
   file ↔ folder replacement). If a scan or copy takes longer than a brief
   moment, a spinner and
   **Scanning…** (with a red cancel icon button on the left) or **Copying…**
+  (**Copying M of N…** during a multi-item batch)
   temporarily replace the summary counts inline in the filter bar so rows do
   not shift. **Identical**, **Unreadable**, unsupported **Type mismatch**
   combinations, and shared folders cannot be copied. **F5** rescans

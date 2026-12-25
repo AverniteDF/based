@@ -263,6 +263,14 @@ pub(super) struct RowViewState {
     pub(super) actions: RowSideActions,
 }
 
+/// Tracks an active sequential batch copy so reserved paths can be attributed
+/// to the batch that owns them.
+#[derive(Clone, Debug)]
+pub(super) struct ActiveBatchCopy {
+    pub(super) id: u64,
+    pub(super) paths: Vec<PathBuf>,
+}
+
 /// Per-tab state for a Compare Files or Folder Compare tab.
 pub(super) struct CompareTabState {
     pub(super) left: RefCell<PathBuf>,
@@ -283,6 +291,8 @@ pub(super) struct CompareTabState {
     pub(super) scan_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     pub(super) count_cancel: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     pub(super) copy_in_flight: RefCell<std::collections::HashSet<PathBuf>>,
+    pub(super) next_batch_id: Cell<u64>,
+    pub(super) active_batch: RefCell<Option<ActiveBatchCopy>>,
     pub(super) stale_next_check: Cell<std::time::Instant>,
 }
 

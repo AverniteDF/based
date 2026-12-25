@@ -3,7 +3,7 @@
 //! `FileVersion` external-change protection, and **Swap Sides**.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -51,7 +51,7 @@ use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::diff_actions::AfterDiscardReview;
-use super::tab::{CompareTabState, DocumentTab, RowViewState};
+use super::tab::{ActiveBatchCopy, CompareTabState, DocumentTab, RowViewState};
 
 fn file_label(path: &Path) -> String {
     path.file_name()
@@ -104,6 +104,28 @@ fn summary_status_for_sides(left: Option<EntryMeta>, right: Option<EntryMeta>) -
             }
         }
         (None, None) => CompareStatus::Unreadable,
+    }
+}
+
+/// One planned operation in a Folder Compare batch copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PlannedBatchItem {
+    pub(super) rel_path: PathBuf,
+    pub(super) replace: bool,
+}
+
+fn release_batch(compare: &CompareTabState, batch_id: u64) {
+    let paths = {
+        let mut active = compare.active_batch.borrow_mut();
+        if active.as_ref().is_some_and(|b| b.id == batch_id) {
+            active.take().map(|b| b.paths).unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    let mut in_flight = compare.copy_in_flight.borrow_mut();
+    for p in &paths {
+        in_flight.remove(p);
     }
 }
 
@@ -299,6 +321,8 @@ impl AppWindow {
             scan_cancel: RefCell::new(None),
             count_cancel: RefCell::new(None),
             copy_in_flight: RefCell::new(HashSet::new()),
+            next_batch_id: Cell::new(0),
+            active_batch: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
         });
 
@@ -453,6 +477,19 @@ impl AppWindow {
                     false,
                     skip_confirm,
                     false,
+                );
+            }
+            FolderCompareEvent::BatchCopy {
+                rel_paths,
+                to_right,
+                skip_confirm,
+            } => {
+                self.batch_copy_folder_compare_entries(
+                    tab,
+                    &compare,
+                    &rel_paths,
+                    to_right,
+                    skip_confirm,
                 );
             }
             FolderCompareEvent::Refresh => self.start_folder_scan(tab, &compare),
@@ -936,6 +973,274 @@ impl AppWindow {
         );
     }
 
+    fn batch_copy_folder_compare_entries(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        rel_paths: &[PathBuf],
+        to_right: bool,
+        skip_confirm: bool,
+    ) {
+        let Some(tree) = compare.tree.borrow().clone() else {
+            return;
+        };
+        let mut flat = Vec::new();
+        folder_compare::flatten_compare_nodes(&tree.nodes, &mut flat);
+        let selected: BTreeSet<PathBuf> = rel_paths.iter().cloned().collect();
+        let reserved = compare.copy_in_flight.borrow();
+        let candidates =
+            folder_compare::plan_batch_candidates(&flat, &selected, to_right, &reserved);
+        if candidates.is_empty() {
+            return;
+        }
+        let dst_root = if to_right {
+            compare.right.borrow().clone()
+        } else {
+            compare.left.borrow().clone()
+        };
+        let items: Vec<PlannedBatchItem> = candidates
+            .into_iter()
+            .map(|node| {
+                let dst = dst_root.join(&node.rel_path);
+                let replace = fs::symlink_metadata(&dst).is_ok();
+                PlannedBatchItem {
+                    rel_path: node.rel_path.clone(),
+                    replace,
+                }
+            })
+            .collect();
+        drop(reserved);
+
+        if items.len() == 1 {
+            let item = &items[0];
+            self.copy_folder_compare_entry(
+                tab,
+                compare,
+                &item.rel_path,
+                to_right,
+                skip_confirm,
+                false,
+            );
+            return;
+        }
+
+        let overwrites = items.iter().filter(|i| i.replace).count();
+        if skip_confirm || overwrites == 0 {
+            self.start_planned_batch(tab, compare, to_right, items, true);
+            return;
+        }
+
+        let total = items.len();
+        let (src_side, dst_side) = if to_right {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
+        let heading = if overwrites == 1 {
+            format!("Overwrite 1 entry on the {dst_side}?")
+        } else {
+            format!("Overwrite {overwrites} entries on the {dst_side}?")
+        };
+        let verb = if overwrites == 1 {
+            "already exists"
+        } else {
+            "already exist"
+        };
+        let body = format!(
+            "Copy {total} selected entries from the {src_side} side to the {dst_side}. {overwrites} {verb} and will be overwritten."
+        );
+        let this = self.clone();
+        let tab = tab.clone();
+        let compare = compare.clone();
+        dialogs::ask(
+            &self.window,
+            &heading,
+            &body,
+            &[
+                Response::new("cancel", "Cancel"),
+                Response::destructive("overwrite", "Overwrite"),
+            ],
+            "cancel",
+            "cancel",
+            move |response| {
+                if response == "overwrite" {
+                    this.start_planned_batch(&tab, &compare, to_right, items, true);
+                }
+            },
+        );
+    }
+
+    /// Deterministic seam for executing a planned batch copy with an explicit
+    /// confirmation decision (`confirmed`).
+    pub(super) fn start_planned_batch(
+        self: &Rc<Self>,
+        tab: &Rc<DocumentTab>,
+        compare: &Rc<CompareTabState>,
+        to_right: bool,
+        items: Vec<PlannedBatchItem>,
+        confirmed: bool,
+    ) -> bool {
+        if !confirmed || items.is_empty() {
+            return false;
+        }
+        {
+            let reserved = compare.copy_in_flight.borrow();
+            if items.iter().any(|item| {
+                reserved
+                    .iter()
+                    .any(|res| folder_compare::paths_overlap(&item.rel_path, res))
+            }) {
+                return false;
+            }
+        }
+        let paths: Vec<PathBuf> = items.iter().map(|i| i.rel_path.clone()).collect();
+        let batch_id = compare.next_batch_id.get().wrapping_add(1);
+        compare.next_batch_id.set(batch_id);
+        {
+            let mut in_flight = compare.copy_in_flight.borrow_mut();
+            for p in &paths {
+                in_flight.insert(p.clone());
+            }
+        }
+        *compare.active_batch.borrow_mut() = Some(ActiveBatchCopy {
+            id: batch_id,
+            paths: paths.clone(),
+        });
+        for p in &paths {
+            self.sync_row_view_busy(compare, p);
+        }
+
+        let (src_root, dst_root) = if to_right {
+            (
+                compare.left.borrow().clone(),
+                compare.right.borrow().clone(),
+            )
+        } else {
+            (
+                compare.right.borrow().clone(),
+                compare.left.borrow().clone(),
+            )
+        };
+        let total = items.len();
+        enum BatchMsg {
+            Progress {
+                current: usize,
+                total: usize,
+            },
+            Done {
+                changed_any: bool,
+                failures: Vec<(PathBuf, String)>,
+            },
+        }
+        let (tx, rx) = mpsc::channel::<BatchMsg>();
+        thread::spawn(move || {
+            let mut changed_any = false;
+            let mut failures = Vec::new();
+            for (idx, item) in items.into_iter().enumerate() {
+                let _ = tx.send(BatchMsg::Progress {
+                    current: idx + 1,
+                    total,
+                });
+                let result = if item.replace {
+                    folder_compare::replace_side_entry(&src_root, &dst_root, &item.rel_path)
+                } else {
+                    folder_compare::copy_side_entry(&src_root, &dst_root, &item.rel_path)
+                };
+                match result {
+                    Ok(()) => changed_any = true,
+                    Err(err) => failures.push((item.rel_path, err.to_string())),
+                }
+            }
+            let _ = tx.send(BatchMsg::Done {
+                changed_any,
+                failures,
+            });
+        });
+
+        let started = Instant::now();
+        let mut showed_busy = false;
+        let mut last_current = 1usize;
+        let weak_this = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        let weak_compare = Rc::downgrade(compare);
+        let err_title = if to_right {
+            "Some entries could not be copied to right"
+        } else {
+            "Some entries could not be copied to left"
+        };
+        glib::timeout_add_local(Duration::from_millis(30), move || {
+            let (Some(this), Some(tab), Some(compare)) = (
+                weak_this.upgrade(),
+                weak_tab.upgrade(),
+                weak_compare.upgrade(),
+            ) else {
+                return glib::ControlFlow::Break;
+            };
+            loop {
+                match rx.try_recv() {
+                    Ok(BatchMsg::Progress { current, total }) => {
+                        last_current = current;
+                        if showed_busy || started.elapsed() >= PROGRESS_DELAY {
+                            showed_busy = true;
+                            if let Some(page) = compare.folder_page.borrow().as_ref() {
+                                page.set_batch_progress(Some((current, total)));
+                            }
+                        }
+                    }
+                    Ok(BatchMsg::Done {
+                        changed_any,
+                        failures,
+                    }) => {
+                        release_batch(&compare, batch_id);
+                        for p in &paths {
+                            this.sync_row_view_busy(&compare, p);
+                        }
+                        if let Some(page) = compare.folder_page.borrow().as_ref() {
+                            page.set_batch_progress(None);
+                            if !compare.copy_in_flight.borrow().is_empty() {
+                                page.set_copying(true);
+                            }
+                        }
+                        if changed_any {
+                            this.start_folder_scan(&tab, &compare);
+                        }
+                        if !failures.is_empty() {
+                            let details: Vec<String> = failures
+                                .into_iter()
+                                .map(|(p, e)| format!("{}: {e}", p.display()))
+                                .collect();
+                            this.show_error(err_title, &details.join("\n"));
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+                    Err(TryRecvError::Empty) => {
+                        if !showed_busy && started.elapsed() >= PROGRESS_DELAY {
+                            showed_busy = true;
+                            if let Some(page) = compare.folder_page.borrow().as_ref() {
+                                page.set_batch_progress(Some((last_current, total)));
+                            }
+                        }
+                        return glib::ControlFlow::Continue;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        release_batch(&compare, batch_id);
+                        for p in &paths {
+                            this.sync_row_view_busy(&compare, p);
+                        }
+                        if let Some(page) = compare.folder_page.borrow().as_ref() {
+                            page.set_batch_progress(None);
+                            if !compare.copy_in_flight.borrow().is_empty() {
+                                page.set_copying(true);
+                            }
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+                }
+            }
+        });
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_folder_compare_copy(
         self: &Rc<Self>,
@@ -1416,6 +1721,8 @@ impl AppWindow {
             scan_cancel: RefCell::new(None),
             count_cancel: RefCell::new(None),
             copy_in_flight: RefCell::new(HashSet::new()),
+            next_batch_id: Cell::new(0),
+            active_batch: RefCell::new(None),
             stale_next_check: Cell::new(Instant::now() + STALE_CHECK_BASE_INTERVAL),
         })
     }

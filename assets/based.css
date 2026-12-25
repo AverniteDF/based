@@ -553,19 +553,22 @@ listview.navigation-sidebar.explorer-tree > row {
 }
 
 /* Selection shading is the only keyboard-focus cue for tree rows. Hide it
-   while focus is outside the tree; hover shading is separate. */
+   while focus is outside the tree; hover shading is separate. Folder Compare
+   keeps selected-row shading visible even when focus leaves the list. */
 listview.navigation-sidebar.explorer-tree:not(:focus-within) > row:selected:not(:hover),
-listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selected,
-listview.navigation-sidebar.compare-list:not(:focus-within) > row:selected:not(:hover) {
+listview.navigation-sidebar.explorer-tree > row.explorer-clipboard-flash:selected {
     background-color: transparent;
 }
 
-/* Rows never draw a blue focus outline; checkmark mode overrides this below
-   for its selected-row outline, which indicates checked items rather than
-   keyboard focus. Folder Compare rows keep the default focus outline because
-   they don't support multi-select; revisit if multi-select is added later. */
+/* Rows never draw a blue focus outline in normal browsing; checkmark mode
+   overrides this below for its selected-row outline, which indicates checked
+   items rather than keyboard focus. Folder Compare uses the same scheme with
+   the standard blue focus colour when 2+ rows are selected (or when keyboard
+   focus lands on an unselected row after Ctrl-click, Space, or Escape). */
 listview.navigation-sidebar.explorer-tree > row:focus-visible,
-listview.navigation-sidebar.explorer-tree > row:focus-within {
+listview.navigation-sidebar.explorer-tree > row:focus-within,
+listview.navigation-sidebar.compare-list > row:focus-visible,
+listview.navigation-sidebar.compare-list > row:focus-within {
     outline: none;
 }
 
@@ -576,6 +579,17 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected {
 
 listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:focus-within {
     outline: 2px solid {{accent}};
+    outline-offset: -2px;
+}
+
+listview.navigation-sidebar.compare-list.compare-multi-select > row:selected {
+    outline: 1px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
+    outline-offset: -1px;
+}
+
+listview.navigation-sidebar.compare-list.compare-multi-select > row:selected.compare-row-focused,
+listview.navigation-sidebar.compare-list > row.compare-row-focused:not(:selected) {
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
     outline-offset: -2px;
 }
 

@@ -16030,9 +16030,10 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     let folder_pos = list_view
         .model()
         .unwrap()
-        .downcast::<gtk::SingleSelection>()
+        .downcast::<gtk::MultiSelection>()
         .unwrap()
-        .selected();
+        .selection()
+        .nth(0);
     list_view.emit_by_name::<()>("activate", &[&folder_pos]);
     assert!(compare_state.summary_active());
     assert!(!compare_tab.compare_review_active());
@@ -16295,6 +16296,83 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     wait_for(|| !compare_tab.flags.external_dialog_open.get());
     assert!(!compare_tab.compare_review_active());
 
+    // 9. Multi-select CSS class and batch copy seam (cancel, overlap reject, partial failure).
+    let cur_left = compare_state.left.borrow().clone();
+    let cur_right = compare_state.right.borrow().clone();
+    let b_copy = PathBuf::from("batch-copy.txt");
+    let b_replace = PathBuf::from("batch-replace.txt");
+    let b_missing = PathBuf::from("batch-missing.txt");
+    std::fs::write(cur_left.join(&b_copy), "new\n").unwrap();
+    std::fs::write(cur_left.join(&b_replace), "updated\n").unwrap();
+    std::fs::write(cur_right.join(&b_replace), "old\n").unwrap();
+    window.compare_refresh_for(&compare_tab);
+    wait_for(|| compare_state.scan_cancel.borrow().is_none());
+
+    let folder_page = compare_state.folder_page.borrow().clone().unwrap();
+    assert!(folder_page.select_rel_path(&b_copy));
+    assert!(!folder_page.has_multi_select_class_for_test());
+    assert!(folder_page.ctrl_toggle_rel_path_for_test(&b_replace));
+    assert!(folder_page.has_multi_select_class_for_test());
+    assert_eq!(
+        folder_page.selected_rel_paths_for_test(),
+        vec![b_copy.clone(), b_replace.clone()]
+    );
+
+    let planned = vec![
+        super::folder_compare_actions::PlannedBatchItem {
+            rel_path: b_copy.clone(),
+            replace: false,
+        },
+        super::folder_compare_actions::PlannedBatchItem {
+            rel_path: b_missing.clone(),
+            replace: false,
+        },
+        super::folder_compare_actions::PlannedBatchItem {
+            rel_path: b_replace.clone(),
+            replace: true,
+        },
+    ];
+    // Cancel leaves files untouched.
+    assert!(!window.start_planned_batch(
+        &compare_tab,
+        &compare_state,
+        true,
+        planned.clone(),
+        false
+    ));
+    assert!(!cur_right.join(&b_copy).exists());
+    assert_eq!(
+        std::fs::read_to_string(cur_right.join(&b_replace)).unwrap(),
+        "old\n"
+    );
+
+    // Execute batch; overlapping second batch is rejected immediately.
+    assert!(window.start_planned_batch(&compare_tab, &compare_state, true, planned.clone(), true));
+    assert!(!window.start_planned_batch(&compare_tab, &compare_state, true, planned, true));
+    wait_for(|| {
+        compare_state.active_batch.borrow().is_none()
+            && compare_state.copy_in_flight.borrow().is_empty()
+    });
+    // Dismiss the collected-failures dialog if shown.
+    if let Some(d) = window.window.visible_dialog() {
+        d.close();
+    }
+    wait_for(|| compare_state.scan_cancel.borrow().is_none());
+    assert_eq!(
+        std::fs::read_to_string(cur_right.join(&b_copy)).unwrap(),
+        "new\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(cur_right.join(&b_replace)).unwrap(),
+        "updated\n"
+    );
+    // Selection survived the final rescan by relative path.
+    assert_eq!(
+        folder_page.selected_rel_paths_for_test(),
+        vec![b_copy, b_replace]
+    );
+
+    drop(folder_page);
     drop(compare_state);
     window.tab_view.close_page(compare_tab.page());
     drop(compare_tab);

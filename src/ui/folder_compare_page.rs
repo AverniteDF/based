@@ -3,6 +3,7 @@
 //! displaying merged left/right entries.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,9 +13,9 @@ use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::format_file_size;
 use crate::core::folder_compare::{
-    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree, can_copy_left,
-    can_copy_right, flatten_compare_nodes, is_summary_openable, node_location, row_side_actions,
-    sort_flat_nodes,
+    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree,
+    FolderCompareSelection, batch_menu_label, can_copy_left, can_copy_right, flatten_compare_nodes,
+    is_summary_openable, node_location, plan_batch_candidates, row_side_actions, sort_flat_nodes,
 };
 use crate::core::session_layout::FolderCompareViewState;
 use crate::core::trash::SortDirection;
@@ -29,6 +30,11 @@ pub(crate) enum FolderCompareEvent {
     },
     CopyToLeft {
         rel_path: PathBuf,
+        skip_confirm: bool,
+    },
+    BatchCopy {
+        rel_paths: Vec<PathBuf>,
+        to_right: bool,
         skip_confirm: bool,
     },
     Refresh,
@@ -102,6 +108,7 @@ pub(crate) struct FolderComparePage {
     stale: Cell<bool>,
     scanning: Cell<bool>,
     copying: Cell<bool>,
+    batch_progress: Cell<Option<(usize, usize)>>,
     summary_box: gtk::Box,
     progress_box: gtk::Box,
     progress_spinner: gtk::Spinner,
@@ -115,7 +122,11 @@ pub(crate) struct FolderComparePage {
     reset_filters_btn: gtk::Button,
     list_view: gtk::ListView,
     store: gio::ListStore,
-    selection: gtk::SingleSelection,
+    selection: gtk::MultiSelection,
+    sel_state: RefCell<FolderCompareSelection>,
+    multi_select_mode: Cell<bool>,
+    syncing_selection: Cell<bool>,
+    list_has_visible_focus: Cell<bool>,
     rows: RefCell<Vec<RowData>>,
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
@@ -287,8 +298,7 @@ impl FolderComparePage {
         scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let selection = gtk::SingleSelection::new(Some(store.clone()));
-        selection.set_autoselect(false);
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
         let list_view = gtk::ListView::new(Some(selection.clone()), None::<gtk::ListItemFactory>);
         list_view.add_css_class("navigation-sidebar");
         list_view.add_css_class("compare-list");
@@ -339,6 +349,7 @@ impl FolderComparePage {
             stale: Cell::new(false),
             scanning: Cell::new(false),
             copying: Cell::new(false),
+            batch_progress: Cell::new(None),
             summary_box,
             progress_box,
             progress_spinner,
@@ -353,6 +364,10 @@ impl FolderComparePage {
             list_view,
             store,
             selection,
+            sel_state: RefCell::new(FolderCompareSelection::new()),
+            multi_select_mode: Cell::new(false),
+            syncing_selection: Cell::new(false),
+            list_has_visible_focus: Cell::new(false),
             rows: RefCell::new(Vec::new()),
             filters: Cell::new(Filters {
                 show_identical: initial_view.show_identical,
@@ -405,15 +420,15 @@ impl FolderComparePage {
                     |node| node.mtime_right,
                     &row_popover_open,
                 );
-                // Keep SingleSelection aligned with the clicked row on button
-                // down so regaining focus never flashes the previously selected
-                // row before button release.
+                // Capture-phase primary click drives canonical multi-selection
+                // state on button down (plain, Ctrl, Shift, Ctrl+Shift) and
+                // double-click activation.
                 let press_select = gtk::GestureClick::new();
                 press_select.set_button(gdk::BUTTON_PRIMARY);
                 press_select.set_propagation_phase(gtk::PropagationPhase::Capture);
                 let select_page_weak = page_weak.clone();
                 let item_weak = item.downgrade();
-                press_select.connect_pressed(move |_, _, _, _| {
+                press_select.connect_pressed(move |gesture, n_press, _, _| {
                     let Some(page) = select_page_weak.upgrade() else {
                         return;
                     };
@@ -421,8 +436,45 @@ impl FolderComparePage {
                         return;
                     };
                     let pos = item.position();
-                    if pos != gtk::INVALID_LIST_POSITION && page.selection.selected() != pos {
-                        page.selection.set_selected(pos);
+                    if pos == gtk::INVALID_LIST_POSITION {
+                        return;
+                    }
+                    let Some(rel_path) = page
+                        .rows
+                        .borrow()
+                        .get(pos as usize)
+                        .map(|r| r.node.rel_path.clone())
+                    else {
+                        return;
+                    };
+                    let mods = gesture.current_event_state();
+                    let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+                    let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+                    page.list_has_visible_focus.set(false);
+                    let prev_multi = page.multi_select_mode.get();
+                    {
+                        let visible = page.visible_rel_paths();
+                        let mut sel = page.sel_state.borrow_mut();
+                        if shift {
+                            sel.shift_range(&visible, &rel_path, ctrl);
+                            page.multi_select_mode
+                                .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+                        } else if ctrl {
+                            sel.ctrl_toggle(rel_path);
+                            page.multi_select_mode
+                                .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+                        } else {
+                            sel.select_only(rel_path);
+                            page.multi_select_mode.set(false);
+                        }
+                    }
+                    page.list_view.grab_focus();
+                    page.list_view
+                        .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                    page.sync_model_selection();
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    if n_press == 2 && !ctrl && !shift {
+                        page.activate_row(pos as usize);
                     }
                 });
                 row.root.add_controller(press_select);
@@ -430,6 +482,7 @@ impl FolderComparePage {
                 let click = gtk::GestureClick::new();
                 click.set_button(gdk::BUTTON_SECONDARY);
                 let on_event = on_event.clone();
+                let sec_page_weak = page_weak.clone();
                 let item_weak = item.downgrade();
                 let popover_open = row_popover_open.clone();
                 click.connect_pressed(move |gesture, _, x, y| {
@@ -447,7 +500,15 @@ impl FolderComparePage {
                         return;
                     };
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    show_row_popover(&child, x, y, &data.node, &on_event, &popover_open);
+                    if let Some(page) = sec_page_weak.upgrade() {
+                        page.sel_state
+                            .borrow_mut()
+                            .handle_secondary_click(&data.node.rel_path);
+                        page.sync_model_selection();
+                        page.show_row_menu(&child, x, y, &data.node);
+                    } else {
+                        show_row_popover(&child, x, y, &data.node, None, &on_event, &popover_open);
+                    }
                 });
                 row.root.add_controller(click);
             });
@@ -574,9 +635,11 @@ impl FolderComparePage {
         }
         {
             let weak = Rc::downgrade(&this);
-            this.selection.connect_selected_notify(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.update_copy_buttons();
+            this.selection.connect_selection_changed(move |_, _, _| {
+                if let Some(this) = weak.upgrade()
+                    && !this.syncing_selection.get()
+                {
+                    this.reconcile_from_model();
                 }
             });
         }
@@ -635,7 +698,10 @@ impl FolderComparePage {
                         _ => {}
                     }
                 }
-                if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                if modifiers.contains(gdk::ModifierType::CONTROL_MASK)
+                    && !modifiers.contains(gdk::ModifierType::ALT_MASK)
+                    && !modifiers.contains(gdk::ModifierType::SUPER_MASK)
+                {
                     let vadj = this.scroller.vadjustment();
                     let step = vadj.step_increment().max(32.0);
                     match keyval {
@@ -648,7 +714,79 @@ impl FolderComparePage {
                             vadj.set_value((vadj.value() + step).min(max));
                             return glib::Propagation::Stop;
                         }
+                        gdk::Key::a | gdk::Key::A => {
+                            let visible = this.visible_rel_paths();
+                            let mut sel = this.sel_state.borrow_mut();
+                            sel.select_all_visible(&visible);
+                            this.multi_select_mode.set(sel.len() >= 2);
+                            drop(sel);
+                            this.sync_model_selection();
+                            return glib::Propagation::Stop;
+                        }
                         _ => return glib::Propagation::Proceed,
+                    }
+                }
+                let no_ctrl_alt = !modifiers.contains(gdk::ModifierType::CONTROL_MASK)
+                    && !modifiers.contains(gdk::ModifierType::ALT_MASK)
+                    && !modifiers.contains(gdk::ModifierType::SUPER_MASK);
+                if no_ctrl_alt {
+                    let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+                    match keyval {
+                        gdk::Key::Up | gdk::Key::Down => {
+                            let delta = if keyval == gdk::Key::Up { -1 } else { 1 };
+                            let visible = this.visible_rel_paths();
+                            let prev_multi = this.multi_select_mode.get();
+                            let next_idx = {
+                                let mut sel = this.sel_state.borrow_mut();
+                                let idx = sel.move_focus(&visible, delta, shift);
+                                if shift {
+                                    this.multi_select_mode
+                                        .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+                                } else {
+                                    this.multi_select_mode.set(false);
+                                }
+                                idx
+                            };
+                            this.list_has_visible_focus.set(true);
+                            this.sync_model_selection();
+                            if let Some(idx) = next_idx {
+                                this.list_view.scroll_to(
+                                    idx as u32,
+                                    gtk::ListScrollFlags::FOCUS,
+                                    None,
+                                );
+                            }
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::space | gdk::Key::KP_Space if !shift => {
+                            let prev_multi = this.multi_select_mode.get();
+                            {
+                                let mut sel = this.sel_state.borrow_mut();
+                                sel.toggle_focused();
+                                this.multi_select_mode
+                                    .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+                            }
+                            this.list_has_visible_focus.set(true);
+                            this.sync_model_selection();
+                            return glib::Propagation::Stop;
+                        }
+                        gdk::Key::Escape if !shift => {
+                            if !this.sel_state.borrow().is_empty() || this.multi_select_mode.get() {
+                                this.sel_state.borrow_mut().clear();
+                                this.multi_select_mode.set(false);
+                                this.list_has_visible_focus.set(true);
+                                this.sync_model_selection();
+                                return glib::Propagation::Stop;
+                            }
+                            return glib::Propagation::Proceed;
+                        }
+                        gdk::Key::Return | gdk::Key::KP_Enter if !shift => {
+                            if let Some(idx) = this.focused_index() {
+                                this.activate_row(idx);
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 match keyval {
@@ -666,6 +804,13 @@ impl FolderComparePage {
             let weak = Rc::downgrade(&this);
             focus_ctrl.connect_enter(move |_| {
                 if let Some(this) = weak.upgrade() {
+                    let visible_focus = this
+                        .list_view
+                        .root()
+                        .and_downcast::<gtk::Window>()
+                        .is_some_and(|w| w.property::<bool>("focus-visible"));
+                    this.list_has_visible_focus.set(visible_focus);
+                    this.sync_row_focus_classes();
                     this.update_copy_buttons_with_focus(true);
                 }
             });
@@ -674,6 +819,8 @@ impl FolderComparePage {
             let weak = Rc::downgrade(&this);
             focus_ctrl.connect_leave(move |_| {
                 if let Some(this) = weak.upgrade() {
+                    this.list_has_visible_focus.set(false);
+                    this.sync_row_focus_classes();
                     this.update_copy_buttons_with_focus(false);
                 }
             });
@@ -738,7 +885,11 @@ impl FolderComparePage {
             self.progress_box.set_visible(true);
         } else if self.copying.get() {
             self.summary_box.set_visible(false);
-            self.progress_label.set_text("Copying…");
+            let text = match self.batch_progress.get() {
+                Some((current, total)) if total > 1 => format!("Copying {current} of {total}…"),
+                _ => "Copying…".to_string(),
+            };
+            self.progress_label.set_text(&text);
             self.cancel_btn.set_visible(false);
             self.progress_spinner.start();
             self.progress_box.set_visible(true);
@@ -767,6 +918,15 @@ impl FolderComparePage {
 
     pub(crate) fn set_copying(&self, active: bool) {
         self.copying.set(active);
+        if !active {
+            self.batch_progress.set(None);
+        }
+        self.sync_status_bar();
+    }
+
+    pub(crate) fn set_batch_progress(&self, progress: Option<(usize, usize)>) {
+        self.batch_progress.set(progress);
+        self.copying.set(progress.is_some());
         self.sync_status_bar();
     }
 
@@ -807,15 +967,17 @@ impl FolderComparePage {
         self.update_summary(&tree.counts, tree.truncated);
         self.rebuild_rows();
         if is_initial
-            && self.selection.selected() == gtk::INVALID_LIST_POSITION
+            && self.sel_state.borrow().is_empty()
             && self.store.n_items() > 0
             && self
                 .list_view
                 .root()
                 .and_then(|r| r.focus())
                 .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view))
+            && let Some(first) = self.rows.borrow().first().map(|r| r.node.rel_path.clone())
         {
-            self.selection.set_selected(0);
+            self.sel_state.borrow_mut().select_only(first);
+            self.sync_model_selection();
             self.list_view
                 .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
         }
@@ -823,30 +985,168 @@ impl FolderComparePage {
 
     pub(crate) fn focus_list(&self) {
         self.list_view.grab_focus();
-        let selected = self.selection.selected();
-        if selected != gtk::INVALID_LIST_POSITION {
+        if let Some(idx) = self.focused_index() {
             self.list_view
-                .scroll_to(selected, gtk::ListScrollFlags::FOCUS, None);
-        } else if self.store.n_items() > 0 {
-            self.selection.set_selected(0);
+                .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
+        } else if self.sel_state.borrow().is_empty()
+            && let Some(first) = self.rows.borrow().first().map(|r| r.node.rel_path.clone())
+        {
+            self.sel_state.borrow_mut().select_only(first);
+            self.sync_model_selection();
             self.list_view
                 .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
         }
+        self.sync_row_focus_classes();
         self.update_copy_buttons();
+    }
+
+    fn visible_rel_paths(&self) -> Vec<PathBuf> {
+        self.rows
+            .borrow()
+            .iter()
+            .map(|r| r.node.rel_path.clone())
+            .collect()
+    }
+
+    fn focused_index(&self) -> Option<usize> {
+        let sel = self.sel_state.borrow();
+        let focused = sel.focused()?;
+        self.rows
+            .borrow()
+            .iter()
+            .position(|r| r.node.rel_path == focused)
+    }
+
+    fn reconcile_from_model(&self) {
+        let bitset = self.selection.selection();
+        let rows = self.rows.borrow();
+        let mut selected = Vec::new();
+        let mut i = 0u64;
+        while i < bitset.size() {
+            let pos = bitset.nth(i as u32) as usize;
+            if let Some(row) = rows.get(pos) {
+                selected.push(row.node.rel_path.clone());
+            }
+            i += 1;
+        }
+        drop(rows);
+        if selected.len() == 1 {
+            self.sel_state.borrow_mut().select_only(selected[0].clone());
+        } else if selected.is_empty() {
+            self.sel_state.borrow_mut().clear();
+        } else {
+            let visible = self.visible_rel_paths();
+            let mut sel = self.sel_state.borrow_mut();
+            sel.clear();
+            for path in selected {
+                if visible.contains(&path) {
+                    sel.ctrl_toggle(path);
+                }
+            }
+        }
+        self.sync_model_selection();
+    }
+
+    fn sync_model_selection(&self) {
+        self.syncing_selection.set(true);
+        let bitset = gtk::Bitset::new_empty();
+        let show_multi_outline = {
+            let sel = self.sel_state.borrow();
+            let rows = self.rows.borrow();
+            for (idx, row) in rows.iter().enumerate() {
+                if sel.is_selected(&row.node.rel_path) {
+                    bitset.add(idx as u32);
+                }
+            }
+            let len = sel.len();
+            let multi = len >= 2 || (self.multi_select_mode.get() && len >= 1);
+            self.multi_select_mode.set(multi);
+            multi
+        };
+        let all_mask = gtk::Bitset::new_range(0, self.store.n_items());
+        self.selection.set_selection(&bitset, &all_mask);
+        if show_multi_outline {
+            self.list_view.add_css_class("compare-multi-select");
+        } else {
+            self.list_view.remove_css_class("compare-multi-select");
+        }
+        self.syncing_selection.set(false);
+        self.sync_row_focus_classes();
+        self.update_copy_buttons();
+    }
+
+    fn sync_row_focus_classes(&self) {
+        let has_list_focus = self
+            .list_view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
+        let show_focus =
+            has_list_focus && (self.list_has_visible_focus.get() || self.multi_select_mode.get());
+        let focused_idx = if show_focus {
+            self.focused_index().map(|i| i as u32)
+        } else {
+            None
+        };
+        self.timestamp_cells
+            .borrow_mut()
+            .retain(|(item_weak, _, _)| {
+                let Some(item) = item_weak.upgrade() else {
+                    return false;
+                };
+                if let Some(row_widget) = item.child().and_then(|c| c.parent()) {
+                    if focused_idx == Some(item.position()) {
+                        row_widget.add_css_class("compare-row-focused");
+                    } else {
+                        row_widget.remove_css_class("compare-row-focused");
+                    }
+                }
+                true
+            });
     }
 
     #[cfg(test)]
     pub(crate) fn select_rel_path(&self, rel_path: &Path) -> bool {
-        let idx = self
+        let exists = self
             .rows
             .borrow()
             .iter()
-            .position(|r| r.node.rel_path == rel_path);
-        let Some(idx) = idx else {
+            .any(|r| r.node.rel_path == rel_path);
+        if !exists {
             return false;
-        };
-        self.selection.set_selected(idx as u32);
+        }
+        self.sel_state
+            .borrow_mut()
+            .select_only(rel_path.to_path_buf());
+        self.sync_model_selection();
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_rel_paths_for_test(&self) -> Vec<PathBuf> {
+        self.sel_state.borrow().selected().iter().cloned().collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ctrl_toggle_rel_path_for_test(&self, rel_path: &Path) -> bool {
+        let exists = self
+            .rows
+            .borrow()
+            .iter()
+            .any(|r| r.node.rel_path == rel_path);
+        if !exists {
+            return false;
+        }
+        self.sel_state
+            .borrow_mut()
+            .ctrl_toggle(rel_path.to_path_buf());
+        self.sync_model_selection();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_multi_select_class_for_test(&self) -> bool {
+        self.list_view.has_css_class("compare-multi-select")
     }
 
     #[cfg(test)]
@@ -867,6 +1167,7 @@ impl FolderComparePage {
             24.0,
             12.0,
             &row.node,
+            None,
             &self.on_event,
             &self.row_popover_open,
         );
@@ -898,23 +1199,34 @@ impl FolderComparePage {
             .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view))
     }
 
-    /// Select the next `Different` file row after `after_rel_path` (wrapping
-    /// to the first if none follows).
+    /// Select (or, when 2+ rows are selected, focus only) the next `Different`
+    /// file row after `after_rel_path` (wrapping to the first if none follows).
     pub(crate) fn select_next_diff(&self, after_rel_path: Option<&Path>) {
-        let rows = self.rows.borrow();
-        let start = after_rel_path
-            .and_then(|target| rows.iter().position(|r| r.node.rel_path == target))
-            .map(|idx| idx + 1)
-            .unwrap_or(0);
-        let is_diff_file =
-            |r: &RowData| !r.node.is_dir() && r.node.status == CompareStatus::Different;
-        let found = rows[start..]
-            .iter()
-            .position(is_diff_file)
-            .map(|off| start + off)
-            .or_else(|| rows[..start].iter().position(is_diff_file));
-        if let Some(idx) = found {
-            self.selection.set_selected(idx as u32);
+        let found = {
+            let rows = self.rows.borrow();
+            let start = after_rel_path
+                .and_then(|target| rows.iter().position(|r| r.node.rel_path == target))
+                .map(|idx| idx + 1)
+                .unwrap_or(0);
+            let is_diff_file =
+                |r: &RowData| !r.node.is_dir() && r.node.status == CompareStatus::Different;
+            rows[start..]
+                .iter()
+                .position(is_diff_file)
+                .map(|off| start + off)
+                .or_else(|| rows[..start].iter().position(is_diff_file))
+                .map(|idx| (idx, rows[idx].node.rel_path.clone()))
+        };
+        if let Some((idx, rel_path)) = found {
+            {
+                let mut sel = self.sel_state.borrow_mut();
+                if sel.should_select_next_diff() {
+                    sel.select_only(rel_path);
+                } else {
+                    sel.set_focused(Some(rel_path));
+                }
+            }
+            self.sync_model_selection();
             self.list_view
                 .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
         }
@@ -980,9 +1292,13 @@ impl FolderComparePage {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn selected_rel_path(&self) -> Option<PathBuf> {
-        let idx = self.selection.selected() as usize;
-        self.rows.borrow().get(idx).map(|r| r.node.rel_path.clone())
+        let sel = self.sel_state.borrow();
+        if let Some(focused) = sel.focused() {
+            return Some(focused.to_path_buf());
+        }
+        sel.selected().iter().next().cloned()
     }
 
     fn toggle_sort_column(&self, column: CompareSortColumn) {
@@ -1029,7 +1345,6 @@ impl FolderComparePage {
         let Some(tree) = self.current_tree.borrow().clone() else {
             return;
         };
-        let prev_rel = self.selected_rel_path();
         let had_focus = self
             .list_view
             .root()
@@ -1041,11 +1356,9 @@ impl FolderComparePage {
         leaves.retain(|node| filters.includes(node.status));
         let (sort_col, sort_dir) = self.sort.get();
         sort_flat_nodes(&mut leaves, sort_col, sort_dir);
+        let visible_paths: Vec<PathBuf> = leaves.iter().map(|n| n.rel_path.clone()).collect();
         let flat: Vec<RowData> = leaves.into_iter().map(|node| RowData { node }).collect();
 
-        let restore_idx = prev_rel
-            .as_deref()
-            .and_then(|target| flat.iter().position(|r| r.node.rel_path == target));
         let items: Vec<glib::BoxedAnyObject> = flat
             .iter()
             .cloned()
@@ -1053,9 +1366,14 @@ impl FolderComparePage {
             .collect();
         *self.rows.borrow_mut() = flat;
 
+        self.sel_state
+            .borrow_mut()
+            .reconcile_visible(&visible_paths);
         let prev_len = self.store.n_items();
         let is_empty = items.is_empty();
+        self.syncing_selection.set(true);
         self.store.splice(0, prev_len, &items);
+        self.syncing_selection.set(false);
         if is_empty {
             let any_total = !tree.nodes.is_empty();
             self.empty_label.set_text(if any_total {
@@ -1068,14 +1386,11 @@ impl FolderComparePage {
         } else {
             self.list_stack.set_visible_child_name("list");
         }
-        if let Some(idx) = restore_idx {
-            self.selection.set_selected(idx as u32);
-            if had_focus {
-                self.list_view
-                    .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
-            }
+        self.sync_model_selection();
+        if had_focus && let Some(idx) = self.focused_index() {
+            self.list_view
+                .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
         }
-        self.update_copy_buttons();
     }
 
     fn update_filter_indicator(&self) {
@@ -1096,15 +1411,23 @@ impl FolderComparePage {
     }
 
     fn update_copy_buttons_with_focus(&self, has_focus: bool) {
-        let selected = self.selection.selected();
-        let (enable_left, enable_right) = if !has_focus || selected == gtk::INVALID_LIST_POSITION {
+        let (enable_left, enable_right) = if !has_focus {
             (false, false)
         } else {
-            self.rows
-                .borrow()
-                .get(selected as usize)
-                .map(|row| (can_copy_left(&row.node), can_copy_right(&row.node)))
-                .unwrap_or((false, false))
+            let sel = self.sel_state.borrow();
+            let rows = self.rows.borrow();
+            let mut left = false;
+            let mut right = false;
+            for row in rows.iter() {
+                if sel.is_selected(&row.node.rel_path) {
+                    left |= can_copy_left(&row.node);
+                    right |= can_copy_right(&row.node);
+                    if left && right {
+                        break;
+                    }
+                }
+            }
+            (left, right)
         };
         self.copy_left_btn.set_sensitive(enable_left);
         self.copy_right_btn.set_sensitive(enable_right);
@@ -1126,64 +1449,116 @@ impl FolderComparePage {
         target
     }
 
+    fn show_row_menu(&self, target: &gtk::Widget, x: f64, y: f64, node: &CompareNode) {
+        let batch = {
+            let sel = self.sel_state.borrow();
+            if sel.len() > 1 {
+                let rows = self.rows.borrow();
+                let nodes: Vec<CompareNode> = rows.iter().map(|r| r.node.clone()).collect();
+                let empty_reserved = HashSet::new();
+                let right_paths: Vec<PathBuf> =
+                    plan_batch_candidates(&nodes, sel.selected(), true, &empty_reserved)
+                        .into_iter()
+                        .map(|n| n.rel_path.clone())
+                        .collect();
+                let left_paths: Vec<PathBuf> =
+                    plan_batch_candidates(&nodes, sel.selected(), false, &empty_reserved)
+                        .into_iter()
+                        .map(|n| n.rel_path.clone())
+                        .collect();
+                let right_overwrites = nodes
+                    .iter()
+                    .filter(|n| right_paths.contains(&n.rel_path) && n.kind_right.is_some())
+                    .count();
+                let left_overwrites = nodes
+                    .iter()
+                    .filter(|n| left_paths.contains(&n.rel_path) && n.kind_left.is_some())
+                    .count();
+                let selected_snapshot: Vec<PathBuf> = sel.selected().iter().cloned().collect();
+                Some(BatchMenuInfo {
+                    selected_snapshot,
+                    right_count: right_paths.len(),
+                    right_overwrites,
+                    left_count: left_paths.len(),
+                    left_overwrites,
+                })
+            } else {
+                None
+            }
+        };
+        show_row_popover(
+            target,
+            x,
+            y,
+            node,
+            batch.as_ref(),
+            &self.on_event,
+            &self.row_popover_open,
+        );
+    }
+
     fn open_context_menu_for_selected(&self) {
-        let selected = self.selection.selected();
-        if selected == gtk::INVALID_LIST_POSITION {
-            return;
-        }
-        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+        let Some(focused_idx) = self.focused_index() else {
             return;
         };
-        if let Some(widget) = self.row_widget_for(selected) {
+        let Some(row) = self.rows.borrow().get(focused_idx).cloned() else {
+            return;
+        };
+        if let Some(widget) = self.row_widget_for(focused_idx as u32) {
             let y = (widget.height() as f64 / 2.0).max(1.0);
-            show_row_popover(
-                &widget,
-                24.0,
-                y,
-                &row.node,
-                &self.on_event,
-                &self.row_popover_open,
-            );
+            self.show_row_menu(&widget, 24.0, y, &row.node);
         } else {
-            show_row_popover(
-                self.list_view.upcast_ref(),
-                24.0,
-                24.0,
-                &row.node,
-                &self.on_event,
-                &self.row_popover_open,
-            );
+            self.show_row_menu(self.list_view.upcast_ref(), 24.0, 24.0, &row.node);
         }
     }
 
     fn refresh_selected(&self) {
-        let selected = self.selection.selected();
-        if selected == gtk::INVALID_LIST_POSITION {
+        let Some(focused_idx) = self.focused_index() else {
             return;
-        }
-        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+        };
+        let Some(row) = self.rows.borrow().get(focused_idx).cloned() else {
             return;
         };
         (self.on_event)(FolderCompareEvent::RefreshPair(row.node.rel_path));
     }
 
     fn copy_selected(&self, to_right: bool, skip_confirm: bool) {
-        let selected = self.selection.selected();
-        if selected == gtk::INVALID_LIST_POSITION {
+        let sel = self.sel_state.borrow();
+        if sel.is_empty() {
             return;
         }
-        let Some(row) = self.rows.borrow().get(selected as usize).cloned() else {
+        let rows = self.rows.borrow();
+        let any_eligible = rows.iter().any(|row| {
+            sel.is_selected(&row.node.rel_path)
+                && if to_right {
+                    can_copy_right(&row.node)
+                } else {
+                    can_copy_left(&row.node)
+                }
+        });
+        if !any_eligible {
             return;
-        };
-        let node = row.node;
-        if to_right && can_copy_right(&node) {
-            (self.on_event)(FolderCompareEvent::CopyToRight {
-                rel_path: node.rel_path,
-                skip_confirm,
-            });
-        } else if !to_right && can_copy_left(&node) {
-            (self.on_event)(FolderCompareEvent::CopyToLeft {
-                rel_path: node.rel_path,
+        }
+        let rel_paths: Vec<PathBuf> = sel.selected().iter().cloned().collect();
+        drop(rows);
+        drop(sel);
+        if rel_paths.len() == 1 {
+            let rel_path = rel_paths.into_iter().next().unwrap();
+            if to_right {
+                (self.on_event)(FolderCompareEvent::CopyToRight {
+                    rel_path,
+                    skip_confirm,
+                });
+            } else {
+                (self.on_event)(FolderCompareEvent::CopyToLeft {
+                    rel_path,
+                    skip_confirm,
+                });
+            }
+        } else {
+            (self.on_event)(FolderCompareEvent::BatchCopy {
+                rel_paths,
+                to_right,
                 skip_confirm,
             });
         }
@@ -1633,11 +2008,20 @@ fn replace_shortcut_return_label(root: &gtk::Widget) {
     }
 }
 
+struct BatchMenuInfo {
+    selected_snapshot: Vec<PathBuf>,
+    right_count: usize,
+    right_overwrites: usize,
+    left_count: usize,
+    left_overwrites: usize,
+}
+
 fn show_row_popover(
     target: &gtk::Widget,
     x: f64,
     y: f64,
     node: &CompareNode,
+    batch: Option<&BatchMenuInfo>,
     on_event: &Rc<dyn Fn(FolderCompareEvent)>,
     row_popover_open: &Rc<Cell<usize>>,
 ) {
@@ -1646,7 +2030,8 @@ fn show_row_popover(
         CompareStatus::LeftOnly | CompareStatus::RightOnly
     );
     let summary_openable = is_summary_openable(node);
-    if node.is_dir() && !is_one_sided && !summary_openable {
+    let has_batch_actions = batch.is_some_and(|b| b.left_count > 0 || b.right_count > 0);
+    if node.is_dir() && !is_one_sided && !summary_openable && !has_batch_actions {
         return;
     }
     let menu = gio::Menu::new();
@@ -1676,39 +2061,84 @@ fn show_row_popover(
         }
     }
     let side_actions = row_side_actions(node);
-    if can_copy_right(node) {
-        let label = side_actions
-            .right
-            .map(|a| a.label())
-            .unwrap_or("Copy to Right");
-        let act = gio::SimpleAction::new("copy-to-right", None);
-        let on_event = on_event.clone();
-        let rel = rel.clone();
-        act.connect_activate(move |_, _| {
-            on_event(FolderCompareEvent::CopyToRight {
-                rel_path: rel.clone(),
-                skip_confirm: false,
-            })
-        });
-        actions.add_action(&act);
-        append_menu_item(&menu, label, "row.copy-to-right", "<Alt>Right");
-    }
-    if can_copy_left(node) {
-        let label = side_actions
-            .left
-            .map(|a| a.label())
-            .unwrap_or("Copy to Left");
-        let act = gio::SimpleAction::new("copy-to-left", None);
-        let on_event = on_event.clone();
-        let rel = rel.clone();
-        act.connect_activate(move |_, _| {
-            on_event(FolderCompareEvent::CopyToLeft {
-                rel_path: rel.clone(),
-                skip_confirm: false,
-            })
-        });
-        actions.add_action(&act);
-        append_menu_item(&menu, label, "row.copy-to-left", "<Alt>Left");
+    if let Some(batch) = batch {
+        if batch.right_count > 0 {
+            let label = if batch.right_count > 1 {
+                batch_menu_label(true, batch.right_count, batch.right_overwrites)
+            } else if batch.right_overwrites > 0 {
+                "Overwrite Right…".to_string()
+            } else {
+                "Copy to Right".to_string()
+            };
+            let act = gio::SimpleAction::new("copy-to-right", None);
+            let on_event = on_event.clone();
+            let snapshot = batch.selected_snapshot.clone();
+            act.connect_activate(move |_, _| {
+                on_event(FolderCompareEvent::BatchCopy {
+                    rel_paths: snapshot.clone(),
+                    to_right: true,
+                    skip_confirm: false,
+                })
+            });
+            actions.add_action(&act);
+            append_menu_item(&menu, &label, "row.copy-to-right", "<Alt>Right");
+        }
+        if batch.left_count > 0 {
+            let label = if batch.left_count > 1 {
+                batch_menu_label(false, batch.left_count, batch.left_overwrites)
+            } else if batch.left_overwrites > 0 {
+                "Overwrite Left…".to_string()
+            } else {
+                "Copy to Left".to_string()
+            };
+            let act = gio::SimpleAction::new("copy-to-left", None);
+            let on_event = on_event.clone();
+            let snapshot = batch.selected_snapshot.clone();
+            act.connect_activate(move |_, _| {
+                on_event(FolderCompareEvent::BatchCopy {
+                    rel_paths: snapshot.clone(),
+                    to_right: false,
+                    skip_confirm: false,
+                })
+            });
+            actions.add_action(&act);
+            append_menu_item(&menu, &label, "row.copy-to-left", "<Alt>Left");
+        }
+    } else {
+        if can_copy_right(node) {
+            let label = side_actions
+                .right
+                .map(|a| a.label())
+                .unwrap_or("Copy to Right");
+            let act = gio::SimpleAction::new("copy-to-right", None);
+            let on_event = on_event.clone();
+            let rel = rel.clone();
+            act.connect_activate(move |_, _| {
+                on_event(FolderCompareEvent::CopyToRight {
+                    rel_path: rel.clone(),
+                    skip_confirm: false,
+                })
+            });
+            actions.add_action(&act);
+            append_menu_item(&menu, label, "row.copy-to-right", "<Alt>Right");
+        }
+        if can_copy_left(node) {
+            let label = side_actions
+                .left
+                .map(|a| a.label())
+                .unwrap_or("Copy to Left");
+            let act = gio::SimpleAction::new("copy-to-left", None);
+            let on_event = on_event.clone();
+            let rel = rel.clone();
+            act.connect_activate(move |_, _| {
+                on_event(FolderCompareEvent::CopyToLeft {
+                    rel_path: rel.clone(),
+                    skip_confirm: false,
+                })
+            });
+            actions.add_action(&act);
+            append_menu_item(&menu, label, "row.copy-to-left", "<Alt>Left");
+        }
     }
     let refresh = gio::SimpleAction::new("refresh", None);
     let on_event = on_event.clone();

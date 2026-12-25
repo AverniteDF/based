@@ -18,9 +18,13 @@ use crate::core::fsutil;
 use crate::core::trash::SortDirection;
 
 mod replace;
+mod selection;
 mod summary;
 
 pub use replace::{copy_side_entry, replace_side_entry};
+pub use selection::{
+    FolderCompareSelection, batch_menu_label, paths_overlap, plan_batch_candidates,
+};
 pub use summary::{
     EntrySummary, EntrySummaryKind, FolderCount, RowSideActions, SideAction, build_entry_summary,
     can_copy_left, can_copy_right, count_folder_contents, format_folder_count, is_summary_openable,
