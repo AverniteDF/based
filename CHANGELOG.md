@@ -52,7 +52,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   padding.
 - The Diff Mode panes, main editor, Markdown Preview, process log view, Folder
   Compare overview list, and Folder Sidebar tree no longer paint Adwaita's
-  scroll-edge shadow gradient at their top edge.
+  scroll-edge shadow gradients on any edge.
 - Folder Compare one-sided views and summary views now replace **Swap Sides**
   and staged **Delete File** / **Confirm** actions with explicit left/right
   side-action buttons (**Delete File** / **Delete Folder**, **Copy to Right** /

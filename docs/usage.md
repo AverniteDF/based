@@ -131,8 +131,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   example when it is hidden); otherwise focus stays where it was, such as
   in the editor or on the Up button. Both are disabled at the filesystem root
   and at the Trash root.
-  The lazy-loading file tree scrolls without Adwaita's top scroll-edge shadow
-  and is
+  The lazy-loading file tree scrolls without Adwaita's scroll-edge shadow
+  gradients and is
   in the middle
   (automatically checking for folder changes every few seconds while open), and
   a bottom status bar with a recursive baseline-diff indicator on the left (a
@@ -262,8 +262,8 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   (highlighting `N different` in yellow, error counts `N type mismatch` /
   `N binary` / `N too large` / `N unreadable` in red, and **Folders are
   identical** in green),
-  and a flat, sortable list (which scrolls without Adwaita's top scroll-edge
-  shadow) showing name, location, status, size, and modified
+  and a flat, sortable list (which scrolls without Adwaita's scroll-edge
+  shadow gradients) showing name, location, status, size, and modified
   date for both sides. The
   **Status** column shows compact color-coded symbols (`✔︎` green for
   **Identical**, `▲` yellow for **Different**, `◧` / `◨` grey for **Left only** / **Right only**, `▲` red for
@@ -430,7 +430,7 @@ is a platform-wide issue; click the window to focus it. See the development
 notes for details and workarounds.
 
 Scrolling the editor, Markdown Preview, or a process log does not paint
-Adwaita's scroll-edge shadow gradient at the top.
+Adwaita's scroll-edge shadow gradients on any edge.
 
 - Open files with **Ctrl+O**, **Alt+O**, or the header-bar **Open File** button. **Ctrl+O**
   shows the chooser directly. **Alt+O** and the header-bar
@@ -997,8 +997,8 @@ it is under your home folder; hovering a shortened or ellipsized path shows the
 full path as a tooltip. The right pane is
 the baseline and its header reads `Baseline`. Each header has a right-aligned
 local timestamp in `YYYY-MM-DD HH:MM` form and a thin grey bottom border
-matching the divider between the panes; scrolling does not paint a shadow
-gradient below the border. The live side shows the last
+matching the divider between the panes; scrolling does not paint shadow
+gradients at its edges. The live side shows the last
 in-memory edit, or the file's last-save time before any edit; its tooltip says
 **Last edit** after an edit, or **Last saved** before one. The baseline side
 shows the baseline's modification time, with the tooltip **Last saved**.

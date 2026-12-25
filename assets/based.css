@@ -328,11 +328,16 @@ popover.based-trim-popover > contents {
     border-bottom: 1px solid alpha(currentColor, 0.2);
 }
 
-/* Content panes with their own header or divider above them suppress
-   Adwaita's scroll-edge shadow so scrolled content does not paint a second
-   gradient under that header. */
+/* Content panes stay flat while scrolling; suppress Adwaita's scroll-edge
+   under/overshoot shadows on all four edges. */
 .based-plain-scroll > undershoot.top,
-.based-plain-scroll > overshoot.top {
+.based-plain-scroll > undershoot.bottom,
+.based-plain-scroll > undershoot.left,
+.based-plain-scroll > undershoot.right,
+.based-plain-scroll > overshoot.top,
+.based-plain-scroll > overshoot.bottom,
+.based-plain-scroll > overshoot.left,
+.based-plain-scroll > overshoot.right {
     background: none;
     box-shadow: none;
 }

@@ -356,7 +356,7 @@ mod tests {
                 ".diff-pane-header {\n    border-bottom: 1px solid alpha(currentColor, 0.2);\n}"
             ));
             assert!(css.contains(
-                ".based-plain-scroll > undershoot.top,\n.based-plain-scroll > overshoot.top {\n    background: none;\n    box-shadow: none;\n}"
+                ".based-plain-scroll > undershoot.top,\n.based-plain-scroll > undershoot.bottom,\n.based-plain-scroll > undershoot.left,\n.based-plain-scroll > undershoot.right,\n.based-plain-scroll > overshoot.top,\n.based-plain-scroll > overshoot.bottom,\n.based-plain-scroll > overshoot.left,\n.based-plain-scroll > overshoot.right {\n    background: none;\n    box-shadow: none;\n}"
             ));
         }
     }
