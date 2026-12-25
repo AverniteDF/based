@@ -331,11 +331,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   focused row always shows background shading while the list has focus (even if
   it is unselected after **Ctrl**-click, **Space**, or **Escape**). Normal
   single-row selection shows background shading without a blue outline; when two
-  or more rows are selected, selected rows add a `1px` inset blue outline
-  (upgrading to `2px` when the row has keyboard focus), and the blue outline
-  remains on the remaining selected row when shrinking a multi-selection down to
-  a single row (until a plain click, plain **Up**/**Down**, or **Escape** exits
-  multi-select). Unselected rows never draw a blue outline. **Alt+Left** / **Alt+Right**,
+  or more rows are selected, selected rows show bluish shading, and only the
+  single row with keyboard focus draws a `2px` inset blue outline (this mode
+  remains active when shrinking a multi-selection down to a single row, until a
+  plain click, plain **Up**/**Down**, or **Escape** exits multi-select). **Alt+Left** / **Alt+Right**,
   the linked copy split buttons, and the row menu act on every eligible selected
   row sequentially in the background (with mixed selections skipping ineligible
   rows, and outer selected folders subsuming contained selected entries). A
