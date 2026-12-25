@@ -582,13 +582,16 @@ listview.navigation-sidebar.explorer-tree.explorer-check-mode > row:selected:foc
     outline-offset: -2px;
 }
 
+listview.navigation-sidebar.compare-list > row.compare-row-focused {
+    background-color: alpha(currentColor, 0.10);
+}
+
 listview.navigation-sidebar.compare-list.compare-multi-select > row:selected {
     outline: 1px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
     outline-offset: -1px;
 }
 
-listview.navigation-sidebar.compare-list.compare-multi-select > row:selected.compare-row-focused,
-listview.navigation-sidebar.compare-list > row.compare-row-focused:not(:selected) {
+listview.navigation-sidebar.compare-list.compare-multi-select > row:selected.compare-row-focused {
     outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
     outline-offset: -2px;
 }

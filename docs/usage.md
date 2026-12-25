@@ -327,14 +327,15 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   **Up** / **Down** to move and select, **Shift+Up** / **Shift+Down** to extend,
   **Space** to toggle the focused row, **Ctrl+A** to select all visible rows,
   and **Escape** to clear selection while keeping focus). Selected rows retain
-  their background shading even when keyboard focus leaves the list. Normal
+  their background shading even when keyboard focus leaves the list, and the
+  focused row always shows background shading while the list has focus (even if
+  it is unselected after **Ctrl**-click, **Space**, or **Escape**). Normal
   single-row selection shows background shading without a blue outline; when two
   or more rows are selected, selected rows add a `1px` inset blue outline
   (upgrading to `2px` when the row has keyboard focus), and the blue outline
-  remains when shrinking that multi-selection down to a single row (until a
-  plain click, plain **Up**/**Down**, or **Escape** exits multi-select). A
-  focused unselected row shows the `2px` inset blue outline while keyboard focus
-  is visible. **Alt+Left** / **Alt+Right**,
+  remains on the remaining selected row when shrinking a multi-selection down to
+  a single row (until a plain click, plain **Up**/**Down**, or **Escape** exits
+  multi-select). Unselected rows never draw a blue outline. **Alt+Left** / **Alt+Right**,
   the linked copy split buttons, and the row menu act on every eligible selected
   row sequentially in the background (with mixed selections skipping ineligible
   rows, and outer selected folders subsuming contained selected entries). A

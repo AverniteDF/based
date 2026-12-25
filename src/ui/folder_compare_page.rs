@@ -460,7 +460,13 @@ impl FolderComparePage {
                             page.multi_select_mode
                                 .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
                         } else if ctrl {
-                            sel.ctrl_toggle(rel_path);
+                            if !prev_multi && sel.len() == 1 && sel.is_selected(&rel_path) {
+                                // Sole selected row outside multi-select: no-op
+                                // so it stays selected (and < / > stay enabled).
+                                sel.set_focused(Some(rel_path));
+                            } else {
+                                sel.ctrl_toggle(rel_path);
+                            }
                             page.multi_select_mode
                                 .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
                         } else {
@@ -1081,9 +1087,7 @@ impl FolderComparePage {
             .root()
             .and_then(|r| r.focus())
             .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view));
-        let show_focus =
-            has_list_focus && (self.list_has_visible_focus.get() || self.multi_select_mode.get());
-        let focused_idx = if show_focus {
+        let focused_idx = if has_list_focus {
             self.focused_index().map(|i| i as u32)
         } else {
             None
