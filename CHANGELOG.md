@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-24
+
 ### Added
 
 - Folder Compare overview tabs now support multi-selection (plain,
@@ -48,6 +50,35 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The **Compare** dialog's path entry context menus now include **Set to
   Current Folder** (in **Folders** mode) or **Set to Current File** (in
   **Files** mode) when an Explorer folder or active file is available.
+- Added **Compare…** (`Ctrl+Alt+C`) below **Open Terminal** in the main menu,
+  opening a dedicated **Compare** dialog with an explicit **Folders** /
+  **Files** switch in the header bar, side-by-side linked path/browse pickers
+  (switching between folder and document icons with the mode, outlining invalid
+  or duplicate fields in red while unfocused, and pre-filling the left field
+  with the open folder or active file when appropriate), a bold **⇄** swap
+  button between them, a **Compare** button on the same row, and two recent
+  columns (**Folders** on the left, **Files** on the right, up to five rows
+  each) with overlaid dismiss buttons (respecting **Remember recent files and
+  folders**). Left-clicking a recent row or pressing **Enter** / **Space** opens
+  it immediately, while right-clicking or pressing **Alt+Enter** / **Alt+Space**
+  fills the fields.
+- Right-clicking a single file in the Folder Sidebar (outside Trash) now offers
+  **Compare With…** to open two UTF-8 files side by side in a compare tab
+  (`⇄ left | right`), reusing Diff Mode review controls with **Swap Sides**,
+  in-place atomic right-file writes on **Confirm** (with open-tab conflict and
+  external-change checks), and **F5** refresh. Comparing two identical files
+  opens the comparison tab and shows a neutral **Files are identical** toast;
+  confirming all changes shows the same toast and stays in Diff Mode, and
+  **Esc** / **Close** closes the tab.
+- Right-clicking the Folder Sidebar root button or a single folder row (outside
+  Trash) now offers **Compare With…** to open a Folder Compare tab with a
+  cancellable background scan, merged tree with roll-up statuses, **Identical** /
+  **Left only** / **Right only** / **Hidden** filters, **Swap Sides**, **Open
+  Left** / **Open Right**, **F5** refresh, and drill-in pair review that
+  refreshes the row and advances to the next difference on return.
+- Open Compare Files and Folder Compare tabs are now saved and restored across
+  launches when **Remember session state** is enabled, and Folder Compare
+  highlights **Refresh** in blue when either folder changes on disk.
 
 ### Changed
 
@@ -128,6 +159,37 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   (**Reload from disk?**, **Replace existing file?**, **Overwrite preset?**,
   **Delete baseline?** / **Delete baselines?**) and capitalized the
   **Reinstall Script** confirmation button to match other dialog buttons.
+- Tab headers now show `⇄` on any tab actively reviewing a diff (baseline Diff
+  Mode, file compare, or a Folder Compare tab drilled into a file pair),
+  overridden by `▲` when accepted review changes are awaiting **Confirm**. File
+  and folder compare tabs show symbolic file/folder icons, mirrored in the
+  header bar, and Folder Compare overview tabs omit `⇄`. The header bar and
+  window title also mirror `⇄` / `▲` for document tabs.
+- Removed the **Updated right file** toast on partial Compare Files confirms
+  and Folder Compare confirms to match Baseline Diff Mode (**Files are
+  identical** is still shown as a success toast when confirming changes makes
+  both files match, and neutral on initial open).
+- In Diff Mode and Compare Files tabs, **Close** now uses blue suggested-action
+  styling when the two panes are identical.
+- **Copy Selected Text** now selects all and copies the focused pane when no
+  text is selected in Diff Mode, Compare review, or hunk inspection, matching
+  editor behavior (an empty buffer still shows **No selected text to copy!**).
+- In full Diff Mode and Compare review, changing the focused hunk now clears
+  any existing text selection in both panes to avoid stale copies.
+- In the Folder Sidebar, **Ctrl+X** and **Ctrl+C** now briefly clear the
+  targeted rows' selection shading (100 ms) to visually acknowledge the action
+  while keeping Cut rows dimmed.
+- Folder Compare overview tabs now right-align **Left size**, **Left
+  modified**, **Right size**, and **Right modified** (headers and cells) with
+  tabular numerals.
+- In Folder Compare overview tabs, pressing **Space** or single-clicking a
+  folder's `▸`/`▾` disclosure indicator now expands or collapses that folder
+  (with a slightly wider 18 px hit target and selection kept on the folder).
+- In Folder Compare overview tabs, pressing **Left** on a file row or an
+  already-collapsed subfolder now moves selection and focus to its parent
+  folder.
+- In the Folder Sidebar, folder row context menus now place **New File…** and
+  **New Folder…** in their own section with a separator above **New File…**.
 
 ### Fixed
 
@@ -177,75 +239,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Folder Compare overview rows now hide selection shading while keyboard focus
   is outside the tree (matching the Folder Sidebar) and keep hover shading
   separate.
-
-### Added
-
-- Added **Compare…** (`Ctrl+Alt+C`) below **Open Terminal** in the main menu,
-  opening a dedicated **Compare** dialog with an explicit **Folders** /
-  **Files** switch in the header bar, side-by-side linked path/browse pickers
-  (switching between folder and document icons with the mode, outlining invalid
-  or duplicate fields in red while unfocused, and pre-filling the left field
-  with the open folder or active file when appropriate), a bold **⇄** swap
-  button between them, a **Compare** button on the same row, and two recent
-  columns (**Folders** on the left, **Files** on the right, up to five rows
-  each) with overlaid dismiss buttons (respecting **Remember recent files and
-  folders**). Left-clicking a recent row or pressing **Enter** / **Space** opens
-  it immediately, while right-clicking or pressing **Alt+Enter** / **Alt+Space**
-  fills the fields.
-- Right-clicking a single file in the Folder Sidebar (outside Trash) now offers
-  **Compare With…** to open two UTF-8 files side by side in a compare tab
-  (`⇄ left | right`), reusing Diff Mode review controls with **Swap Sides**,
-  in-place atomic right-file writes on **Confirm** (with open-tab conflict and
-  external-change checks), and **F5** refresh. Comparing two identical files
-  opens the comparison tab and shows a neutral **Files are identical** toast;
-  confirming all changes shows the same toast and stays in Diff Mode, and
-  **Esc** / **Close** closes the tab.
-- Right-clicking the Folder Sidebar root button or a single folder row (outside
-  Trash) now offers **Compare With…** to open a Folder Compare tab with a
-  cancellable background scan, merged tree with roll-up statuses, **Identical** /
-  **Left only** / **Right only** / **Hidden** filters, **Swap Sides**, **Open
-  Left** / **Open Right**, **F5** refresh, and drill-in pair review that
-  refreshes the row and advances to the next difference on return.
-- Open Compare Files and Folder Compare tabs are now saved and restored across
-  launches when **Remember session state** is enabled, and Folder Compare
-  highlights **Refresh** in blue when either folder changes on disk.
-
-### Changed
-
-- Tab headers now show `⇄` on any tab actively reviewing a diff (baseline Diff
-  Mode, file compare, or a Folder Compare tab drilled into a file pair),
-  overridden by `▲` when accepted review changes are awaiting **Confirm**. File
-  and folder compare tabs show symbolic file/folder icons, mirrored in the
-  header bar, and Folder Compare overview tabs omit `⇄`. The header bar and
-  window title also mirror `⇄` / `▲` for document tabs.
-- Removed the **Updated right file** toast on partial Compare Files confirms
-  and Folder Compare confirms to match Baseline Diff Mode (**Files are
-  identical** is still shown as a success toast when confirming changes makes
-  both files match, and neutral on initial open).
-- In Diff Mode and Compare Files tabs, **Close** now uses blue suggested-action
-  styling when the two panes are identical.
-- **Copy Selected Text** now selects all and copies the focused pane when no
-  text is selected in Diff Mode, Compare review, or hunk inspection, matching
-  editor behavior (an empty buffer still shows **No selected text to copy!**).
-- In full Diff Mode and Compare review, changing the focused hunk now clears
-  any existing text selection in both panes to avoid stale copies.
-- In the Folder Sidebar, **Ctrl+X** and **Ctrl+C** now briefly clear the
-  targeted rows' selection shading (100 ms) to visually acknowledge the action
-  while keeping Cut rows dimmed.
-- Folder Compare overview tabs now right-align **Left size**, **Left
-  modified**, **Right size**, and **Right modified** (headers and cells) with
-  tabular numerals.
-- In Folder Compare overview tabs, pressing **Space** or single-clicking a
-  folder's `▸`/`▾` disclosure indicator now expands or collapses that folder
-  (with a slightly wider 18 px hit target and selection kept on the folder).
-- In Folder Compare overview tabs, pressing **Left** on a file row or an
-  already-collapsed subfolder now moves selection and focus to its parent
-  folder.
-- In the Folder Sidebar, folder row context menus now place **New File…** and
-  **New Folder…** in their own section with a separator above **New File…**.
-
-### Fixed
-
 - Clicking a partially offscreen tab header now activates that tab on the
   first click instead of only scrolling it into view.
 - Fixed a crash when running **Compare With…** on a file or folder pair that
@@ -728,7 +721,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Built-in User Guide (`F1`), an application icon and desktop entry
   installed by `install.sh`, and a full test suite run in CI.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/AverniteDF/based/releases/tag/v1.8.0
 [1.7.1]: https://github.com/AverniteDF/based/releases/tag/v1.7.1
 [1.7.0]: https://github.com/AverniteDF/based/releases/tag/v1.7.0
 [1.6.1]: https://github.com/AverniteDF/based/releases/tag/v1.6.1
