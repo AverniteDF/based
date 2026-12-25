@@ -14,6 +14,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   selected, defers listing a collapsed restored Folder Sidebar until it is
   shown, and builds per-tab editor popup menus on first use to keep startup
   fast with many tabs.
+- Startup now loads only the active theme (discovering and loading other
+  themes lazily when opening **Manage App… → Appearance** or cycling themes,
+  and skipping system style-scheme directory scans for self-contained schemes),
+  builds per-tab status-bar popovers lazily on first use, and lists a visible
+  restored Folder Sidebar asynchronously in the background so the window paints
+  without waiting on large or slow directories.
 
 ### Fixed
 

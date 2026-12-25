@@ -1,6 +1,7 @@
 //! Apply the current theme to all live buffers, CSS, change listeners and
 //! font-dependent appearance listeners.
-//! The owned catalog is loaded once at startup; user theme edits require restart.
+//! Only the active theme is loaded at startup; the full catalog is discovered
+//! and loaded lazily on first use, and user theme edits require restart once loaded.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::rc::Rc;
 use gtk::{gdk, glib};
 use sourceview5::prelude::*;
 
-use super::theme_catalog::Catalog;
+use super::theme_catalog::LazyCatalog;
 pub use super::theme_catalog::LoadedTheme;
 use super::theme_palette::Palette;
 use crate::core::appearance::Appearance;
@@ -26,7 +27,7 @@ pub const PREVIEW_FONT_CLASS: &str = "based-preview-font";
 pub const DIRTY_CLASS: &str = "based-dirty";
 
 thread_local! {
-    static CATALOG: RefCell<Option<Catalog>> = const { RefCell::new(None) };
+    static CATALOG: RefCell<Option<LazyCatalog>> = const { RefCell::new(None) };
     static CURRENT: RefCell<Option<Rc<LoadedTheme>>> = const { RefCell::new(None) };
     static BUFFERS: RefCell<Vec<glib::WeakRef<sourceview5::Buffer>>> = const { RefCell::new(Vec::new()) };
     /// Returning false unregisters a listener.
@@ -47,11 +48,23 @@ pub fn current() -> Rc<LoadedTheme> {
     })
 }
 
+/// Return the built-in Based Dark (`dark = true`) or Based Light (`dark = false`)
+/// theme without forcing discovery of user theme bundles.
+pub fn builtin(dark: bool) -> Rc<LoadedTheme> {
+    CATALOG.with_borrow_mut(|catalog| {
+        let catalog = catalog.as_mut().expect("theme catalog installed");
+        let theme = catalog.ensure_builtin(dark);
+        catalog.emit_new_diagnostics();
+        theme
+    })
+}
+
 pub fn catalog() -> Vec<Rc<LoadedTheme>> {
-    CATALOG.with_borrow(|catalog| {
+    CATALOG.with_borrow_mut(|catalog| {
         catalog
-            .as_ref()
+            .as_mut()
             .expect("theme catalog installed")
+            .ensure_full()
             .entries
             .clone()
     })
@@ -59,14 +72,19 @@ pub fn catalog() -> Vec<Rc<LoadedTheme>> {
 
 #[cfg(test)]
 pub fn by_id(id: &str) -> Option<Rc<LoadedTheme>> {
-    CATALOG.with_borrow(|catalog| catalog.as_ref().and_then(|c| c.by_id(id)))
+    CATALOG.with_borrow_mut(|catalog| catalog.as_mut().and_then(|c| c.ensure_full().by_id(id)))
+}
+
+#[cfg(test)]
+pub(crate) fn is_full_catalog_loaded() -> bool {
+    CATALOG.with_borrow(|catalog| catalog.as_ref().is_some_and(LazyCatalog::is_full_loaded))
 }
 
 pub fn diagnostics() -> Vec<String> {
-    CATALOG.with_borrow(|catalog| {
+    CATALOG.with_borrow_mut(|catalog| {
         catalog
-            .as_ref()
-            .map(|c| c.diagnostics.clone())
+            .as_mut()
+            .map(|c| c.ensure_full().diagnostics.clone())
             .unwrap_or_default()
     })
 }
@@ -86,20 +104,12 @@ pub fn install() {
 
 /// Startup only. Tests supply isolated paths and disable preference reads.
 pub(crate) fn install_at(user_dir: &Path, state_path: Option<&Path>, styles_dir: &Path) {
-    let mut catalog = Catalog::load(user_dir, styles_dir);
-    let mut selected = catalog.entries[0].clone();
+    let mut catalog = LazyCatalog::new(user_dir.to_path_buf(), styles_dir.to_path_buf());
+    let mut requested_id = None;
     if let Some(path) = state_path {
         match read_utf8_limited(path, MAX_STATE_BYTES) {
             Ok(text) => {
-                if let Some(id) = themes::selected_id(&text) {
-                    if let Some(theme) = catalog.by_id(&id) {
-                        selected = theme;
-                    } else {
-                        catalog
-                            .diagnostics
-                            .push(format!("Saved theme {id} is unavailable; using Based Dark"));
-                    }
-                }
+                requested_id = themes::selected_id(&text);
             }
             Err(ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => catalog
@@ -107,9 +117,19 @@ pub(crate) fn install_at(user_dir: &Path, state_path: Option<&Path>, styles_dir:
                 .push(format!("{}: {err}; using Based Dark", path.display())),
         }
     }
-    for message in &catalog.diagnostics {
-        eprintln!("based themes: {message}");
-    }
+    let selected = match requested_id {
+        Some(id) => match catalog.load_selected(&id) {
+            Some(theme) => theme,
+            None => {
+                catalog
+                    .diagnostics
+                    .push(format!("Saved theme {id} is unavailable; using Based Dark"));
+                catalog.ensure_builtin(true)
+            }
+        },
+        None => catalog.ensure_builtin(true),
+    };
+    catalog.emit_new_diagnostics();
     CATALOG.with_borrow_mut(|value| *value = Some(catalog));
     CURRENT.with_borrow_mut(|value| *value = Some(selected.clone()));
     apply_color_scheme(&selected);

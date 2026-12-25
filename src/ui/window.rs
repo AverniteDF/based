@@ -842,20 +842,31 @@ impl AppWindow {
         Self::connect_tab_search(self, tab);
         Self::connect_tab_copy_signals(self, tab);
         Self::watch_editor_context_menu(self, tab);
-        for popover in tab.status.popovers() {
-            Self::connect_popover_focus(self, &popover, self.focus_action_chosen.clone());
-        }
-        if let Some(warning) = tab.status.read_only_warning_popover() {
-            let weak = Rc::downgrade(self);
-            warning.connect_visible_notify(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    let visible = this
-                        .try_active_tab()
-                        .is_some_and(|tab| tab.status.is_read_only_warning_visible());
-                    this.read_only_warning_shield.set_visible(visible);
+        tab.status.set_popover_hooks(
+            {
+                let weak = Rc::downgrade(self);
+                let action_chosen = self.focus_action_chosen.clone();
+                move |popover| {
+                    if let Some(this) = weak.upgrade() {
+                        Self::connect_popover_focus(&this, popover, action_chosen.clone());
+                    }
                 }
-            });
-        }
+            },
+            {
+                let weak = Rc::downgrade(self);
+                move |warning| {
+                    let weak = weak.clone();
+                    warning.connect_visible_notify(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            let visible = this
+                                .try_active_tab()
+                                .is_some_and(|tab| tab.status.is_read_only_warning_visible());
+                            this.read_only_warning_shield.set_visible(visible);
+                        }
+                    });
+                }
+            },
+        );
     }
 
     fn connect_signals(this: &Rc<Self>, diff_button: &gtk::Button) {

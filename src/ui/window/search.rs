@@ -822,11 +822,10 @@ pub(super) fn sync_search_match_style(context: &sourceview5::SearchContext) {
         context.set_match_style(None);
         return;
     }
-    let fallback_id = if current.dark { "dark" } else { "light" };
-    let fallback = theme::catalog()
-        .into_iter()
-        .find(|entry| entry.id == fallback_id)
-        .and_then(|entry| entry.scheme.as_ref()?.style("search-match"));
+    let fallback = theme::builtin(current.dark)
+        .scheme
+        .as_ref()
+        .and_then(|scheme| scheme.style("search-match"));
     context.set_match_style(fallback.as_ref());
 }
 

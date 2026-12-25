@@ -33,6 +33,8 @@ impl WarningTimer {
     }
 }
 
+type PopoverHook = Rc<dyn Fn(&gtk::Popover)>;
+
 struct ModeMenu {
     popover: gtk::PopoverMenu,
     read_only_row: gtk::Button,
@@ -44,17 +46,116 @@ struct ModeMenu {
     markdown_row: gtk::Button,
     /// The **Markdown Preview** toggle row's checkmark, shown in preview.
     markdown_check: gtk::Image,
-    /// Whether this tab is currently showing Markdown Preview.
-    markdown_active: Cell<bool>,
-    /// Whether this tab may show Markdown Preview (see
-    /// `DocumentTab::markdown_eligible`).
-    markdown_eligible: Cell<bool>,
-    /// Whether Read Only is permanently locked (process-output and
-    /// reference tabs).
-    locked_read_only: Cell<bool>,
 }
 
 impl ModeMenu {
+    /// Show the **Markdown Preview** row when eligible, and the **Read
+    /// Only** row unless Markdown Preview is active — except that a
+    /// permanently locked row is an inert label, so the headed popover
+    /// omits it whenever **Markdown Preview** is there to show.
+    fn sync_state(
+        &self,
+        read_only: bool,
+        markdown_active: bool,
+        markdown_eligible: bool,
+        locked: bool,
+    ) {
+        self.read_only_check
+            .set_opacity(if read_only { 1.0 } else { 0.0 });
+        self.markdown_check
+            .set_opacity(if markdown_active { 1.0 } else { 0.0 });
+        self.read_only_row
+            .set_visible(!markdown_active && (!locked || !markdown_eligible));
+        apply_locked_row_style(
+            &self.read_only_row,
+            &self.read_only_check,
+            &self.read_only_accel,
+            locked,
+        );
+        self.markdown_row.set_visible(markdown_eligible);
+    }
+}
+
+struct EndingMenuSlot {
+    label: gtk::Label,
+    last_stats: Rc<Cell<Option<TextStats>>>,
+    read_only: Rc<Cell<bool>>,
+    build_model: Box<dyn Fn() -> gio::Menu>,
+    popover: OnceCell<gtk::PopoverMenu>,
+    model: OnceCell<gio::Menu>,
+    on_created: OnceCell<PopoverHook>,
+}
+
+impl EndingMenuSlot {
+    fn is_interactive(&self) -> bool {
+        let has_breaks = self.last_stats.get().is_some_and(|s| s.lines > 1);
+        !self.read_only.get() && has_breaks
+    }
+
+    fn populate_model(model: &gio::Menu, stats: Option<TextStats>) {
+        model.remove_all();
+        if let Some(stats) = stats
+            && stats.lines > 1
+        {
+            match stats.line_ending {
+                LineEnding::Lf => {
+                    model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
+                }
+                LineEnding::CrLf => {
+                    model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
+                }
+                LineEnding::Mixed => {
+                    model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
+                    model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
+                }
+            }
+        }
+    }
+
+    fn sync_controls(&self) {
+        let interactive = self.is_interactive();
+        if let Some(model) = self.model.get() {
+            Self::populate_model(model, self.last_stats.get());
+        }
+        if let Some(popover) = self.popover.get()
+            && !interactive
+            && popover.is_visible()
+        {
+            popover.popdown();
+        }
+        self.label.set_sensitive(interactive);
+        self.label
+            .set_cursor_from_name(interactive.then_some("pointer"));
+    }
+
+    fn ensure_popover(&self) -> &gtk::PopoverMenu {
+        self.popover.get_or_init(|| {
+            let model = (self.build_model)();
+            Self::populate_model(&model, self.last_stats.get());
+            let _ = self.model.set(model.clone());
+            let popover = crate::ui::headed_popover_menu(&model, "EOL Conversion");
+            StatusBar::attach_popover_widget(&self.label, &popover);
+            if let Some(hook) = self.on_created.get() {
+                hook(popover.upcast_ref());
+            }
+            popover
+        })
+    }
+}
+
+struct ModeMenuSlot {
+    label: gtk::Label,
+    read_only: Rc<Cell<bool>>,
+    markdown_active: Cell<bool>,
+    markdown_eligible: Cell<bool>,
+    locked_read_only: Cell<bool>,
+    build_model: Box<dyn Fn() -> gio::Menu>,
+    menu: OnceCell<Rc<ModeMenu>>,
+    read_only_warning: Rc<OnceCell<ReadOnlyWarning>>,
+    on_created: OnceCell<PopoverHook>,
+}
+
+impl ModeMenuSlot {
     /// Whether the mode field itself should be sensitive: locked tabs
     /// keep it sensitive only while Markdown Preview can be offered
     /// (while a command runs there is nothing to offer, so the field is
@@ -63,22 +164,96 @@ impl ModeMenu {
         !self.locked_read_only.get() || self.markdown_eligible.get()
     }
 
-    /// Show the **Markdown Preview** row when eligible, and the **Read
-    /// Only** row unless Markdown Preview is active — except that a
-    /// permanently locked row is an inert label, so the headed popover
-    /// omits it whenever **Markdown Preview** is there to show.
-    fn apply_row_visibility(&self) {
-        let locked = self.locked_read_only.get();
-        let markdown_visible = self.markdown_eligible.get();
-        self.read_only_row
-            .set_visible(!self.markdown_active.get() && (!locked || !markdown_visible));
-        apply_locked_row_style(
-            &self.read_only_row,
-            &self.read_only_check,
-            &self.read_only_accel,
-            locked,
-        );
-        self.markdown_row.set_visible(markdown_visible);
+    fn sync_if_built(&self) {
+        if let Some(menu) = self.menu.get() {
+            menu.sync_state(
+                self.read_only.get(),
+                self.markdown_active.get(),
+                self.markdown_eligible.get(),
+                self.locked_read_only.get(),
+            );
+        }
+    }
+
+    fn ensure_menu(&self) -> &Rc<ModeMenu> {
+        self.menu.get_or_init(|| {
+            let model = (self.build_model)();
+            let popover = crate::ui::headed_popover_menu(&model, "Mode");
+            let (read_only_row, read_only_check, read_only_accel) =
+                crate::ui::build_menu_toggle_row("Read Only", "Alt+R", false);
+            popover.add_child(&read_only_row, crate::ui::MODE_READ_ONLY_ID);
+            let (markdown_row, markdown_check, _markdown_accel) =
+                crate::ui::build_menu_toggle_row("Markdown Preview", "Alt+P", false);
+            popover.add_child(&markdown_row, crate::ui::MODE_MARKDOWN_ID);
+            for (row, action) in [
+                (&read_only_row, "win.read-only"),
+                (&markdown_row, "win.markdown-preview"),
+            ] {
+                let popover_weak = popover.downgrade();
+                row.connect_clicked(move |button| {
+                    // A locked **Read Only** row is an inert label: it
+                    // stays sensitive so it is not dimmed, but clicks do
+                    // nothing (no popdown, no action).
+                    if button.has_css_class(READ_ONLY_LOCKED_CLASS) {
+                        return;
+                    }
+                    if let Some(popover) = popover_weak.upgrade() {
+                        popover.popdown();
+                    }
+                    let _ = button.activate_action(action, None);
+                });
+            }
+            StatusBar::attach_popover_widget(&self.label, &popover);
+            {
+                let warning_cell = self.read_only_warning.clone();
+                popover.connect_show(move |_| {
+                    if let Some(warning) = warning_cell.get()
+                        && warning.popover.is_visible()
+                    {
+                        warning.popover.popdown();
+                    }
+                });
+            }
+            if let Some(hook) = self.on_created.get() {
+                hook(popover.upcast_ref());
+            }
+            let menu = Rc::new(ModeMenu {
+                popover,
+                read_only_row,
+                read_only_check,
+                read_only_accel,
+                markdown_row,
+                markdown_check,
+            });
+            menu.sync_state(
+                self.read_only.get(),
+                self.markdown_active.get(),
+                self.markdown_eligible.get(),
+                self.locked_read_only.get(),
+            );
+            menu
+        })
+    }
+}
+
+struct ReadOnlyWarningSlot {
+    anchor: gtk::Overlay,
+    mode_label: gtk::Label,
+    warning: Rc<OnceCell<ReadOnlyWarning>>,
+    locked: Cell<bool>,
+    on_created: OnceCell<PopoverHook>,
+}
+
+impl ReadOnlyWarningSlot {
+    fn ensure_warning(&self) -> &ReadOnlyWarning {
+        self.warning.get_or_init(|| {
+            let warning = ReadOnlyWarning::new(&self.anchor, &self.mode_label);
+            warning.set_locked(self.locked.get());
+            if let Some(hook) = self.on_created.get() {
+                hook(&warning.popover);
+            }
+            warning
+        })
     }
 }
 
@@ -243,28 +418,23 @@ impl WhitespaceFind {
     }
 }
 
-struct WhitespaceIndicator {
-    label: gtk::Label,
+struct WhitespacePopover {
     popover: gtk::Popover,
     rows: [gtk::Button; 4],
-    current: Rc<Cell<Option<WhitespaceFind>>>,
-    available: Rc<Cell<usize>>,
-    opened_by_right_click: Rc<Cell<bool>>,
 }
 
-impl WhitespaceIndicator {
-    fn new() -> Self {
-        let label = field("■");
-        label.add_css_class("trailing-dot");
-        label.add_css_class("trailing-clean");
-        label.set_tooltip_text(Some("No whitespace issues"));
-
+impl WhitespacePopover {
+    fn new(
+        label: &gtk::Label,
+        applicable: [bool; 4],
+        opened_by_right_click: &Rc<Cell<bool>>,
+    ) -> Self {
         let popover = gtk::Popover::new();
         popover.add_css_class("based-trim-popover");
-        popover.set_parent(&label);
+        popover.set_parent(label);
         popover.set_autohide(false);
         popover.set_can_focus(false);
-        crate::ui::suppress_tooltip_while_popover_open(&label, &popover);
+        crate::ui::suppress_tooltip_while_popover_open(label, &popover);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.set_margin_top(6);
         list.set_margin_bottom(6);
@@ -295,41 +465,9 @@ impl WhitespaceIndicator {
             list.append(&row);
             row
         });
-        let current = Rc::new(Cell::new(None::<WhitespaceFind>));
-        let available = Rc::new(Cell::new(0));
-        let opened_by_right_click = Rc::new(Cell::new(false));
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        let active = current.clone();
-        let weak = popover.downgrade();
-        click.connect_released(move |gesture, _, _, _| {
-            if weak.upgrade().is_some_and(|menu| menu.get_visible()) {
-                return;
-            }
-            if let (Some(label), Some(find)) = (gesture.widget(), active.get()) {
-                let _ = label.activate_action(find.details().3, None);
-            }
-        });
-        label.add_controller(click);
-        let right_click = gtk::GestureClick::new();
-        right_click.set_button(gdk::BUTTON_SECONDARY);
-        let weak = popover.downgrade();
-        let count = available.clone();
-        let pinned = opened_by_right_click.clone();
-        right_click.connect_released(move |gesture, _, _, _| {
-            if count.get() >= 2
-                && let Some(popover) = weak.upgrade()
-            {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                if pinned.replace(true) {
-                    pinned.set(false);
-                    popover.popdown();
-                } else {
-                    popover.popup();
-                }
-            }
-        });
-        label.add_controller(right_click);
+        for (row, present) in rows.iter().zip(applicable) {
+            row.set_visible(present);
+        }
         let weak_label = label.downgrade();
         let pinned = opened_by_right_click.clone();
         popover.connect_visible_notify(move |popover| {
@@ -356,23 +494,109 @@ impl WhitespaceIndicator {
                 popover.unparent();
             }
         });
+        Self { popover, rows }
+    }
+}
+
+struct WhitespaceIndicator {
+    label: gtk::Label,
+    popover: Rc<OnceCell<WhitespacePopover>>,
+    applicable: Rc<Cell<[bool; 4]>>,
+    current: Rc<Cell<Option<WhitespaceFind>>>,
+    available: Rc<Cell<usize>>,
+    opened_by_right_click: Rc<Cell<bool>>,
+}
+
+impl WhitespaceIndicator {
+    fn new() -> Self {
+        let label = field("■");
+        label.add_css_class("trailing-dot");
+        label.add_css_class("trailing-clean");
+        label.set_tooltip_text(Some("No whitespace issues"));
+
+        let popover: Rc<OnceCell<WhitespacePopover>> = Rc::new(OnceCell::new());
+        let applicable = Rc::new(Cell::new([false; 4]));
+        let current = Rc::new(Cell::new(None::<WhitespaceFind>));
+        let available = Rc::new(Cell::new(0));
+        let opened_by_right_click = Rc::new(Cell::new(false));
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        {
+            let active = current.clone();
+            let popover = popover.clone();
+            click.connect_released(move |gesture, _, _, _| {
+                if popover.get().is_some_and(|menu| menu.popover.get_visible()) {
+                    return;
+                }
+                if let (Some(label), Some(find)) = (gesture.widget(), active.get()) {
+                    let _ = label.activate_action(find.details().3, None);
+                }
+            });
+        }
+        label.add_controller(click);
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        {
+            let label_weak = label.downgrade();
+            let popover = popover.clone();
+            let applicable = applicable.clone();
+            let count = available.clone();
+            let pinned = opened_by_right_click.clone();
+            right_click.connect_released(move |gesture, _, _, _| {
+                if count.get() >= 2
+                    && let Some(label) = label_weak.upgrade()
+                {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    let ws = popover
+                        .get_or_init(|| WhitespacePopover::new(&label, applicable.get(), &pinned));
+                    if pinned.replace(true) {
+                        pinned.set(false);
+                        ws.popover.popdown();
+                    } else {
+                        ws.popover.popup();
+                    }
+                }
+            });
+        }
+        label.add_controller(right_click);
         Self {
             label,
             popover,
-            rows,
+            applicable,
             current,
             available,
             opened_by_right_click,
         }
     }
 
+    #[cfg(test)]
+    fn ensure_popover(&self) -> &gtk::Popover {
+        let ws = self.popover.get_or_init(|| {
+            WhitespacePopover::new(
+                &self.label,
+                self.applicable.get(),
+                &self.opened_by_right_click,
+            )
+        });
+        &ws.popover
+    }
+
+    fn popover_visible(&self) -> bool {
+        self.popover
+            .get()
+            .is_some_and(|ws| ws.popover.get_visible())
+    }
+
     fn refresh(&self, stats: Option<TextStats>, alt: bool) {
         let applicable =
             WhitespaceFind::PRIORITY.map(|find| stats.is_some_and(|stats| find.present(stats)));
+        self.applicable.set(applicable);
         let count = applicable.into_iter().filter(|&present| present).count();
         self.available.set(count);
-        for (row, present) in self.rows.iter().zip(applicable) {
-            row.set_visible(present);
+        if let Some(ws) = self.popover.get() {
+            for (row, present) in ws.rows.iter().zip(applicable) {
+                row.set_visible(present);
+            }
         }
         let mut finds = WhitespaceFind::PRIORITY
             .into_iter()
@@ -393,15 +617,20 @@ impl WhitespaceIndicator {
             self.label.add_css_class(class);
             self.label.set_text(glyph);
             self.label.set_tooltip_text(Some(title));
-            self.label.set_has_tooltip(!self.popover.get_visible());
+            self.label.set_has_tooltip(!self.popover_visible());
             self.label.set_cursor_from_name(next.map(|_| "pointer"));
         }
         if show_menu {
-            if !self.popover.get_visible() {
-                self.popover.popup();
+            let ws = self.popover.get_or_init(|| {
+                WhitespacePopover::new(&self.label, applicable, &self.opened_by_right_click)
+            });
+            if !ws.popover.get_visible() {
+                ws.popover.popup();
             }
-        } else if self.popover.get_visible() {
-            self.popover.popdown();
+        } else if let Some(ws) = self.popover.get()
+            && ws.popover.get_visible()
+        {
+            ws.popover.popdown();
         }
     }
 }
@@ -558,7 +787,7 @@ impl Drop for ProcessLogErrorPopover {
 pub(crate) struct ProcessStatusControls {
     root: gtk::Box,
     pub(crate) log_button: gtk::ToggleButton,
-    log_error_popover: ProcessLogErrorPopover,
+    log_error_popover: OnceCell<ProcessLogErrorPopover>,
     left_sep: gtk::Separator,
     pub(crate) rerun_button: gtk::Button,
     pub(crate) stop_button: gtk::Button,
@@ -580,7 +809,6 @@ impl ProcessStatusControls {
         log_button.set_valign(gtk::Align::Center);
         log_button.set_cursor_from_name(Some("pointer"));
         log_button.set_visible(false);
-        let log_error_popover = ProcessLogErrorPopover::new(&log_button);
 
         let left_sep = separator();
         let rerun_button = Self::action_button(PROCESS_RERUN_ICON_NAME, false);
@@ -595,7 +823,7 @@ impl ProcessStatusControls {
         Self {
             root,
             log_button,
-            log_error_popover,
+            log_error_popover: OnceCell::new(),
             left_sep,
             rerun_button,
             stop_button,
@@ -608,9 +836,25 @@ impl ProcessStatusControls {
         self.left_sep.set_visible(has_left && has_right);
     }
 
+    fn show_log_error(&self, text: &str) {
+        let popover = self
+            .log_error_popover
+            .get_or_init(|| ProcessLogErrorPopover::new(&self.log_button));
+        popover.show(&self.log_button, text);
+    }
+
+    fn dismiss_log_error(&self) {
+        if let Some(popover) = self.log_error_popover.get() {
+            popover.dismiss();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn log_error_popover_text(&self) -> String {
-        self.log_error_popover.label.text().to_string()
+        self.log_error_popover
+            .get()
+            .map(|p| p.label.text().to_string())
+            .unwrap_or_default()
     }
 
     fn action_button(icon_name: &str, destructive: bool) -> gtk::Button {
@@ -632,7 +876,7 @@ pub struct StatusBar {
     stats: gtk::Label,
     /// The last measurement applied to the widgets, so cursor and selection
     /// moves that leave the text unchanged do not repeat label or dot updates.
-    last_stats: Cell<Option<TextStats>>,
+    last_stats: Rc<Cell<Option<TextStats>>>,
     /// Editor bar only.
     cursor: Option<gtk::Label>,
     /// Editor bar only: hidden until the first edit.
@@ -659,14 +903,13 @@ pub struct StatusBar {
     process_controls: Option<ProcessStatusControls>,
     process_scripts_separator: Option<gtk::Separator>,
     alt_held: Cell<bool>,
-    read_only: Cell<bool>,
+    read_only: Rc<Cell<bool>>,
     ending: gtk::Label,
-    ending_menu: OnceCell<gtk::PopoverMenu>,
-    ending_model: OnceCell<gio::Menu>,
+    ending_menu: OnceCell<Rc<EndingMenuSlot>>,
     /// Editor bar only.
     mode: Option<gtk::Label>,
-    mode_menu: OnceCell<Rc<ModeMenu>>,
-    read_only_warning: Option<ReadOnlyWarning>,
+    mode_menu: OnceCell<Rc<ModeMenuSlot>>,
+    read_only_warning: Option<ReadOnlyWarningSlot>,
 }
 
 impl StatusBar {
@@ -794,7 +1037,13 @@ impl StatusBar {
             let label = field(EditMode::Insert.label());
             mode_anchor.set_child(Some(&label));
             root.append(&mode_anchor);
-            let warning = ReadOnlyWarning::new(&mode_anchor, &label);
+            let warning = ReadOnlyWarningSlot {
+                anchor: mode_anchor,
+                mode_label: label.clone(),
+                warning: Rc::new(OnceCell::new()),
+                locked: Cell::new(false),
+                on_created: OnceCell::new(),
+            };
             (Some(label), Some(warning))
         } else {
             (None, None)
@@ -803,7 +1052,7 @@ impl StatusBar {
         Self {
             root,
             stats,
-            last_stats: Cell::new(None),
+            last_stats: Rc::new(Cell::new(None)),
             cursor,
             last_edit_separator,
             last_edit,
@@ -818,10 +1067,9 @@ impl StatusBar {
             process_controls,
             process_scripts_separator,
             alt_held: Cell::new(false),
-            read_only: Cell::new(false),
+            read_only: Rc::new(Cell::new(false)),
             ending,
             ending_menu: OnceCell::new(),
-            ending_model: OnceCell::new(),
             mode,
             mode_menu: OnceCell::new(),
             read_only_warning,
@@ -856,9 +1104,10 @@ impl StatusBar {
 
     pub(super) fn dismiss_whitespace_popover(&self) -> bool {
         if let Some(indicator) = &self.whitespace
-            && indicator.popover.get_visible()
+            && let Some(ws) = indicator.popover.get()
+            && ws.popover.get_visible()
         {
-            indicator.popover.popdown();
+            ws.popover.popdown();
             return true;
         }
         false
@@ -877,17 +1126,20 @@ impl StatusBar {
         else {
             return;
         };
+        let Some(ws) = indicator.popover.get() else {
+            return;
+        };
         let surface = gesture.current_event().and_then(|event| event.surface());
         let target = gesture
             .widget()
             .and_then(|widget| widget.pick(x, y, gtk::PickFlags::DEFAULT));
-        if !surface.is_some_and(|surface| indicator.popover.surface() == Some(surface))
+        if !surface.is_some_and(|surface| ws.popover.surface() == Some(surface))
             && !target.is_some_and(|widget| {
                 &widget == indicator.label.upcast_ref::<gtk::Widget>()
-                    || widget.is_ancestor(&indicator.popover)
+                    || widget.is_ancestor(&ws.popover)
             })
         {
-            indicator.popover.popdown();
+            ws.popover.popdown();
         }
     }
 
@@ -985,9 +1237,10 @@ impl StatusBar {
         }
         if let Some(ws) = &self.whitespace
             && visible
-            && ws.popover.get_visible()
+            && let Some(pop) = ws.popover.get()
+            && pop.popover.get_visible()
         {
-            ws.popover.popdown();
+            pop.popover.popdown();
         }
         if let Some(box_) = &self.indicators_box {
             box_.set_visible(!visible);
@@ -1007,7 +1260,7 @@ impl StatusBar {
     ) {
         if let Some(controls) = &self.process_controls {
             if !visible {
-                controls.log_error_popover.dismiss();
+                controls.dismiss_log_error();
             }
             controls.log_button.set_visible(visible);
             if controls.log_button.is_active() != active {
@@ -1039,16 +1292,14 @@ impl StatusBar {
     /// above the **Log** button on the active tab.
     pub(crate) fn warn_process_log_error(&self, status_text: &str) {
         if let Some(controls) = &self.process_controls {
-            controls
-                .log_error_popover
-                .show(&controls.log_button, status_text);
+            controls.show_log_error(status_text);
         }
     }
 
     /// Dismiss any visible exit-status callout above the **Log** button.
     pub(crate) fn dismiss_process_log_error(&self) {
         if let Some(controls) = &self.process_controls {
-            controls.log_error_popover.dismiss();
+            controls.dismiss_log_error();
         }
     }
 
@@ -1103,7 +1354,30 @@ impl StatusBar {
 
     #[cfg(test)]
     pub(crate) fn whitespace_popover(&self) -> &gtk::Popover {
-        &self.whitespace.as_ref().unwrap().popover
+        self.whitespace.as_ref().unwrap().ensure_popover()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_any_lazy_popover(&self) -> bool {
+        self.ending_menu
+            .get()
+            .is_some_and(|slot| slot.popover.get().is_some())
+            || self
+                .mode_menu
+                .get()
+                .is_some_and(|slot| slot.menu.get().is_some())
+            || self
+                .read_only_warning
+                .as_ref()
+                .is_some_and(|slot| slot.warning.get().is_some())
+            || self
+                .whitespace
+                .as_ref()
+                .is_some_and(|ws| ws.popover.get().is_some())
+            || self
+                .process_controls
+                .as_ref()
+                .is_some_and(|pc| pc.log_error_popover.get().is_some())
     }
 
     /// The whitespace find currently advertised by the indicator.
@@ -1132,43 +1406,16 @@ impl StatusBar {
         if let Some(label) = &self.mode {
             label.set_text(mode.label());
         }
-        if let Some(menu) = self.mode_menu.get() {
-            menu.read_only_check
-                .set_opacity(if read_only { 1.0 } else { 0.0 });
+        if let Some(slot) = self.mode_menu.get() {
+            slot.sync_if_built();
         }
         self.sync_ending_controls();
     }
 
     fn sync_ending_controls(&self) {
-        let Some(ending_popover) = self.ending_menu.get() else {
-            return;
-        };
-        let stats = self.last_stats.get();
-        let has_breaks = stats.is_some_and(|s| s.lines > 1);
-        let interactive = !self.read_only.get() && has_breaks;
-        if let Some(model) = self.ending_model.get() {
-            model.remove_all();
-            if has_breaks && let Some(stats) = stats {
-                match stats.line_ending {
-                    LineEnding::Lf => {
-                        model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
-                    }
-                    LineEnding::CrLf => {
-                        model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
-                    }
-                    LineEnding::Mixed => {
-                        model.append(Some("Windows (CRLF)"), Some("win.convert-eol-crlf"));
-                        model.append(Some("Unix (LF)"), Some("win.convert-eol-lf"));
-                    }
-                }
-            }
+        if let Some(slot) = self.ending_menu.get() {
+            slot.sync_controls();
         }
-        if !interactive && ending_popover.is_visible() {
-            ending_popover.popdown();
-        }
-        self.ending.set_sensitive(interactive);
-        self.ending
-            .set_cursor_from_name(interactive.then_some("pointer"));
     }
 
     /// Show the last-edit text, or hide the field for `None` (no-op on a
@@ -1181,106 +1428,128 @@ impl StatusBar {
         }
     }
 
-    /// Make the line-ending field clickable: a primary click pops up `model`
-    /// (whose actions are resolved through the window the bar lives in).
-    pub fn set_ending_menu(&self, model: &gio::Menu) {
-        let popover = Self::attach_menu(
-            &self.ending,
-            model,
-            "Convert line endings",
-            Some("EOL Conversion"),
-        );
-        assert!(self.ending_menu.set(popover).is_ok());
-        assert!(self.ending_model.set(model.clone()).is_ok());
+    /// Register callbacks run when a lazy status-bar menu popover or the lazy
+    /// read-only warning popover is first instantiated.
+    pub(super) fn set_popover_hooks(
+        &self,
+        on_menu_popover: impl Fn(&gtk::Popover) + 'static,
+        on_read_only_warning: impl Fn(&gtk::Popover) + 'static,
+    ) {
+        let menu_hook: PopoverHook = Rc::new(on_menu_popover);
+        if let Some(slot) = self.ending_menu.get() {
+            let _ = slot.on_created.set(menu_hook.clone());
+            if let Some(pop) = slot.popover.get() {
+                menu_hook(pop.upcast_ref());
+            }
+        }
+        if let Some(slot) = self.mode_menu.get() {
+            let _ = slot.on_created.set(menu_hook.clone());
+            if let Some(menu) = slot.menu.get() {
+                menu_hook(menu.popover.upcast_ref());
+            }
+        }
+        if let Some(slot) = &self.read_only_warning {
+            let warning_hook: PopoverHook = Rc::new(on_read_only_warning);
+            let _ = slot.on_created.set(warning_hook.clone());
+            if let Some(warning) = slot.warning.get() {
+                warning_hook(&warning.popover);
+            }
+        }
+    }
+
+    /// Make the line-ending field clickable: its **EOL Conversion** popover
+    /// is built lazily on first click.
+    pub fn enable_ending_menu(&self, build_model: impl Fn() -> gio::Menu + 'static) {
+        let slot = Rc::new(EndingMenuSlot {
+            label: self.ending.clone(),
+            last_stats: self.last_stats.clone(),
+            read_only: self.read_only.clone(),
+            build_model: Box::new(build_model),
+            popover: OnceCell::new(),
+            model: OnceCell::new(),
+            on_created: OnceCell::new(),
+        });
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        {
+            let slot_for_click = slot.clone();
+            click.connect_released(move |_, _, _, _| {
+                if !slot_for_click.is_interactive() {
+                    return;
+                }
+                let popover = slot_for_click.ensure_popover();
+                crate::ui::popup_menu_popover(popover, None);
+            });
+        }
+        self.ending.add_controller(click);
+        self.ending.set_tooltip_text(Some("Convert line endings"));
+        assert!(self.ending_menu.set(slot).is_ok());
         self.sync_ending_controls();
     }
 
-    /// Return all menu popovers owned by this status bar so the window can
-    /// restore keyboard focus when they close.
+    /// Return all menu popovers owned by this status bar, initializing them if
+    /// needed (used by tests to inspect the EOL and MODE popovers directly).
+    #[cfg(test)]
     pub fn popovers(&self) -> Vec<gtk::Popover> {
         let mut out = Vec::new();
-        if let Some(pop) = self.ending_menu.get() {
-            out.push(pop.clone().upcast());
+        if let Some(slot) = self.ending_menu.get() {
+            out.push(slot.ensure_popover().clone().upcast());
         }
-        if let Some(menu) = self.mode_menu.get() {
-            out.push(menu.popover.clone().upcast());
+        if let Some(slot) = self.mode_menu.get() {
+            out.push(slot.ensure_menu().popover.clone().upcast());
         }
         out
     }
 
     /// Make the INS/OVR/RO field clickable (no-op on a pane bar). The
-    /// headed **MODE** popover's items are custom toggle rows with
-    /// trailing checkmarks and accelerator hints, like **Word Wrap** in
-    /// the main menu: **Read Only** (`Alt+R`, toggling `win.read-only`)
-    /// above **Markdown Preview** (`Alt+P`, toggling
-    /// `win.markdown-preview`). Row visibility follows the tab's Markdown
-    /// state (see `set_markdown_preview`).
-    pub fn set_mode_menu(&self, model: &gio::Menu) {
-        if let Some(label) = &self.mode {
-            let popover = crate::ui::headed_popover_menu(model, "Mode");
-            let (read_only_row, read_only_check, read_only_accel) =
-                crate::ui::build_menu_toggle_row("Read Only", "Alt+R", false);
-            popover.add_child(&read_only_row, crate::ui::MODE_READ_ONLY_ID);
-            let (markdown_row, markdown_check, _markdown_accel) =
-                crate::ui::build_menu_toggle_row("Markdown Preview", "Alt+P", false);
-            popover.add_child(&markdown_row, crate::ui::MODE_MARKDOWN_ID);
-            for (row, action) in [
-                (&read_only_row, "win.read-only"),
-                (&markdown_row, "win.markdown-preview"),
-            ] {
-                let popover_weak = popover.downgrade();
-                row.connect_clicked(move |button| {
-                    // A locked **Read Only** row is an inert label: it
-                    // stays sensitive so it is not dimmed, but clicks do
-                    // nothing (no popdown, no action).
-                    if button.has_css_class(READ_ONLY_LOCKED_CLASS) {
-                        return;
-                    }
-                    if let Some(popover) = popover_weak.upgrade() {
-                        popover.popdown();
-                    }
-                    let _ = button.activate_action(action, None);
-                });
-            }
-            Self::finish_attach(label, &popover, "Mode");
-            if let Some(warning) = &self.read_only_warning {
-                let warning_weak = warning.popover.downgrade();
-                popover.connect_show(move |_| {
-                    if let Some(warning) = warning_weak.upgrade()
-                        && warning.is_visible()
-                    {
-                        warning.popdown();
-                    }
-                });
-            }
-            let menu = Rc::new(ModeMenu {
-                popover,
-                read_only_row,
-                read_only_check,
-                read_only_accel,
-                markdown_row,
-                markdown_check,
-                markdown_active: Cell::new(false),
-                markdown_eligible: Cell::new(false),
-                locked_read_only: Cell::new(false),
+    /// headed **MODE** popover is built lazily on first click with custom
+    /// toggle rows for **Read Only** (`Alt+R`) and **Markdown Preview**
+    /// (`Alt+P`), whose visibility follows the tab's state.
+    pub fn enable_mode_menu(&self, build_model: impl Fn() -> gio::Menu + 'static) {
+        let Some(label) = &self.mode else {
+            return;
+        };
+        let warning_cell = self
+            .read_only_warning
+            .as_ref()
+            .map(|slot| slot.warning.clone())
+            .unwrap_or_else(|| Rc::new(OnceCell::new()));
+        let slot = Rc::new(ModeMenuSlot {
+            label: label.clone(),
+            read_only: self.read_only.clone(),
+            markdown_active: Cell::new(false),
+            markdown_eligible: Cell::new(false),
+            locked_read_only: Cell::new(false),
+            build_model: Box::new(build_model),
+            menu: OnceCell::new(),
+            read_only_warning: warning_cell,
+            on_created: OnceCell::new(),
+        });
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        {
+            let slot_for_click = slot.clone();
+            click.connect_released(move |_, _, _, _| {
+                let menu = slot_for_click.ensure_menu();
+                crate::ui::popup_menu_popover(&menu.popover, None);
             });
-            menu.apply_row_visibility();
-            assert!(self.mode_menu.set(menu).is_ok());
         }
+        label.add_controller(click);
+        label.set_cursor_from_name(Some("pointer"));
+        label.set_tooltip_text(Some("Mode"));
+        assert!(self.mode_menu.set(slot).is_ok());
     }
 
     /// Sync the mode popover's Markdown Preview row (and the Read Only
     /// row's visibility) to this tab's preview state. No-op on a pane bar
-    /// or before `set_mode_menu`.
+    /// or before `enable_mode_menu`.
     pub(super) fn set_markdown_preview(&self, active: bool, eligible: bool) {
-        let Some(menu) = self.mode_menu.get() else {
+        let Some(slot) = self.mode_menu.get() else {
             return;
         };
-        menu.markdown_active.set(active);
-        menu.markdown_eligible.set(eligible);
-        menu.markdown_check
-            .set_opacity(if active { 1.0 } else { 0.0 });
-        menu.apply_row_visibility();
+        slot.markdown_active.set(active);
+        slot.markdown_eligible.set(eligible);
+        slot.sync_if_built();
     }
 
     /// Lock or unlock Read Only in the status bar (process-output and
@@ -1289,15 +1558,18 @@ impl StatusBar {
     /// (unlocked, or Markdown Preview eligible); while a command runs
     /// it is dimmed and insensitive.
     pub(super) fn set_locked_read_only(&self, locked: bool) {
-        let sensitive = if let Some(menu) = self.mode_menu.get() {
-            menu.locked_read_only.set(locked);
-            menu.apply_row_visibility();
-            menu.field_sensitive()
+        let sensitive = if let Some(slot) = self.mode_menu.get() {
+            slot.locked_read_only.set(locked);
+            slot.sync_if_built();
+            slot.field_sensitive()
         } else {
             !locked
         };
-        if let Some(warning) = &self.read_only_warning {
-            warning.set_locked(locked);
+        if let Some(slot) = &self.read_only_warning {
+            slot.locked.set(locked);
+            if let Some(warning) = slot.warning.get() {
+                warning.set_locked(locked);
+            }
         }
         if let Some(mode) = &self.mode {
             mode.set_sensitive(sensitive);
@@ -1308,7 +1580,7 @@ impl StatusBar {
     /// Briefly show the dedicated read-only warning popover without
     /// making it modal or claiming focus.
     pub fn warn_read_only(&self) {
-        let Some(warning) = &self.read_only_warning else {
+        let Some(slot) = &self.read_only_warning else {
             return;
         };
         if !self.root.is_mapped() {
@@ -1318,10 +1590,12 @@ impl StatusBar {
         if self
             .mode_menu
             .get()
+            .and_then(|slot| slot.menu.get())
             .is_some_and(|menu| menu.popover.is_visible())
         {
             return;
         }
+        let warning = slot.ensure_warning();
         if !warning.popover.is_visible() {
             warning.popover.popup();
         }
@@ -1341,7 +1615,8 @@ impl StatusBar {
     }
 
     pub fn dismiss_read_only_warning(&self) {
-        if let Some(warning) = &self.read_only_warning
+        if let Some(slot) = &self.read_only_warning
+            && let Some(warning) = slot.warning.get()
             && warning.popover.is_visible()
         {
             warning.popover.popdown();
@@ -1351,17 +1626,20 @@ impl StatusBar {
     pub(super) fn is_read_only_warning_visible(&self) -> bool {
         self.read_only_warning
             .as_ref()
+            .and_then(|slot| slot.warning.get())
             .is_some_and(|warning| warning.popover.is_visible())
     }
 
+    #[cfg(test)]
     pub(super) fn read_only_warning_popover(&self) -> Option<&gtk::Popover> {
         self.read_only_warning
             .as_ref()
-            .map(|warning| &warning.popover)
+            .map(|slot| &slot.ensure_warning().popover)
     }
 
     pub fn dismiss_mode_menu(&self) {
-        if let Some(mode) = self.mode_menu.get()
+        if let Some(slot) = self.mode_menu.get()
+            && let Some(mode) = slot.menu.get()
             && mode.popover.is_visible()
         {
             mode.popover.popdown();
@@ -1371,43 +1649,16 @@ impl StatusBar {
 
     #[cfg(test)]
     pub(super) fn mode_popover(&self) -> &gtk::PopoverMenu {
-        &self.mode_menu.get().unwrap().popover
+        &self.mode_menu.get().unwrap().ensure_menu().popover
     }
 
-    fn attach_menu(
-        label: &gtk::Label,
-        model: &gio::Menu,
-        tooltip: &str,
-        header: Option<&str>,
-    ) -> gtk::PopoverMenu {
-        let popover = match header {
-            Some(title) => crate::ui::headed_popover_menu(model, title),
-            None => gtk::PopoverMenu::from_model(Some(model)),
-        };
-        Self::finish_attach(label, &popover, tooltip);
-        popover
-    }
-
-    /// Parent a status-bar menu popover to its field label and wire the
-    /// click-to-open gesture, tooltip suppression, keyboard navigation,
-    /// and cleanup on label destroy.
-    fn finish_attach(label: &gtk::Label, popover: &gtk::PopoverMenu, tooltip: &str) {
+    /// Parent a lazily created status-bar menu popover to its field label and
+    /// wire tooltip suppression, keyboard navigation, and cleanup on destroy.
+    fn attach_popover_widget(label: &gtk::Label, popover: &gtk::PopoverMenu) {
         popover.set_parent(label);
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::End);
         crate::ui::install_popover_menu_navigation(popover, Some("based-status-menu-keys"));
-
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        {
-            let popover = popover.clone();
-            click.connect_released(move |_, _, _, _| {
-                crate::ui::popup_menu_popover(&popover, None);
-            });
-        }
-        label.add_controller(click);
-        label.set_cursor_from_name(Some("pointer"));
-        label.set_tooltip_text(Some(tooltip));
         crate::ui::suppress_tooltip_while_popover_open(label, popover);
 
         // A parented popover must be unparented before its parent goes away.

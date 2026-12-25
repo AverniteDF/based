@@ -80,7 +80,15 @@ pub(crate) enum ExplorerAction {
     TrashEmpty,
     OpenTrashFolder,
     OpenTerminal(PathBuf),
+    ListingError(String),
     ReturnFocus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListingState {
+    Ready,
+    Deferred,
+    Loading,
 }
 
 type OnSelectFolder = Rc<dyn Fn(&Path, bool)>;
@@ -105,7 +113,8 @@ pub(crate) struct ExplorerPanel {
     scroller: gtk::ScrolledWindow,
     list_view: gtk::ListView,
     root_folder: RefCell<Option<PathBuf>>,
-    listing_pending: Cell<bool>,
+    listing_state: Cell<ListingState>,
+    listing_generation: Cell<u64>,
     shown: Cell<bool>,
     show_hidden: Cell<bool>,
     selection: Rc<RefCell<Option<gtk::MultiSelection>>>,
@@ -452,7 +461,8 @@ impl ExplorerPanel {
             scroller: scroller.clone(),
             list_view: list_view.clone(),
             root_folder: RefCell::new(None),
-            listing_pending: Cell::new(false),
+            listing_state: Cell::new(ListingState::Ready),
+            listing_generation: Cell::new(0),
             shown: Cell::new(false),
             show_hidden: Cell::new(false),
             selection,
@@ -731,7 +741,20 @@ impl ExplorerPanel {
 
     #[cfg(test)]
     pub(crate) fn is_listing_pending(&self) -> bool {
-        self.listing_pending.get()
+        self.listing_state.get() != ListingState::Ready
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_listing_loading(&self) -> bool {
+        self.listing_state.get() == ListingState::Loading
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_count(&self) -> u32 {
+        self.tree_model
+            .borrow()
+            .as_ref()
+            .map_or(0, |model| model.n_items())
     }
 
     pub(crate) fn set_shown(&self, shown: bool) {
@@ -848,7 +871,7 @@ impl ExplorerPanel {
             "Show Hidden Files"
         }));
         if self.show_hidden.replace(show) != show
-            && (self.shown.get() || !self.listing_pending.get())
+            && (self.shown.get() || self.listing_state.get() == ListingState::Ready)
         {
             self.refresh();
         }
@@ -859,9 +882,6 @@ impl ExplorerPanel {
     }
 
     pub(crate) fn restore_folder(&self, dir: &Path, list_immediately: bool) -> Result<(), String> {
-        if list_immediately {
-            return self.load_folder(dir, false);
-        }
         let canonical =
             std::fs::canonicalize(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
         let meta = std::fs::metadata(&canonical)
@@ -874,21 +894,73 @@ impl ExplorerPanel {
         *self.selection.borrow_mut() = None;
         self.list_view.set_model(None::<&gtk::SelectionModel>);
         self.last_listing.borrow_mut().clear();
-        self.listing_pending.set(true);
+        let generation = self.bump_listing_generation();
+        if list_immediately {
+            self.listing_state.set(ListingState::Loading);
+            self.spawn_initial_listing(canonical, generation);
+        } else {
+            self.listing_state.set(ListingState::Deferred);
+        }
         Ok(())
+    }
+
+    fn bump_listing_generation(&self) -> u64 {
+        let next = self.listing_generation.get().wrapping_add(1);
+        self.listing_generation.set(next);
+        next
+    }
+
+    fn spawn_initial_listing(&self, root: PathBuf, generation: u64) {
+        let show_hidden = self.show_hidden.get();
+        let worker_root = root.clone();
+        let weak = self.diff_refresh.panel.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result =
+                gio::spawn_blocking(move || explorer::list_directory(&worker_root, show_hidden))
+                    .await;
+            let Some(panel) = weak.upgrade() else {
+                return;
+            };
+            if panel.listing_generation.get() != generation
+                || panel.root_folder.borrow().as_deref() != Some(root.as_path())
+            {
+                return;
+            }
+            match result {
+                Ok(Ok(listing)) => {
+                    panel.listing_state.set(ListingState::Ready);
+                    panel.install_tree_model(listing.entries.clone());
+                    *panel.last_listing.borrow_mut() = vec![(root, listing.entries)];
+                    panel.sync_active_file_styles();
+                }
+                Ok(Err(err)) => {
+                    if panel.shown.get() {
+                        panel.listing_state.set(ListingState::Ready);
+                        (panel.on_action)(ExplorerAction::ListingError(err));
+                    } else {
+                        panel.listing_state.set(ListingState::Deferred);
+                    }
+                }
+                Err(_) => {
+                    panel.listing_state.set(ListingState::Deferred);
+                }
+            }
+        });
     }
 
     /// Perform the deferred initial directory listing if one is pending.
     pub(crate) fn ensure_listed(&self) -> Result<(), String> {
-        if !self.listing_pending.get() {
-            return Ok(());
+        match self.listing_state.get() {
+            ListingState::Ready | ListingState::Loading => return Ok(()),
+            ListingState::Deferred => {}
         }
         let Some(root) = self.root_folder.borrow().clone() else {
-            self.listing_pending.set(false);
+            self.listing_state.set(ListingState::Ready);
             return Ok(());
         };
+        self.bump_listing_generation();
         let listing = explorer::list_directory(&root, self.show_hidden.get())?;
-        self.listing_pending.set(false);
+        self.listing_state.set(ListingState::Ready);
         self.install_tree_model(listing.entries.clone());
         *self.last_listing.borrow_mut() = vec![(root, listing.entries)];
         self.sync_active_file_styles();
@@ -916,7 +988,8 @@ impl ExplorerPanel {
         let listing = explorer::list_directory(&canonical, self.show_hidden.get())?;
 
         self.apply_root_header(&canonical);
-        self.listing_pending.set(false);
+        self.bump_listing_generation();
+        self.listing_state.set(ListingState::Ready);
         if record_recent
             && self.recent_folders_enabled.get()
             && !self.trash_store.is_inside_trash(&canonical)
@@ -2111,7 +2184,7 @@ impl ExplorerPanel {
         selected: &HashSet<PathBuf>,
         was_check_mode: bool,
     ) {
-        if self.listing_pending.get() && !self.shown.get() {
+        if self.listing_state.get() == ListingState::Deferred && !self.shown.get() {
             return;
         }
         self.item_popover.popdown();
@@ -2120,7 +2193,8 @@ impl ExplorerPanel {
         };
         let show_hidden = self.show_hidden.get();
         if let Ok(listing) = explorer::list_directory(&root, show_hidden) {
-            self.listing_pending.set(false);
+            self.bump_listing_generation();
+            self.listing_state.set(ListingState::Ready);
             self.install_tree_model(listing.entries);
             self.restore_expanded_directories(expanded);
             self.restore_selection_by_paths(selected, was_check_mode);
@@ -2132,12 +2206,16 @@ impl ExplorerPanel {
     }
 
     fn poll_changes(&self) {
-        if self.listing_pending.get() {
-            if self.shown.get() {
-                let _ = self.ensure_listed();
-                self.refresh_diffs();
+        match self.listing_state.get() {
+            ListingState::Loading => return,
+            ListingState::Deferred => {
+                if self.shown.get() {
+                    let _ = self.ensure_listed();
+                    self.refresh_diffs();
+                }
+                return;
             }
-            return;
+            ListingState::Ready => {}
         }
         let Some(root) = self.root_folder.borrow().clone() else {
             return;
@@ -3900,9 +3978,9 @@ fn popover_action_button(text: &str) -> gtk::Button {
 
 fn store_from_entries(entries: Vec<ExplorerEntry>) -> gio::ListStore {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-    for entry in entries {
-        store.append(&glib::BoxedAnyObject::new(entry));
-    }
+    let items: Vec<glib::BoxedAnyObject> =
+        entries.into_iter().map(glib::BoxedAnyObject::new).collect();
+    store.extend_from_slice(&items);
     store
 }
 

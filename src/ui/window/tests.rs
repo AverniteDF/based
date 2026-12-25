@@ -144,6 +144,9 @@ fn gtk_window_smoke() {
     )
     .unwrap();
     theme::install_at(&theme_dir.join("themes"), None, &theme_dir.join("styles"));
+    assert!(!theme::is_full_catalog_loaded());
+    assert_eq!(theme::builtin(false).id, "light");
+    assert!(!theme::is_full_catalog_loaded());
     let state_path = theme_dir.join("selection");
     std::fs::write(&state_path, "theme = cola-n-cream\n").unwrap();
     theme::install_at(
@@ -151,19 +154,28 @@ fn gtk_window_smoke() {
         Some(&state_path),
         &theme_dir.join("styles"),
     );
-    assert_eq!(theme::current().id, "cola-n-cream");
+    assert!(!theme::is_full_catalog_loaded());
+    let startup_cola = theme::current();
+    assert_eq!(startup_cola.id, "cola-n-cream");
+    assert!(std::rc::Rc::ptr_eq(
+        &startup_cola,
+        &theme::by_id("cola-n-cream").unwrap()
+    ));
+    assert!(theme::is_full_catalog_loaded());
     std::fs::write(&state_path, "theme = removed-theme\n").unwrap();
     theme::install_at(
         &theme_dir.join("themes"),
         Some(&state_path),
         &theme_dir.join("styles"),
     );
+    assert!(!theme::is_full_catalog_loaded());
     assert_eq!(theme::current().id, "dark");
     assert!(
         theme::diagnostics()
             .iter()
             .any(|d| d.contains("removed-theme"))
     );
+    assert!(theme::is_full_catalog_loaded());
     assert_eq!(
         std::fs::read_to_string(&state_path).unwrap(),
         "theme = removed-theme\n"
@@ -9605,8 +9617,10 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     use gtk::prelude::GtkWindowExt;
 
     let window = AppWindow::with_store(app, store.clone());
+    assert!(!window.active_tab().status.has_any_lazy_popover());
     window.set_editor_text("plain text\n");
     window.set_read_only(true);
+    assert!(!window.active_tab().status.has_any_lazy_popover());
     window.window.present();
     window.active_tab().editor_view.grab_focus();
     wait_for(|| {

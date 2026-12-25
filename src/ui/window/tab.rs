@@ -766,8 +766,8 @@ impl DocumentTab {
         editor_scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
 
         let status = StatusBar::editor();
-        status.set_ending_menu(&menus::build_eol_menu());
-        status.set_mode_menu(&menus::build_mode_menu());
+        status.enable_ending_menu(menus::build_eol_menu);
+        status.enable_mode_menu(menus::build_mode_menu);
         status.set_baseline_diff_action("win.enter-diff");
 
         let (search_bar, search_entry, search_controls) = search::build_search_bar(&editor_buffer);

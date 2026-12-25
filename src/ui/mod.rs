@@ -27,7 +27,22 @@ pub mod window;
 /// (only rewriting when content changes) and register that directory with the
 /// default display's `gtk::IconTheme`.
 pub(crate) fn ensure_symbolic_icon(name: &str, svg: &str) {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static INSTALLED_ICONS: RefCell<HashSet<(PathBuf, String)>> =
+            RefCell::new(HashSet::new());
+    }
+
     let icons_dir = crate::core::fsutil::data_home().join("based").join("icons");
+    let key = (icons_dir.clone(), name.to_string());
+    let already_installed = INSTALLED_ICONS.with_borrow(|set| set.contains(&key));
+    if already_installed {
+        return;
+    }
+
     let svg_path = icons_dir
         .join("hicolor")
         .join("scalable")
@@ -44,6 +59,9 @@ pub(crate) fn ensure_symbolic_icon(name: &str, svg: &str) {
         if !theme.search_path().contains(&icons_dir) {
             theme.add_search_path(&icons_dir);
         }
+        INSTALLED_ICONS.with_borrow_mut(|set| {
+            set.insert(key);
+        });
     }
 }
 

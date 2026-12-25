@@ -190,7 +190,7 @@ src/
     dialogs.rs          shared AlertDialog builder and response helpers
     status_bar.rs       status bar widget for the editor and the diff panes
     toast.rs            shared toast construction
-    theme_catalog.rs    startup-only catalog, isolated scheme loading and diagnostics
+    theme_catalog.rs    lazy startup and full-catalog scheme loading, isolated managers and diagnostics
     theme_palette.rs    fixed/XML review colours, scheme-derived dirty tint and previews
     theme.rs            applies the current theme at runtime: light/dark
                         appearance, style schemes, stylesheet, content font

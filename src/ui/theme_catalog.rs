@@ -1,8 +1,8 @@
-//! Startup-only scheme loading. Each candidate has an isolated manager.
+//! Lazy and full scheme loading. Each candidate has an isolated manager.
 
 use std::fs;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::theme_palette::{self, Palette};
@@ -41,35 +41,136 @@ pub struct Catalog {
     pub diagnostics: Vec<String>,
 }
 
+/// Built-in and user-theme catalog that loads only the active theme at startup
+/// and discovers/loads the remaining themes on first full-catalog access.
+pub(crate) struct LazyCatalog {
+    user_dir: PathBuf,
+    styles_dir: PathBuf,
+    builtins: [Option<Rc<LoadedTheme>>; 2],
+    /// Startup-loaded user theme, keyed by `(theme_id, scheme_xml_path)` so
+    /// full catalog materialization reuses the exact `Rc<LoadedTheme>` without
+    /// re-reading disk or duplicating its diagnostics.
+    startup_user: Option<(String, PathBuf, Rc<LoadedTheme>)>,
+    full: Option<Catalog>,
+    pub(crate) diagnostics: Vec<String>,
+    emitted_diagnostics: usize,
+}
+
+impl LazyCatalog {
+    pub(crate) fn new(user_dir: PathBuf, styles_dir: PathBuf) -> Self {
+        Self {
+            user_dir,
+            styles_dir,
+            builtins: [None, None],
+            startup_user: None,
+            full: None,
+            diagnostics: Vec::new(),
+            emitted_diagnostics: 0,
+        }
+    }
+
+    pub(crate) fn ensure_builtin(&mut self, dark: bool) -> Rc<LoadedTheme> {
+        let index = usize::from(!dark);
+        if let Some(theme) = &self.builtins[index] {
+            return theme.clone();
+        }
+        let (theme, diags) = load_builtin(index, &self.styles_dir);
+        self.diagnostics.extend(diags);
+        self.builtins[index] = Some(theme.clone());
+        theme
+    }
+
+    /// Resolve a requested theme ID at startup without loading unrelated
+    /// built-in or user themes. Returns `None` if `id` is unavailable.
+    pub(crate) fn load_selected(&mut self, id: &str) -> Option<Rc<LoadedTheme>> {
+        if id == "dark" {
+            return Some(self.ensure_builtin(true));
+        }
+        if id == "light" {
+            return Some(self.ensure_builtin(false));
+        }
+        let (candidates, _) = themes::discover(&self.user_dir);
+        for (def, path) in candidates {
+            if def.id != id {
+                continue;
+            }
+            if let Ok((theme, diags)) = load_user_candidate(def, &path, &self.styles_dir) {
+                self.diagnostics.extend(diags);
+                self.startup_user = Some((id.to_string(), path, theme.clone()));
+                return Some(theme);
+            }
+        }
+        None
+    }
+
+    /// Print any diagnostics added since the last flush.
+    pub(crate) fn emit_new_diagnostics(&mut self) {
+        for message in &self.diagnostics[self.emitted_diagnostics..] {
+            eprintln!("based themes: {message}");
+        }
+        self.emitted_diagnostics = self.diagnostics.len();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_full_loaded(&self) -> bool {
+        self.full.is_some()
+    }
+
+    pub(crate) fn ensure_full(&mut self) -> &Catalog {
+        if self.full.is_none() {
+            let dark = self.ensure_builtin(true);
+            let light = self.ensure_builtin(false);
+            let mut entries = vec![dark, light];
+            let mut new_diags = Vec::new();
+            let (candidates, discover_diags) = themes::discover(&self.user_dir);
+            new_diags.extend(discover_diags);
+            for (def, path) in candidates {
+                // A broken earlier candidate must not reserve its ID.
+                if entries.iter().any(|entry| entry.id == def.id) {
+                    new_diags.push(format!(
+                        "{}: duplicate theme id {}; ignored",
+                        path.display(),
+                        def.id
+                    ));
+                    continue;
+                }
+                if let Some((cached_id, cached_path, cached_theme)) = &self.startup_user
+                    && *cached_id == def.id
+                    && *cached_path == path
+                {
+                    entries.push(cached_theme.clone());
+                    continue;
+                }
+                match load_user_candidate(def, &path, &self.styles_dir) {
+                    Ok((theme, warnings)) => {
+                        new_diags.extend(warnings);
+                        entries.push(theme);
+                    }
+                    Err(err) => new_diags.push(err),
+                }
+            }
+            self.diagnostics.extend(new_diags);
+            self.emit_new_diagnostics();
+            self.full = Some(Catalog {
+                entries,
+                diagnostics: self.diagnostics.clone(),
+            });
+        }
+        self.full.as_ref().expect("full catalog loaded")
+    }
+}
+
+#[cfg(test)]
 impl Catalog {
     pub fn load(user_dir: &Path, styles_dir: &Path) -> Self {
         let mut result = Self {
             entries: Vec::new(),
             diagnostics: Vec::new(),
         };
-        for (def, (id, xml)) in themes::builtins().into_iter().zip(SCHEMES) {
-            let path = styles_dir.join(format!("{id}.xml"));
-            let (xml, line_number_alpha) = prepare_scheme_xml(xml);
-            let manager = sourceview5::StyleSchemeManager::new();
-            let scheme = match atomic_write_if_changed(&path, &xml, true) {
-                Ok(_) => load_file(&manager, &path, id, &path),
-                Err(err) => Err(format!("{}: {err}", path.display())),
-            };
-            let scheme = match scheme {
-                Ok(scheme) => Some(scheme),
-                Err(err) => {
-                    result
-                        .diagnostics
-                        .push(format!("{}: {err}; using system fallback", def.name));
-                    manager.scheme(if def.dark { "Adwaita-dark" } else { "Adwaita" })
-                }
-            };
-            if scheme.is_none() {
-                result
-                    .diagnostics
-                    .push(format!("{}: no fallback scheme available", def.name));
-            }
-            result.push(def, scheme, manager, line_number_alpha);
+        for index in 0..SCHEMES.len() {
+            let (theme, diags) = load_builtin(index, styles_dir);
+            result.diagnostics.extend(diags);
+            result.entries.push(theme);
         }
         let (candidates, diagnostics) = themes::discover(user_dir);
         result.diagnostics.extend(diagnostics);
@@ -83,72 +184,15 @@ impl Catalog {
                 ));
                 continue;
             }
-            match fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    result.diagnostics.push(format!(
-                        "{}: symlinked scheme.xml is ignored",
-                        path.display()
-                    ));
-                    continue;
+            match load_user_candidate(def, &path, styles_dir) {
+                Ok((theme, warnings)) => {
+                    result.diagnostics.extend(warnings);
+                    result.entries.push(theme);
                 }
-                Ok(_) => {}
-                Err(err) => {
-                    result
-                        .diagnostics
-                        .push(format!("{}: {err}", path.display()));
-                    continue;
-                }
-            }
-            let xml = match read_utf8_limited(&path, MAX_SCHEME_BYTES) {
-                Ok(xml) => xml,
-                Err(err) => {
-                    result
-                        .diagnostics
-                        .push(format!("{}: {err}", path.display()));
-                    continue;
-                }
-            };
-            let (sanitized, line_number_alpha) = prepare_scheme_xml(&xml);
-            let load_path = if sanitized != xml {
-                let cached = styles_dir.join(format!("{}.xml", def.scheme_id));
-                match atomic_write_if_changed(&cached, &sanitized, true) {
-                    Ok(_) => cached,
-                    Err(err) => {
-                        result
-                            .diagnostics
-                            .push(format!("{}: {err}", cached.display()));
-                        continue;
-                    }
-                }
-            } else {
-                path.clone()
-            };
-            let manager = sourceview5::StyleSchemeManager::new();
-            match load_file(&manager, &load_path, &def.scheme_id, &path) {
-                Ok(scheme) => result.push(def, Some(scheme), manager, line_number_alpha),
                 Err(err) => result.diagnostics.push(err),
             }
         }
         result
-    }
-
-    fn push(
-        &mut self,
-        def: Theme,
-        scheme: Option<sourceview5::StyleScheme>,
-        manager: sourceview5::StyleSchemeManager,
-        line_number_alpha: Option<f32>,
-    ) {
-        let (palette, warnings) =
-            theme_palette::resolve(scheme.as_ref(), def.dark, line_number_alpha);
-        self.diagnostics
-            .extend(warnings.into_iter().map(|w| format!("{}: {w}", def.name)));
-        self.entries.push(Rc::new(LoadedTheme {
-            definition: def,
-            scheme,
-            palette,
-            _manager: manager,
-        }));
     }
 
     pub fn by_id(&self, id: &str) -> Option<Rc<LoadedTheme>> {
@@ -156,19 +200,116 @@ impl Catalog {
     }
 }
 
+fn finish_loaded(
+    def: Theme,
+    scheme: Option<sourceview5::StyleScheme>,
+    manager: sourceview5::StyleSchemeManager,
+    line_number_alpha: Option<f32>,
+) -> (Rc<LoadedTheme>, Vec<String>) {
+    let (palette, warnings) = theme_palette::resolve(scheme.as_ref(), def.dark, line_number_alpha);
+    let diagnostics = warnings
+        .into_iter()
+        .map(|w| format!("{}: {w}", def.name))
+        .collect();
+    let loaded = Rc::new(LoadedTheme {
+        definition: def,
+        scheme,
+        palette,
+        _manager: manager,
+    });
+    (loaded, diagnostics)
+}
+
+fn load_builtin(index: usize, styles_dir: &Path) -> (Rc<LoadedTheme>, Vec<String>) {
+    let def = themes::builtins()
+        .into_iter()
+        .nth(index)
+        .expect("builtin theme index in range");
+    let (id, xml) = SCHEMES[index];
+    let mut diagnostics = Vec::new();
+    let path = styles_dir.join(format!("{id}.xml"));
+    let (xml, line_number_alpha) = prepare_scheme_xml(xml);
+    let needs_system_paths = xml.contains("parent-scheme");
+    let mut manager = sourceview5::StyleSchemeManager::new();
+    let scheme = match atomic_write_if_changed(&path, &xml, true) {
+        Ok(_) => load_file(&manager, &path, id, &path, needs_system_paths),
+        Err(err) => Err(format!("{}: {err}", path.display())),
+    };
+    let scheme = match scheme {
+        Ok(scheme) => Some(scheme),
+        Err(err) => {
+            diagnostics.push(format!("{}: {err}; using system fallback", def.name));
+            // Fallback needs the system style search paths.
+            manager = sourceview5::StyleSchemeManager::new();
+            manager.scheme(if def.dark { "Adwaita-dark" } else { "Adwaita" })
+        }
+    };
+    if scheme.is_none() {
+        diagnostics.push(format!("{}: no fallback scheme available", def.name));
+    }
+    let (loaded, warnings) = finish_loaded(def, scheme, manager, line_number_alpha);
+    diagnostics.extend(warnings);
+    (loaded, diagnostics)
+}
+
+fn load_user_candidate(
+    def: Theme,
+    path: &Path,
+    styles_dir: &Path,
+) -> Result<(Rc<LoadedTheme>, Vec<String>), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(format!(
+                "{}: symlinked scheme.xml is ignored",
+                path.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    }
+    let xml = read_utf8_limited(path, MAX_SCHEME_BYTES)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    let (sanitized, line_number_alpha) = prepare_scheme_xml(&xml);
+    let load_path = if sanitized != xml {
+        let cached = styles_dir.join(format!("{}.xml", def.scheme_id));
+        atomic_write_if_changed(&cached, &sanitized, true)
+            .map_err(|err| format!("{}: {err}", cached.display()))?;
+        cached
+    } else {
+        path.to_path_buf()
+    };
+    let needs_system_paths = sanitized.contains("parent-scheme");
+    let manager = sourceview5::StyleSchemeManager::new();
+    let scheme = load_file(
+        &manager,
+        &load_path,
+        &def.scheme_id,
+        path,
+        needs_system_paths,
+    )?;
+    Ok(finish_loaded(def, Some(scheme), manager, line_number_alpha))
+}
+
 fn load_file(
     manager: &sourceview5::StyleSchemeManager,
     path: &Path,
     id: &str,
     source: &Path,
+    include_system_paths: bool,
 ) -> Result<sourceview5::StyleScheme, String> {
-    // Pass the exact file, not its whole directory. System defaults remain available
-    // for parent-scheme lookup; other user bundles never enter this manager.
+    // Pass the exact file, not its whole directory. System defaults are only
+    // kept on the search path when the scheme declares a `parent-scheme`,
+    // avoiding a scan of system style XMLs for self-contained schemes; other
+    // user bundles never enter this manager.
     let absolute = fs::canonicalize(path).map_err(|e| format!("{}: {e}", source.display()))?;
     let filename = absolute
         .to_str()
         .ok_or_else(|| format!("{}: non-UTF-8 path", source.display()))?;
-    manager.prepend_search_path(filename);
+    if include_system_paths {
+        manager.prepend_search_path(filename);
+    } else {
+        manager.set_search_path(&[filename]);
+    }
     let scheme = manager.scheme(id).ok_or_else(|| {
         format!(
             "{}: missing/invalid scheme {id} (including parent resolution)",

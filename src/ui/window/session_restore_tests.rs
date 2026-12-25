@@ -728,7 +728,8 @@ fn deferred_hidden_explorer_case(app: &adw::Application, dir: &Path, store: &Bas
     window.window.destroy();
     let _ = std::fs::remove_dir_all(&data1);
 
-    // Visible restored folder lists immediately.
+    // Visible restored folder registers its root immediately and completes its
+    // initial directory listing asynchronously on a background thread.
     let data2 = test_dir();
     let layout2 = SessionLayout {
         tabs: Vec::new(),
@@ -742,12 +743,47 @@ fn deferred_hidden_explorer_case(app: &adw::Application, dir: &Path, store: &Bas
     layout2.save(&data2.join("session")).unwrap();
     let window = make_session_window(app, store, &data2, None, true);
     window.restore_session(false);
+    assert!(window.explorer.has_folder());
+    assert_eq!(window.explorer.root_folder(), Some(folder.clone()));
+    assert!(window.explorer.is_shown());
+    assert!(window.explorer.is_listing_loading());
     window.window.present();
-    wait_for(|| window.window.is_mapped());
+    wait_for(|| window.window.is_mapped() && !window.explorer.is_listing_pending());
     assert!(window.explorer.root.is_visible());
-    assert!(!window.explorer.is_listing_pending());
+    assert_eq!(window.explorer.row_count(), 1);
     window.window.destroy();
     let _ = std::fs::remove_dir_all(&data2);
+
+    // Navigating to another folder while a visible restored listing is in
+    // flight cancels the stale worker so it cannot overwrite the new folder.
+    let other_folder = dir.join("other-explorer-dir");
+    std::fs::create_dir_all(&other_folder).unwrap();
+    std::fs::write(other_folder.join("a.txt"), "a").unwrap();
+    std::fs::write(other_folder.join("b.txt"), "b").unwrap();
+    let other_folder = other_folder.canonicalize().unwrap();
+    let data2b = test_dir();
+    layout2.save(&data2b.join("session")).unwrap();
+    let window = make_session_window(app, store, &data2b, None, true);
+    window.restore_session(false);
+    assert!(window.explorer.is_listing_loading());
+    assert!(window.set_explorer_folder(&other_folder));
+    assert!(!window.explorer.is_listing_pending());
+    assert_eq!(window.explorer.root_folder(), Some(other_folder.clone()));
+    assert_eq!(window.explorer.row_count(), 2);
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    // Pump pending main-context events so any completed stale worker runs.
+    let ctx = gtk::glib::MainContext::default();
+    for _ in 0..20 {
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(window.explorer.root_folder(), Some(other_folder));
+    assert_eq!(window.explorer.row_count(), 2);
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data2b);
 
     // Missing hidden restored folder still counts as a restore failure.
     let data3 = test_dir();
