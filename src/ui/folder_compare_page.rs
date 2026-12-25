@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
@@ -137,6 +137,7 @@ pub(crate) struct FolderComparePage {
     header_controls: Rc<Vec<(CompareSortColumn, &'static str, gtk::Button, gtk::Label)>>,
     current_tree: RefCell<Option<CompareTree>>,
     on_event: Rc<dyn Fn(FolderCompareEvent)>,
+    self_weak: RefCell<Weak<Self>>,
 }
 
 impl FolderComparePage {
@@ -384,7 +385,9 @@ impl FolderComparePage {
             header_controls: header_controls.clone(),
             current_tree: RefCell::new(None),
             on_event: on_event.clone(),
+            self_weak: RefCell::new(Weak::new()),
         });
+        *this.self_weak.borrow_mut() = Rc::downgrade(&this);
         this.update_header_state();
         this.update_filter_indicator();
 
@@ -451,28 +454,18 @@ impl FolderComparePage {
                     let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
                     let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
                     page.list_has_visible_focus.set(false);
-                    let prev_multi = page.multi_select_mode.get();
-                    {
+                    if shift {
                         let visible = page.visible_rel_paths();
+                        let prev_multi = page.multi_select_mode.get();
                         let mut sel = page.sel_state.borrow_mut();
-                        if shift {
-                            sel.shift_range(&visible, &rel_path, ctrl);
-                            page.multi_select_mode
-                                .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
-                        } else if ctrl {
-                            if !prev_multi && sel.len() == 1 && sel.is_selected(&rel_path) {
-                                // Sole selected row outside multi-select: no-op
-                                // so it stays selected (and < / > stay enabled).
-                                sel.set_focused(Some(rel_path));
-                            } else {
-                                sel.ctrl_toggle(rel_path);
-                            }
-                            page.multi_select_mode
-                                .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
-                        } else {
-                            sel.select_only(rel_path);
-                            page.multi_select_mode.set(false);
-                        }
+                        sel.shift_range(&visible, &rel_path, ctrl);
+                        page.multi_select_mode
+                            .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+                    } else if ctrl {
+                        page.apply_ctrl_toggle(rel_path);
+                    } else {
+                        page.sel_state.borrow_mut().select_only(rel_path);
+                        page.multi_select_mode.set(false);
                     }
                     page.list_view.grab_focus();
                     page.list_view
@@ -655,12 +648,6 @@ impl FolderComparePage {
             btn.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.toggle_sort_column(column);
-                    let weak_idle = Rc::downgrade(&this);
-                    glib::idle_add_local_once(move || {
-                        if let Some(this) = weak_idle.upgrade() {
-                            this.sync_row_focus_classes();
-                        }
-                    });
                 }
             });
         }
@@ -778,18 +765,7 @@ impl FolderComparePage {
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::space | gdk::Key::KP_Space if !shift => {
-                            let prev_multi = this.multi_select_mode.get();
-                            {
-                                let mut sel = this.sel_state.borrow_mut();
-                                let sole_selected_focused = !prev_multi
-                                    && sel.len() == 1
-                                    && sel.focused().is_some_and(|f| sel.is_selected(f));
-                                if !sole_selected_focused {
-                                    sel.toggle_focused();
-                                }
-                                this.multi_select_mode
-                                    .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
-                            }
+                            this.apply_space_toggle();
                             this.list_has_visible_focus.set(true);
                             this.sync_model_selection();
                             return glib::Propagation::Stop;
@@ -1172,6 +1148,32 @@ impl FolderComparePage {
         self.sel_state.borrow().selected().iter().cloned().collect()
     }
 
+    fn apply_ctrl_toggle(&self, rel_path: PathBuf) {
+        let prev_multi = self.multi_select_mode.get();
+        let mut sel = self.sel_state.borrow_mut();
+        if !prev_multi && sel.len() == 1 && sel.is_selected(&rel_path) {
+            // Sole selected row outside multi-select: no-op
+            // so it stays selected (and < / > stay enabled).
+            sel.set_focused(Some(rel_path));
+        } else {
+            sel.ctrl_toggle(rel_path);
+        }
+        self.multi_select_mode
+            .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+    }
+
+    fn apply_space_toggle(&self) {
+        let prev_multi = self.multi_select_mode.get();
+        let mut sel = self.sel_state.borrow_mut();
+        let sole_selected_focused =
+            !prev_multi && sel.len() == 1 && sel.focused().is_some_and(|f| sel.is_selected(f));
+        if !sole_selected_focused {
+            sel.toggle_focused();
+        }
+        self.multi_select_mode
+            .set(sel.len() >= 2 || (prev_multi && !sel.is_empty()));
+    }
+
     #[cfg(test)]
     pub(crate) fn ctrl_toggle_rel_path_for_test(&self, rel_path: &Path) -> bool {
         let exists = self
@@ -1182,11 +1184,47 @@ impl FolderComparePage {
         if !exists {
             return false;
         }
-        self.sel_state
-            .borrow_mut()
-            .ctrl_toggle(rel_path.to_path_buf());
+        self.apply_ctrl_toggle(rel_path.to_path_buf());
         self.sync_model_selection();
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn space_toggle_for_test(&self) {
+        self.apply_space_toggle();
+        self.sync_model_selection();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn leave_list_focus_for_test(&self, forward: bool) {
+        self.leave_list_focus(forward);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused_widget_is_left_entry_for_test(&self) -> bool {
+        self.list_view
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            .is_some_and(|w| w == self.left_entry || w.is_ancestor(&self.left_entry))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused_widget_is_header_for_test(&self) -> bool {
+        self.list_view
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            .is_some_and(|w| {
+                self.header_controls
+                    .iter()
+                    .any(|(_, _, btn, _)| w == *btn || w.is_ancestor(btn))
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_list_for_test(&self) {
+        self.list_view.grab_focus();
     }
 
     #[cfg(test)]
@@ -1435,6 +1473,16 @@ impl FolderComparePage {
         if had_focus && let Some(idx) = self.focused_index() {
             self.list_view
                 .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
+        }
+        // Store splice rebinds visible row widgets asynchronously, so refresh
+        // the focus-outline class on idle for sorting, status filters, and resets.
+        let weak_idle = self.self_weak.borrow().clone();
+        if weak_idle.strong_count() > 0 {
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak_idle.upgrade() {
+                    this.sync_row_focus_classes();
+                }
+            });
         }
     }
 

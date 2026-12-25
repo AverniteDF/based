@@ -450,6 +450,18 @@ refreshes the row).
   either tree changes on disk. It polls every 1 s when checks complete in
   `<= 200 ms`, backs off to `10 × elapsed` (capped at 30 s) when slower, and
   resets to 1 s on **Refresh** / `F5` or a new scan.
+- **Multi-selection and batch copy:** `core::folder_compare::selection` owns
+  the GTK-free selection state (single/range/`Ctrl`-toggle, `Ctrl+A` over
+  visible rows, and reconciliation by relative path across rescans and filter
+  changes) and batch planning (`plan_batch_candidates`, which filters
+  eligibility, deduplicates contained paths, and skips reserved entries). On
+  the UI side, `FolderComparePage` tracks `multi_select_mode` explicitly so
+  shading and `compare-multi-select` stay active until selection is cleared
+  or replaced with a plain click, and treats `Ctrl`-click and `Space` on the
+  sole selected row outside multi-select as a no-op so the `<` / `>` actions
+  stay enabled. `AppWindow` serializes batch copies per tab with
+  `ActiveBatchCopy` (rejecting overlapping batches and collecting per-item
+  failures), exposed through the `start_planned_batch` test seam.
 
 ### 5.3 Navigation and Commit Keys
 

@@ -16311,6 +16311,31 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     let folder_page = compare_state.folder_page.borrow().clone().unwrap();
     assert!(folder_page.select_rel_path(&b_copy));
     assert!(!folder_page.has_multi_select_class_for_test());
+    // Ctrl-toggle and Space on the sole selected row outside multi-select are no-ops.
+    assert!(folder_page.ctrl_toggle_rel_path_for_test(&b_copy));
+    assert!(!folder_page.has_multi_select_class_for_test());
+    assert_eq!(
+        folder_page.selected_rel_paths_for_test(),
+        vec![b_copy.clone()]
+    );
+    folder_page.space_toggle_for_test();
+    assert!(!folder_page.has_multi_select_class_for_test());
+    assert_eq!(
+        folder_page.selected_rel_paths_for_test(),
+        vec![b_copy.clone()]
+    );
+    // Tab / Shift+Tab leave list focus to the expected adjacent controls.
+    folder_page.focus_list_for_test();
+    assert!(folder_page.is_list_focused());
+    folder_page.leave_list_focus_for_test(true);
+    assert!(!folder_page.is_list_focused());
+    assert!(folder_page.focused_widget_is_left_entry_for_test());
+    folder_page.focus_list_for_test();
+    assert!(folder_page.is_list_focused());
+    folder_page.leave_list_focus_for_test(false);
+    assert!(!folder_page.is_list_focused());
+    assert!(folder_page.focused_widget_is_header_for_test());
+
     assert!(folder_page.ctrl_toggle_rel_path_for_test(&b_replace));
     assert!(folder_page.has_multi_select_class_for_test());
     assert_eq!(
