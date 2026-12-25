@@ -13,9 +13,11 @@ use gtk::{gdk, gio, glib};
 
 use crate::core::explorer::format_file_size;
 use crate::core::folder_compare::{
-    CompareCounts, CompareNode, CompareSortColumn, CompareStatus, CompareTree,
-    FolderCompareSelection, batch_menu_label, can_copy_left, can_copy_right, flatten_compare_nodes,
-    is_summary_openable, node_location, plan_batch_candidates, row_side_actions, sort_flat_nodes,
+    CompareCounts, CompareGroupCriterion, CompareNode, CompareSortColumn, CompareStatus,
+    CompareTree, FolderCompareSelection, GroupSelectionCandidate, batch_menu_label, can_copy_left,
+    can_copy_right, flatten_compare_nodes, is_summary_openable, matching_group_paths,
+    matching_groups_for_row, node_location, plan_batch_candidates, row_side_actions,
+    sort_flat_nodes,
 };
 use crate::core::session_layout::FolderCompareViewState;
 use crate::core::trash::SortDirection;
@@ -500,13 +502,30 @@ impl FolderComparePage {
                     };
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     if let Some(page) = sec_page_weak.upgrade() {
+                        let clicked_col = column_at_row_x(&child, x);
                         page.sel_state
                             .borrow_mut()
                             .handle_secondary_click(&data.node.rel_path);
                         page.sync_model_selection();
-                        page.show_row_menu(&child, x, y, &data.node);
+                        page.show_row_menu(
+                            &child,
+                            x,
+                            y,
+                            &data.node,
+                            RowMenuTrigger::Pointer(clicked_col),
+                        );
                     } else {
-                        show_row_popover(&child, x, y, &data.node, None, &on_event, &popover_open);
+                        show_row_popover(
+                            &child,
+                            x,
+                            y,
+                            &data.node,
+                            None,
+                            None,
+                            None,
+                            &on_event,
+                            &popover_open,
+                        );
                     }
                 });
                 row.root.add_controller(click);
@@ -1251,6 +1270,8 @@ impl FolderComparePage {
             12.0,
             &row.node,
             None,
+            None,
+            None,
             &self.on_event,
             &self.row_popover_open,
         );
@@ -1271,6 +1292,189 @@ impl FolderComparePage {
             cur = w.parent();
         }
         suppressed
+    }
+
+    #[cfg(test)]
+    fn visible_row_popovers(&self) -> Vec<gtk::PopoverMenu> {
+        fn walk(widget: &gtk::Widget, out: &mut Vec<gtk::PopoverMenu>) {
+            if let Some(p) = widget.downcast_ref::<gtk::PopoverMenu>()
+                && p.is_visible()
+            {
+                out.push(p.clone());
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                walk(&next, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.root.upcast_ref(), &mut out);
+        out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_group_hybrid_menu_smoke(&self, rel_path: &Path) {
+        let pos = self
+            .rows
+            .borrow()
+            .iter()
+            .position(|r| r.node.rel_path == rel_path)
+            .expect("target row should exist");
+        let node = self.rows.borrow()[pos].node.clone();
+        assert!(self.select_rel_path(rel_path));
+        self.focus_list();
+        let row_widget = self
+            .row_widget_for(pos as u32)
+            .expect("realized row widget should exist");
+        let row_box = row_widget
+            .downcast_ref::<gtk::Box>()
+            .expect("row widget should be a gtk::Box");
+
+        // 1. Column hit-testing maps every column's allocated center x cleanly.
+        assert_eq!(column_at_row_x(&row_widget, -1.0), None);
+        let mut location_x = None;
+        for (col, label) in row_column_widgets(row_box) {
+            let bounds = label
+                .compute_bounds(&row_widget)
+                .expect("column label bounds should compute");
+            let cx = (bounds.x() + bounds.width() / 2.0) as f64;
+            assert_eq!(
+                column_at_row_x(&row_widget, cx),
+                Some(col),
+                "center x={cx} should hit {col:?}"
+            );
+            if col == CompareSortColumn::Location {
+                location_x = Some(cx);
+            }
+        }
+        let loc_x = location_x.expect("Location column x should be computed");
+        let target_loc = node_location(rel_path);
+        let expected_loc_paths: Vec<PathBuf> = {
+            let mut set = std::collections::BTreeSet::new();
+            for r in self.rows.borrow().iter() {
+                if node_location(&r.node.rel_path) == target_loc {
+                    set.insert(r.node.rel_path.clone());
+                }
+            }
+            set.into_iter().collect()
+        };
+        assert!(
+            expected_loc_paths.len() >= 2,
+            "test fixture needs >=2 rows in {target_loc:?}"
+        );
+
+        // 2. Pointer right-click over Location shows a single flat item (no submenu).
+        let y = (row_widget.height() as f64 / 2.0).max(1.0);
+        self.show_row_menu(
+            &row_widget,
+            loc_x,
+            y,
+            &node,
+            RowMenuTrigger::Pointer(column_at_row_x(&row_widget, loc_x)),
+        );
+        let popovers = self.visible_row_popovers();
+        let ptr_popover = popovers
+            .last()
+            .cloned()
+            .expect("pointer row popover should be visible");
+        let model = ptr_popover
+            .menu_model()
+            .expect("pointer popover should have menu model");
+        assert_eq!(model.n_items(), 2, "expected main + group sections");
+        let group_sec = model
+            .item_link(1, gio::MENU_LINK_SECTION)
+            .expect("second section should exist");
+        let expected_flat = format!("Select Group ({})", expected_loc_paths.len());
+        let flat_label = group_sec
+            .item_attribute_value(0, gio::MENU_ATTRIBUTE_LABEL, None)
+            .and_then(|v| v.str().map(str::to_string));
+        assert_eq!(group_sec.n_items(), 1);
+        assert_eq!(flat_label.as_deref(), Some(expected_flat.as_str()));
+        assert!(group_sec.item_link(0, gio::MENU_LINK_SUBMENU).is_none());
+
+        // Activate flat action and verify selection + multi-select + focus.
+        let _ = ptr_popover.activate_action("row.select-group", None);
+        ptr_popover.popdown();
+        assert_eq!(self.selected_rel_paths_for_test(), expected_loc_paths);
+        assert!(self.has_multi_select_class_for_test());
+        assert_eq!(self.selected_rel_path().as_deref(), Some(rel_path));
+
+        // 3. Re-opening pointer menu over Location omits redundant already-selected group.
+        self.show_row_menu(
+            &row_widget,
+            loc_x,
+            y,
+            &node,
+            RowMenuTrigger::Pointer(Some(CompareSortColumn::Location)),
+        );
+        let popovers = self.visible_row_popovers();
+        let redundant_popover = popovers
+            .last()
+            .cloned()
+            .expect("redundant row popover should be visible");
+        let redundant_sections = redundant_popover
+            .menu_model()
+            .map(|m| m.n_items())
+            .unwrap_or(0);
+        redundant_popover.popdown();
+        assert_eq!(
+            redundant_sections, 1,
+            "already-selected group should be omitted"
+        );
+
+        // 4. Keyboard Menu/Shift+F10 shows a "Select Group" submenu including Type.
+        assert!(self.select_rel_path(rel_path));
+        self.open_context_menu_for_selected();
+        let popovers = self.visible_row_popovers();
+        let kbd_popover = popovers
+            .last()
+            .cloned()
+            .expect("keyboard row popover should be visible");
+        let kbd_model = kbd_popover
+            .menu_model()
+            .expect("keyboard popover should have menu model");
+        assert_eq!(
+            kbd_model.n_items(),
+            2,
+            "expected main + Select Group sections"
+        );
+        let kbd_sec = kbd_model
+            .item_link(1, gio::MENU_LINK_SECTION)
+            .expect("second section should exist");
+        let submenu_title = kbd_sec
+            .item_attribute_value(0, gio::MENU_ATTRIBUTE_LABEL, None)
+            .and_then(|v| v.str().map(str::to_string));
+        let submenu = kbd_sec
+            .item_link(0, gio::MENU_LINK_SUBMENU)
+            .expect("keyboard menu should use a submenu");
+        assert_eq!(submenu_title.as_deref(), Some("Select Group"));
+        assert!(submenu.n_items() >= 1);
+        let expected_sub_loc = format!("Location ({})", expected_loc_paths.len());
+        let mut loc_action = None;
+        let mut has_type_entry = false;
+        for i in 0..submenu.n_items() {
+            let lbl = submenu
+                .item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None)
+                .and_then(|v| v.str().map(str::to_string));
+            if lbl.as_deref().is_some_and(|s| s.starts_with("Type (")) {
+                has_type_entry = true;
+            }
+            if lbl.as_deref() == Some(expected_sub_loc.as_str()) {
+                loc_action = submenu
+                    .item_attribute_value(i, gio::MENU_ATTRIBUTE_ACTION, None)
+                    .and_then(|v| v.str().map(str::to_string));
+            }
+        }
+        assert!(
+            has_type_entry,
+            "Type item should appear in Select Group submenu for .txt row"
+        );
+        let loc_action = loc_action.expect("Location item should appear in Select Group submenu");
+        let _ = kbd_popover.activate_action(&loc_action, None);
+        kbd_popover.popdown();
+        assert_eq!(self.selected_rel_paths_for_test(), expected_loc_paths);
+        assert!(self.has_multi_select_class_for_test());
     }
 
     #[cfg(test)]
@@ -1539,12 +1743,53 @@ impl FolderComparePage {
         target
     }
 
-    fn show_row_menu(&self, target: &gtk::Widget, x: f64, y: f64, node: &CompareNode) {
-        let batch = {
+    fn apply_group_selection(&self, paths: Vec<PathBuf>, focus: PathBuf, focus_visible: bool) {
+        let visible: HashSet<PathBuf> = self
+            .rows
+            .borrow()
+            .iter()
+            .map(|r| r.node.rel_path.clone())
+            .collect();
+        let filtered: Vec<PathBuf> = paths.into_iter().filter(|p| visible.contains(p)).collect();
+        if filtered.is_empty() {
+            return;
+        }
+        {
+            let mut sel = self.sel_state.borrow_mut();
+            sel.select_group(filtered, focus);
+            self.multi_select_mode.set(sel.len() >= 2);
+        }
+        self.list_has_visible_focus.set(focus_visible);
+        self.sync_model_selection();
+        let weak = self.self_weak.borrow().clone();
+        glib::idle_add_local_once(move || {
+            let Some(page) = weak.upgrade() else {
+                return;
+            };
+            page.list_view.grab_focus();
+            if focus_visible
+                && let Some(window) = page.list_view.root().and_downcast::<gtk::Window>()
+            {
+                window.set_focus_visible(true);
+            }
+            page.sync_row_focus_classes();
+            page.update_copy_buttons();
+        });
+    }
+
+    fn show_row_menu(
+        &self,
+        target: &gtk::Widget,
+        x: f64,
+        y: f64,
+        node: &CompareNode,
+        trigger: RowMenuTrigger,
+    ) {
+        let (batch, group_menu) = {
             let sel = self.sel_state.borrow();
-            if sel.len() > 1 {
-                let rows = self.rows.borrow();
-                let nodes: Vec<CompareNode> = rows.iter().map(|r| r.node.clone()).collect();
+            let rows = self.rows.borrow();
+            let nodes: Vec<CompareNode> = rows.iter().map(|r| r.node.clone()).collect();
+            let batch = if sel.len() > 1 {
                 let empty_reserved = HashSet::new();
                 let right_paths: Vec<PathBuf> =
                     plan_batch_candidates(&nodes, sel.selected(), true, &empty_reserved)
@@ -1574,14 +1819,44 @@ impl FolderComparePage {
                 })
             } else {
                 None
-            }
+            };
+            let group_menu = match trigger {
+                RowMenuTrigger::Pointer(Some(col)) => matching_group_paths(
+                    &nodes,
+                    node,
+                    CompareGroupCriterion::from_column(col),
+                    sel.selected(),
+                    local_date_key,
+                )
+                .map(RowGroupMenu::Flat),
+                RowMenuTrigger::Pointer(None) => None,
+                RowMenuTrigger::Keyboard => {
+                    let groups =
+                        matching_groups_for_row(&nodes, node, sel.selected(), local_date_key);
+                    (!groups.is_empty()).then_some(RowGroupMenu::Submenu(groups))
+                }
+            };
+            (batch, group_menu)
         };
+        let on_select_group: Option<Rc<dyn Fn(Vec<PathBuf>)>> = group_menu.as_ref().map(|_| {
+            let weak = self.self_weak.borrow().clone();
+            let focus = node.rel_path.clone();
+            let focus_visible = matches!(trigger, RowMenuTrigger::Keyboard);
+            let cb: Rc<dyn Fn(Vec<PathBuf>)> = Rc::new(move |paths| {
+                if let Some(page) = weak.upgrade() {
+                    page.apply_group_selection(paths, focus.clone(), focus_visible);
+                }
+            });
+            cb
+        });
         show_row_popover(
             target,
             x,
             y,
             node,
             batch.as_ref(),
+            group_menu.as_ref(),
+            on_select_group,
             &self.on_event,
             &self.row_popover_open,
         );
@@ -1596,9 +1871,15 @@ impl FolderComparePage {
         };
         if let Some(widget) = self.row_widget_for(focused_idx as u32) {
             let y = (widget.height() as f64 / 2.0).max(1.0);
-            self.show_row_menu(&widget, 24.0, y, &row.node);
+            self.show_row_menu(&widget, 24.0, y, &row.node, RowMenuTrigger::Keyboard);
         } else {
-            self.show_row_menu(self.list_view.upcast_ref(), 24.0, 24.0, &row.node);
+            self.show_row_menu(
+                self.list_view.upcast_ref(),
+                24.0,
+                24.0,
+                &row.node,
+                RowMenuTrigger::Keyboard,
+            );
         }
     }
 
@@ -1988,7 +2269,7 @@ fn collect_tooltip_labels(root: &gtk::Widget, out: &mut Vec<gtk::Label>) {
     }
 }
 
-fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
+fn row_column_widgets(root: &gtk::Box) -> [(CompareSortColumn, gtk::Label); 7] {
     let text_cols = root.first_child().and_downcast::<gtk::Box>().unwrap();
     let name = text_cols
         .first_child()
@@ -2012,6 +2293,41 @@ fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
         .next_sibling()
         .and_downcast::<gtk::Label>()
         .unwrap();
+    [
+        (CompareSortColumn::Name, name),
+        (CompareSortColumn::Location, location),
+        (CompareSortColumn::Status, status),
+        (CompareSortColumn::LeftSize, left_size),
+        (CompareSortColumn::LeftModified, left_mod),
+        (CompareSortColumn::RightSize, right_size),
+        (CompareSortColumn::RightModified, right_mod),
+    ]
+}
+
+fn column_at_row_x(row_root: &gtk::Widget, x: f64) -> Option<CompareSortColumn> {
+    let row_box = row_root.downcast_ref::<gtk::Box>()?;
+    let x = x as f32;
+    for (col, label) in row_column_widgets(row_box) {
+        if let Some(bounds) = label.compute_bounds(row_root)
+            && x >= bounds.x()
+            && x <= bounds.x() + bounds.width()
+        {
+            return Some(col);
+        }
+    }
+    None
+}
+
+fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
+    let [
+        (_, name),
+        (_, location),
+        (_, status),
+        (_, left_size),
+        (_, left_mod),
+        (_, right_size),
+        (_, right_mod),
+    ] = row_column_widgets(root);
 
     location.set_text(&node_location(&data.node.rel_path));
     if data.node.is_dir() {
@@ -2039,6 +2355,12 @@ fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
 fn format_opt_size(size: Option<u64>) -> String {
     size.map(format_file_size)
         .unwrap_or_else(|| "—".to_string())
+}
+
+fn local_date_key(time: SystemTime) -> Option<(i32, i32, i32)> {
+    let secs = time.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let dt = glib::DateTime::from_unix_local(secs).ok()?;
+    Some(dt.ymd())
 }
 
 fn format_opt_date(time: Option<SystemTime>, show_time: bool) -> String {
@@ -2098,6 +2420,17 @@ fn replace_shortcut_return_label(root: &gtk::Widget) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RowMenuTrigger {
+    Pointer(Option<CompareSortColumn>),
+    Keyboard,
+}
+
+enum RowGroupMenu {
+    Flat(GroupSelectionCandidate),
+    Submenu(Vec<GroupSelectionCandidate>),
+}
+
 struct BatchMenuInfo {
     selected_snapshot: Vec<PathBuf>,
     right_count: usize,
@@ -2106,12 +2439,15 @@ struct BatchMenuInfo {
     left_overwrites: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_row_popover(
     target: &gtk::Widget,
     x: f64,
     y: f64,
     node: &CompareNode,
     batch: Option<&BatchMenuInfo>,
+    group_menu: Option<&RowGroupMenu>,
+    on_select_group: Option<Rc<dyn Fn(Vec<PathBuf>)>>,
     on_event: &Rc<dyn Fn(FolderCompareEvent)>,
     row_popover_open: &Rc<Cell<usize>>,
 ) {
@@ -2121,10 +2457,17 @@ fn show_row_popover(
     );
     let summary_openable = is_summary_openable(node);
     let has_batch_actions = batch.is_some_and(|b| b.left_count > 0 || b.right_count > 0);
-    if node.is_dir() && !is_one_sided && !summary_openable && !has_batch_actions {
+    let has_group_actions = group_menu.is_some();
+    if node.is_dir()
+        && !is_one_sided
+        && !summary_openable
+        && !has_batch_actions
+        && !has_group_actions
+    {
         return;
     }
     let menu = gio::Menu::new();
+    let main_section = gio::Menu::new();
     let actions = gio::SimpleActionGroup::new();
     let rel = node.rel_path.clone();
 
@@ -2134,7 +2477,7 @@ fn show_row_popover(
         let rel = rel.clone();
         act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenSummary(rel.clone())));
         actions.add_action(&act);
-        append_menu_item(&menu, "Open", "row.open-summary", "Return");
+        append_menu_item(&main_section, "Open", "row.open-summary", "Return");
     } else if !node.is_dir() {
         let primary_label = match node.status {
             CompareStatus::LeftOnly | CompareStatus::RightOnly => Some("Open"),
@@ -2147,7 +2490,7 @@ fn show_row_popover(
             let rel = rel.clone();
             act.connect_activate(move |_, _| on_event(FolderCompareEvent::OpenPair(rel.clone())));
             actions.add_action(&act);
-            append_menu_item(&menu, label, "row.open-pair", "Return");
+            append_menu_item(&main_section, label, "row.open-pair", "Return");
         }
     }
     let side_actions = row_side_actions(node);
@@ -2171,7 +2514,7 @@ fn show_row_popover(
                 })
             });
             actions.add_action(&act);
-            append_menu_item(&menu, &label, "row.copy-to-right", "<Alt>Right");
+            append_menu_item(&main_section, &label, "row.copy-to-right", "<Alt>Right");
         }
         if batch.left_count > 0 {
             let label = if batch.left_count > 1 {
@@ -2192,7 +2535,7 @@ fn show_row_popover(
                 })
             });
             actions.add_action(&act);
-            append_menu_item(&menu, &label, "row.copy-to-left", "<Alt>Left");
+            append_menu_item(&main_section, &label, "row.copy-to-left", "<Alt>Left");
         }
     } else {
         if can_copy_right(node) {
@@ -2210,7 +2553,7 @@ fn show_row_popover(
                 })
             });
             actions.add_action(&act);
-            append_menu_item(&menu, label, "row.copy-to-right", "<Alt>Right");
+            append_menu_item(&main_section, label, "row.copy-to-right", "<Alt>Right");
         }
         if can_copy_left(node) {
             let label = side_actions
@@ -2227,14 +2570,45 @@ fn show_row_popover(
                 })
             });
             actions.add_action(&act);
-            append_menu_item(&menu, label, "row.copy-to-left", "<Alt>Left");
+            append_menu_item(&main_section, label, "row.copy-to-left", "<Alt>Left");
         }
     }
     let refresh = gio::SimpleAction::new("refresh", None);
     let on_event = on_event.clone();
     refresh.connect_activate(move |_, _| on_event(FolderCompareEvent::RefreshPair(rel.clone())));
     actions.add_action(&refresh);
-    append_menu_item(&menu, "Refresh", "row.refresh", "<Alt>F5");
+    append_menu_item(&main_section, "Refresh", "row.refresh", "<Alt>F5");
+    menu.append_section(None, &main_section);
+
+    if let (Some(group_menu), Some(on_select_group)) = (group_menu, on_select_group) {
+        let group_section = gio::Menu::new();
+        match group_menu {
+            RowGroupMenu::Flat(candidate) => {
+                let act = gio::SimpleAction::new("select-group", None);
+                let paths = candidate.paths.clone();
+                act.connect_activate(move |_, _| on_select_group(paths.clone()));
+                actions.add_action(&act);
+                group_section.append(Some(&candidate.flat_menu_label()), Some("row.select-group"));
+            }
+            RowGroupMenu::Submenu(candidates) => {
+                let sub = gio::Menu::new();
+                for (idx, candidate) in candidates.iter().enumerate() {
+                    let action_name = format!("select-group-{idx}");
+                    let act = gio::SimpleAction::new(&action_name, None);
+                    let paths = candidate.paths.clone();
+                    let on_select_group = on_select_group.clone();
+                    act.connect_activate(move |_, _| on_select_group(paths.clone()));
+                    actions.add_action(&act);
+                    sub.append(
+                        Some(&candidate.submenu_item_label()),
+                        Some(&format!("row.{action_name}")),
+                    );
+                }
+                group_section.append_submenu(Some("Select Group"), &sub);
+            }
+        }
+        menu.append_section(None, &group_section);
+    }
 
     let (parent, px, py) = crate::ui::popover_parent_and_point(target, x, y);
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
@@ -2255,7 +2629,7 @@ fn show_row_popover(
     let suppressed_weak: Vec<glib::WeakRef<gtk::Label>> =
         suppressed_labels.iter().map(|l| l.downgrade()).collect();
     let popover_open = row_popover_open.clone();
-    popover.connect_closed(move |_| {
+    popover.connect_closed(move |pop| {
         let next = popover_open.get().saturating_sub(1);
         popover_open.set(next);
         if next == 0 {
@@ -2265,6 +2639,14 @@ fn show_row_popover(
                 }
             }
         }
+        let pop_weak = pop.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(pop) = pop_weak.upgrade()
+                && pop.parent().is_some()
+            {
+                pop.unparent();
+            }
+        });
     });
 
     crate::ui::popup_menu_popover(&popover, None);

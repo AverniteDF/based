@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Folder Compare overview row menus now support selecting all visible rows that
+  share a non-unique column value: pointer right-clicking a cell adds a direct
+  **Select Group (N)** action for that column, while pressing **Menu** or
+  **Shift+F10** offers a **Select Group** submenu listing every qualifying
+  criterion for the focused row (including **Type (N)** by case-insensitive file
+  extension or non-file entry kind, matching modified columns by local calendar
+  day, sizes by exact byte count, ignoring missing `—` cells, and omitting
+  groups that are already selected).
+
 ### Changed
 
 - Restoring a saved session now keeps inactive tabs (files, scratchpads,

@@ -16425,8 +16425,12 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     // Selection survived the final rescan by relative path.
     assert_eq!(
         folder_page.selected_rel_paths_for_test(),
-        vec![b_copy, b_replace]
+        vec![b_copy.clone(), b_replace]
     );
+
+    // Hybrid Select Same context menu: pointer cell hit + keyboard submenu.
+    folder_page.select_group_hybrid_menu_smoke(&b_copy);
+    wait_for(|| folder_page.is_list_focused());
 
     drop(folder_page);
     drop(compare_state);

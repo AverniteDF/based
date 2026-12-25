@@ -23,7 +23,8 @@ mod summary;
 
 pub use replace::{copy_side_entry, replace_side_entry};
 pub use selection::{
-    FolderCompareSelection, batch_menu_label, paths_overlap, plan_batch_candidates,
+    CompareGroupCriterion, FolderCompareSelection, GroupSelectionCandidate, batch_menu_label,
+    matching_group_paths, matching_groups_for_row, paths_overlap, plan_batch_candidates,
 };
 pub use summary::{
     EntrySummary, EntrySummaryKind, FolderCount, RowSideActions, SideAction, build_entry_summary,
