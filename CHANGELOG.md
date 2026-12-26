@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-26
+
 ## [1.9.0] - 2026-12-25
 
 ### Added
@@ -783,7 +785,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Built-in User Guide (`F1`), an application icon and desktop entry
   installed by `install.sh`, and a full test suite run in CI.
 
-[Unreleased]: https://github.com/AverniteDF/based/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/AverniteDF/based/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/AverniteDF/based/releases/tag/v1.9.1
 [1.9.0]: https://github.com/AverniteDF/based/releases/tag/v1.9.0
 [1.8.0]: https://github.com/AverniteDF/based/releases/tag/v1.8.0
 [1.7.1]: https://github.com/AverniteDF/based/releases/tag/v1.7.1
