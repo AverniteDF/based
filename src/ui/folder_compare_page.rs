@@ -46,11 +46,6 @@ pub(crate) enum FolderCompareEvent {
     ToggleHidden(bool),
 }
 
-#[derive(Clone)]
-struct RowData {
-    node: CompareNode,
-}
-
 /// Filter visibility settings for the Folder Compare overview.
 #[derive(Clone, Copy, Debug)]
 struct Filters {
@@ -129,7 +124,7 @@ pub(crate) struct FolderComparePage {
     multi_select_mode: Cell<bool>,
     syncing_selection: Cell<bool>,
     list_has_visible_focus: Cell<bool>,
-    rows: RefCell<Vec<RowData>>,
+    rows: RefCell<Vec<CompareNode>>,
     filters: Cell<Filters>,
     show_hidden: Cell<bool>,
     alt_held: Cell<bool>,
@@ -448,7 +443,7 @@ impl FolderComparePage {
                         .rows
                         .borrow()
                         .get(pos as usize)
-                        .map(|r| r.node.rel_path.clone())
+                        .map(|n| n.rel_path.clone())
                     else {
                         return;
                     };
@@ -496,7 +491,7 @@ impl FolderComparePage {
                     else {
                         return;
                     };
-                    let data = boxed.borrow::<RowData>().clone();
+                    let node = boxed.borrow::<CompareNode>().clone();
                     let Some(child) = item.child() else {
                         return;
                     };
@@ -511,15 +506,15 @@ impl FolderComparePage {
                         };
                         page.sel_state
                             .borrow_mut()
-                            .handle_secondary_click(&data.node.rel_path);
+                            .handle_secondary_click(&node.rel_path);
                         page.sync_model_selection();
-                        page.show_row_menu(&child, x, y, &data.node, trigger);
+                        page.show_row_menu(&child, x, y, &node, trigger);
                     } else {
                         show_row_popover(
                             &child,
                             x,
                             y,
-                            &data.node,
+                            &node,
                             None,
                             None,
                             None,
@@ -541,12 +536,12 @@ impl FolderComparePage {
                 else {
                     return;
                 };
-                let data = boxed.borrow::<RowData>();
+                let node = boxed.borrow::<CompareNode>();
                 let Some(child) = item.child().and_then(|w| w.downcast::<gtk::Box>().ok()) else {
                     return;
                 };
                 let alt_held = page_weak.upgrade().is_some_and(|p| p.alt_held.get());
-                bind_row_widget(&child, &data, alt_held);
+                bind_row_widget(&child, &node, alt_held);
             });
         }
         this.list_view.set_factory(Some(&factory));
@@ -830,8 +825,7 @@ impl FolderComparePage {
                         .is_some_and(|w| w.property::<bool>("focus-visible"));
                     this.list_has_visible_focus.set(visible_focus);
                     if this.focused_index().is_none()
-                        && let Some(first) =
-                            this.rows.borrow().first().map(|r| r.node.rel_path.clone())
+                        && let Some(first) = this.rows.borrow().first().map(|n| n.rel_path.clone())
                     {
                         this.sel_state.borrow_mut().set_focused(Some(first));
                     }
@@ -885,9 +879,9 @@ impl FolderComparePage {
                     .item()
                     .and_then(|o| o.downcast::<glib::BoxedAnyObject>().ok())
                 {
-                    let data = boxed.borrow::<RowData>();
-                    left_mod.set_text(&format_opt_date(data.node.mtime_left, held));
-                    right_mod.set_text(&format_opt_date(data.node.mtime_right, held));
+                    let node = boxed.borrow::<CompareNode>();
+                    left_mod.set_text(&format_opt_date(node.mtime_left, held));
+                    right_mod.set_text(&format_opt_date(node.mtime_right, held));
                 }
                 true
             });
@@ -999,7 +993,7 @@ impl FolderComparePage {
                 .root()
                 .and_then(|r| r.focus())
                 .is_some_and(|w| w == self.list_view || w.is_ancestor(&self.list_view))
-            && let Some(first) = self.rows.borrow().first().map(|r| r.node.rel_path.clone())
+            && let Some(first) = self.rows.borrow().first().map(|n| n.rel_path.clone())
         {
             self.sel_state.borrow_mut().select_only(first);
             self.sync_model_selection();
@@ -1014,7 +1008,7 @@ impl FolderComparePage {
             self.list_view
                 .scroll_to(idx as u32, gtk::ListScrollFlags::FOCUS, None);
         } else if self.sel_state.borrow().is_empty()
-            && let Some(first) = self.rows.borrow().first().map(|r| r.node.rel_path.clone())
+            && let Some(first) = self.rows.borrow().first().map(|n| n.rel_path.clone())
         {
             self.sel_state.borrow_mut().select_only(first);
             self.sync_model_selection();
@@ -1029,7 +1023,7 @@ impl FolderComparePage {
         self.rows
             .borrow()
             .iter()
-            .map(|r| r.node.rel_path.clone())
+            .map(|n| n.rel_path.clone())
             .collect()
     }
 
@@ -1039,7 +1033,7 @@ impl FolderComparePage {
         self.rows
             .borrow()
             .iter()
-            .position(|r| r.node.rel_path == focused)
+            .position(|n| n.rel_path == focused)
     }
 
     fn reconcile_from_model(&self) {
@@ -1049,8 +1043,8 @@ impl FolderComparePage {
         let mut i = 0u64;
         while i < bitset.size() {
             let pos = bitset.nth(i as u32) as usize;
-            if let Some(row) = rows.get(pos) {
-                selected.push(row.node.rel_path.clone());
+            if let Some(node) = rows.get(pos) {
+                selected.push(node.rel_path.clone());
             }
             i += 1;
         }
@@ -1078,8 +1072,8 @@ impl FolderComparePage {
         let show_multi_outline = {
             let sel = self.sel_state.borrow();
             let rows = self.rows.borrow();
-            for (idx, row) in rows.iter().enumerate() {
-                if sel.is_selected(&row.node.rel_path) {
+            for (idx, node) in rows.iter().enumerate() {
+                if sel.is_selected(&node.rel_path) {
                     bitset.add(idx as u32);
                 }
             }
@@ -1147,11 +1141,7 @@ impl FolderComparePage {
 
     #[cfg(test)]
     pub(crate) fn select_rel_path(&self, rel_path: &Path) -> bool {
-        let exists = self
-            .rows
-            .borrow()
-            .iter()
-            .any(|r| r.node.rel_path == rel_path);
+        let exists = self.rows.borrow().iter().any(|n| n.rel_path == rel_path);
         if !exists {
             return false;
         }
@@ -1195,11 +1185,7 @@ impl FolderComparePage {
 
     #[cfg(test)]
     pub(crate) fn ctrl_toggle_rel_path_for_test(&self, rel_path: &Path) -> bool {
-        let exists = self
-            .rows
-            .borrow()
-            .iter()
-            .any(|r| r.node.rel_path == rel_path);
+        let exists = self.rows.borrow().iter().any(|n| n.rel_path == rel_path);
         if !exists {
             return false;
         }
@@ -1253,7 +1239,7 @@ impl FolderComparePage {
 
     #[cfg(test)]
     pub(crate) fn row_tooltip_suppression_smoke(&self) -> bool {
-        let Some(row) = self.rows.borrow().first().cloned() else {
+        let Some(node) = self.rows.borrow().first().cloned() else {
             return false;
         };
         let target: gtk::Widget = self
@@ -1268,7 +1254,7 @@ impl FolderComparePage {
             &target,
             24.0,
             12.0,
-            &row.node,
+            &node,
             None,
             None,
             None,
@@ -1319,9 +1305,9 @@ impl FolderComparePage {
             .rows
             .borrow()
             .iter()
-            .position(|r| r.node.rel_path == rel_path)
+            .position(|n| n.rel_path == rel_path)
             .expect("target row should exist");
-        let node = self.rows.borrow()[pos].node.clone();
+        let node = self.rows.borrow()[pos].clone();
         assert!(self.select_rel_path(rel_path));
         self.focus_list();
         let row_widget = self
@@ -1352,9 +1338,9 @@ impl FolderComparePage {
         let target_loc = node_location(rel_path);
         let expected_loc_paths: Vec<PathBuf> = {
             let mut set = std::collections::BTreeSet::new();
-            for r in self.rows.borrow().iter() {
-                if node_location(&r.node.rel_path) == target_loc {
-                    set.insert(r.node.rel_path.clone());
+            for n in self.rows.borrow().iter() {
+                if node_location(&n.rel_path) == target_loc {
+                    set.insert(n.rel_path.clone());
                 }
             }
             set.into_iter().collect()
@@ -1504,17 +1490,17 @@ impl FolderComparePage {
         let found = {
             let rows = self.rows.borrow();
             let start = after_rel_path
-                .and_then(|target| rows.iter().position(|r| r.node.rel_path == target))
+                .and_then(|target| rows.iter().position(|n| n.rel_path == target))
                 .map(|idx| idx + 1)
                 .unwrap_or(0);
             let is_diff_file =
-                |r: &RowData| !r.node.is_dir() && r.node.status == CompareStatus::Different;
+                |n: &CompareNode| !n.is_dir() && n.status == CompareStatus::Different;
             rows[start..]
                 .iter()
                 .position(is_diff_file)
                 .map(|off| start + off)
                 .or_else(|| rows[..start].iter().position(is_diff_file))
-                .map(|idx| (idx, rows[idx].node.rel_path.clone()))
+                .map(|idx| (idx, rows[idx].rel_path.clone()))
         };
         if let Some((idx, rel_path)) = found {
             {
@@ -1653,14 +1639,12 @@ impl FolderComparePage {
         let (sort_col, sort_dir) = self.sort.get();
         sort_flat_nodes(&mut leaves, sort_col, sort_dir);
         let visible_paths: Vec<PathBuf> = leaves.iter().map(|n| n.rel_path.clone()).collect();
-        let flat: Vec<RowData> = leaves.into_iter().map(|node| RowData { node }).collect();
-
-        let items: Vec<glib::BoxedAnyObject> = flat
+        let items: Vec<glib::BoxedAnyObject> = leaves
             .iter()
             .cloned()
             .map(glib::BoxedAnyObject::new)
             .collect();
-        *self.rows.borrow_mut() = flat;
+        *self.rows.borrow_mut() = leaves;
 
         self.sel_state
             .borrow_mut()
@@ -1724,10 +1708,10 @@ impl FolderComparePage {
             let rows = self.rows.borrow();
             let mut left = false;
             let mut right = false;
-            for row in rows.iter() {
-                if sel.is_selected(&row.node.rel_path) {
-                    left |= can_copy_left(&row.node);
-                    right |= can_copy_right(&row.node);
+            for node in rows.iter() {
+                if sel.is_selected(&node.rel_path) {
+                    left |= can_copy_left(node);
+                    right |= can_copy_right(node);
                     if left && right {
                         break;
                     }
@@ -1760,7 +1744,7 @@ impl FolderComparePage {
             .rows
             .borrow()
             .iter()
-            .map(|r| r.node.rel_path.clone())
+            .map(|n| n.rel_path.clone())
             .collect();
         let filtered: Vec<PathBuf> = paths.into_iter().filter(|p| visible.contains(p)).collect();
         if filtered.is_empty() {
@@ -1800,33 +1784,28 @@ impl FolderComparePage {
         let (batch, group_menu) = {
             let sel = self.sel_state.borrow();
             let rows = self.rows.borrow();
-            let nodes: Vec<CompareNode> = rows.iter().map(|r| r.node.clone()).collect();
             let batch = if sel.len() > 1 {
                 let empty_reserved = HashSet::new();
-                let right_paths: Vec<PathBuf> =
-                    plan_batch_candidates(&nodes, sel.selected(), true, &empty_reserved)
-                        .into_iter()
-                        .map(|n| n.rel_path.clone())
-                        .collect();
-                let left_paths: Vec<PathBuf> =
-                    plan_batch_candidates(&nodes, sel.selected(), false, &empty_reserved)
-                        .into_iter()
-                        .map(|n| n.rel_path.clone())
-                        .collect();
-                let right_overwrites = nodes
+                let right_candidates =
+                    plan_batch_candidates(&rows, sel.selected(), true, &empty_reserved);
+                let right_count = right_candidates.len();
+                let right_overwrites = right_candidates
                     .iter()
-                    .filter(|n| right_paths.contains(&n.rel_path) && n.kind_right.is_some())
+                    .filter(|n| n.kind_right.is_some())
                     .count();
-                let left_overwrites = nodes
+                let left_candidates =
+                    plan_batch_candidates(&rows, sel.selected(), false, &empty_reserved);
+                let left_count = left_candidates.len();
+                let left_overwrites = left_candidates
                     .iter()
-                    .filter(|n| left_paths.contains(&n.rel_path) && n.kind_left.is_some())
+                    .filter(|n| n.kind_left.is_some())
                     .count();
                 let selected_snapshot: Vec<PathBuf> = sel.selected().iter().cloned().collect();
                 Some(BatchMenuInfo {
                     selected_snapshot,
-                    right_count: right_paths.len(),
+                    right_count,
                     right_overwrites,
-                    left_count: left_paths.len(),
+                    left_count,
                     left_overwrites,
                 })
             } else {
@@ -1834,7 +1813,7 @@ impl FolderComparePage {
             };
             let group_menu = match trigger {
                 RowMenuTrigger::Pointer(Some(col)) => matching_group_paths(
-                    &nodes,
+                    &rows,
                     node,
                     CompareGroupCriterion::from_column(col),
                     sel.selected(),
@@ -1844,7 +1823,7 @@ impl FolderComparePage {
                 RowMenuTrigger::Pointer(None) => None,
                 RowMenuTrigger::PointerSubmenu | RowMenuTrigger::Keyboard => {
                     let groups =
-                        matching_groups_for_row(&nodes, node, sel.selected(), local_date_key);
+                        matching_groups_for_row(&rows, node, sel.selected(), local_date_key);
                     (!groups.is_empty()).then_some(RowGroupMenu::Submenu(groups))
                 }
             };
@@ -1878,18 +1857,18 @@ impl FolderComparePage {
         let Some(focused_idx) = self.focused_index() else {
             return;
         };
-        let Some(row) = self.rows.borrow().get(focused_idx).cloned() else {
+        let Some(node) = self.rows.borrow().get(focused_idx).cloned() else {
             return;
         };
         if let Some(widget) = self.row_widget_for(focused_idx as u32) {
             let y = (widget.height() as f64 / 2.0).max(1.0);
-            self.show_row_menu(&widget, 24.0, y, &row.node, RowMenuTrigger::Keyboard);
+            self.show_row_menu(&widget, 24.0, y, &node, RowMenuTrigger::Keyboard);
         } else {
             self.show_row_menu(
                 self.list_view.upcast_ref(),
                 24.0,
                 24.0,
-                &row.node,
+                &node,
                 RowMenuTrigger::Keyboard,
             );
         }
@@ -1899,10 +1878,15 @@ impl FolderComparePage {
         let Some(focused_idx) = self.focused_index() else {
             return;
         };
-        let Some(row) = self.rows.borrow().get(focused_idx).cloned() else {
+        let Some(rel_path) = self
+            .rows
+            .borrow()
+            .get(focused_idx)
+            .map(|n| n.rel_path.clone())
+        else {
             return;
         };
-        (self.on_event)(FolderCompareEvent::RefreshPair(row.node.rel_path));
+        (self.on_event)(FolderCompareEvent::RefreshPair(rel_path));
     }
 
     fn copy_selected(&self, to_right: bool, skip_confirm: bool) {
@@ -1911,12 +1895,12 @@ impl FolderComparePage {
             return;
         }
         let rows = self.rows.borrow();
-        let any_eligible = rows.iter().any(|row| {
-            sel.is_selected(&row.node.rel_path)
+        let any_eligible = rows.iter().any(|node| {
+            sel.is_selected(&node.rel_path)
                 && if to_right {
-                    can_copy_right(&row.node)
+                    can_copy_right(node)
                 } else {
-                    can_copy_left(&row.node)
+                    can_copy_left(node)
                 }
         });
         if !any_eligible {
@@ -1948,10 +1932,9 @@ impl FolderComparePage {
     }
 
     fn activate_row(&self, index: usize) {
-        let Some(row) = self.rows.borrow().get(index).cloned() else {
+        let Some(node) = self.rows.borrow().get(index).cloned() else {
             return;
         };
-        let node = row.node;
         if is_summary_openable(&node) {
             (self.on_event)(FolderCompareEvent::OpenSummary(node.rel_path));
             return;
@@ -2216,7 +2199,7 @@ fn attach_status_tooltip(
         else {
             return false;
         };
-        let text = node_status_label(&boxed.borrow::<RowData>().node);
+        let text = node_status_label(&boxed.borrow::<CompareNode>());
         tooltip.set_text(Some(text));
         true
     });
@@ -2244,7 +2227,7 @@ fn attach_timestamp_tooltip(
         else {
             return false;
         };
-        let time = pick(&boxed.borrow::<RowData>().node);
+        let time = pick(&boxed.borrow::<CompareNode>());
         let Some(text) = time.and_then(crate::ui::format_local_time) else {
             return false;
         };
@@ -2330,7 +2313,7 @@ fn column_at_row_x(row_root: &gtk::Widget, x: f64) -> Option<CompareSortColumn> 
     None
 }
 
-fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
+fn bind_row_widget(root: &gtk::Box, node: &CompareNode, alt_held: bool) {
     let [
         (_, name),
         (_, location),
@@ -2341,14 +2324,14 @@ fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
         (_, right_mod),
     ] = row_column_widgets(root);
 
-    location.set_text(&node_location(&data.node.rel_path));
-    if data.node.is_dir() {
-        name.set_text(&format!("{}/", data.node.name));
+    location.set_text(&node_location(&node.rel_path));
+    if node.is_dir() {
+        name.set_text(&format!("{}/", node.name));
     } else {
-        name.set_text(&data.node.name);
+        name.set_text(&node.name);
     }
 
-    let (symbol, class) = node_status_symbol(&data.node);
+    let (symbol, class) = node_status_symbol(node);
     status.set_text(symbol);
     status.remove_css_class("warning");
     status.remove_css_class("compare-status-identical");
@@ -2358,10 +2341,10 @@ fn bind_row_widget(root: &gtk::Box, data: &RowData, alt_held: bool) {
         status.add_css_class(css);
     }
 
-    left_size.set_text(&format_opt_size(data.node.size_left));
-    right_size.set_text(&format_opt_size(data.node.size_right));
-    left_mod.set_text(&format_opt_date(data.node.mtime_left, alt_held));
-    right_mod.set_text(&format_opt_date(data.node.mtime_right, alt_held));
+    left_size.set_text(&format_opt_size(node.size_left));
+    right_size.set_text(&format_opt_size(node.size_right));
+    left_mod.set_text(&format_opt_date(node.mtime_left, alt_held));
+    right_mod.set_text(&format_opt_date(node.mtime_right, alt_held));
 }
 
 fn format_opt_size(size: Option<u64>) -> String {
