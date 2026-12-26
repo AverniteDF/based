@@ -431,7 +431,7 @@ impl WhitespacePopover {
     ) -> Self {
         let popover = gtk::Popover::new();
         popover.add_css_class("based-trim-popover");
-        popover.set_parent(label);
+        crate::ui::parent_popover_to_anchor(&popover, label);
         popover.set_autohide(false);
         popover.set_can_focus(false);
         crate::ui::suppress_tooltip_while_popover_open(label, &popover);
@@ -486,12 +486,6 @@ impl WhitespacePopover {
         label.connect_unmap(move |_| {
             if let Some(popover) = weak.upgrade() {
                 popover.popdown();
-            }
-        });
-        let weak = popover.downgrade();
-        label.connect_destroy(move |_| {
-            if let Some(popover) = weak.upgrade() {
-                popover.unparent();
             }
         });
         Self { popover, rows }
@@ -596,6 +590,9 @@ impl WhitespaceIndicator {
         if let Some(ws) = self.popover.get() {
             for (row, present) in ws.rows.iter().zip(applicable) {
                 row.set_visible(present);
+            }
+            if ws.popover.get_visible() {
+                crate::ui::sync_popover_pointing_to_anchor(&self.label, &ws.popover);
             }
         }
         let mut finds = WhitespaceFind::PRIORITY
@@ -855,6 +852,11 @@ impl ProcessStatusControls {
             .get()
             .map(|p| p.label.text().to_string())
             .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn log_error_popover(&self) -> Option<&gtk::Popover> {
+        self.log_error_popover.get().map(|p| &p.popover)
     }
 
     fn action_button(icon_name: &str, destructive: bool) -> gtk::Button {
@@ -1663,39 +1665,18 @@ impl StatusBar {
     }
 
     /// Parent a lazily created status-bar menu popover to a layout-manager
-    /// ancestor of its field label (pointing at the label's allocation) and
-    /// wire tooltip suppression, keyboard navigation, and cleanup on destroy.
-    /// Parenting directly to the label would skip the layout-manager pass GTK
-    /// needs to re-present a multi-section menu at full natural height, so the
-    /// first opening clips a section separator and gains a scrollbar.
+    /// ancestor of its field label (keeping `pointing_to` synced to the label's
+    /// allocation on every show) and wire tooltip suppression, keyboard
+    /// navigation, and cleanup on destroy. Parenting directly to the label
+    /// would skip the layout-manager pass GTK needs to re-present a
+    /// multi-section menu at full natural height, so the first opening clips a
+    /// section separator and gains a scrollbar.
     fn attach_popover_widget(label: &gtk::Label, popover: &gtk::PopoverMenu) {
-        let (parent, px, py) =
-            crate::ui::popover_parent_and_point(label.upcast_ref::<gtk::Widget>(), 0.0, 0.0);
-        let (width, height) = label
-            .compute_bounds(&parent)
-            .map(|bounds| {
-                (
-                    bounds.width().round().max(1.0) as i32,
-                    bounds.height().round().max(1.0) as i32,
-                )
-            })
-            .unwrap_or_else(|| (label.width().max(1), label.height().max(1)));
-        popover.set_parent(&parent);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, width, height)));
+        crate::ui::parent_popover_to_anchor(popover, label);
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::End);
         crate::ui::install_popover_menu_navigation(popover, Some("based-status-menu-keys"));
         crate::ui::suppress_tooltip_while_popover_open(label, popover);
-
-        // A parented popover must be unparented before its parent goes away.
-        let weak = popover.downgrade();
-        parent.connect_destroy(move |_| {
-            if let Some(popover) = weak.upgrade()
-                && popover.parent().is_some()
-            {
-                popover.unparent();
-            }
-        });
     }
 }
 

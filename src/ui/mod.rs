@@ -149,6 +149,19 @@ fn suppress_subtree_tooltips(
     saved
 }
 
+fn popover_layout_parent(widget: &gtk::Widget) -> gtk::Widget {
+    use gtk::prelude::*;
+
+    let mut current = Some(widget.clone());
+    loop {
+        match current {
+            Some(candidate) if candidate.layout_manager().is_some() => break candidate,
+            Some(candidate) => current = candidate.parent(),
+            None => break widget.clone(),
+        }
+    }
+}
+
 /// Return a layout-manager-backed parent for a popover anchored to `widget`
 /// and translate `(x, y)` from `widget` coordinates into that parent's space.
 pub(crate) fn popover_parent_and_point(
@@ -158,14 +171,7 @@ pub(crate) fn popover_parent_and_point(
 ) -> (gtk::Widget, i32, i32) {
     use gtk::prelude::*;
 
-    let mut current = Some(widget.clone());
-    let parent = loop {
-        match current {
-            Some(candidate) if candidate.layout_manager().is_some() => break candidate,
-            Some(candidate) => current = candidate.parent(),
-            None => break widget.clone(),
-        }
-    };
+    let parent = popover_layout_parent(widget);
     if parent == *widget {
         return (parent, x as i32, y as i32);
     }
@@ -174,6 +180,124 @@ pub(crate) fn popover_parent_and_point(
         .map(|p| (p.x().round() as i32, p.y().round() as i32))
         .unwrap_or((x as i32, y as i32));
     (parent, px, py)
+}
+
+/// Return a layout-manager-backed parent for a popover anchored to `widget`
+/// and translate `rect` from `widget` coordinates into that parent's space.
+pub(crate) fn popover_parent_and_rect(
+    widget: &gtk::Widget,
+    rect: gtk::gdk::Rectangle,
+) -> (gtk::Widget, gtk::gdk::Rectangle) {
+    use gtk::prelude::*;
+
+    let parent = popover_layout_parent(widget);
+    if parent == *widget {
+        return (parent, rect);
+    }
+    let translated = widget
+        .compute_point(
+            &parent,
+            &gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32),
+        )
+        .and_then(|top_left| {
+            widget
+                .compute_point(
+                    &parent,
+                    &gtk::graphene::Point::new(
+                        (rect.x() + rect.width()) as f32,
+                        (rect.y() + rect.height()) as f32,
+                    ),
+                )
+                .map(|bottom_right| {
+                    let x = top_left.x().round() as i32;
+                    let y = top_left.y().round() as i32;
+                    let width = (bottom_right.x() - top_left.x()).round().max(1.0) as i32;
+                    let height = (bottom_right.y() - top_left.y()).round().max(1.0) as i32;
+                    gtk::gdk::Rectangle::new(x, y, width, height)
+                })
+        })
+        .unwrap_or(rect);
+    (parent, translated)
+}
+
+fn anchor_bounds_in_parent(anchor: &gtk::Widget, parent: &gtk::Widget) -> gtk::gdk::Rectangle {
+    use gtk::prelude::*;
+
+    anchor
+        .compute_bounds(parent)
+        .map(|bounds| {
+            gtk::gdk::Rectangle::new(
+                bounds.x().round() as i32,
+                bounds.y().round() as i32,
+                bounds.width().round().max(1.0) as i32,
+                bounds.height().round().max(1.0) as i32,
+            )
+        })
+        .unwrap_or_else(|| {
+            gtk::gdk::Rectangle::new(0, 0, anchor.width().max(1), anchor.height().max(1))
+        })
+}
+
+/// Refresh `popover`'s `pointing_to` rectangle to match `anchor`'s current
+/// allocation when `popover` is parented to a layout-manager ancestor of
+/// `anchor` rather than `anchor` itself.
+pub(crate) fn sync_popover_pointing_to_anchor(
+    anchor: &impl gtk::prelude::IsA<gtk::Widget>,
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+) {
+    use gtk::prelude::*;
+
+    let anchor = anchor.as_ref();
+    let popover = popover.as_ref();
+    let Some(parent) = popover.parent() else {
+        return;
+    };
+    if parent == *anchor {
+        return;
+    }
+    let rect = anchor_bounds_in_parent(anchor, &parent);
+    popover.set_pointing_to(Some(&rect));
+}
+
+/// Parent `popover` to a layout-manager-backed ancestor of `anchor` (or
+/// `anchor` itself if it already has a `GtkLayoutManager`), unparenting it on
+/// that parent's destroy signal. When an ancestor is chosen, `pointing_to` is
+/// anchored to `anchor`'s bounds initially and refreshed on every `show` so
+/// window resizes, sibling layout changes, or eager pre-layout construction
+/// never leave the popover pointing at stale coordinates.
+pub(crate) fn parent_popover_to_anchor(
+    popover: &impl gtk::prelude::IsA<gtk::Popover>,
+    anchor: &impl gtk::prelude::IsA<gtk::Widget>,
+) -> gtk::Widget {
+    use gtk::prelude::*;
+
+    let popover = popover.as_ref();
+    let anchor = anchor.as_ref();
+    // Stop child `hexpand`/`vexpand` inside the popover from propagating up to
+    // a `GtkBox` parent and expanding the anchor's container while open.
+    popover.set_hexpand(false);
+    popover.set_vexpand(false);
+    let local = gtk::gdk::Rectangle::new(0, 0, anchor.width().max(1), anchor.height().max(1));
+    let (parent, rect) = popover_parent_and_rect(anchor, local);
+    popover.set_parent(&parent);
+    if parent != *anchor {
+        popover.set_pointing_to(Some(&rect));
+        let anchor_weak = anchor.downgrade();
+        popover.connect_show(move |pop| {
+            if let Some(anchor) = anchor_weak.upgrade() {
+                sync_popover_pointing_to_anchor(&anchor, pop);
+            }
+        });
+    }
+    let pop_weak = popover.downgrade();
+    parent.connect_destroy(move |_| {
+        if let Some(pop) = pop_weak.upgrade()
+            && pop.parent().is_some()
+        {
+            pop.unparent();
+        }
+    });
+    parent
 }
 
 /// Build a native right-click context menu (`Copy file name` / `Copy folder name`

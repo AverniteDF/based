@@ -9641,6 +9641,32 @@ fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore
         assert!(found, "{what} popover should contain a scroller");
     }
 
+    fn assert_anchored_to_label(popover: &gtk::Popover, label: &gtk::Label, what: &str) {
+        let parent = popover
+            .parent()
+            .unwrap_or_else(|| panic!("{what} popover has no parent"));
+        assert!(
+            parent.layout_manager().is_some(),
+            "{what} parent should have a GtkLayoutManager"
+        );
+        let bounds = label
+            .compute_bounds(&parent)
+            .unwrap_or_else(|| panic!("{what} label bounds unavailable in popover parent"));
+        let (has_rect, rect) = popover.pointing_to();
+        assert!(has_rect, "{what} popover should have pointing_to set");
+        let expected_x = bounds.x().round() as i32;
+        let expected_y = bounds.y().round() as i32;
+        let expected_w = bounds.width().round().max(1.0) as i32;
+        let expected_h = bounds.height().round().max(1.0) as i32;
+        assert!(
+            (rect.x() - expected_x).abs() <= 1
+                && (rect.y() - expected_y).abs() <= 1
+                && (rect.width() - expected_w).abs() <= 1
+                && (rect.height() - expected_h).abs() <= 1,
+            "{what} pointing_to {rect:?} does not match label bounds ({expected_x}, {expected_y}, {expected_w}, {expected_h})"
+        );
+    }
+
     let window = AppWindow::with_store(app, store.clone());
     window.set_editor_text("first\nsecond\n");
     window.window.present();
@@ -9649,9 +9675,14 @@ fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore
     assert!(!tab.status.has_any_lazy_popover());
 
     // The MODE popover is built on first click; its multi-section header
-    // separator must not be clipped by a short first allocation.
+    // separator must not be clipped by a short first allocation, it must stay
+    // anchored to the mode label, and reopening must match its first height.
     let mode_label = tab.status.mode_label().unwrap().clone();
     wait_for(|| mode_label.is_mapped());
+    gtk::test_widget_wait_for_draw(&window.window);
+    let mode_bounds_before = mode_label
+        .compute_bounds(&tab.status.root)
+        .expect("MODE label bounds before open");
     click_label(&mode_label);
     let mode_popover = tab.status.mode_popover().clone();
     wait_for(|| mode_popover.is_mapped());
@@ -9660,11 +9691,41 @@ fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore
         mode_popover.upcast_ref(),
         "MODE",
     );
+    assert_anchored_to_label(mode_popover.upcast_ref(), &mode_label, "MODE");
+    let mode_bounds_during = mode_label
+        .compute_bounds(&tab.status.root)
+        .expect("MODE label bounds during open");
+    assert!(
+        (mode_bounds_during.x() - mode_bounds_before.x()).abs() <= 1.0
+            && (mode_bounds_during.width() - mode_bounds_before.width()).abs() <= 1.0,
+        "MODE label shifted when popover opened: before={mode_bounds_before:?} during={mode_bounds_during:?}"
+    );
+    let mode_first_height = mode_popover.height();
+    assert!(mode_first_height > 0);
     mode_popover.popdown();
+    wait_for(|| !mode_popover.is_visible());
 
-    // The EOL Conversion popover shares the same headed-menu construction.
+    click_label(&mode_label);
+    wait_for(|| mode_popover.is_mapped());
+    assert_fully_sized(
+        window.window.upcast_ref(),
+        mode_popover.upcast_ref(),
+        "MODE reopen",
+    );
+    assert_anchored_to_label(mode_popover.upcast_ref(), &mode_label, "MODE reopen");
+    assert_eq!(mode_popover.height(), mode_first_height);
+    mode_popover.popdown();
+    wait_for(|| !mode_popover.is_visible());
+
+    // The EOL Conversion popover shares the same headed-menu construction,
+    // matches height across opens, and refreshes pointing_to when the label's
+    // width/position shifts inside the status bar.
     let eol_label = tab.status.ending_label().clone();
     wait_for(|| eol_label.is_sensitive());
+    gtk::test_widget_wait_for_draw(&window.window);
+    let eol_bounds_before = eol_label
+        .compute_bounds(&tab.status.root)
+        .expect("EOL label bounds before open");
     click_label(&eol_label);
     let eol_popover = tab
         .status
@@ -9674,7 +9735,145 @@ fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore
         .expect("EOL popover");
     wait_for(|| eol_popover.is_mapped());
     assert_fully_sized(window.window.upcast_ref(), &eol_popover, "EOL Conversion");
+    assert_anchored_to_label(&eol_popover, &eol_label, "EOL Conversion");
+    let eol_bounds_during = eol_label
+        .compute_bounds(&tab.status.root)
+        .expect("EOL label bounds during open");
+    assert!(
+        (eol_bounds_during.x() - eol_bounds_before.x()).abs() <= 1.0
+            && (eol_bounds_during.width() - eol_bounds_before.width()).abs() <= 1.0,
+        "EOL label shifted when popover opened: before={eol_bounds_before:?} during={eol_bounds_during:?}"
+    );
+    let eol_first_height = eol_popover.height();
+    let eol_first_rect = eol_popover.pointing_to().1;
     eol_popover.popdown();
+    wait_for(|| !eol_popover.is_visible());
+
+    click_label(&eol_label);
+    wait_for(|| eol_popover.is_mapped());
+    assert_fully_sized(
+        window.window.upcast_ref(),
+        &eol_popover,
+        "EOL Conversion reopen",
+    );
+    assert_anchored_to_label(&eol_popover, &eol_label, "EOL Conversion reopen");
+    assert_eq!(eol_popover.height(), eol_first_height);
+    eol_popover.popdown();
+    wait_for(|| !eol_popover.is_visible());
+
+    // Switch from "Unix (LF)" to wider "Windows (CRLF)" so the label's bounds
+    // inside the status bar shift, then verify reopening re-anchors to it.
+    window.set_editor_text("first\r\nsecond\r\n");
+    window.update_status();
+    wait_for(|| eol_label.text() == "Windows (CRLF)");
+    gtk::test_widget_wait_for_draw(&window.window);
+    click_label(&eol_label);
+    wait_for(|| eol_popover.is_mapped());
+    assert_fully_sized(
+        window.window.upcast_ref(),
+        &eol_popover,
+        "EOL Conversion after label resize",
+    );
+    assert_anchored_to_label(
+        &eol_popover,
+        &eol_label,
+        "EOL Conversion after label resize",
+    );
+    let eol_resized_rect = eol_popover.pointing_to().1;
+    assert_ne!(
+        eol_resized_rect, eol_first_rect,
+        "EOL pointing_to should update when label width shifts"
+    );
+    eol_popover.popdown();
+    wait_for(|| !eol_popover.is_visible());
+
+    // The whitespace-indicator popover has dynamically shown/hidden rows and
+    // must open at full natural height and resize cleanly while open without
+    // losing visibility or clipping.
+    window.set_editor_text("one \n \n");
+    window.update_status();
+    let ws_label = tab.status.trailing_label().unwrap().clone();
+    wait_for(|| ws_label.is_mapped());
+    gtk::test_widget_wait_for_draw(&window.window);
+    let ws_bounds_before = ws_label
+        .compute_bounds(&tab.status.root)
+        .expect("Whitespace label bounds before open");
+    click_status_indicator(&ws_label, gtk::gdk::BUTTON_SECONDARY);
+    let ws_popover = tab.status.whitespace_popover().clone();
+    wait_for(|| ws_popover.is_mapped());
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert_anchored_to_label(&ws_popover, &ws_label, "Whitespace");
+    let ws_bounds_during = ws_label
+        .compute_bounds(&tab.status.root)
+        .expect("Whitespace label bounds during open");
+    assert!(
+        (ws_bounds_during.x() - ws_bounds_before.x()).abs() <= 1.0
+            && (ws_bounds_during.width() - ws_bounds_before.width()).abs() <= 1.0,
+        "Whitespace indicator shifted when popover opened: before={ws_bounds_before:?} during={ws_bounds_during:?}"
+    );
+    let ws_child = ws_popover.child().expect("Whitespace popover child");
+    let (_, ws_nat_two, _, _) = ws_child.measure(gtk::Orientation::Vertical, -1);
+    let ws_two_height = ws_child.height() + ws_child.margin_top() + ws_child.margin_bottom();
+    assert!(
+        ws_two_height >= ws_nat_two && ws_child.height() > 0,
+        "Whitespace popover clipped on first open: alloc={ws_two_height} nat={ws_nat_two}"
+    );
+
+    // Adding a third whitespace issue while open grows the popover cleanly.
+    window.set_editor_text("\t one \n \n");
+    window.update_status();
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(ws_popover.is_visible() && ws_popover.is_mapped());
+    let (_, ws_nat_three, _, _) = ws_child.measure(gtk::Orientation::Vertical, -1);
+    let ws_three_height = ws_child.height() + ws_child.margin_top() + ws_child.margin_bottom();
+    assert!(
+        ws_three_height > ws_two_height && ws_three_height >= ws_nat_three,
+        "Whitespace popover did not grow while open: before={ws_two_height} after={ws_three_height} nat={ws_nat_three}"
+    );
+    ws_popover.popdown();
+    wait_for(|| !ws_popover.is_visible());
+
+    // ProcessLogErrorPopover is parented to GtkToggleButton (BinLayout) and
+    // must size to full natural dimensions on first open and live text updates.
+    tab.status.set_process_controls(true, false, false);
+    tab.status.set_process_log_state(
+        true,
+        false,
+        crate::ui::status_bar::ProcessLogSeverity::Error,
+    );
+    let controls = tab.status.process_controls().unwrap();
+    wait_for(|| controls.log_button.is_mapped());
+    tab.status.warn_process_log_error("Exited (1)");
+    let log_popover = controls.log_error_popover().expect("log error popover");
+    wait_for(|| log_popover.is_mapped());
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(
+        log_popover
+            .parent()
+            .and_then(|p| p.layout_manager())
+            .is_some(),
+        "ProcessLogErrorPopover parent should have a GtkLayoutManager"
+    );
+    let log_child = log_popover.child().expect("log error popover child");
+    let (_, log_nat_w, _, _) = log_child.measure(gtk::Orientation::Horizontal, -1);
+    let (_, log_nat_h, _, _) = log_child.measure(gtk::Orientation::Vertical, -1);
+    let log_short_w = log_child.width() + log_child.margin_start() + log_child.margin_end();
+    let log_short_h = log_child.height() + log_child.margin_top() + log_child.margin_bottom();
+    assert!(
+        log_short_w >= log_nat_w && log_short_h >= log_nat_h,
+        "ProcessLogErrorPopover clipped on first open: alloc=({log_short_w}, {log_short_h}) nat=({log_nat_w}, {log_nat_h})"
+    );
+    tab.status
+        .warn_process_log_error("Exited (127) — longer status text");
+    gtk::test_widget_wait_for_draw(&window.window);
+    assert!(log_popover.is_visible() && log_popover.is_mapped());
+    let (_, log_nat_w2, _, _) = log_child.measure(gtk::Orientation::Horizontal, -1);
+    let log_long_w = log_child.width() + log_child.margin_start() + log_child.margin_end();
+    assert!(
+        log_long_w > log_short_w && log_long_w >= log_nat_w2,
+        "ProcessLogErrorPopover did not grow on longer text: before={log_short_w} after={log_long_w} nat={log_nat_w2}"
+    );
+    tab.status.dismiss_process_log_error();
 
     window.window.destroy();
 }

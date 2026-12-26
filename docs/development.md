@@ -308,15 +308,21 @@ shared helpers in `src/ui/mod.rs`):
   keystroke, shrinking the popover slightly and gaining a scrollbar.
   **Popover parenting:** menu popovers and any popover whose height comes
   from dynamically populated or multi-section content must be parented to a
-  widget backed by a `GtkLayoutManager` (for example a `GtkBox` or
-  `GtkOverlay`), with `set_pointing_to` translated into that parent's
-  coordinate space. Do not parent them to `GtkScrolledWindow`, `GtkPaned`,
+  widget backed by a `GtkLayoutManager` (for example a `GtkBox`, `GtkOverlay`,
+  `GtkButton`, `GtkToggleButton`, or `AdwActionRow`), with `set_pointing_to`
+  translated into that parent's coordinate space when an ancestor is used. Do
+  not parent them to `GtkLabel`, `GtkScrolledWindow`, `GtkPaned`,
   `AdwToolbarView`, or `AdwToastOverlay`: GTK 4.18 relies on the parent's
   layout-manager allocation pass to re-present a popover at full natural
-  height after menu sections populate asynchronously, and the non-layout
-  parents clip the section separators instead. Use
-  `crate::ui::popover_parent_and_point` for popovers built over list rows or
-  other arbitrary targets. Action-menu popovers (`gtk::Popover` and
+  height after menu sections populate asynchronously or dynamic rows toggle
+  visibility, and non-layout parents clip section separators or fail to resize
+  open popovers. Use `crate::ui::popover_parent_and_point` or
+  `crate::ui::popover_parent_and_rect` for coordinate-anchored popovers, and
+  `crate::ui::parent_popover_to_anchor` (with
+  `crate::ui::sync_popover_pointing_to_anchor` for open popovers whose anchor
+  can shift) to anchor a popover to a widget while disabling `hexpand`/`vexpand`
+  propagation into a `GtkBox` parent, keeping `pointing_to` synced on every
+  show, and unparenting cleanly on destroy. Action-menu popovers (`gtk::Popover` and
   `gtk::PopoverMenu`, including `gtk::MenuButton` popovers) follow a standard
   convention backed by `crate::ui::install_popover_menu_navigation`,
   `crate::ui::install_menu_button_popover_navigation`, and
