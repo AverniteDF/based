@@ -51,7 +51,10 @@ use crate::ui::toast::ToastKind;
 
 use super::AppWindow;
 use super::diff_actions::AfterDiscardReview;
-use super::tab::{ActiveBatchCopy, CompareTabState, DocumentTab, RowViewState};
+use super::tab::{
+    ActiveBatchCopy, CompareTabState, DocumentTab, RowViewState, TabSortKey,
+    compare_pair_display_name,
+};
 
 fn file_label(path: &Path) -> String {
     path.file_name()
@@ -283,7 +286,8 @@ impl AppWindow {
         {
             empty
         } else {
-            self.create_tab()
+            let sort_name = compare_pair_display_name(&left_canonical, &right_canonical);
+            self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
         };
 
         let pair_result = self.workspace.borrow_mut().set_pair(
@@ -1668,7 +1672,8 @@ impl AppWindow {
         {
             empty
         } else {
-            self.create_tab()
+            let sort_name = compare_pair_display_name(&left_canonical, &right_canonical);
+            self.create_tab_with_key(|id| TabSortKey::for_name(&sort_name, id))
         };
 
         let pair_result = self.workspace.borrow_mut().set_pair(
@@ -2295,7 +2300,6 @@ impl AppWindow {
         {
             page.focus_active_view();
         }
-        tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
         self.schedule_focus_compare_tab(&tab);
         Ok(tab)
@@ -2406,7 +2410,6 @@ impl AppWindow {
         // Select `"compare"` before attaching `tab.stack` to the visible shell
         // host so GTK does not run an editor crossfade on first activation.
         shell.host.append(&tab.stack);
-        tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);
         self.start_folder_stale_watcher(&tab, &compare);

@@ -68,7 +68,7 @@ pub(super) enum ShellKind {
     },
 }
 
-fn compare_pair_display_name(left: &Path, right: &Path) -> String {
+pub(super) fn compare_pair_display_name(left: &Path, right: &Path) -> String {
     let left_name = left
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

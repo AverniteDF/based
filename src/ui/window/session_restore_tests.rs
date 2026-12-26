@@ -470,6 +470,40 @@ fn alphabetical_sort_and_preferences_case(
         .collect();
     assert_eq!(names_after, names);
 
+    // Newly opened comparison tabs insert directly at their sorted slot
+    // without sliding across the tab bar.
+    let delta_l = work.join("delta_l");
+    let delta_r = work.join("delta_r");
+    std::fs::create_dir_all(&delta_l).unwrap();
+    std::fs::create_dir_all(&delta_r).unwrap();
+    let reorders = Rc::new(std::cell::Cell::new(0usize));
+    let reorders_cb = reorders.clone();
+    window.tab_view.connect_page_reordered(move |_, _, _| {
+        reorders_cb.set(reorders_cb.get() + 1);
+    });
+    let folder_cmp = window.open_folder_pair_compare(&delta_l, &delta_r).unwrap();
+    let folder_cmp_state = folder_cmp.compare.borrow().clone().unwrap();
+    wait_for(|| folder_cmp_state.tree.borrow().is_some());
+    window.open_file_pair_compare(&alpha, &zeta).unwrap();
+    assert_eq!(reorders.get(), 0);
+    let names_with_compares: Vec<String> = window
+        .ordered_tab_entries()
+        .iter()
+        .map(|entry| entry.display_name())
+        .collect();
+    assert_eq!(
+        names_with_compares,
+        vec![
+            "Red Tab",
+            "Blue Tab",
+            "alpha.txt",
+            "alpha.txt | zeta.txt",
+            "beta.txt",
+            "delta_l | delta_r",
+            "zeta.txt",
+        ]
+    );
+
     window.window.destroy();
     let _ = std::fs::remove_dir_all(&data);
 }

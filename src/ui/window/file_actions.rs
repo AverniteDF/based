@@ -195,6 +195,7 @@ impl AppWindow {
         self.shells.borrow_mut().remove(&shell.page);
         let tab = self.create_live_tab_for_shell(&shell);
         self.load_document_into(&tab, document);
+        self.refresh_pinned_scripts_for(&tab);
         self.set_word_wrap_for(&tab, view.word_wrap);
         self.set_read_only_for(&tab, view.read_only);
         if view.markdown_preview {

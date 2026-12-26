@@ -71,7 +71,7 @@ impl AppWindow {
             })?
             .unwrap_or_default();
         self.shells.borrow_mut().remove(&shell.page);
-        let tab = self.attach_live_tab_to_shell(&shell);
+        let tab = self.create_live_tab_for_shell(&shell);
         tab.scratchpad.set(Some(pad));
         tab.page().set_icon(Some(&swatch_icon(pad)));
         tab.set_editor_text(&text);
@@ -79,7 +79,9 @@ impl AppWindow {
         tab.reset_cursor_to_top();
         self.set_word_wrap_for(&tab, view.word_wrap);
         self.set_read_only_for(&tab, view.read_only);
+        self.refresh_pinned_scripts_for(&tab);
         self.set_tab_widget_tooltip_enabled(&tab, false);
+        shell.host.append(&tab.stack);
         Ok(tab)
     }
 
