@@ -193,12 +193,23 @@ impl AppWindow {
             ));
         }
         self.shells.borrow_mut().remove(&shell.page);
-        let tab = self.attach_live_tab_to_shell(&shell);
+        let tab = self.create_live_tab_for_shell(&shell);
         self.load_document_into(&tab, document);
         self.set_word_wrap_for(&tab, view.word_wrap);
         self.set_read_only_for(&tab, view.read_only);
         if view.markdown_preview {
             self.enter_markdown_preview_for(&tab);
+        }
+        // Attach `tab.stack` after loading text and selecting any restored
+        // Markdown Preview so GTK maps the final child directly without
+        // crossfading from an empty editor surface.
+        shell.host.append(&tab.stack);
+        if self.is_active_tab(&tab) {
+            if let Some(page) = tab.markdown_page().filter(|_| tab.markdown_active()) {
+                page.view.grab_focus();
+            } else {
+                tab.editor_view.grab_focus();
+            }
         }
         Ok(tab)
     }

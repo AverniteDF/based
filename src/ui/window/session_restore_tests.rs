@@ -331,14 +331,27 @@ fn cli_launch_and_dormant_operations_case(
     );
 
     // Opening a path whose tab is dormant selects and materializes it instead
-    // of creating a duplicate.
+    // of creating a duplicate, revealing its saved Markdown Preview directly
+    // without realizing or crossfading from the editor page.
     let saved_id = window.shell_for_canonical_path(&saved_md).unwrap().id;
     window.open_path_in_tab(&saved_md, false);
     assert_eq!(window.tab_view.n_pages(), 4);
     assert_eq!(window.tabs.borrow().len(), 2);
     assert_eq!(window.shells.borrow().len(), 2);
-    assert_eq!(window.active_tab().id, saved_id);
-    assert!(window.active_tab().markdown_active());
+    let saved_tab = window.active_tab();
+    assert_eq!(saved_tab.id, saved_id);
+    assert!(saved_tab.markdown_active());
+    assert_eq!(
+        saved_tab.stack.visible_child_name().as_deref(),
+        Some("markdown")
+    );
+    assert_eq!(
+        saved_tab.stack.transition_type(),
+        gtk::StackTransitionType::Crossfade
+    );
+    assert!(!saved_tab.stack.is_transition_running());
+    assert!(!saved_tab.editor_page.is_realized());
+    assert!(!saved_tab.editor_page.is_mapped());
 
     // Opening a dormant scratchpad selects and materializes it without duplicating.
     let green_id = window.shell_for_scratchpad(Scratchpad::Green).unwrap().id;
@@ -652,8 +665,10 @@ fn dormant_comparisons_and_recent_history_case(
         before_recent
     );
 
-    // Selecting the dormant folder comparison starts its scan, preserves its
-    // saved view state, and still does not touch recent-comparisons.
+    // Selecting the dormant folder comparison reveals its overview directly
+    // (without realizing or crossfading from the editor page), starts its
+    // scan, preserves its saved view state, and still does not touch
+    // recent-comparisons.
     let folder_id = window
         .workspace
         .borrow()
@@ -663,6 +678,34 @@ fn dormant_comparisons_and_recent_history_case(
     window.tab_view.set_selected_page(&folder_shell.page);
     let folder_tab = window.tab_by_id(folder_id).unwrap();
     let compare = folder_tab.compare.borrow().clone().unwrap();
+    assert_eq!(
+        folder_tab.stack.visible_child_name().as_deref(),
+        Some("compare")
+    );
+    assert_eq!(
+        compare.stack.visible_child_name().as_deref(),
+        Some("overview")
+    );
+    assert_eq!(
+        folder_shell.host.first_child().as_ref(),
+        Some(folder_tab.stack.upcast_ref())
+    );
+    assert_eq!(
+        folder_tab.stack.transition_type(),
+        gtk::StackTransitionType::Crossfade
+    );
+    assert!(!folder_tab.stack.is_transition_running());
+    assert!(!folder_tab.editor_page.is_realized());
+    assert!(!folder_tab.editor_page.is_mapped());
+    assert!(
+        compare
+            .folder_page
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .root
+            .is_mapped()
+    );
     wait_for(|| compare.tree.borrow().is_some());
     assert_eq!(
         compare.folder_page.borrow().as_ref().unwrap().view_state(),
@@ -673,8 +716,9 @@ fn dormant_comparisons_and_recent_history_case(
         before_recent
     );
 
-    // Selecting the dormant file comparison materializes it without touching
-    // recent-comparisons.
+    // Selecting the dormant file comparison reveals its review directly
+    // (without realizing or crossfading from the editor page) and does not
+    // touch recent-comparisons.
     let file_id = window
         .workspace
         .borrow()
@@ -684,10 +728,77 @@ fn dormant_comparisons_and_recent_history_case(
     window.tab_view.set_selected_page(&file_shell.page);
     let file_tab = window.tab_by_id(file_id).unwrap();
     assert!(file_tab.compare_review_active());
+    let file_compare = file_tab.compare.borrow().clone().unwrap();
+    assert_eq!(
+        file_tab.stack.visible_child_name().as_deref(),
+        Some("compare")
+    );
+    assert_eq!(
+        file_compare.stack.visible_child_name().as_deref(),
+        Some("review")
+    );
+    assert_eq!(
+        file_shell.host.first_child().as_ref(),
+        Some(file_tab.stack.upcast_ref())
+    );
+    assert_eq!(
+        file_tab.stack.transition_type(),
+        gtk::StackTransitionType::Crossfade
+    );
+    assert!(!file_tab.stack.is_transition_running());
+    assert!(!file_tab.editor_page.is_realized());
+    assert!(!file_tab.editor_page.is_mapped());
+    assert!(
+        file_compare
+            .diff_page
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .root
+            .is_mapped()
+    );
     assert_eq!(
         std::fs::read_to_string(&recent_cmp_path).unwrap(),
         before_recent
     );
+
+    // Freshly opened comparisons also reveal `"compare"` without crossfading
+    // from the editor surface, both when creating a new tab and when reusing
+    // an already-mapped empty untitled tab.
+    let fresh_dir_l = work.join("fresh_l");
+    let fresh_dir_r = work.join("fresh_r");
+    std::fs::create_dir_all(&fresh_dir_l).unwrap();
+    std::fs::create_dir_all(&fresh_dir_r).unwrap();
+    let fresh_folder_tab = window
+        .open_folder_pair_compare(&fresh_dir_l, &fresh_dir_r)
+        .unwrap();
+    assert_eq!(
+        fresh_folder_tab.stack.visible_child_name().as_deref(),
+        Some("compare")
+    );
+    assert_eq!(
+        fresh_folder_tab.stack.transition_type(),
+        gtk::StackTransitionType::Crossfade
+    );
+    assert!(!fresh_folder_tab.stack.is_transition_running());
+    assert!(!fresh_folder_tab.editor_page.is_realized());
+    assert!(!fresh_folder_tab.editor_page.is_mapped());
+
+    let empty_tab = window.new_tab_and_select();
+    wait_for(|| empty_tab.editor_page.is_mapped());
+    let fresh_file_tab = window
+        .open_file_pair_compare(&existing_l, &existing_r)
+        .unwrap();
+    assert_eq!(fresh_file_tab.id, empty_tab.id);
+    assert_eq!(
+        fresh_file_tab.stack.visible_child_name().as_deref(),
+        Some("compare")
+    );
+    assert_eq!(
+        fresh_file_tab.stack.transition_type(),
+        gtk::StackTransitionType::Crossfade
+    );
+    assert!(!fresh_file_tab.stack.is_transition_running());
 
     window.window.destroy();
     let _ = std::fs::remove_dir_all(&data);

@@ -281,10 +281,9 @@ impl AppWindow {
             .find(|t| t.is_empty_untitled())
             .cloned()
         {
-            self.tab_view.set_selected_page(empty.page());
             empty
         } else {
-            self.new_tab_and_select()
+            self.create_tab()
         };
 
         let pair_result = self.workspace.borrow_mut().set_pair(
@@ -348,9 +347,14 @@ impl AppWindow {
         self.record_recent_comparison(CompareKind::Folder, &left_canonical, &right_canonical);
 
         tab.stack.add_named(&compare.stack, Some("compare"));
-        tab.stack.set_visible_child_name("compare");
+        // Choose `"compare"` without a transition and before selecting the tab
+        // so neither a fresh tab nor a reused empty untitled tab crossfades
+        // from the editor surface.
+        tab.stack
+            .set_visible_child_full("compare", gtk::StackTransitionType::None);
         *tab.compare.borrow_mut() = Some(compare.clone());
         tab.update_tab_page();
+        self.tab_view.set_selected_page(tab.page());
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);
         self.start_folder_stale_watcher(&tab, &compare);
@@ -1662,10 +1666,9 @@ impl AppWindow {
             .find(|t| t.is_empty_untitled())
             .cloned()
         {
-            self.tab_view.set_selected_page(empty.page());
             empty
         } else {
-            self.new_tab_and_select()
+            self.create_tab()
         };
 
         let pair_result = self.workspace.borrow_mut().set_pair(
@@ -1693,11 +1696,21 @@ impl AppWindow {
             right_text.clone(),
         );
         tab.stack.add_named(&compare.stack, Some("compare"));
-        tab.stack.set_visible_child_name("compare");
+        // Choose `"compare"` without a transition and before selecting the tab
+        // so neither a fresh tab nor a reused empty untitled tab crossfades
+        // from the editor surface.
+        tab.stack
+            .set_visible_child_full("compare", gtk::StackTransitionType::None);
         *tab.compare.borrow_mut() = Some(compare.clone());
 
         self.show_compare_review(&tab, &compare, right_text, left_text);
         tab.update_tab_page();
+        self.tab_view.set_selected_page(tab.page());
+        if self.is_active_tab(&tab)
+            && let Some(page) = compare.diff_page.borrow().as_ref()
+        {
+            page.focus_active_view();
+        }
         self.reconcile_tab_chrome(&tab);
         self.schedule_focus_compare_tab(&tab);
         if identical {
@@ -2256,7 +2269,7 @@ impl AppWindow {
         }
 
         self.shells.borrow_mut().remove(&shell.page);
-        let tab = self.attach_live_tab_to_shell(&shell);
+        let tab = self.create_live_tab_for_shell(&shell);
         let compare = self.build_compare_tab_state(
             &tab,
             left_canonical,
@@ -2273,6 +2286,15 @@ impl AppWindow {
         *tab.compare.borrow_mut() = Some(compare.clone());
 
         self.show_compare_review(&tab, &compare, right_text, left_text);
+        // Select `"compare"` (and `"review"`) before attaching `tab.stack` to
+        // the visible shell host so GTK does not run an editor crossfade on
+        // first activation.
+        shell.host.append(&tab.stack);
+        if self.is_active_tab(&tab)
+            && let Some(page) = compare.diff_page.borrow().as_ref()
+        {
+            page.focus_active_view();
+        }
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
         self.schedule_focus_compare_tab(&tab);
@@ -2331,7 +2353,7 @@ impl AppWindow {
         }
 
         self.shells.borrow_mut().remove(&shell.page);
-        let tab = self.attach_live_tab_to_shell(&shell);
+        let tab = self.create_live_tab_for_shell(&shell);
 
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::None);
@@ -2381,6 +2403,9 @@ impl AppWindow {
         tab.stack.add_named(&compare.stack, Some("compare"));
         tab.stack.set_visible_child_name("compare");
         *tab.compare.borrow_mut() = Some(compare.clone());
+        // Select `"compare"` before attaching `tab.stack` to the visible shell
+        // host so GTK does not run an editor crossfade on first activation.
+        shell.host.append(&tab.stack);
         tab.update_tab_page();
         self.reconcile_tab_chrome(&tab);
         self.start_folder_scan(&tab, &compare);

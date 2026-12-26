@@ -20,6 +20,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Restored file/folder comparison tabs, restored Markdown Preview tabs, and
+  newly opened comparison tabs now reveal their comparison or preview view
+  directly instead of briefly crossfading from an empty editor page.
 - Restoring a saved session now keeps inactive tabs (files, scratchpads,
   Markdown previews, and file/folder comparisons) as lightweight shells until
   selected, defers listing a collapsed restored Folder Sidebar until it is

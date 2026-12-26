@@ -748,22 +748,31 @@ impl AppWindow {
         shell
     }
 
-    /// Construct a live [`DocumentTab`] using a dormant shell's existing ID,
-    /// `adw::TabPage`, placeholder container, and workspace entry.
-    fn attach_live_tab_to_shell(self: &Rc<Self>, shell: &TabShell) -> Rc<DocumentTab> {
+    /// Construct and wire a live [`DocumentTab`] using a dormant shell's
+    /// existing ID, `adw::TabPage`, and workspace entry without yet appending
+    /// `tab.stack` to `shell.host`, so callers can select a non-editor initial
+    /// stack child before GTK maps the stack.
+    fn create_live_tab_for_shell(self: &Rc<Self>, shell: &TabShell) -> Rc<DocumentTab> {
         let tab = DocumentTab::new_with_id(
             shell.id,
             self.edit_history.clone(),
             self.behavior.borrow().clone(),
             self.spelling.clone(),
         );
-        shell.host.append(&tab.stack);
         tab.set_page(shell.page.clone());
         self.tabs.borrow_mut().push(tab.clone());
         self.connect_tab_signals(&tab);
         tab.update_tab_page();
         self.update_status_for(&tab);
         self.refresh_pinned_scripts_for(&tab);
+        tab
+    }
+
+    /// Construct a live [`DocumentTab`] using a dormant shell's existing ID,
+    /// `adw::TabPage`, placeholder container, and workspace entry.
+    fn attach_live_tab_to_shell(self: &Rc<Self>, shell: &TabShell) -> Rc<DocumentTab> {
+        let tab = self.create_live_tab_for_shell(shell);
+        shell.host.append(&tab.stack);
         tab
     }
 
