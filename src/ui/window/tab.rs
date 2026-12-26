@@ -710,6 +710,8 @@ pub(super) struct DocumentTab {
     pub(super) markdown: RefCell<Option<Rc<MarkdownPage>>>,
     /// Optional Compare Files / Folder Compare state for this tab.
     pub(super) compare: RefCell<Option<Rc<CompareTabState>>>,
+    /// Remote `--wait` CLI handles held open until this tab closes or resets.
+    pub(super) wait_handles: RefCell<Vec<Rc<super::WaitHandle>>>,
     pub(super) last_copy_view: glib::WeakRef<sourceview5::View>,
 }
 
@@ -881,8 +883,14 @@ impl DocumentTab {
             diff_state: RefCell::new(None),
             markdown: RefCell::new(None),
             compare: RefCell::new(None),
+            wait_handles: RefCell::new(Vec::new()),
             last_copy_view,
         })
+    }
+
+    pub(super) fn attach_wait_handle(&self, handle: Rc<super::WaitHandle>) {
+        handle.mark_attached();
+        self.wait_handles.borrow_mut().push(handle);
     }
 
     pub(super) fn set_window(&self, window: Weak<AppWindow>) {

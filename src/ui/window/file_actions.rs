@@ -308,6 +308,7 @@ impl AppWindow {
                     if let Some(shell) = self.shell_by_id(id) {
                         self.record_recent_path(&canonical);
                         self.tab_view.set_selected_page(&shell.page);
+                        self.materialize_selected();
                         if let Some(live) = self.tab_by_id(id)
                             && live.doc.borrow().path().is_some()
                         {

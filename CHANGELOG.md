@@ -9,6 +9,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added `-w` / `--wait` CLI flag for `based --compare <A> <B>` and positional
+  file launches, keeping forwarded single-instance invocations waiting until
+  every opened tab closes (or resets in place) without blocking the GUI — for
+  `git difftool` / `--dir-diff` and `EDITOR="based --wait"` workflows.
 - Added `based --compare <A> <B>` CLI launching for comparing two files or two
   folders from a terminal, script, or `git difftool`, with single-instance
   forwarding, caller working-directory resolution for relative paths (including

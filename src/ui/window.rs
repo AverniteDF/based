@@ -953,6 +953,7 @@ impl AppWindow {
                         removed_id = Some(tab.id);
                         this.workspace.borrow_mut().remove(tab.id);
                         tab.cancel_scratchpad_save();
+                        tab.wait_handles.borrow_mut().clear();
                         tab.history.clear(tab.id);
                         this.remove_tab_from_history(tab.id);
                         this.remember_detached_tab(tab);
@@ -1266,6 +1267,7 @@ impl AppWindow {
         tab.search_bar.set_search_mode(false);
         tab.search_entry.set_text("");
         tab.clear_compare_state();
+        tab.wait_handles.borrow_mut().clear();
         let _ = self.workspace.borrow_mut().set_pair(tab.id, None);
         tab.clear_process_state();
         let was_scratchpad = tab.scratchpad.take().is_some();
@@ -4229,33 +4231,105 @@ pub fn activate_window(app: &adw::Application) {
     window.restore_content_focus();
 }
 
+/// Keeps a forwarded `gio::ApplicationCommandLine` alive until every tab that
+/// owns a clone closes (or resets in place), then explicitly finishes it so the
+/// invoking CLI process exits promptly.
+pub struct WaitHandle {
+    command_line: Option<gio::ApplicationCommandLine>,
+    attached: Cell<bool>,
+    #[cfg(test)]
+    on_release: Option<Box<dyn FnOnce()>>,
+}
+
+impl WaitHandle {
+    pub fn new(command_line: gio::ApplicationCommandLine) -> Rc<Self> {
+        Rc::new(Self {
+            command_line: Some(command_line),
+            attached: Cell::new(false),
+            #[cfg(test)]
+            on_release: None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(on_release: impl FnOnce() + 'static) -> Rc<Self> {
+        Rc::new(Self {
+            command_line: None,
+            attached: Cell::new(false),
+            on_release: Some(Box::new(on_release)),
+        })
+    }
+
+    pub(super) fn mark_attached(&self) {
+        self.attached.set(true);
+    }
+}
+
+impl Drop for WaitHandle {
+    fn drop(&mut self) {
+        if self.attached.get() {
+            if let Some(command_line) = self.command_line.take() {
+                command_line.done();
+            }
+            #[cfg(test)]
+            if let Some(on_release) = self.on_release.take() {
+                on_release();
+            }
+        }
+    }
+}
+
 /// Ensure the single window exists, open each command-line path (directories
 /// in the Explorer panel, files in tabs), and then present the window so it
-/// does not briefly appear empty first.
-pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
+/// does not briefly appear empty first. Returns `true` if at least one file
+/// tab was opened or focused.
+pub fn open_paths(app: &adw::Application, paths: &[PathBuf], wait: Option<Rc<WaitHandle>>) -> bool {
     let window = ensure_window(app, paths.iter().any(|path| path.is_dir()));
+    let opened_file = Rc::new(Cell::new(false));
     for path in paths {
         if path.is_dir() {
             window.set_explorer_folder(path);
         } else {
-            window.open_path_in_tab(path, false);
+            let wait_clone = wait.clone();
+            let opened_clone = opened_file.clone();
+            window.open_path_in_tab_then(path, false, move |_, tab| {
+                if let Some(handle) = wait_clone {
+                    tab.attach_wait_handle(handle);
+                }
+                opened_clone.set(true);
+            });
         }
     }
     window.materialize_selected();
     window.window.present();
     window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();
+    opened_file.get()
 }
 
 /// Ensure the single window exists, open or focus a file/folder comparison tab
-/// for `(left, right)`, and then present the window.
-pub fn open_compare(app: &adw::Application, left: &Path, right: &Path) {
+/// for `(left, right)`, and then present the window. Returns `true` when the
+/// comparison tab was opened or focused.
+pub fn open_compare(
+    app: &adw::Application,
+    left: &Path,
+    right: &Path,
+    wait: Option<Rc<WaitHandle>>,
+) -> bool {
     let window = ensure_window(app, false);
-    window.open_compare_paths(left, right);
+    let opened = if let Some(tab) = window.open_compare_paths(left, right) {
+        if let Some(handle) = wait {
+            tab.attach_wait_handle(handle);
+        }
+        true
+    } else {
+        false
+    };
     window.materialize_selected();
     window.window.present();
     window.schedule_scroll_active_tab_into_view();
     window.restore_content_focus();
+    opened
 }
 
 /// Capture the live in-memory text of every dirty file-backed tab in the

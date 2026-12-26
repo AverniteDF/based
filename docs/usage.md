@@ -1693,12 +1693,18 @@ cannot resolve relative path '<path>': working directory is unavailable`),
 unreadable or missing path (`based: cannot open '<path>': <reason>`), mixed
 file and folder (`based: both paths must be files or both must be folders`),
 unsupported entry type (`based: '<path>' is neither a regular file nor a
-folder`), or identical canonical paths (`based: cannot compare a file with
-itself` / `based: cannot compare a folder with itself`). For `git difftool`,
-use `git difftool --no-prompt --extcmd='based --compare'` (note that when
-forwarding to an already-running Based window, the CLI returns immediately
-after handing the pair to the running window, so `git` may remove temporary
-files shortly after launch).
+folder`), identical canonical paths (`based: cannot compare a file with
+itself` / `based: cannot compare a folder with itself`), or `--wait` without
+any file or `--compare` target (`based: --wait requires at least one file or
+--compare <A> <B>`). Pass `--wait` (`-w`) alongside `--compare <A> <B>` or one
+or more positional files to keep a forwarded command waiting until every opened
+tab closes (including closing the sole remaining tab in place) or Based exits,
+without blocking the GUI; on a cold start, the CLI process is the GUI process
+and exits when Based closes. If `--wait` or `--compare` fails to open its
+target (for example a missing, oversized, or non-UTF-8 file), the command
+exits non-zero instead of waiting. For `git difftool` (including `--dir-diff`),
+use `git difftool --no-prompt --extcmd='based --wait --compare'`; for
+command-line editors such as `git commit`, use `EDITOR="based --wait"`.
 Switch explicitly between **Folders** and **Files** in the header bar
 (defaulting to **Folders** when the window starts), enter
 absolute paths or click the linked browse button (folder icon in **Folders**

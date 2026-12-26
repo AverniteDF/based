@@ -26,6 +26,14 @@ fn main() -> glib::ExitCode {
         "Compare two files or two folders",
         None,
     );
+    app.add_main_option(
+        "wait",
+        glib::Char::try_from('w').expect("ASCII short option"),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Wait for opened tab(s) to close before exiting",
+        None,
+    );
 
     app.connect_startup(ui::initialize);
 
@@ -36,20 +44,37 @@ fn main() -> glib::ExitCode {
     app.connect_command_line(|app, command_line| {
         let args = command_line.arguments();
         let cwd = command_line.cwd();
-        let compare = command_line.options_dict().contains("compare");
+        let options = command_line.options_dict();
+        let compare = options.contains("compare");
+        let wait = options.contains("wait");
 
-        match parse_command_line(&args, cwd.as_deref(), compare) {
-            Ok(CliAction::Activate) => {
-                ui::window::activate_window(app);
-                glib::ExitCode::SUCCESS
-            }
-            Ok(CliAction::OpenPaths(paths)) => {
-                ui::window::open_paths(app, &paths);
-                glib::ExitCode::SUCCESS
-            }
-            Ok(CliAction::Compare(pair)) => {
-                ui::window::open_compare(app, &pair.left, &pair.right);
-                glib::ExitCode::SUCCESS
+        match parse_command_line(&args, cwd.as_deref(), compare, wait) {
+            Ok(cmd) => {
+                let wait_handle = (cmd.wait && command_line.is_remote())
+                    .then(|| ui::window::WaitHandle::new(command_line.clone()));
+                match cmd.action {
+                    CliAction::Activate => {
+                        ui::window::activate_window(app);
+                        glib::ExitCode::SUCCESS
+                    }
+                    CliAction::OpenPaths(paths) => {
+                        let opened_file = ui::window::open_paths(app, &paths, wait_handle);
+                        if cmd.wait && !opened_file {
+                            glib::ExitCode::FAILURE
+                        } else {
+                            glib::ExitCode::SUCCESS
+                        }
+                    }
+                    CliAction::Compare(pair) => {
+                        let opened =
+                            ui::window::open_compare(app, &pair.left, &pair.right, wait_handle);
+                        if opened {
+                            glib::ExitCode::SUCCESS
+                        } else {
+                            glib::ExitCode::FAILURE
+                        }
+                    }
+                }
             }
             Err(err) => {
                 command_line.printerr_literal(&format!("based: {err}\n"));

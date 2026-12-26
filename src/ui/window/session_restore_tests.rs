@@ -19,8 +19,8 @@ use crate::core::session_layout::{
 use crate::core::trash::{SortDirection, TrashStore};
 use crate::ui::toast::ToastKind;
 
-use super::AppWindow;
 use super::tests::{assert_toast, find_response_button, test_dir, wait_for};
+use super::{AppWindow, WaitHandle};
 
 fn make_session_window(
     app: &adw::Application,
@@ -998,6 +998,85 @@ fn cli_compare_launch_case(app: &adw::Application, dir: &Path, store: &BaselineS
     assert_eq!(window2.tab_view.n_pages(), 1);
     assert_eq!(window2.tabs.borrow().len(), 1);
     assert_eq!(window2.shells.borrow().len(), 0);
+
+    // Case 3: WaitHandle lifecycle across sole-tab reset, multi-tab close,
+    // Folder Compare drill-in return, multi-file shared handle, and unattached drop.
+    let unattached_released = Rc::new(std::cell::Cell::new(false));
+    {
+        let flag = unattached_released.clone();
+        let _handle = WaitHandle::for_test(move || flag.set(true));
+    }
+    assert!(!unattached_released.get());
+
+    // Sole Folder Compare tab: closing in place (reset to Untitled) releases wait handle.
+    let sole_released = Rc::new(std::cell::Cell::new(false));
+    {
+        let flag = sole_released.clone();
+        materialized.attach_wait_handle(WaitHandle::for_test(move || flag.set(true)));
+    }
+    assert!(!sole_released.get());
+    window2.close_tab_immediately(&materialized);
+    assert!(sole_released.get());
+    assert!(window2.active_tab().is_empty_untitled());
+
+    // Folder Compare drill-in: closing a drilled-in file review returns to the
+    // overview without releasing the tab's wait handle; closing the tab releases it.
+    let sub_a = dir_a.join("diff.txt");
+    let sub_b = dir_b.join("diff.txt");
+    std::fs::write(&sub_a, "left\n").unwrap();
+    std::fs::write(&sub_b, "right\n").unwrap();
+    let folder_tab = window2.open_compare_paths(&dir_a, &dir_b).unwrap();
+    let folder_cmp = folder_tab.compare.borrow().clone().unwrap();
+    wait_for(|| folder_cmp.tree.borrow().is_some());
+    let folder_released = Rc::new(std::cell::Cell::new(false));
+    {
+        let flag = folder_released.clone();
+        folder_tab.attach_wait_handle(WaitHandle::for_test(move || flag.set(true)));
+    }
+    window2.open_folder_pair_file(&folder_tab, &folder_cmp, Path::new("diff.txt"));
+    assert!(folder_tab.compare_review_active());
+    window2.compare_close_review_for(&folder_tab);
+    assert!(!folder_tab.compare_review_active());
+    assert!(!folder_released.get());
+
+    // Shared handle across two file tabs stays held until both close.
+    let multi_released = Rc::new(std::cell::Cell::new(false));
+    {
+        let flag = multi_released.clone();
+        let shared = WaitHandle::for_test(move || flag.set(true));
+        let shared_a = shared.clone();
+        window2.open_path_in_tab_then(&file_a, false, move |_, tab| {
+            tab.attach_wait_handle(shared_a);
+        });
+        window2.open_path_in_tab_then(&file_b, false, move |_, tab| {
+            tab.attach_wait_handle(shared);
+        });
+    }
+    let tab_a = window2
+        .tabs
+        .borrow()
+        .iter()
+        .find(|t| t.canonical_path() == Some(file_a.clone()))
+        .cloned()
+        .unwrap();
+    let tab_b = window2
+        .tabs
+        .borrow()
+        .iter()
+        .find(|t| t.canonical_path() == Some(file_b.clone()))
+        .cloned()
+        .unwrap();
+    window2.close_tab_immediately(&tab_a);
+    assert!(!multi_released.get());
+    window2.close_tab_immediately(&tab_b);
+    assert!(multi_released.get());
+
+    // Closing the non-sole Folder Compare tab releases its wait handle.
+    let _other = window2.new_tab_and_select();
+    assert!(!folder_released.get());
+    window2.close_tab_immediately(&folder_tab);
+    assert!(folder_released.get());
+
     window2.window.destroy();
     let _ = std::fs::remove_dir_all(&data2);
 }

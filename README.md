@@ -132,10 +132,13 @@ based --compare /path/to/left /path/to/right
 ```
 
 Relative paths are resolved against the caller's working directory (including
-when forwarding to an already-running Based window). For `git difftool`:
+when forwarding to an already-running Based window). Pass `--wait` (`-w`) to
+keep the command running until the opened tab(s) close (works with both
+`--compare` and positional files, such as `EDITOR="based --wait"` or
+`git difftool` / `--dir-diff`):
 
 ```sh
-git difftool --no-prompt --extcmd='based --compare'
+git difftool --no-prompt --extcmd='based --wait --compare'
 ```
 
 ## Quick start

@@ -25,7 +25,7 @@ src/
   core/
     appearance.rs       validated, app-written content font preferences
     behavior.rs         editing, session restoration, spell check language and scratchpad autosave preferences
-    cli.rs              CLI argument resolution (against caller cwd) and `--compare` pair validation
+    cli.rs              CLI argument resolution (against caller cwd) and `--compare` / `--wait` validation
     themes.rs           owned metadata, user descriptors, discovery and saved choice
     diff.rs             line splitting, hunk computation, word spans,
                         hunk application, accept-all invariant, diff deadline

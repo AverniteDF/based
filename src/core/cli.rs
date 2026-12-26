@@ -29,10 +29,18 @@ pub enum CliAction {
     Compare(ComparePair),
 }
 
+/// The full parsed CLI command, including whether the caller requested `--wait`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliCommand {
+    pub action: CliAction,
+    pub wait: bool,
+}
+
 /// Errors reported on CLI validation or compare-pair classification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliError {
     CompareArgCount,
+    WaitWithoutTarget,
     EmptyPath,
     MissingCwd(PathBuf),
     CannotOpen { path: PathBuf, reason: String },
@@ -49,6 +57,9 @@ impl fmt::Display for CliError {
                     f,
                     "--compare requires exactly two paths\nUsage: based --compare <A> <B>"
                 )
+            }
+            Self::WaitWithoutTarget => {
+                write!(f, "--wait requires at least one file or --compare <A> <B>")
             }
             Self::EmptyPath => write!(f, "path argument cannot be empty"),
             Self::MissingCwd(path) => write!(
@@ -167,12 +178,13 @@ fn strip_option_terminator(positional: &[OsString]) -> Vec<&OsStr> {
 }
 
 /// Parse `command_line.arguments()` (including `argv[0]`), resolving relative
-/// paths against `cwd` and validating `--compare` invocations.
+/// paths against `cwd` and validating `--compare` and `--wait` invocations.
 pub fn parse_command_line(
     args: &[OsString],
     cwd: Option<&Path>,
     compare: bool,
-) -> Result<CliAction, CliError> {
+    wait: bool,
+) -> Result<CliCommand, CliError> {
     let positional = strip_option_terminator(args.get(1..).unwrap_or(&[]));
     if compare {
         if positional.len() != 2 {
@@ -180,18 +192,33 @@ pub fn parse_command_line(
         }
         let left = resolve_cli_path(positional[0], cwd)?;
         let right = resolve_cli_path(positional[1], cwd)?;
-        return Ok(CliAction::Compare(classify_compare_pair(&left, &right)?));
+        return Ok(CliCommand {
+            action: CliAction::Compare(classify_compare_pair(&left, &right)?),
+            wait,
+        });
     }
 
     if positional.is_empty() {
-        return Ok(CliAction::Activate);
+        if wait {
+            return Err(CliError::WaitWithoutTarget);
+        }
+        return Ok(CliCommand {
+            action: CliAction::Activate,
+            wait: false,
+        });
     }
 
     let mut paths = Vec::with_capacity(positional.len());
     for arg in positional {
         paths.push(resolve_cli_path(arg, cwd)?);
     }
-    Ok(CliAction::OpenPaths(paths))
+    if wait && paths.iter().all(|path| path.is_dir()) {
+        return Err(CliError::WaitWithoutTarget);
+    }
+    Ok(CliCommand {
+        action: CliAction::OpenPaths(paths),
+        wait,
+    })
 }
 
 #[cfg(test)]
@@ -218,10 +245,17 @@ mod tests {
         OsString::from(s)
     }
 
+    fn ok(action: CliAction) -> Result<CliCommand, CliError> {
+        Ok(CliCommand {
+            action,
+            wait: false,
+        })
+    }
+
     #[test]
     fn no_args_activates_window() {
-        let res = parse_command_line(&[os("based")], None, false);
-        assert_eq!(res, Ok(CliAction::Activate));
+        let res = parse_command_line(&[os("based")], None, false, false);
+        assert_eq!(res, ok(CliAction::Activate));
     }
 
     #[test]
@@ -231,10 +265,11 @@ mod tests {
             &[os("based"), os("notes.md"), os("/abs/file.txt")],
             Some(cwd),
             false,
+            false,
         );
         assert_eq!(
             res,
-            Ok(CliAction::OpenPaths(vec![
+            ok(CliAction::OpenPaths(vec![
                 PathBuf::from("/tmp/caller-dir/notes.md"),
                 PathBuf::from("/abs/file.txt"),
             ]))
@@ -243,30 +278,36 @@ mod tests {
 
     #[test]
     fn positional_relative_path_without_cwd_fails() {
-        let res = parse_command_line(&[os("based"), os("notes.md")], None, false);
+        let res = parse_command_line(&[os("based"), os("notes.md")], None, false, false);
         assert_eq!(res, Err(CliError::MissingCwd(PathBuf::from("notes.md"))));
     }
 
     #[test]
     fn positional_absolute_path_without_cwd_succeeds() {
-        let res = parse_command_line(&[os("based"), os("/abs/file.txt")], None, false);
+        let res = parse_command_line(&[os("based"), os("/abs/file.txt")], None, false, false);
         assert_eq!(
             res,
-            Ok(CliAction::OpenPaths(vec![PathBuf::from("/abs/file.txt")]))
+            ok(CliAction::OpenPaths(vec![PathBuf::from("/abs/file.txt")]))
         );
     }
 
     #[test]
     fn empty_path_argument_is_rejected() {
         assert_eq!(
-            parse_command_line(&[os("based"), os("")], Some(Path::new("/tmp")), false),
+            parse_command_line(
+                &[os("based"), os("")],
+                Some(Path::new("/tmp")),
+                false,
+                false
+            ),
             Err(CliError::EmptyPath)
         );
         assert_eq!(
             parse_command_line(
                 &[os("based"), os(""), os("/tmp")],
                 Some(Path::new("/tmp")),
-                true
+                true,
+                false,
             ),
             Err(CliError::EmptyPath)
         );
@@ -276,17 +317,85 @@ mod tests {
     fn compare_requires_exactly_two_paths() {
         let cwd = Some(Path::new("/tmp"));
         assert_eq!(
-            parse_command_line(&[os("based")], cwd, true),
+            parse_command_line(&[os("based")], cwd, true, false),
             Err(CliError::CompareArgCount)
         );
         assert_eq!(
-            parse_command_line(&[os("based"), os("a")], cwd, true),
+            parse_command_line(&[os("based"), os("a")], cwd, true, false),
             Err(CliError::CompareArgCount)
         );
         assert_eq!(
-            parse_command_line(&[os("based"), os("a"), os("b"), os("c")], cwd, true),
+            parse_command_line(&[os("based"), os("a"), os("b"), os("c")], cwd, true, false),
             Err(CliError::CompareArgCount)
         );
+    }
+
+    #[test]
+    fn wait_requires_file_or_compare_target() {
+        let dir = temp_dir("wait");
+        let sub = dir.join("sub");
+        let file = dir.join("note.txt");
+        let file2 = dir.join("note2.txt");
+        fs::create_dir(&sub).unwrap();
+        fs::write(&file, "hello").unwrap();
+        fs::write(&file2, "world").unwrap();
+
+        // --wait with no args is rejected.
+        assert_eq!(
+            parse_command_line(&[os("based")], Some(&dir), false, true),
+            Err(CliError::WaitWithoutTarget)
+        );
+
+        // --wait with only directory positional argument(s) is rejected.
+        assert_eq!(
+            parse_command_line(&[os("based"), os("sub")], Some(&dir), false, true),
+            Err(CliError::WaitWithoutTarget)
+        );
+
+        // --wait with a file (alone or alongside a folder) succeeds.
+        assert_eq!(
+            parse_command_line(
+                &[os("based"), os("sub"), os("note.txt")],
+                Some(&dir),
+                false,
+                true
+            ),
+            Ok(CliCommand {
+                action: CliAction::OpenPaths(vec![sub.clone(), file.clone()]),
+                wait: true,
+            })
+        );
+
+        // --wait with --compare (files or folders) succeeds.
+        assert_eq!(
+            parse_command_line(
+                &[os("based"), os("note.txt"), os("note2.txt")],
+                Some(&dir),
+                true,
+                true,
+            ),
+            Ok(CliCommand {
+                action: CliAction::Compare(ComparePair {
+                    kind: CompareKind::File,
+                    left: file.canonicalize().unwrap(),
+                    right: file2.canonicalize().unwrap(),
+                }),
+                wait: true,
+            })
+        );
+        assert_eq!(
+            parse_command_line(&[os("based"), os("."), os("sub")], Some(&dir), true, true),
+            Ok(CliCommand {
+                action: CliAction::Compare(ComparePair {
+                    kind: CompareKind::Folder,
+                    left: dir.canonicalize().unwrap(),
+                    right: sub.canonicalize().unwrap(),
+                }),
+                wait: true,
+            })
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -314,8 +423,13 @@ mod tests {
 
         // Relative two files resolved against caller cwd.
         assert_eq!(
-            parse_command_line(&[os("based"), os("a.txt"), os("b.txt")], Some(&dir), true),
-            Ok(CliAction::Compare(ComparePair {
+            parse_command_line(
+                &[os("based"), os("a.txt"), os("b.txt")],
+                Some(&dir),
+                true,
+                false,
+            ),
+            ok(CliAction::Compare(ComparePair {
                 kind: CompareKind::File,
                 left: file_a_canon.clone(),
                 right: file_b_canon.clone(),
@@ -324,8 +438,13 @@ mod tests {
 
         // Relative two folders resolved against caller cwd.
         assert_eq!(
-            parse_command_line(&[os("based"), os("dir_a"), os("dir_b")], Some(&dir), true),
-            Ok(CliAction::Compare(ComparePair {
+            parse_command_line(
+                &[os("based"), os("dir_a"), os("dir_b")],
+                Some(&dir),
+                true,
+                false,
+            ),
+            ok(CliAction::Compare(ComparePair {
                 kind: CompareKind::Folder,
                 left: dir_a_canon.clone(),
                 right: dir_b_canon.clone(),
@@ -334,38 +453,60 @@ mod tests {
 
         // Mixed file and folder (both orders).
         assert_eq!(
-            parse_command_line(&[os("based"), os("a.txt"), os("dir_b")], Some(&dir), true),
+            parse_command_line(
+                &[os("based"), os("a.txt"), os("dir_b")],
+                Some(&dir),
+                true,
+                false,
+            ),
             Err(CliError::MixedKinds)
         );
         assert_eq!(
-            parse_command_line(&[os("based"), os("dir_a"), os("b.txt")], Some(&dir), true),
+            parse_command_line(
+                &[os("based"), os("dir_a"), os("b.txt")],
+                Some(&dir),
+                true,
+                false,
+            ),
             Err(CliError::MixedKinds)
         );
 
         // Identical file directly or via symlink.
         assert_eq!(
-            parse_command_line(&[os("based"), os("a.txt"), os("a.txt")], Some(&dir), true),
+            parse_command_line(
+                &[os("based"), os("a.txt"), os("a.txt")],
+                Some(&dir),
+                true,
+                false,
+            ),
             Err(CliError::SameTarget(CompareKind::File))
         );
         assert_eq!(
             parse_command_line(
                 &[os("based"), os("a.txt"), os("link_a.txt")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
             Err(CliError::SameTarget(CompareKind::File))
         );
 
         // Identical folder directly or via symlink.
         assert_eq!(
-            parse_command_line(&[os("based"), os("dir_a"), os("dir_a")], Some(&dir), true),
+            parse_command_line(
+                &[os("based"), os("dir_a"), os("dir_a")],
+                Some(&dir),
+                true,
+                false,
+            ),
             Err(CliError::SameTarget(CompareKind::Folder))
         );
         assert_eq!(
             parse_command_line(
                 &[os("based"), os("dir_a"), os("link_dir_a")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
             Err(CliError::SameTarget(CompareKind::Folder))
         );
@@ -375,7 +516,8 @@ mod tests {
             parse_command_line(
                 &[os("based"), os("no_such.txt"), os("b.txt")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
             Err(CliError::CannotOpen { .. })
         ));
@@ -383,7 +525,8 @@ mod tests {
             parse_command_line(
                 &[os("based"), os("broken.txt"), os("b.txt")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
             Err(CliError::CannotOpen { .. })
         ));
@@ -400,7 +543,7 @@ mod tests {
 
         // Relative compare path without cwd fails cleanly.
         assert_eq!(
-            parse_command_line(&[os("based"), os("a.txt"), os("b.txt")], None, true),
+            parse_command_line(&[os("based"), os("a.txt"), os("b.txt")], None, true, false),
             Err(CliError::MissingCwd(PathBuf::from("a.txt")))
         );
 
@@ -418,20 +561,26 @@ mod tests {
         fs::write(&lit_dd, "dd").unwrap();
 
         assert_eq!(
-            parse_command_line(&[os("based"), os("--"), os("-a.txt")], Some(&dir), false),
-            Ok(CliAction::OpenPaths(vec![dash_a.clone()]))
+            parse_command_line(
+                &[os("based"), os("--"), os("-a.txt")],
+                Some(&dir),
+                false,
+                false,
+            ),
+            ok(CliAction::OpenPaths(vec![dash_a.clone()]))
         );
         assert_eq!(
-            parse_command_line(&[os("based"), os("--"), os("--")], Some(&dir), false),
-            Ok(CliAction::OpenPaths(vec![lit_dd.clone()]))
+            parse_command_line(&[os("based"), os("--"), os("--")], Some(&dir), false, false,),
+            ok(CliAction::OpenPaths(vec![lit_dd.clone()]))
         );
         assert_eq!(
             parse_command_line(
                 &[os("based"), os("--"), os("-a.txt"), os("-b.txt")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
-            Ok(CliAction::Compare(ComparePair {
+            ok(CliAction::Compare(ComparePair {
                 kind: CompareKind::File,
                 left: dash_a.canonicalize().unwrap(),
                 right: dash_b.canonicalize().unwrap(),
@@ -441,9 +590,10 @@ mod tests {
             parse_command_line(
                 &[os("based"), os("--"), os("--"), os("-b.txt")],
                 Some(&dir),
-                true
+                true,
+                false,
             ),
-            Ok(CliAction::Compare(ComparePair {
+            ok(CliAction::Compare(ComparePair {
                 kind: CompareKind::File,
                 left: lit_dd.canonicalize().unwrap(),
                 right: dash_b.canonicalize().unwrap(),
@@ -463,17 +613,23 @@ mod tests {
         fs::write(&path_a, "a").unwrap();
         fs::write(&path_b, "b").unwrap();
 
-        let open = parse_command_line(&[os("based"), name_a.to_os_string()], Some(&dir), false);
-        assert_eq!(open, Ok(CliAction::OpenPaths(vec![path_a.clone()])));
+        let open = parse_command_line(
+            &[os("based"), name_a.to_os_string()],
+            Some(&dir),
+            false,
+            false,
+        );
+        assert_eq!(open, ok(CliAction::OpenPaths(vec![path_a.clone()])));
 
         let cmp = parse_command_line(
             &[os("based"), name_a.to_os_string(), name_b.to_os_string()],
             Some(&dir),
             true,
+            false,
         );
         assert_eq!(
             cmp,
-            Ok(CliAction::Compare(ComparePair {
+            ok(CliAction::Compare(ComparePair {
                 kind: CompareKind::File,
                 left: path_a.canonicalize().unwrap(),
                 right: path_b.canonicalize().unwrap(),
