@@ -1416,6 +1416,7 @@ impl FolderComparePage {
         let row_box = row_widget
             .downcast_ref::<gtk::Box>()
             .expect("row widget should be a gtk::Box");
+        wait_for_row_layout(&row_widget, row_box);
 
         // 1. Column hit-testing maps every column's allocated center x cleanly.
         assert_eq!(column_at_row_x(&row_widget, -1.0), None);
@@ -2361,6 +2362,36 @@ fn collect_tooltip_labels(root: &gtk::Widget, out: &mut Vec<gtk::Label>) {
     while let Some(next) = child {
         child = next.next_sibling();
         collect_tooltip_labels(&next, out);
+    }
+}
+
+#[cfg(test)]
+fn wait_for_row_layout(row_widget: &gtk::Widget, row_box: &gtk::Box) {
+    use std::time::{Duration, Instant};
+
+    let context = gtk::glib::MainContext::default();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        for _ in 0..100 {
+            if !context.pending() {
+                break;
+            }
+            context.iteration(false);
+        }
+        let laid_out = row_widget.width() > 0
+            && row_column_widgets(row_box).iter().all(|(_, label)| {
+                label
+                    .compute_bounds(row_widget)
+                    .is_some_and(|bounds| bounds.width() > 0.0)
+            });
+        if laid_out {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for Folder Compare row layout"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
