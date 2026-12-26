@@ -322,11 +322,11 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   shared by at least one other visible row (ignoring missing `—` sizes and
   dates, matching modified columns by local calendar day and sizes by exact
   bytes, and omitted when that exact group is already selected) adds
-  **Select Group (N)**; opening the menu from the keyboard (**Menu** /
-  **Shift+F10**) instead shows a **Select Group** submenu listing every
-  qualifying criterion for the focused row (**Name (N)**, **Type (N)** —
-  matching files case-insensitively by extension or non-file entries by kind,
-  omitting extensionless files and type mismatches — **Location (N)**,
+  **Select Group (N)**; **Shift+right-clicking** a row or opening the menu from
+  the keyboard (**Menu** / **Shift+F10**) instead shows a **Select Group**
+  submenu listing every qualifying criterion for that row (**Name (N)**,
+  **Extension (N)** — matching files case-insensitively by extension, omitting
+  folders, extensionless files, and type mismatches — **Location (N)**,
   **Status (N)**, **Left Size (N)**, **Left Date (N)**, **Right Size (N)**,
   and **Right Date (N)**). Choosing one selects every matching visible row in
   multi-select mode while keeping focus on the targeted row.

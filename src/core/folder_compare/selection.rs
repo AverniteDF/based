@@ -298,7 +298,7 @@ pub fn batch_menu_label(to_right: bool, total: usize, overwrites: usize) -> Stri
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompareGroupCriterion {
     Name,
-    Type,
+    Extension,
     Location,
     Status,
     LeftSize,
@@ -322,10 +322,10 @@ impl CompareGroupCriterion {
     }
 }
 
-/// Group criteria in menu order (for the keyboard `Select Group` submenu).
+/// Group criteria in menu order (for the `Select Group` submenu).
 pub const COMPARE_GROUP_CRITERIA_IN_ORDER: [CompareGroupCriterion; 8] = [
     CompareGroupCriterion::Name,
-    CompareGroupCriterion::Type,
+    CompareGroupCriterion::Extension,
     CompareGroupCriterion::Location,
     CompareGroupCriterion::Status,
     CompareGroupCriterion::LeftSize,
@@ -334,11 +334,11 @@ pub const COMPARE_GROUP_CRITERIA_IN_ORDER: [CompareGroupCriterion; 8] = [
     CompareGroupCriterion::RightModified,
 ];
 
-/// Display name for a criterion inside the keyboard `Select Group` submenu.
+/// Display name for a criterion inside the `Select Group` submenu.
 pub fn group_criterion_label(criterion: CompareGroupCriterion) -> &'static str {
     match criterion {
         CompareGroupCriterion::Name => "Name",
-        CompareGroupCriterion::Type => "Type",
+        CompareGroupCriterion::Extension => "Extension",
         CompareGroupCriterion::Location => "Location",
         CompareGroupCriterion::Status => "Status",
         CompareGroupCriterion::LeftSize => "Left Size",
@@ -348,36 +348,24 @@ pub fn group_criterion_label(criterion: CompareGroupCriterion) -> &'static str {
     }
 }
 
-/// Logical entry type used by [`CompareGroupCriterion::Type`]: case-insensitive
-/// file extension for file-like entries, or entry kind for non-file entries.
-/// `TypeDiffers` pairs and extensionless files have no groupable type key.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum EntryTypeKey {
-    Extension(String),
-    Folder,
-    SymlinkDir,
-    BrokenSymlink,
-    Other,
-}
-
-fn entry_type_key(node: &CompareNode) -> Option<EntryTypeKey> {
+/// Lowercased file extension used by [`CompareGroupCriterion::Extension`].
+///
+/// Only file-like entries (`File` / `SymlinkFile`, excluding `TypeDiffers`)
+/// with a non-empty extension produce a key; folders, non-file entries,
+/// extensionless files, and type mismatches return `None`.
+fn entry_extension_key(node: &CompareNode) -> Option<String> {
     if node.status == CompareStatus::TypeDiffers {
         return None;
     }
     let kind = node.kind_left.or(node.kind_right)?;
-    match kind {
-        EntryKind::File | EntryKind::SymlinkFile => {
-            let ext = Path::new(&node.name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .filter(|e| !e.is_empty())?;
-            Some(EntryTypeKey::Extension(ext.to_ascii_lowercase()))
-        }
-        EntryKind::Dir => Some(EntryTypeKey::Folder),
-        EntryKind::SymlinkDir => Some(EntryTypeKey::SymlinkDir),
-        EntryKind::BrokenSymlink => Some(EntryTypeKey::BrokenSymlink),
-        EntryKind::Other => Some(EntryTypeKey::Other),
+    if !matches!(kind, EntryKind::File | EntryKind::SymlinkFile) {
+        return None;
     }
+    let ext = Path::new(&node.name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())?;
+    Some(ext.to_ascii_lowercase())
 }
 
 /// Candidate group selection derived from one criterion of a target row.
@@ -406,9 +394,9 @@ impl GroupSelectionCandidate {
 /// Find all rows in `rows` whose value for `criterion` matches `target`.
 ///
 /// Returns `None` when `target` has no groupable value for `criterion`
-/// (missing size or timestamp, extensionless file or type mismatch for `Type`),
-/// when fewer than two rows match (unique value), or when the matching rows
-/// are already identical to `current_selection`.
+/// (missing size or timestamp, or non-file / extensionless / type-mismatch row
+/// for `Extension`), when fewer than two rows match (unique value), or when the
+/// matching rows are already identical to `current_selection`.
 pub fn matching_group_paths(
     rows: &[CompareNode],
     target: &CompareNode,
@@ -424,10 +412,10 @@ pub fn matching_group_paths(
                 .map(|n| n.rel_path.clone())
                 .collect()
         }
-        CompareGroupCriterion::Type => {
-            let target_type = entry_type_key(target)?;
+        CompareGroupCriterion::Extension => {
+            let target_ext = entry_extension_key(target)?;
             rows.iter()
-                .filter(|n| entry_type_key(n).as_ref() == Some(&target_type))
+                .filter(|n| entry_extension_key(n).as_deref() == Some(target_ext.as_str()))
                 .map(|n| n.rel_path.clone())
                 .collect()
         }
@@ -870,39 +858,38 @@ mod tests {
             .is_none()
         );
 
-        // Type: matches file-like entries case-insensitively by extension (.rs / .RS),
-        // excluding empty dir "mod.rs"; matches empty folders together; skips
-        // extensionless files and TypeDiffers.
-        let type_rs = matching_group_paths(
+        // Extension: matches file-like entries case-insensitively (.rs / .RS),
+        // excluding empty dir "mod.rs", other folders, extensionless files, and
+        // TypeDiffers.
+        let ext_rs = matching_group_paths(
             &rows,
             &rows[0],
-            CompareGroupCriterion::Type,
+            CompareGroupCriterion::Extension,
             &empty_sel,
             fake_date,
         )
         .unwrap();
         assert_eq!(
-            type_rs.paths,
+            ext_rs.paths,
             vec![pb("sub/mod.rs"), pb("other/mod.rs"), pb("sub/LIB.RS")]
         );
-        assert_eq!(type_rs.submenu_item_label(), "Type (3)");
-
-        let type_dir = matching_group_paths(
-            &rows,
-            &rows[4],
-            CompareGroupCriterion::Type,
-            &empty_sel,
-            fake_date,
-        )
-        .unwrap();
-        assert_eq!(type_dir.paths, vec![pb("dir/mod.rs"), pb("dir/empty_two")]);
-        assert_eq!(type_dir.submenu_item_label(), "Type (2)");
+        assert_eq!(ext_rs.submenu_item_label(), "Extension (3)");
 
         assert!(
             matching_group_paths(
                 &rows,
+                &rows[4],
+                CompareGroupCriterion::Extension,
+                &empty_sel,
+                fake_date
+            )
+            .is_none()
+        );
+        assert!(
+            matching_group_paths(
+                &rows,
                 &rows[3],
-                CompareGroupCriterion::Type,
+                CompareGroupCriterion::Extension,
                 &empty_sel,
                 fake_date
             )
@@ -912,7 +899,7 @@ mod tests {
             matching_group_paths(
                 &rows,
                 &rows[6],
-                CompareGroupCriterion::Type,
+                CompareGroupCriterion::Extension,
                 &empty_sel,
                 fake_date
             )
@@ -1051,15 +1038,15 @@ mod tests {
             .is_none()
         );
 
-        // Keyboard submenu helper lists qualifying criteria in menu order,
-        // including Type and omitting unique or already-selected criteria.
+        // Submenu helper lists qualifying criteria in menu order, including
+        // Extension and omitting unique or already-selected criteria.
         let all = matching_groups_for_row(&rows, &rows[0], &already, fake_date);
         let criteria: Vec<CompareGroupCriterion> = all.iter().map(|c| c.criterion).collect();
         assert_eq!(
             criteria,
             vec![
                 CompareGroupCriterion::Name,
-                CompareGroupCriterion::Type,
+                CompareGroupCriterion::Extension,
                 CompareGroupCriterion::LeftSize,
                 CompareGroupCriterion::LeftModified,
                 CompareGroupCriterion::RightSize,

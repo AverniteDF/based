@@ -502,18 +502,18 @@ impl FolderComparePage {
                     };
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     if let Some(page) = sec_page_weak.upgrade() {
-                        let clicked_col = column_at_row_x(&child, x);
+                        let mods =
+                            gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
+                        let trigger = if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+                            RowMenuTrigger::PointerSubmenu
+                        } else {
+                            RowMenuTrigger::Pointer(column_at_row_x(&child, x))
+                        };
                         page.sel_state
                             .borrow_mut()
                             .handle_secondary_click(&data.node.rel_path);
                         page.sync_model_selection();
-                        page.show_row_menu(
-                            &child,
-                            x,
-                            y,
-                            &data.node,
-                            RowMenuTrigger::Pointer(clicked_col),
-                        );
+                        page.show_row_menu(&child, x, y, &data.node, trigger);
                     } else {
                         show_row_popover(
                             &child,
@@ -1423,58 +1423,70 @@ impl FolderComparePage {
             "already-selected group should be omitted"
         );
 
-        // 4. Keyboard Menu/Shift+F10 shows a "Select Group" submenu including Type.
-        assert!(self.select_rel_path(rel_path));
-        self.open_context_menu_for_selected();
-        let popovers = self.visible_row_popovers();
-        let kbd_popover = popovers
-            .last()
-            .cloned()
-            .expect("keyboard row popover should be visible");
-        let kbd_model = kbd_popover
-            .menu_model()
-            .expect("keyboard popover should have menu model");
-        assert_eq!(
-            kbd_model.n_items(),
-            2,
-            "expected main + Select Group sections"
-        );
-        let kbd_sec = kbd_model
-            .item_link(1, gio::MENU_LINK_SECTION)
-            .expect("second section should exist");
-        let submenu_title = kbd_sec
-            .item_attribute_value(0, gio::MENU_ATTRIBUTE_LABEL, None)
-            .and_then(|v| v.str().map(str::to_string));
-        let submenu = kbd_sec
-            .item_link(0, gio::MENU_LINK_SUBMENU)
-            .expect("keyboard menu should use a submenu");
-        assert_eq!(submenu_title.as_deref(), Some("Select Group"));
-        assert!(submenu.n_items() >= 1);
-        let expected_sub_loc = format!("Location ({})", expected_loc_paths.len());
-        let mut loc_action = None;
-        let mut has_type_entry = false;
-        for i in 0..submenu.n_items() {
-            let lbl = submenu
-                .item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None)
+        // 4. Shift+right-click and keyboard Menu/Shift+F10 both show the
+        //    "Select Group" submenu including Extension.
+        for trigger in [RowMenuTrigger::PointerSubmenu, RowMenuTrigger::Keyboard] {
+            assert!(self.select_rel_path(rel_path));
+            match trigger {
+                RowMenuTrigger::PointerSubmenu => {
+                    self.show_row_menu(&row_widget, loc_x, y, &node, trigger);
+                }
+                RowMenuTrigger::Keyboard => {
+                    self.open_context_menu_for_selected();
+                }
+                RowMenuTrigger::Pointer(_) => unreachable!(),
+            }
+            let popovers = self.visible_row_popovers();
+            let sub_popover = popovers
+                .last()
+                .cloned()
+                .expect("submenu row popover should be visible");
+            let sub_model = sub_popover
+                .menu_model()
+                .expect("submenu popover should have menu model");
+            assert_eq!(
+                sub_model.n_items(),
+                2,
+                "expected main + Select Group sections"
+            );
+            let sub_sec = sub_model
+                .item_link(1, gio::MENU_LINK_SECTION)
+                .expect("second section should exist");
+            let submenu_title = sub_sec
+                .item_attribute_value(0, gio::MENU_ATTRIBUTE_LABEL, None)
                 .and_then(|v| v.str().map(str::to_string));
-            if lbl.as_deref().is_some_and(|s| s.starts_with("Type (")) {
-                has_type_entry = true;
-            }
-            if lbl.as_deref() == Some(expected_sub_loc.as_str()) {
-                loc_action = submenu
-                    .item_attribute_value(i, gio::MENU_ATTRIBUTE_ACTION, None)
+            let submenu = sub_sec
+                .item_link(0, gio::MENU_LINK_SUBMENU)
+                .expect("submenu trigger should use a submenu");
+            assert_eq!(submenu_title.as_deref(), Some("Select Group"));
+            assert!(submenu.n_items() >= 1);
+            let expected_sub_loc = format!("Location ({})", expected_loc_paths.len());
+            let mut loc_action = None;
+            let mut has_ext_entry = false;
+            for i in 0..submenu.n_items() {
+                let lbl = submenu
+                    .item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None)
                     .and_then(|v| v.str().map(str::to_string));
+                if lbl.as_deref().is_some_and(|s| s.starts_with("Extension (")) {
+                    has_ext_entry = true;
+                }
+                if lbl.as_deref() == Some(expected_sub_loc.as_str()) {
+                    loc_action = submenu
+                        .item_attribute_value(i, gio::MENU_ATTRIBUTE_ACTION, None)
+                        .and_then(|v| v.str().map(str::to_string));
+                }
             }
+            assert!(
+                has_ext_entry,
+                "Extension item should appear in Select Group submenu for .txt row"
+            );
+            let loc_action =
+                loc_action.expect("Location item should appear in Select Group submenu");
+            let _ = sub_popover.activate_action(&loc_action, None);
+            sub_popover.popdown();
+            assert_eq!(self.selected_rel_paths_for_test(), expected_loc_paths);
+            assert!(self.has_multi_select_class_for_test());
         }
-        assert!(
-            has_type_entry,
-            "Type item should appear in Select Group submenu for .txt row"
-        );
-        let loc_action = loc_action.expect("Location item should appear in Select Group submenu");
-        let _ = kbd_popover.activate_action(&loc_action, None);
-        kbd_popover.popdown();
-        assert_eq!(self.selected_rel_paths_for_test(), expected_loc_paths);
-        assert!(self.has_multi_select_class_for_test());
     }
 
     #[cfg(test)]
@@ -1830,7 +1842,7 @@ impl FolderComparePage {
                 )
                 .map(RowGroupMenu::Flat),
                 RowMenuTrigger::Pointer(None) => None,
-                RowMenuTrigger::Keyboard => {
+                RowMenuTrigger::PointerSubmenu | RowMenuTrigger::Keyboard => {
                     let groups =
                         matching_groups_for_row(&nodes, node, sel.selected(), local_date_key);
                     (!groups.is_empty()).then_some(RowGroupMenu::Submenu(groups))
@@ -2423,6 +2435,7 @@ fn replace_shortcut_return_label(root: &gtk::Widget) {
 #[derive(Clone, Copy)]
 enum RowMenuTrigger {
     Pointer(Option<CompareSortColumn>),
+    PointerSubmenu,
     Keyboard,
 }
 
