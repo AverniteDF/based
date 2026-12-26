@@ -495,10 +495,13 @@ impl FolderComparePage {
                     let Some(child) = item.child() else {
                         return;
                     };
+                    let mods =
+                        gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
+                    if mods == gdk::ModifierType::ALT_MASK {
+                        return;
+                    }
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     if let Some(page) = sec_page_weak.upgrade() {
-                        let mods =
-                            gesture.current_event_state() & gtk::accelerator_get_default_mod_mask();
                         let trigger = if mods.contains(gdk::ModifierType::SHIFT_MASK) {
                             RowMenuTrigger::PointerSubmenu
                         } else {
@@ -1002,6 +1005,55 @@ impl FolderComparePage {
         }
     }
 
+    pub(crate) fn is_content_widget(&self, widget: &gtk::Widget) -> bool {
+        let mut current = Some(widget.clone());
+        while let Some(w) = current {
+            if w.is::<gtk::Scrollbar>() {
+                return false;
+            }
+            if w == self.list_stack {
+                return true;
+            }
+            if w == self.root {
+                break;
+            }
+            current = w.parent();
+        }
+        false
+    }
+
+    pub(crate) fn tab_menu_anchor(
+        &self,
+        relative_to: &impl IsA<gtk::Widget>,
+    ) -> Option<(i32, i32)> {
+        let max_x = (self.list_stack.width() as f32 - 1.0).max(0.0);
+        let max_y = (self.list_stack.height() as f32 - 1.0).max(0.0);
+        if self.list_stack.visible_child_name().as_deref() == Some("list")
+            && let Some(focused_idx) = self.focused_index()
+            && let Some(row_widget) = self.row_widget_for(focused_idx as u32)
+            && row_widget.is_mapped()
+        {
+            let row_y = (row_widget.height() as f32 / 2.0).max(1.0);
+            if let Some(in_stack) =
+                row_widget.compute_point(&self.list_stack, &gtk::graphene::Point::new(24.0, row_y))
+                && in_stack.y() >= 0.0
+                && in_stack.y() <= max_y + 1.0
+            {
+                let cx = in_stack.x().clamp(0.0, max_x);
+                let cy = in_stack.y().clamp(0.0, max_y);
+                return self
+                    .list_stack
+                    .compute_point(relative_to, &gtk::graphene::Point::new(cx, cy))
+                    .map(|p| (p.x().round() as i32, p.y().round() as i32));
+            }
+        }
+        let x = 24.0_f32.min(max_x);
+        let y = 24.0_f32.min(max_y);
+        self.list_stack
+            .compute_point(relative_to, &gtk::graphene::Point::new(x, y))
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+    }
+
     pub(crate) fn focus_list(&self) {
         self.list_view.grab_focus();
         if let Some(idx) = self.focused_index() {
@@ -1235,6 +1287,54 @@ impl FolderComparePage {
     #[cfg(test)]
     pub(crate) fn has_multi_select_class_for_test(&self) -> bool {
         self.list_view.has_css_class("compare-multi-select")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn list_stack_for_test(&self) -> &gtk::Stack {
+        &self.list_stack
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_widget_for_rel_path_for_test(&self, rel_path: &Path) -> Option<gtk::Widget> {
+        let pos = self
+            .rows
+            .borrow()
+            .iter()
+            .position(|n| n.rel_path == rel_path)?;
+        self.row_widget_for(pos as u32)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn left_entry_for_test(&self) -> &gtk::Entry {
+        &self.left_entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_button_for_test(&self) -> &gtk::MenuButton {
+        &self.filter_button
+    }
+
+    #[cfg(test)]
+    pub(crate) fn header_button_for_test(&self) -> &gtk::Button {
+        &self.header_controls[0].2
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_all_status_filters_for_test(&self, show: bool) {
+        self.filters.set(Filters {
+            show_identical: show,
+            show_different: show,
+            show_left_only: show,
+            show_right_only: show,
+            show_issues: show,
+        });
+        self.update_filter_indicator();
+        self.rebuild_rows();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_visible_row_popover_for_test(&self) -> bool {
+        !self.visible_row_popovers().is_empty()
     }
 
     #[cfg(test)]

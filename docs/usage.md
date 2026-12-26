@@ -46,8 +46,10 @@ disappears from the launcher, and run `./install.sh` again from a checkout.
   Hovering a saved tab shows its full path; right-clicking anywhere in
   a tab header except its close button, right-clicking the document title in
   the header bar, or **Alt+right-clicking** or pressing
-  **Alt+Menu** in the active tab's editor, Markdown Preview, or Diff Mode view
-  (anchored at the pointer or caret) opens a menu with **Copy file
+  **Alt+Menu** in the active tab's content area (editor, Markdown Preview,
+  Diff Mode / Compare review panes including absent panes, or Folder Compare
+  list/empty state and summary panes — anchored at the pointer, caret, focused
+  row, or content top-left) opens a menu with **Copy file
   name** and **Copy full path** (for saved tabs, flashing the header copy
   button's checkmark with no toast), then **Close other saved tabs** (shown
   only if another file-backed tab has no unsaved edits or uncommitted review

@@ -917,6 +917,69 @@ impl DiffPage {
         }
     }
 
+    /// Focus the active left text pane when present, falling back to the
+    /// active right pane for one-sided reviews where the left side is absent.
+    pub(crate) fn focus_active_view(&self) -> bool {
+        if self.left_stack.visible_child_name().as_deref() != Some("absent")
+            && self.active_left_view().grab_focus()
+        {
+            return true;
+        }
+        if self.right_stack.visible_child_name().as_deref() != Some("absent")
+            && self.active_right_view().grab_focus()
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Return `true` when `widget` lies inside either pane's content stack
+    /// (full diff, inspection, or the `"No file"` absent status page),
+    /// excluding scrollbars, toolbar, headers, and status bars.
+    pub(crate) fn is_content_widget(&self, widget: &gtk::Widget) -> bool {
+        let mut current = Some(widget.clone());
+        while let Some(w) = current {
+            if w.is::<gtk::Scrollbar>() {
+                return false;
+            }
+            if w == self.left_stack || w == self.right_stack {
+                return true;
+            }
+            if w == self.root {
+                break;
+            }
+            current = w.parent();
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pane_stack_for_test(&self, is_left: bool) -> &gtk::Stack {
+        if is_left {
+            &self.left_stack
+        } else {
+            &self.right_stack
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pane_title_for_test(&self, is_left: bool) -> &gtk::Label {
+        if is_left {
+            &self.left_title
+        } else {
+            &self.right_title
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pane_status_for_test(&self, is_left: bool) -> &gtk::Box {
+        if is_left {
+            &self.left_status.root
+        } else {
+            &self.right_status.root
+        }
+    }
+
     pub(super) fn views(&self) -> [&sourceview5::View; 4] {
         [
             &self.left_view,

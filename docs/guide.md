@@ -161,7 +161,7 @@ runner.
 | `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous Tab |
 | `Alt+PgUp` / `Alt+PgDn` | Go Back / Go Forward in Tab History |
 | `Alt+<` / `Alt+>` | Go Back / Go Forward while the tab-history buttons are shown |
-| `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, or Diff Mode) |
+| `Alt+Right-click` / `Alt+Menu` | Open the active tab's header menu (in the editor, Markdown Preview, Diff Mode, or Folder Compare content) |
 | `Ctrl+B` | Toggle Folder Sidebar |
 | `Alt+B` | Toggle Folder popover (reveals sidebar or opens folder dialog) |
 | `Ctrl+Alt+Up` | Move Folder Sidebar to parent folder (when sidebar is open) |

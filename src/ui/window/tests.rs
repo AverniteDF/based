@@ -16432,6 +16432,275 @@ fn folder_compare_scenario(app: &adw::Application, dir: &Path, store: &BaselineS
     folder_page.select_group_hybrid_menu_smoke(&b_copy);
     wait_for(|| folder_page.is_list_focused());
 
+    // 10. Tab-header menu (Alt+right-click / Alt+Menu) across Folder Compare
+    // content surfaces and summary/one-sided focus restoration.
+    let saved_other_path = root.join("saved-other.txt");
+    std::fs::write(&saved_other_path, "other\n").unwrap();
+    window.open_path_in_tab(&saved_other_path, false);
+    let saved_other_tab = window.active_tab();
+    assert_ne!(saved_other_tab.id, compare_tab.id);
+    window.tab_view.set_selected_page(compare_tab.page());
+    wait_for(|| window.active_tab().id == compare_tab.id);
+
+    let summary_dir_rel = PathBuf::from("summary-only-left");
+    let right_only_rel = PathBuf::from("right-only-tab-menu.txt");
+    std::fs::create_dir_all(cur_left.join(&summary_dir_rel)).unwrap();
+    std::fs::write(cur_right.join(&right_only_rel), "right only text\n").unwrap();
+    window.compare_refresh_for(&compare_tab);
+    wait_for(|| compare_state.scan_cancel.borrow().is_none());
+
+    let tab_menu_shortcut =
+        named_key_controller(window.tab_view.upcast_ref(), "based-tab-menu-shortcut");
+    let press_tab_shortcut = |key: gdk::Key, mods: gdk::ModifierType| {
+        tab_menu_shortcut.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &mods])
+    };
+    let center_in_tab_view = |widget: &gtk::Widget| {
+        let bounds = widget.compute_bounds(&window.tab_view).unwrap();
+        (
+            f64::from(bounds.x() + bounds.width() / 2.0),
+            f64::from(bounds.y() + bounds.height() / 2.0),
+        )
+    };
+    let hide_tab_menu = || {
+        window.tab_popover.popdown();
+        wait_for(|| !window.tab_popover.is_visible());
+    };
+    let assert_tab_menu_at_view_point = |x: f64, y: f64| {
+        let expected = window
+            .tab_view
+            .compute_point(
+                &window.toolbar_view,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .unwrap();
+        assert_eq!(window.tab_popover_tab_id.get(), Some(compare_tab.id));
+        assert!(!window.tab_popover.has_arrow());
+        assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+        let (has_rect, rect) = window.tab_popover.pointing_to();
+        assert!(has_rect);
+        assert_eq!(rect.x(), expected.x().round() as i32);
+        assert_eq!(rect.y(), expected.y().round() as i32);
+    };
+
+    // Overview row Alt+right-click opens the tab menu (not the row menu).
+    assert!(folder_page.select_rel_path(&b_copy));
+    folder_page.focus_list();
+    wait_for(|| {
+        folder_page.is_list_focused()
+            && folder_page
+                .row_widget_for_rel_path_for_test(&b_copy)
+                .and_then(|w| w.compute_bounds(&window.tab_view))
+                .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    let row_widget = folder_page
+        .row_widget_for_rel_path_for_test(&b_copy)
+        .unwrap();
+    let (row_x, row_y) = center_in_tab_view(&row_widget);
+    assert!(window.open_active_tab_menu_at_view_point(row_x, row_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_tab_menu_at_view_point(row_x, row_y);
+    assert!(!folder_page.has_visible_row_popover_for_test());
+    hide_tab_menu();
+    wait_for(|| folder_page.is_list_focused());
+
+    // Overview blank list area below rows opens the tab menu.
+    let list_stack = folder_page.list_stack_for_test().clone();
+    let stack_bounds = list_stack.compute_bounds(&window.tab_view).unwrap();
+    let blank_x = f64::from(stack_bounds.x() + stack_bounds.width() / 2.0);
+    let blank_y = f64::from(stack_bounds.y() + stack_bounds.height() - 12.0);
+    assert!(window.open_active_tab_menu_at_view_point(blank_x, blank_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_tab_menu_at_view_point(blank_x, blank_y);
+    hide_tab_menu();
+
+    // Overview empty-state panel opens the tab menu when all rows are filtered out.
+    folder_page.set_all_status_filters_for_test(false);
+    wait_for(|| list_stack.visible_child_name().as_deref() == Some("empty"));
+    let (empty_x, empty_y) = center_in_tab_view(list_stack.upcast_ref());
+    assert!(window.open_active_tab_menu_at_view_point(empty_x, empty_y));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_tab_menu_at_view_point(empty_x, empty_y);
+    hide_tab_menu();
+    folder_page.set_all_status_filters_for_test(true);
+    wait_for(|| list_stack.visible_child_name().as_deref() == Some("list"));
+
+    // Overview non-content chrome (path bar, filter bar, column headers) is excluded.
+    for excluded in [
+        folder_page
+            .left_entry_for_test()
+            .upcast_ref::<gtk::Widget>(),
+        folder_page
+            .filter_button_for_test()
+            .upcast_ref::<gtk::Widget>(),
+        folder_page
+            .header_button_for_test()
+            .upcast_ref::<gtk::Widget>(),
+    ] {
+        let (ex, ey) = center_in_tab_view(excluded);
+        assert!(!window.open_active_tab_menu_at_view_point(ex, ey));
+        assert!(!window.tab_popover.is_visible());
+    }
+
+    // Overview Alt+Menu opens the tab menu while list has focus, and ignores path bar focus.
+    assert!(folder_page.select_rel_path(&b_copy));
+    folder_page.focus_list();
+    wait_for(|| folder_page.is_list_focused());
+    assert!(!press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::empty()
+    ));
+    assert!(!window.tab_popover.is_visible());
+    window.alt_keys.set((true, false));
+    assert!(press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::ALT_MASK
+    ));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(compare_tab.id));
+    assert_eq!(window.alt_keys.get(), (false, false));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+    wait_for(|| folder_page.is_list_focused());
+
+    folder_page.left_entry_for_test().grab_focus();
+    wait_for(|| !folder_page.is_list_focused());
+    assert!(!press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::ALT_MASK
+    ));
+    assert!(!window.tab_popover.is_visible());
+
+    // Summary view: Alt+right-click over either pane opens the tab menu, toolbar/headers are
+    // excluded, Alt+Menu works on summary root (and ignores toolbar focus), and closing the
+    // popover restores focus to summary root rather than the hidden overview list.
+    window.open_folder_pair_summary(&compare_tab, &compare_state, &summary_dir_rel);
+    assert!(compare_state.summary_active());
+    let summary_page = compare_state.summary_page.borrow().clone().unwrap();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(summary_page.root.clone().upcast::<gtk::Widget>())
+            && summary_page
+                .pane_stack_for_test(true)
+                .compute_bounds(&window.tab_view)
+                .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    for is_left in [true, false] {
+        let (sx, sy) = center_in_tab_view(summary_page.pane_stack_for_test(is_left).upcast_ref());
+        assert!(window.open_active_tab_menu_at_view_point(sx, sy));
+        wait_for(|| window.tab_popover.is_visible());
+        assert_tab_menu_at_view_point(sx, sy);
+        hide_tab_menu();
+        wait_for(|| {
+            gtk::prelude::GtkWindowExt::focus(&window.window)
+                == Some(summary_page.root.clone().upcast::<gtk::Widget>())
+        });
+        assert!(!folder_page.is_list_focused());
+    }
+    for excluded in [
+        summary_page.close_button.upcast_ref::<gtk::Widget>(),
+        summary_page
+            .pane_title_for_test(true)
+            .upcast_ref::<gtk::Widget>(),
+    ] {
+        let (ex, ey) = center_in_tab_view(excluded);
+        assert!(!window.open_active_tab_menu_at_view_point(ex, ey));
+        assert!(!window.tab_popover.is_visible());
+    }
+    assert!(press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::ALT_MASK
+    ));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(compare_tab.id));
+    assert!(!window.tab_popover.has_arrow());
+    assert_eq!(window.tab_popover.halign(), gtk::Align::Start);
+    hide_tab_menu();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(summary_page.root.clone().upcast::<gtk::Widget>())
+    });
+    assert!(!folder_page.is_list_focused());
+
+    summary_page.close_button.grab_focus();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(summary_page.close_button.clone().upcast::<gtk::Widget>())
+    });
+    assert!(!press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::ALT_MASK
+    ));
+    assert!(!window.tab_popover.is_visible());
+    drop(summary_page);
+    window.compare_close_review_for(&compare_tab);
+    assert!(!compare_state.summary_active());
+
+    // One-sided review: left pane shows "No file" absent StatusPage; right pane holds the file.
+    // Focus lands on the visible right pane, Alt+right-click works over the absent pane,
+    // non-content chrome stays excluded, and closing restores focus to the visible right pane.
+    window.open_folder_pair_file(&compare_tab, &compare_state, &right_only_rel);
+    assert!(compare_state.review_active());
+    let diff_page = compare_state.diff_page.borrow().clone().unwrap();
+    assert_eq!(
+        diff_page
+            .pane_stack_for_test(true)
+            .visible_child_name()
+            .as_deref(),
+        Some("absent")
+    );
+    let right_view = diff_page.active_right_view().clone();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(right_view.clone().upcast::<gtk::Widget>())
+            && diff_page
+                .pane_stack_for_test(true)
+                .compute_bounds(&window.tab_view)
+                .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+    });
+    let (ax, ay) = center_in_tab_view(diff_page.pane_stack_for_test(true).upcast_ref());
+    assert!(window.open_active_tab_menu_at_view_point(ax, ay));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_tab_menu_at_view_point(ax, ay);
+    hide_tab_menu();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(right_view.clone().upcast::<gtk::Widget>())
+    });
+
+    for excluded in [
+        diff_page.exit_button.upcast_ref::<gtk::Widget>(),
+        diff_page
+            .pane_title_for_test(true)
+            .upcast_ref::<gtk::Widget>(),
+        diff_page
+            .pane_status_for_test(false)
+            .upcast_ref::<gtk::Widget>(),
+    ] {
+        let (ex, ey) = center_in_tab_view(excluded);
+        assert!(!window.open_active_tab_menu_at_view_point(ex, ey));
+        assert!(!window.tab_popover.is_visible());
+    }
+
+    assert!(press_tab_shortcut(
+        gdk::Key::Menu,
+        gdk::ModifierType::ALT_MASK
+    ));
+    wait_for(|| window.tab_popover.is_visible());
+    assert_eq!(window.tab_popover_tab_id.get(), Some(compare_tab.id));
+    hide_tab_menu();
+    wait_for(|| {
+        gtk::prelude::GtkWindowExt::focus(&window.window)
+            == Some(right_view.clone().upcast::<gtk::Widget>())
+    });
+    drop(right_view);
+    drop(diff_page);
+    window.compare_close_review_for(&compare_tab);
+    assert!(!compare_state.review_active());
+
+    window.tab_view.close_page(saved_other_tab.page());
+    drop(saved_other_tab);
+
     drop(folder_page);
     drop(compare_state);
     window.tab_view.close_page(compare_tab.page());

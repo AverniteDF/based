@@ -235,6 +235,57 @@ impl FolderCompareSummaryPage {
         apply_side_action_button(&self.right_action_button, actions.right, busy);
     }
 
+    pub(crate) fn is_content_widget(&self, widget: &gtk::Widget) -> bool {
+        let mut current = Some(widget.clone());
+        while let Some(w) = current {
+            if w.is::<gtk::Scrollbar>() {
+                return false;
+            }
+            if w == self.left.stack || w == self.right.stack {
+                return true;
+            }
+            if w == self.root {
+                break;
+            }
+            current = w.parent();
+        }
+        false
+    }
+
+    pub(crate) fn is_focused_content_widget(&self, widget: &gtk::Widget) -> bool {
+        widget == self.root.upcast_ref::<gtk::Widget>() || self.is_content_widget(widget)
+    }
+
+    pub(crate) fn tab_menu_anchor(
+        &self,
+        relative_to: &impl IsA<gtk::Widget>,
+    ) -> Option<(i32, i32)> {
+        let x = 24.0_f32.min((self.left.stack.width() as f32 - 1.0).max(0.0));
+        let y = 24.0_f32.min((self.left.stack.height() as f32 - 1.0).max(0.0));
+        self.left
+            .stack
+            .compute_point(relative_to, &gtk::graphene::Point::new(x, y))
+            .map(|p| (p.x().round() as i32, p.y().round() as i32))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pane_stack_for_test(&self, is_left: bool) -> &gtk::Stack {
+        if is_left {
+            &self.left.stack
+        } else {
+            &self.right.stack
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pane_title_for_test(&self, is_left: bool) -> &gtk::Label {
+        if is_left {
+            &self.left.title
+        } else {
+            &self.right.title
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn side_state(&self, is_left: bool) -> (String, String, Vec<String>) {
         let pane = if is_left { &self.left } else { &self.right };

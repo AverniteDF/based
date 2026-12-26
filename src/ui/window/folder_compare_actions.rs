@@ -380,7 +380,7 @@ impl AppWindow {
                     page.root.grab_focus();
                 }
             } else if let Some(page) = compare.diff_page.borrow().clone() {
-                page.active_left_view().grab_focus();
+                page.focus_active_view();
             }
         });
     }
@@ -1893,7 +1893,7 @@ impl AppWindow {
         self.update_compare_headers(compare, &page);
         page.render(session);
         if self.is_active_tab(tab) {
-            page.active_left_view().grab_focus();
+            page.focus_active_view();
         }
     }
 
@@ -2539,7 +2539,7 @@ impl AppWindow {
                 self.update_compare_headers(&compare, &page);
                 page.update_toolbar(DiffToolbarState::for_session(session));
                 if self.is_active_tab(tab) {
-                    page.active_left_view().grab_focus();
+                    page.focus_active_view();
                 }
             }
             tab.update_tab_page();

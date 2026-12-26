@@ -652,12 +652,21 @@ impl AppWindow {
                         || widget.is_ancestor(&tab.search_bar))
             });
             let in_active_diff_view = self.try_active_tab().is_some_and(|tab| {
-                tab.diff_active()
-                    && tab.diff_page().is_some_and(|diff| {
-                        diff.views()
-                            .into_iter()
-                            .any(|view| &widget == view.upcast_ref::<gtk::Widget>())
-                    })
+                let diff = if tab.diff_active() {
+                    tab.diff_page()
+                } else if tab.compare_review_active() {
+                    tab.compare
+                        .borrow()
+                        .as_ref()
+                        .and_then(|compare| compare.diff_page.borrow().clone())
+                } else {
+                    None
+                };
+                diff.is_some_and(|diff| {
+                    diff.views()
+                        .into_iter()
+                        .any(|view| &widget == view.upcast_ref::<gtk::Widget>())
+                })
             });
             if (in_sidebar_tree || in_active_search || in_active_diff_view) && widget.grab_focus() {
                 return;
@@ -689,7 +698,13 @@ impl AppWindow {
                 if let Some(diff) = compare.diff_page.borrow().clone()
                     && !within(diff.root.upcast_ref())
                 {
-                    diff.active_left_view().grab_focus();
+                    diff.focus_active_view();
+                }
+            } else if compare.summary_active() {
+                if let Some(page) = compare.summary_page.borrow().clone()
+                    && !within(page.root.upcast_ref())
+                {
+                    page.root.grab_focus();
                 }
             } else if let Some(page) = compare.folder_page.borrow().clone()
                 && !within(page.root.upcast_ref())
@@ -700,7 +715,7 @@ impl AppWindow {
             if let Some(diff) = tab.diff_page()
                 && !within(diff.root.upcast_ref())
             {
-                diff.active_left_view().grab_focus();
+                diff.focus_active_view();
             }
         } else if tab.markdown_active() {
             if let Some(md) = tab.markdown_page()
@@ -728,8 +743,8 @@ impl AppWindow {
     }
 
     /// True when `widget` lives inside a primary keyboard work area (Folder
-    /// Sidebar tree, active editor, Find/Replace bar, or Diff Mode pane) and
-    /// not inside a popover.
+    /// Sidebar tree, active editor, Find/Replace bar, Diff Mode, Markdown
+    /// Preview, or Folder Compare view) and not inside a popover.
     fn is_work_area_widget(&self, widget: &gtk::Widget) -> bool {
         let mut current = Some(widget.clone());
         while let Some(w) = current {
@@ -747,6 +762,9 @@ impl AppWindow {
             within(tab.editor_view.upcast_ref())
                 || within(tab.search_bar.upcast_ref())
                 || tab
+                    .process_log_view()
+                    .is_some_and(|log| within(log.scroller.upcast_ref()))
+                || tab
                     .diff_page()
                     .is_some_and(|diff| within(diff.root.upcast_ref()))
                 || tab.compare.borrow().as_ref().is_some_and(|compare| {
@@ -755,6 +773,11 @@ impl AppWindow {
                         .borrow()
                         .as_ref()
                         .is_some_and(|diff| within(diff.root.upcast_ref()))
+                        || compare
+                            .summary_page
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|page| within(page.root.upcast_ref()))
                         || compare
                             .folder_page
                             .borrow()

@@ -34,6 +34,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Alt+right-click** and **Alt+Menu** now open the active tab's header context
+  menu from Folder Compare content surfaces (overview rows, blank/empty list
+  area, summary panes, and one-sided review `"No file"` absent panes) while
+  keeping toolbars, headers, and path/filter bars excluded, and dismissing
+  popovers from the Folder Compare summary view (or a right-only review) now
+  restores focus to the active summary or visible diff pane instead of the
+  hidden overview list or absent pane.
 - Restoring a saved Compare Files or Folder Compare tab no longer rewrites
   recent comparison history, and unavailable or invalid comparison entries now
   count quietly toward the session-restore warning instead of interrupting

@@ -67,6 +67,8 @@ use crate::ui::app_dialog::baselines_tab::{CurrentDocument, LinkTarget};
 use crate::ui::dialogs::{self, Response};
 use crate::ui::explorer::ExplorerPanel;
 use crate::ui::find_in_files_dialog::{self, SearchJump};
+use crate::ui::folder_compare_page::FolderComparePage;
+use crate::ui::folder_compare_summary::FolderCompareSummaryPage;
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastKind};
 
@@ -1916,7 +1918,7 @@ impl AppWindow {
             if mods != gtk::gdk::ModifierType::ALT_MASK {
                 return;
             }
-            if !view_point_in_content(&this.tab_view, x, y) {
+            if !this.view_point_in_content(x, y) {
                 return;
             }
             gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -1939,7 +1941,7 @@ impl AppWindow {
             if this.window.visible_dialog().is_some() {
                 return glib::Propagation::Proceed;
             }
-            if this.focused_content_view().is_none() {
+            if this.focused_content_target().is_none() {
                 return glib::Propagation::Proceed;
             }
             this.open_active_tab_menu_at_caret();
@@ -2119,8 +2121,52 @@ impl AppWindow {
         )
     }
 
+    /// Return `true` when `(x, y)` inside `tab_view` lies over a tab content
+    /// surface (editor, Markdown Preview, Diff Mode / Compare review panes
+    /// including absent panes, Folder Compare list/empty state, or Folder
+    /// Compare summary panes) rather than surrounding toolbars, headers, search
+    /// bars, status bars, or scrollbars.
+    fn view_point_in_content(&self, x: f64, y: f64) -> bool {
+        let Some(picked) = self.tab_view.pick(x, y, gtk::PickFlags::DEFAULT) else {
+            return false;
+        };
+        if ancestor_text_view(&self.tab_view, &picked).is_some() {
+            return true;
+        }
+        let Some(tab) = self.try_active_tab() else {
+            return false;
+        };
+        if let Some(compare) = tab.compare.borrow().clone() {
+            if compare.review_active() {
+                return compare
+                    .diff_page
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|diff| diff.is_content_widget(&picked));
+            }
+            if compare.summary_active() {
+                return compare
+                    .summary_page
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|page| page.is_content_widget(&picked));
+            }
+            return compare
+                .folder_page
+                .borrow()
+                .as_ref()
+                .is_some_and(|page| page.is_content_widget(&picked));
+        }
+        if tab.diff_active() {
+            return tab
+                .diff_page()
+                .is_some_and(|diff| diff.is_content_widget(&picked));
+        }
+        false
+    }
+
     pub(super) fn open_active_tab_menu_at_view_point(self: &Rc<Self>, x: f64, y: f64) -> bool {
-        if !view_point_in_content(&self.tab_view, x, y) {
+        if !self.view_point_in_content(x, y) {
             return false;
         }
         let Some(tab) = self.try_active_tab() else {
@@ -2141,52 +2187,72 @@ impl AppWindow {
         )
     }
 
-    fn focused_content_view(&self) -> Option<sourceview5::View> {
-        let mut current = gtk::prelude::GtkWindowExt::focus(&self.window);
-        while let Some(widget) = current {
-            if let Ok(view) = widget.clone().downcast::<sourceview5::View>() {
-                return view.is_ancestor(&self.tab_view).then_some(view);
-            }
-            if widget == self.tab_view {
-                break;
-            }
-            current = widget.parent();
+    fn focused_content_target(&self) -> Option<FocusedContentTarget> {
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window)?;
+        if let Some(view) = ancestor_text_view(&self.tab_view, &focus) {
+            return Some(FocusedContentTarget::TextView(view));
+        }
+        let tab = self.try_active_tab()?;
+        let compare = tab.compare.borrow().clone()?;
+        if compare.summary_active() {
+            let page = compare.summary_page.borrow().clone()?;
+            return page
+                .is_focused_content_widget(&focus)
+                .then_some(FocusedContentTarget::FolderCompareSummary(page));
+        }
+        if !compare.review_active() {
+            let page = compare.folder_page.borrow().clone()?;
+            return page
+                .is_content_widget(&focus)
+                .then_some(FocusedContentTarget::FolderCompareList(page));
         }
         None
     }
 
     pub(super) fn open_active_tab_menu_at_caret(self: &Rc<Self>) -> bool {
-        let Some(view) = self.focused_content_view() else {
+        let Some(target) = self.focused_content_target() else {
             return false;
         };
         let Some(tab) = self.try_active_tab() else {
             return false;
         };
-        let buffer = view.buffer();
-        let iter = buffer.iter_at_mark(&buffer.get_insert());
-        let loc = view.iter_location(&iter);
-        let (wx, wy) = view.buffer_to_window_coords(
-            gtk::TextWindowType::Widget,
-            loc.x(),
-            loc.y() + loc.height(),
-        );
-        let visible = view.visible_rect();
-        let (min_x, min_y) =
-            view.buffer_to_window_coords(gtk::TextWindowType::Widget, visible.x(), visible.y());
-        let (max_x, max_y) = view.buffer_to_window_coords(
-            gtk::TextWindowType::Widget,
-            visible.x() + visible.width(),
-            visible.y() + visible.height(),
-        );
-        let cx = wx.clamp(min_x, max_x.max(min_x));
-        let cy = wy.clamp(min_y, max_y.max(min_y));
-        let (ax, ay) = view
-            .compute_point(
-                &self.toolbar_view,
-                &gtk::graphene::Point::new(cx as f32, cy as f32),
-            )
-            .map(|p| (p.x().round() as i32, p.y().round() as i32))
-            .unwrap_or((cx, cy));
+        let (ax, ay) = match target {
+            FocusedContentTarget::TextView(view) => {
+                let buffer = view.buffer();
+                let iter = buffer.iter_at_mark(&buffer.get_insert());
+                let loc = view.iter_location(&iter);
+                let (wx, wy) = view.buffer_to_window_coords(
+                    gtk::TextWindowType::Widget,
+                    loc.x(),
+                    loc.y() + loc.height(),
+                );
+                let visible = view.visible_rect();
+                let (min_x, min_y) = view.buffer_to_window_coords(
+                    gtk::TextWindowType::Widget,
+                    visible.x(),
+                    visible.y(),
+                );
+                let (max_x, max_y) = view.buffer_to_window_coords(
+                    gtk::TextWindowType::Widget,
+                    visible.x() + visible.width(),
+                    visible.y() + visible.height(),
+                );
+                let cx = wx.clamp(min_x, max_x.max(min_x));
+                let cy = wy.clamp(min_y, max_y.max(min_y));
+                view.compute_point(
+                    &self.toolbar_view,
+                    &gtk::graphene::Point::new(cx as f32, cy as f32),
+                )
+                .map(|p| (p.x().round() as i32, p.y().round() as i32))
+                .unwrap_or((cx, cy))
+            }
+            FocusedContentTarget::FolderCompareList(page) => {
+                page.tab_menu_anchor(&self.toolbar_view).unwrap_or((24, 24))
+            }
+            FocusedContentTarget::FolderCompareSummary(page) => {
+                page.tab_menu_anchor(&self.toolbar_view).unwrap_or((24, 24))
+            }
+        };
         self.open_tab_menu_for_rect(
             &TabEntryRef::Live(tab),
             gtk::gdk::Rectangle::new(ax, ay, 1, 1),
@@ -4037,21 +4103,27 @@ fn is_tab_widget_partially_offscreen(tab_bar: &adw::TabBar, page: &adw::TabPage)
         .is_some_and(|bounds| bounds.left < 0.0 || bounds.right > bounds.visible_width)
 }
 
-/// Return `true` when `(x, y)` inside `tab_view` lies over a document content
-/// view (editor, Markdown Preview, or Diff Mode pane) rather than a search bar,
-/// status bar, or Diff Mode toolbar/header.
-fn view_point_in_content(tab_view: &adw::TabView, x: f64, y: f64) -> bool {
-    let mut current = tab_view.pick(x, y, gtk::PickFlags::DEFAULT);
-    while let Some(widget) = current {
-        if widget.is::<sourceview5::View>() {
-            return true;
+enum FocusedContentTarget {
+    TextView(sourceview5::View),
+    FolderCompareList(Rc<FolderComparePage>),
+    FolderCompareSummary(Rc<FolderCompareSummaryPage>),
+}
+
+/// Return the enclosing `sourceview5::View` inside `tab_view` when `widget` is
+/// a text content view (editor, Markdown Preview, process log, or Diff/Compare
+/// text pane) or one of its descendants.
+fn ancestor_text_view(tab_view: &adw::TabView, widget: &gtk::Widget) -> Option<sourceview5::View> {
+    let mut current = Some(widget.clone());
+    while let Some(w) = current {
+        if let Ok(view) = w.clone().downcast::<sourceview5::View>() {
+            return view.is_ancestor(tab_view).then_some(view);
         }
-        if widget == *tab_view {
+        if w == *tab_view {
             break;
         }
-        current = widget.parent();
+        current = w.parent();
     }
-    false
+    None
 }
 
 /// Resolve the `adw::TabPage` at `(x, y)` inside `tab_bar`, returning `None`
