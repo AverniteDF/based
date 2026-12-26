@@ -1832,6 +1832,11 @@ fn install_readonly_view_context_menu_inner(
     use gtk::{gdk, gio, glib};
     use std::rc::Rc;
 
+    debug_assert!(
+        parent.as_ref().layout_manager().is_some(),
+        "readonly context menu parent must have a GtkLayoutManager"
+    );
+
     // Drop GtkSourceView's built-in "Change Case" extra menu.
     view.set_extra_menu(None::<&gio::MenuModel>);
 

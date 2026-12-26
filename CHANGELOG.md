@@ -37,6 +37,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Holding **Alt** while switching to another tab with multiple whitespace
+  issues now immediately switches the newly active tab's status-bar whitespace
+  indicator to its secondary find without having to release and press **Alt**
+  again.
 - The status bar's **MODE**, **EOL Conversion**, and whitespace-indicator
   popovers now open at their full natural height on first use, resize cleanly
   when rows change while open, and stay anchored to their field labels after

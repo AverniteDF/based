@@ -1320,8 +1320,31 @@ impl StatusBar {
     /// whitespace indicator (no-op on a pane bar).
     pub fn set_baseline_diff(&self, differs: bool) {
         if let (Some(label), Some(spacer)) = (&self.baseline_diff, &self.baseline_diff_spacer) {
+            let changed = label.get_visible() != differs;
             label.set_visible(differs);
             spacer.set_visible(differs);
+            if changed
+                && let Some(indicator) = &self.whitespace
+                && let Some(ws) = indicator.popover.get()
+                && ws.popover.get_visible()
+            {
+                let ws_popover = ws.popover.downgrade();
+                let layout_ready = Cell::new(false);
+                indicator.label.add_tick_callback(move |label, _| {
+                    // The first tick runs in the UPDATE phase before GTK's
+                    // LAYOUT phase allocates the toggled ▲ label; sync on the
+                    // next tick once `compute_bounds` reflects the new x.
+                    if !layout_ready.replace(true) {
+                        return glib::ControlFlow::Continue;
+                    }
+                    if let Some(popover) = ws_popover.upgrade()
+                        && popover.get_visible()
+                    {
+                        crate::ui::sync_popover_pointing_to_anchor(label, &popover);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
         }
     }
 

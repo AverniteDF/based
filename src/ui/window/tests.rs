@@ -9830,6 +9830,15 @@ fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore
         ws_three_height > ws_two_height && ws_three_height >= ws_nat_three,
         "Whitespace popover did not grow while open: before={ws_two_height} after={ws_three_height} nat={ws_nat_three}"
     );
+
+    // Showing the baseline-diff ▲ beside the whitespace dot while the popover
+    // is open shifts the dot right inside `indicators`; the popover must
+    // re-anchor to the dot's new bounds.
+    tab.status.set_baseline_diff(true);
+    gtk::test_widget_wait_for_draw(&window.window);
+    wait_for(|| ws_popover.pointing_to().1.x() > 0);
+    assert_anchored_to_label(&ws_popover, &ws_label, "Whitespace after baseline-diff");
+    tab.status.set_baseline_diff(false);
     ws_popover.popdown();
     wait_for(|| !ws_popover.is_visible());
 
@@ -10837,6 +10846,49 @@ fn whitespace_shortcut_scenario(app: &adw::Application, dir: &Path, store: &Base
     buffer.place_cursor(&buffer.start_iter());
     assert!(press(Key::space, ctrl));
     assert_eq!(tab.selection_offsets(), Some((2, 5)));
+
+    // Switching tabs while Alt is already held must immediately apply the held
+    // Alt state to the newly active tab's whitespace indicator and clear it on
+    // the previous tab.
+    let second_tab = window.new_tab_and_select();
+    window.set_editor_text("one \n \n");
+    window.update_status();
+    let second_indicator = second_tab.status.trailing_label().unwrap().clone();
+    assert_eq!(
+        second_tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Blank)
+    );
+    window.tab_view.set_selected_page(tab.page());
+    assert!(!alt_keys.emit_by_name::<bool>("key-pressed", &[&Key::Alt_L, &0u32, &Mod::ALT_MASK],));
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Trailing)
+    );
+    window.tab_view.set_selected_page(second_tab.page());
+    assert_eq!(
+        tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::MixedWhitespace)
+    );
+    assert_eq!(
+        second_tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Trailing)
+    );
+    assert_eq!(
+        second_indicator.tooltip_text().as_deref(),
+        Some("Find trailing whitespace")
+    );
+    alt_keys.emit_by_name::<()>("key-released", &[&Key::Alt_L, &0u32, &Mod::ALT_MASK]);
+    assert_eq!(
+        second_tab.status.current_whitespace_find(),
+        Some(WhitespaceFind::Blank)
+    );
+    assert_eq!(
+        second_indicator.tooltip_text().as_deref(),
+        Some("Find non-empty blank line")
+    );
+    second_tab.flags.dirty.set(false);
+    window.tab_view.set_selected_page(tab.page());
+    window.tab_view.close_page(second_tab.page());
 
     // A clean document consumes the shortcut without changing the text.
     window.set_editor_text("clean\n");

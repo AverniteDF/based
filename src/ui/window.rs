@@ -1128,13 +1128,15 @@ impl AppWindow {
             return;
         };
         let (alt_left, alt_right) = self.alt_keys.get();
+        let alt_held = alt_left || alt_right;
+        tab.status.set_alt_held(alt_held);
         if let Some(page) = tab
             .compare
             .borrow()
             .as_ref()
             .and_then(|c| c.folder_page.borrow().clone())
         {
-            page.set_alt_held(alt_left || alt_right);
+            page.set_alt_held(alt_held);
         }
         self.workspace.borrow_mut().set_active(Some(tab.id));
         self.record_tab_visit(tab.id);
