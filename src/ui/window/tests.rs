@@ -321,6 +321,7 @@ fn editor_scenarios(app: &adw::Application, dir: &Path, store: &BaselineStore) {
     editing_scenario(app, dir, store);
     literal_tabs_scenario(app, dir, store);
     read_only_warning_scenario(app, store);
+    status_menu_first_open_scenario(app, store);
     review_button_follows_text_scenario(app, dir, store);
     indentation_scenario(app, dir, store);
     trailing_whitespace_scenario(app, dir, store);
@@ -1658,7 +1659,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     );
     let ref_tab = window.active_tab();
     let mode_popover = ref_tab.status.mode_popover();
-    let mode_label = mode_popover.parent().unwrap();
+    let mode_label = ref_tab.status.mode_label().unwrap();
     let mode_click = (0..mode_label.observe_controllers().n_items())
         .filter_map(|i| mode_label.observe_controllers().item(i))
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
@@ -1860,7 +1861,7 @@ fn async_dialog_ownership_scenario(app: &adw::Application, store: &BaselineStore
     let process_tab = window.active_tab();
     let process_popover = process_tab.status.mode_popover();
     let process_warning = process_tab.status.read_only_warning_popover().unwrap();
-    let process_mode_label = process_popover.parent().unwrap();
+    let process_mode_label = process_tab.status.mode_label().unwrap();
     assert!(!process_mode_label.is_sensitive());
     assert!(process_tab.is_process_running());
     assert_eq!(process_tab.page().title().as_str(), "echo-test");
@@ -9611,6 +9612,73 @@ fn review_button_follows_text_scenario(app: &adw::Application, dir: &Path, store
     window.window.destroy();
 }
 
+fn status_menu_first_open_scenario(app: &adw::Application, store: &BaselineStore) {
+    fn click_label(label: &gtk::Label) {
+        let controllers = label.observe_controllers();
+        let click = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i))
+            .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
+            .expect("status-bar field click gesture");
+        click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    }
+
+    fn assert_fully_sized(window: &gtk::Window, popover: &gtk::Popover, what: &str) {
+        gtk::test_widget_wait_for_draw(window);
+        let mut found = false;
+        for widget in widgets(popover.upcast_ref()) {
+            if let Ok(scroller) = widget.downcast::<gtk::ScrolledWindow>() {
+                found = true;
+                let vadj = scroller.vadjustment();
+                assert!(scroller.height() > 0, "{what} scroller not allocated");
+                assert!(
+                    vadj.upper() <= vadj.page_size() + 0.5,
+                    "{what} clipped on first open: upper={} page={}",
+                    vadj.upper(),
+                    vadj.page_size()
+                );
+            }
+        }
+        assert!(found, "{what} popover should contain a scroller");
+    }
+
+    let window = AppWindow::with_store(app, store.clone());
+    window.set_editor_text("first\nsecond\n");
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+    let tab = window.active_tab();
+    assert!(!tab.status.has_any_lazy_popover());
+
+    // The MODE popover is built on first click; its multi-section header
+    // separator must not be clipped by a short first allocation.
+    let mode_label = tab.status.mode_label().unwrap().clone();
+    wait_for(|| mode_label.is_mapped());
+    click_label(&mode_label);
+    let mode_popover = tab.status.mode_popover().clone();
+    wait_for(|| mode_popover.is_mapped());
+    assert_fully_sized(
+        window.window.upcast_ref(),
+        mode_popover.upcast_ref(),
+        "MODE",
+    );
+    mode_popover.popdown();
+
+    // The EOL Conversion popover shares the same headed-menu construction.
+    let eol_label = tab.status.ending_label().clone();
+    wait_for(|| eol_label.is_sensitive());
+    click_label(&eol_label);
+    let eol_popover = tab
+        .status
+        .popovers()
+        .into_iter()
+        .find(|popover| popover != mode_popover.upcast_ref::<gtk::Popover>())
+        .expect("EOL popover");
+    wait_for(|| eol_popover.is_mapped());
+    assert_fully_sized(window.window.upcast_ref(), &eol_popover, "EOL Conversion");
+    eol_popover.popdown();
+
+    window.window.destroy();
+}
+
 fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     use crate::ui::status_bar::READ_ONLY_WARNING_CLASS;
     use gtk::gdk::{Key, ModifierType as Mod};
@@ -9731,7 +9799,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
     // again opens the normal menu, which suppresses the "Mode" tooltip
     // while visible.
     assert!(press(Key::z, Mod::CONTROL_MASK));
-    let label = popover.parent().unwrap();
+    let label = tab.status.mode_label().unwrap();
     assert_eq!(label.tooltip_text().as_deref(), Some("Mode"));
     assert!(!label.has_tooltip());
     assert!(window.read_only_warning_shield.is_visible());
@@ -9819,7 +9887,7 @@ fn read_only_warning_scenario(app: &adw::Application, store: &BaselineStore) {
         .into_iter()
         .find(|p| p != popover.upcast_ref::<gtk::Popover>())
         .unwrap();
-    let eol_label = eol_popover.parent().unwrap();
+    let eol_label = tab.status.ending_label();
     assert!(eol_label.is_sensitive());
     assert_eq!(
         eol_label.tooltip_text().as_deref(),

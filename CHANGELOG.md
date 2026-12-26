@@ -37,6 +37,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The status bar's **MODE** and **EOL Conversion** popovers now open at their
+  full natural height on first use instead of clipping the header separator
+  and showing a scrollbar.
 - **Alt+right-click** and **Alt+Menu** now open the active tab's header context
   menu from Folder Compare content surfaces (overview rows, blank/empty list
   area, summary panes, and one-sided review `"No file"` absent panes) while

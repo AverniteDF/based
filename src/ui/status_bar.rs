@@ -1652,10 +1652,36 @@ impl StatusBar {
         &self.mode_menu.get().unwrap().ensure_menu().popover
     }
 
-    /// Parent a lazily created status-bar menu popover to its field label and
+    #[cfg(test)]
+    pub(super) fn mode_label(&self) -> Option<&gtk::Label> {
+        self.mode.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn ending_label(&self) -> &gtk::Label {
+        &self.ending
+    }
+
+    /// Parent a lazily created status-bar menu popover to a layout-manager
+    /// ancestor of its field label (pointing at the label's allocation) and
     /// wire tooltip suppression, keyboard navigation, and cleanup on destroy.
+    /// Parenting directly to the label would skip the layout-manager pass GTK
+    /// needs to re-present a multi-section menu at full natural height, so the
+    /// first opening clips a section separator and gains a scrollbar.
     fn attach_popover_widget(label: &gtk::Label, popover: &gtk::PopoverMenu) {
-        popover.set_parent(label);
+        let (parent, px, py) =
+            crate::ui::popover_parent_and_point(label.upcast_ref::<gtk::Widget>(), 0.0, 0.0);
+        let (width, height) = label
+            .compute_bounds(&parent)
+            .map(|bounds| {
+                (
+                    bounds.width().round().max(1.0) as i32,
+                    bounds.height().round().max(1.0) as i32,
+                )
+            })
+            .unwrap_or_else(|| (label.width().max(1), label.height().max(1)));
+        popover.set_parent(&parent);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, width, height)));
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::End);
         crate::ui::install_popover_menu_navigation(popover, Some("based-status-menu-keys"));
@@ -1663,8 +1689,10 @@ impl StatusBar {
 
         // A parented popover must be unparented before its parent goes away.
         let weak = popover.downgrade();
-        label.connect_destroy(move |_| {
-            if let Some(popover) = weak.upgrade() {
+        parent.connect_destroy(move |_| {
+            if let Some(popover) = weak.upgrade()
+                && popover.parent().is_some()
+            {
                 popover.unparent();
             }
         });
