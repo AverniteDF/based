@@ -68,6 +68,7 @@ pub(super) fn session_restore_and_shells_scenario(
     alphabetical_sort_and_preferences_case(app, dir, store);
     mixed_live_and_dormant_session_capture_case(app, dir, store);
     dormant_comparisons_and_recent_history_case(app, dir, store);
+    cli_compare_launch_case(app, dir, store);
     deferred_hidden_explorer_case(app, dir, store);
 }
 
@@ -836,6 +837,169 @@ fn dormant_comparisons_and_recent_history_case(
 
     window.window.destroy();
     let _ = std::fs::remove_dir_all(&data);
+}
+
+fn cli_compare_launch_case(app: &adw::Application, dir: &Path, store: &BaselineStore) {
+    let work = dir.join("cli-compare");
+    let dir_a = work.join("dir_a");
+    let dir_b = work.join("dir_b");
+    let dir_c = work.join("dir_c");
+    let dir_d = work.join("dir_d");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    std::fs::create_dir_all(&dir_c).unwrap();
+    std::fs::create_dir_all(&dir_d).unwrap();
+    let saved_doc = work.join("saved.txt");
+    let file_a = work.join("file_a.txt");
+    let file_b = work.join("file_b.txt");
+    let file_c = work.join("file_c.txt");
+    let file_d = work.join("file_d.txt");
+    std::fs::write(&saved_doc, "saved\n").unwrap();
+    std::fs::write(&file_a, "alpha\n").unwrap();
+    std::fs::write(&file_b, "beta\n").unwrap();
+    std::fs::write(&file_c, "gamma\n").unwrap();
+    std::fs::write(&file_d, "delta\n").unwrap();
+    let saved_doc = saved_doc.canonicalize().unwrap();
+    let file_a = file_a.canonicalize().unwrap();
+    let file_b = file_b.canonicalize().unwrap();
+    let file_c = file_c.canonicalize().unwrap();
+    let file_d = file_d.canonicalize().unwrap();
+    let dir_a = dir_a.canonicalize().unwrap();
+    let dir_b = dir_b.canonicalize().unwrap();
+    let dir_c = dir_c.canonicalize().unwrap();
+    let dir_d = dir_d.canonicalize().unwrap();
+
+    // Case 1: Opening a fresh comparison alongside a restored session keeps
+    // saved tabs dormant, deduplicates live and dormant pairs in either order,
+    // records recent comparisons when enabled, and handles mixed fallback.
+    let data = test_dir();
+    let recent_path = data.join("recent-comparisons");
+    let recent_store = RecentComparisons::at(recent_path.clone());
+    let layout = SessionLayout {
+        tabs: vec![
+            SessionTab::File {
+                path: saved_doc.clone(),
+                view: TabViewState::default(),
+            },
+            SessionTab::Compare {
+                left: dir_a.clone(),
+                right: dir_b.clone(),
+                folder_view: None,
+            },
+            SessionTab::Compare {
+                left: file_a.clone(),
+                right: file_b.clone(),
+                folder_view: None,
+            },
+        ],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout.save(&data.join("session")).unwrap();
+
+    let window = make_session_window(app, store, &data, Some(recent_path.clone()), false);
+    window.restore_session(false);
+    let fresh_tab = window.open_compare_paths(&dir_c, &dir_d).unwrap();
+    window.materialize_selected();
+    window.window.present();
+    wait_for(|| window.window.is_mapped());
+
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert_eq!(window.tabs.borrow().len(), 1);
+    assert_eq!(window.shells.borrow().len(), 3);
+    assert_eq!(window.active_tab().id, fresh_tab.id);
+    assert!(window.shell_for_canonical_path(&saved_doc).is_some());
+    assert!(
+        recent_store
+            .pruned_entries()
+            .iter()
+            .any(|e| e.kind == CompareKind::Folder && e.left == dir_c && e.right == dir_d)
+    );
+
+    // Reversed order on an already-live compare tab focuses it without duplicating.
+    let same_live = window.open_compare_paths(&dir_d, &dir_c).unwrap();
+    assert_eq!(same_live.id, fresh_tab.id);
+    assert_eq!(window.tab_view.n_pages(), 4);
+
+    // Reversed order on a dormant folder compare shell materializes and focuses it.
+    let dormant_folder_id = window
+        .workspace
+        .borrow()
+        .tab_for_pair(&dir_a, &dir_b)
+        .unwrap();
+    let folder_live = window.open_compare_paths(&dir_b, &dir_a).unwrap();
+    assert_eq!(folder_live.id, dormant_folder_id);
+    assert_eq!(window.active_tab().id, dormant_folder_id);
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert!(
+        recent_store
+            .pruned_entries()
+            .iter()
+            .any(|e| e.kind == CompareKind::Folder && e.left == dir_b && e.right == dir_a)
+    );
+
+    // Reversed order on a dormant file compare shell materializes and focuses it.
+    let dormant_file_id = window
+        .workspace
+        .borrow()
+        .tab_for_pair(&file_a, &file_b)
+        .unwrap();
+    let file_live = window.open_compare_paths(&file_b, &file_a).unwrap();
+    assert_eq!(file_live.id, dormant_file_id);
+    assert_eq!(window.active_tab().id, dormant_file_id);
+    assert_eq!(window.tab_view.n_pages(), 4);
+    assert!(
+        recent_store
+            .pruned_entries()
+            .iter()
+            .any(|e| e.kind == CompareKind::File && e.left == file_b && e.right == file_a)
+    );
+
+    // With remember_recent disabled, opening a new file compare does not write history.
+    let before_recent = recent_store.pruned_entries();
+    window.behavior.borrow_mut().remember_recent = false;
+    let unrecorded = window.open_compare_paths(&file_c, &file_d).unwrap();
+    assert_eq!(window.active_tab().id, unrecorded.id);
+    assert_eq!(recent_store.pruned_entries(), before_recent);
+
+    // Defensive error dialog when called directly with mixed file/folder kinds.
+    assert!(window.open_compare_paths(&file_a, &dir_a).is_none());
+    let dialog = window.window.visible_dialog().unwrap();
+    let alert = dialog.clone().downcast::<adw::AlertDialog>().unwrap();
+    assert_eq!(alert.heading().as_deref(), Some("Could not compare paths"));
+    dismiss_dialog(&window);
+
+    window.window.destroy();
+    let _ = std::fs::remove_dir_all(&data);
+
+    // Case 2: Cold start where the already-selected restored shell IS the
+    // requested compare pair materializes cleanly without creating a duplicate.
+    let data2 = test_dir();
+    let layout2 = SessionLayout {
+        tabs: vec![SessionTab::Compare {
+            left: dir_a.clone(),
+            right: dir_b.clone(),
+            folder_view: None,
+        }],
+        active: Some(0),
+        sidebar: None,
+    };
+    layout2.save(&data2.join("session")).unwrap();
+
+    let window2 = make_session_window(app, store, &data2, None, false);
+    window2.restore_session(false);
+    let selected_id = window2
+        .workspace
+        .borrow()
+        .tab_for_pair(&dir_a, &dir_b)
+        .unwrap();
+    let materialized = window2.open_compare_paths(&dir_b, &dir_a).unwrap();
+    assert_eq!(materialized.id, selected_id);
+    assert_eq!(window2.tab_view.n_pages(), 1);
+    assert_eq!(window2.tabs.borrow().len(), 1);
+    assert_eq!(window2.shells.borrow().len(), 0);
+    window2.window.destroy();
+    let _ = std::fs::remove_dir_all(&data2);
 }
 
 fn deferred_hidden_explorer_case(app: &adw::Application, dir: &Path, store: &BaselineStore) {

@@ -4247,6 +4247,17 @@ pub fn open_paths(app: &adw::Application, paths: &[PathBuf]) {
     window.restore_content_focus();
 }
 
+/// Ensure the single window exists, open or focus a file/folder comparison tab
+/// for `(left, right)`, and then present the window.
+pub fn open_compare(app: &adw::Application, left: &Path, right: &Path) {
+    let window = ensure_window(app, false);
+    window.open_compare_paths(left, right);
+    window.materialize_selected();
+    window.window.present();
+    window.schedule_scroll_active_tab_into_view();
+    window.restore_content_focus();
+}
+
 /// Capture the live in-memory text of every dirty file-backed tab in the
 /// singleton window, keyed by canonical path, so Find in Files searches unsaved
 /// edits instead of stale on-disk content.

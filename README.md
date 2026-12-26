@@ -124,6 +124,20 @@ To run a development build:
 cargo run --release -- /path/to/folder /path/to/notes.md
 ```
 
+To compare two files or two folders directly from a terminal, script, or
+`git difftool`:
+
+```sh
+based --compare /path/to/left /path/to/right
+```
+
+Relative paths are resolved against the caller's working directory (including
+when forwarding to an already-running Based window). For `git difftool`:
+
+```sh
+git difftool --no-prompt --extcmd='based --compare'
+```
+
 ## Quick start
 
 - **Ctrl+N** opens a new untitled tab (available even while another tab is in

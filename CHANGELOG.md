@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Added `based --compare <A> <B>` CLI launching for comparing two files or two
+  folders from a terminal, script, or `git difftool`, with single-instance
+  forwarding, caller working-directory resolution for relative paths (including
+  positional arguments and non-UTF-8 filenames), unordered pair deduplication
+  across live and dormant restored compare tabs, and stderr validation errors
+  with non-zero exit codes without opening a window.
 - Folder Compare overview row menus now support selecting all visible rows that
   share a non-unique column value: pointer right-clicking a cell adds a direct
   **Select Group (N)** action for that column, while **Shift+right-clicking** a

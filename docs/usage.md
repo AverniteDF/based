@@ -1269,10 +1269,10 @@ together. It is disabled when the settings are already at their defaults.
   items are skipped and counted in the session-restore warning; if an inactive
   restored tab later fails to open when selected, Based reports the error and
   removes that tab. If no saved tab can be reopened, Based starts with a fresh
-  Untitled tab. A file opened from the command line or file manager takes focus
-  when it opens (leaving the saved active tab unloaded until selected), and a
-  folder opened from the command line or file manager takes precedence over the
-  remembered folder.
+  Untitled tab. A file or `--compare` pair opened from the command line or file
+  manager takes focus when it opens (leaving the saved active tab unloaded until
+  selected), and a folder opened from the command line or file manager takes
+  precedence over the remembered folder.
 - **Remember recent files and folders** (on by default): list recently opened
   files and folders in menus and dialogs. Turning it off immediately clears the
   stored recent-file and recent-folder lists, hides them everywhere, and stops
@@ -1677,6 +1677,28 @@ On ChromeOS, Based passes the folder to the host Terminal explicitly.
 
 **Compare…** (`Ctrl+Alt+C`) sits below **Open Terminal** in the main menu and
 opens the **Compare** dialog for picking two files or two folders to compare.
+You can also launch a comparison directly from the command line with
+`based --compare <A> <B>` (two files open a Compare Files tab; two folders open
+a Folder Compare tab; an already-open pair `{A, B}` in either order focuses the
+existing tab, including a dormant restored session tab). Relative arguments for
+both `--compare` and ordinary positional paths resolve against the invoking
+process's working directory, including when forwarded to an already-running
+Based window. Opening a pair via `--compare` records it in recent comparisons
+while **Remember recent files and folders** is enabled. Invalid invocations
+print an error to the caller's `stderr` and exit non-zero without creating a
+window or tab: wrong argument count (`based: --compare requires exactly two
+paths` / `Usage: based --compare <A> <B>`), empty path (`based: path argument
+cannot be empty`), missing working directory for a relative path (`based:
+cannot resolve relative path '<path>': working directory is unavailable`),
+unreadable or missing path (`based: cannot open '<path>': <reason>`), mixed
+file and folder (`based: both paths must be files or both must be folders`),
+unsupported entry type (`based: '<path>' is neither a regular file nor a
+folder`), or identical canonical paths (`based: cannot compare a file with
+itself` / `based: cannot compare a folder with itself`). For `git difftool`,
+use `git difftool --no-prompt --extcmd='based --compare'` (note that when
+forwarding to an already-running Based window, the CLI returns immediately
+after handing the pair to the running window, so `git` may remove temporary
+files shortly after launch).
 Switch explicitly between **Folders** and **Files** in the header bar
 (defaulting to **Folders** when the window starts), enter
 absolute paths or click the linked browse button (folder icon in **Folders**

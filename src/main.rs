@@ -1,18 +1,31 @@
 mod core;
 mod ui;
 
-use std::path::PathBuf;
-
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
+
+use crate::core::cli::{CliAction, parse_command_line};
 
 const APP_ID: &str = "io.github.AverniteDF.Based";
 
 fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id(APP_ID)
-        .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
+
+    app.set_option_context_parameter_string(Some("[FILE|FOLDER…]"));
+    app.set_option_context_summary(Some(
+        "Open files or folders, or pass --compare <A> <B> to compare two files or two folders.",
+    ));
+    app.add_main_option(
+        "compare",
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Compare two files or two folders",
+        None,
+    );
 
     app.connect_startup(ui::initialize);
 
@@ -20,21 +33,31 @@ fn main() -> glib::ExitCode {
         ui::window::activate_window(app);
     });
 
-    app.connect_open(|app, files, _hint| {
-        let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
-        if paths.is_empty() {
-            ui::window::activate_window(app);
-            return;
+    app.connect_command_line(|app, command_line| {
+        let args = command_line.arguments();
+        let cwd = command_line.cwd();
+        let compare = command_line.options_dict().contains("compare");
+
+        match parse_command_line(&args, cwd.as_deref(), compare) {
+            Ok(CliAction::Activate) => {
+                ui::window::activate_window(app);
+                glib::ExitCode::SUCCESS
+            }
+            Ok(CliAction::OpenPaths(paths)) => {
+                ui::window::open_paths(app, &paths);
+                glib::ExitCode::SUCCESS
+            }
+            Ok(CliAction::Compare(pair)) => {
+                ui::window::open_compare(app, &pair.left, &pair.right);
+                glib::ExitCode::SUCCESS
+            }
+            Err(err) => {
+                command_line.printerr_literal(&format!("based: {err}\n"));
+                glib::ExitCode::FAILURE
+            }
         }
-        ui::window::open_paths(app, &paths);
     });
 
-    // Pass argv through so GTK can parse its own options.
-    let Ok(args): Result<Vec<_>, _> = std::env::args_os().map(|arg| arg.into_string()).collect()
-    else {
-        eprintln!("based: command-line arguments must be valid UTF-8");
-        return glib::ExitCode::FAILURE;
-    };
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    app.run_with_args(&refs)
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    app.run_with_args_os(&args)
 }

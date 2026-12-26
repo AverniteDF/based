@@ -213,6 +213,28 @@ impl AppWindow {
         }
     }
 
+    /// Dispatch a `(left, right)` comparison pair by canonical path kind.
+    ///
+    /// CLI validation already rejects invalid/mixed/self pairs before calling
+    /// `open_compare`; the error branch is a defensive fallback if called
+    /// directly or if a path changes between validation and open.
+    pub(super) fn open_compare_paths(
+        self: &Rc<Self>,
+        left: &Path,
+        right: &Path,
+    ) -> Option<Rc<DocumentTab>> {
+        match crate::core::cli::classify_compare_pair(left, right) {
+            Ok(pair) => match pair.kind {
+                CompareKind::Folder => self.open_folder_pair_compare(&pair.left, &pair.right),
+                CompareKind::File => self.open_file_pair_compare(&pair.left, &pair.right),
+            },
+            Err(err) => {
+                self.show_error("Could not compare paths", &err.to_string());
+                None
+            }
+        }
+    }
+
     /// Open a Folder Compare tab for `(left, right)`, focusing the existing tab
     /// if the unordered canonical pair `{left, right}` is already open.
     pub(super) fn open_folder_pair_compare(
@@ -269,6 +291,7 @@ impl AppWindow {
                     &right_canonical,
                 );
                 self.tab_view.set_selected_page(&shell.page);
+                self.materialize_selected();
                 if let Some(live) = self.tab_by_id(id) {
                     self.schedule_focus_compare_tab(&live);
                     return Some(live);
@@ -1636,6 +1659,7 @@ impl AppWindow {
             if let Some(shell) = self.shell_by_id(id) {
                 self.record_recent_comparison(CompareKind::File, &left_canonical, &right_canonical);
                 self.tab_view.set_selected_page(&shell.page);
+                self.materialize_selected();
                 if let Some(live) = self.tab_by_id(id) {
                     self.schedule_focus_compare_tab(&live);
                     return Some(live);

@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod baseline_batch;
 pub mod baseline_store;
 pub mod behavior;
+pub mod cli;
 pub mod diff;
 pub mod document;
 pub mod edit_history;
